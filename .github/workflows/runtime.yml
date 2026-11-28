@@ -2,6 +2,7 @@ name: Linux runtime packages
 
 on:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
