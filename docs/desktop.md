@@ -19,7 +19,30 @@ ARGON_SMOKE_MODEL=openai-codex/gpt-6-luna npm run smoke:desktop
 
 main 生成每次启动独有的 token，backend 绑定 `127.0.0.1:0`，将系统分配的端口通过父子进程消息回报 main。main 将连接信息放入页面 fragment，web 既有逻辑会将其移入 sessionStorage 并清除地址栏中的值。连接与会话恢复仍全部经过 AgentClient / SessionMirror。
 
-生产页面来自 `argon://app`，这是唯一允许的 WebSocket Origin；开发模式只允许 electron-vite 的 renderer 地址。不允许 `null` Origin，也不放宽 Host 和 token 校验。renderer 开启 sandbox、contextIsolation，禁用 Node integration。preload 只暴露 `window.argonDesktop.setTheme(theme)`，用于让原生界面（Windows 标题栏按钮、macOS 菜单）跟随 web 的外观设置：main 只接受来自本窗口主 frame 的 `system` / `light` / `dark`，并设置 `nativeTheme.themeSource`。不提供其他原生能力；新增桥接前先确认它只是展示提示，否则应走 backend 协议。外部 HTTP(S) 链接交给系统浏览器，不允许页面导航到外部来源。
+生产页面来自 `argon://app`，这是唯一允许的 WebSocket Origin；开发模式只允许 electron-vite 的 renderer 地址。不允许 `null` Origin，也不放宽 Host 和 token 校验。renderer 开启 sandbox、contextIsolation，禁用 Node integration。preload 暴露两组接口（类型见 `packages/shared/src/desktop-bridge.ts`），main 只接受来自本窗口主 frame 的调用：
+
+- `setTheme(theme)`：让原生界面（Windows 标题栏按钮、macOS 菜单）跟随 web 的外观设置，只接受 `system` / `light` / `dark`，设置 `nativeTheme.themeSource`。
+- `connections.list / switchTo / onLinkState`：列出环境、切换环境、接收远端链路状态（见下节）。只接受连接 id，不接受命令、路径或 token。
+
+不提供其他原生能力；新增桥接前先确认它只是展示提示或环境选择，否则应走 backend 协议。外部 HTTP(S) 链接交给系统浏览器，不允许页面导航到外部来源。
+
+## 环境切换与远端链路
+
+设计见 [远程 backend 设计](remote.md)“已定方案”1、2。main 在启动时起一个本地网关（`backend/src/remote/gateway.ts`，监听 127.0.0.1 随机端口，精确校验 Host、Origin 和网关 token）。本机环境仍由 renderer 直连 utilityProcess backend；远端环境由 renderer 连网关，网关为每个 renderer 连接起一个 bridge 进程，在其 stdio 上建立到远端的 WebSocket，只改写 `hello` 的 token、就地回答 `ping`。
+
+- 选中的环境存在 `<userData>/connections.json`（只有 `activeId`，0600，原子写入）。切换 = 保存后整页重载到新环境（URL 带 `?connection=<id>` 保证真正导航）；远端不可达时停留在该环境显示离线原因，不回退本机。
+- 链路状态经 `argon:connections:link-state` 推给 renderer；断开原因取自 bridge 在 stderr 输出的单行 JSON（如 `unreachable: connect ENOENT …`），其他 stderr 不展示。
+- SSH 连接（3.2，macOS / Linux 桌面）：侧栏环境菜单 →“SSH 连接…”列出 `~/.ssh/config` 里的 Host 别名，添加时用 `ssh -G` 解析并记录实际目标。每次建立连接先执行 `ssh <alias> .argon/current/bin/argon start`（拉起或复用远端服务、取 token），再执行 `… bridge`。ssh 始终带 `BatchMode=yes`、`ClearAllForwardings=yes`、关闭 ControlMaster 与 agent 转发；不保存密码、不接受新主机指纹。目标或远端环境 ID 变化时连接被拦下，需在失败页确认。开发时用 `ARGON_SSH_CONFIG=~/.argon-testbed/ssh_config` 指向测试机（`npm run ssh-testbed -- up`，部署用 `npm run remote:dev-deploy -- argon-testbed -F ~/.argon-testbed/ssh_config`）。
+- 开发用的 `dev-socket` 连接（无需 SSH）：
+
+```bash
+# 终端 1：以 socket 模式起一个“远端” backend（独立 home）
+ARGON_HOME=~/.argon-dev-remote ARGON_SOCKET=<socket> ARGON_TOKEN=<token> npx tsx packages/backend/src/main.ts
+# 终端 2：桌面开发版，侧栏底部环境菜单会多出 “Dev remote”
+ARGON_DEV_REMOTE_SOCKET=<socket> ARGON_DEV_REMOTE_TOKEN=<token> npm run dev:desktop
+```
+
+`<socket>` 可用 `defaultSocketPath`（`backend/src/remote/paths.ts`）求得。打包版忽略这两个变量。不需要 Electron 时用 `npm run dev:remote`（浏览器经网关连 socket backend，`ARGON_REMOTE_THROTTLE_KBPS` 模拟慢链路）。
 
 后端崩溃最多重启三次，复用原端口和 token；web 通过既有离线提示和重连逻辑恢复。正在执行的任务不能恢复。退出时发消息等待 backend 关闭服务并 dispose 会话，十秒后强制终止兜底。应用退出还有同步 kill 兜底。macOS / Windows 关闭窗口时隐藏到托盘，renderer 和后端任务继续运行；托盘退出及 macOS Cmd+Q / Dock 退出仍会真正退出。Linux 关闭最后一个窗口即退出应用。
 

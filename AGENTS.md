@@ -24,7 +24,7 @@ packages/web      React 19 + Vite + Tailwind v4 + shadcn/ui（radix-nova）+ zus
 以下规则保证本地和远程用的是同一套代码。如有违反，以后要大改。
 
 1. **backend 一律视为远程。** 前端只能通过 `AgentClient` 访问后端。前端不准 import Node 模块，也不准自己做文件 IO。路径对前端来说是不透明字符串，属于 backend 所在机器，只能显示、不能拿来做 IO。需要文件能力就在 backend 加方法（参照 `fs.listDir`）。
-2. **协议必须可序列化。** `packages/shared/src/protocol.ts` 里的类型只能用 JSON 能表示的值：不能有函数、class 实例、Date、Buffer。新增方法时：先在 `Methods` 里加类型，再在 `backend/src/server.ts` 的 handler 表里实现。
+2. **协议必须可序列化。** `packages/shared/src/protocol.ts` 里的类型只能用 JSON 能表示的值：不能有函数、class 实例、Date、Buffer。新增方法时：先在 `Methods` 里加类型，再在 `backend/src/server.ts` 的 handler 表里实现。改协议时先判断是否破坏兼容（远端 backend 不会和桌面同时升级）：新增方法、可选字段、事件类型或能力（`Capability`）都不升版本，对方没声明的能力就不用；修改或删除已有字段的含义、可选改必填、改变已有方法的语义或时序，必须升 `PROTOCOL_VERSION`；只有不再支持旧协议时才提高 `MIN_PROTOCOL_VERSION`。拿不准时按破坏性处理（见 docs/remote.md“版本兼容”）。
 3. **pi 的类型不出 backend。** pi 的消息和事件统一在 `backend/src/translate.ts` 和 `backend/src/managed-session.ts` 里转换成 Argon 类型。shared 和 web 都不准 import `@earendil-works/*`。pi 升级时只改这两处。
 4. **会话状态只有一个来源。** backend 用 `shared/src/reducer.ts` 对自己发出的事件求出权威的 `SessionState`，前端的 `SessionMirror` 对同样的事件跑同一个 reducer。所以 reducer 必须是纯函数且不可变更新（有测试保证）。不要在前端另造一套状态机。
 5. **事件带序号，断线可恢复。** 每个会话的事件 `seq` 单调递增，backend 保留一个回放缓冲区。客户端用 `sessions.attach { sinceSeq }` 补发漏掉的事件，缓冲区不够时拿完整快照。backend 重启后 seq 会从头计数，此时 mirror 会按 sessionPath 重新打开会话，并强制采用新快照。
@@ -60,7 +60,7 @@ npm run lint         # biome；npm run format 自动修复
 npm run vendor -- check   # vendor 是否有上游更新；sync / diff / add 见 packages/backend/vendor/README.md
 ```
 
-环境变量（backend）：`ARGON_HOME`（默认 `~/.argon`）、`ARGON_PORT`、`ARGON_HOST`、`ARGON_TOKEN`、`ARGON_ALLOWED_ORIGINS`、`ARGON_PERMISSION_MODE=ask|auto`、`ARGON_LOG_LEVEL`、`ARGON_BUN_MIRROR`（magpie 下载 Bun 的来源，见 docs/desktop.md）。dev token 保存在 `$ARGON_HOME/dev-token`。
+环境变量（backend）：`ARGON_HOME`（默认 `~/.argon`）、`ARGON_PORT`、`ARGON_HOST`、`ARGON_TOKEN`、`ARGON_ALLOWED_ORIGINS`、`ARGON_PERMISSION_MODE=ask|auto`、`ARGON_LOG_LEVEL`、`ARGON_BUN_MIRROR`（magpie 下载 Bun 的来源，见 docs/desktop.md）、`ARGON_TOOLS_MIRROR`（rg / fd 的下载源，见 D23）、`ARGON_BUNDLED_TOOLS`（桌面版内置 rg / fd 的目录，由 main 设置）。dev token 保存在 `$ARGON_HOME/dev-token`。
 
 ## 约定
 

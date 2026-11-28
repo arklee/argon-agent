@@ -120,16 +120,67 @@
 
 ## 阶段 3：远程 agent
 
-协议已按远程设计（D4），本阶段只做传输、部署和多环境 UI。
+协议按 D4 设计；实施方案见 [D25](decisions.md#d25-远程-backend常驻服务与桌面连接管理) 和 [远程 backend 设计](remote.md)。首版为本机 + SSH + WSL、单个活动环境视图；下面实现项尚未完成。
 
-- [ ] SSH stdio 传输：`ssh host argon-backend --stdio`。backend 的 stdout 已经留空（日志写到 stderr）
-- [ ] 常驻 daemon 模式：可配置监听地址、token 管理、TLS 或建议放在 Tailscale 后面
-- [ ] 多环境 UI：环境切换和状态指示；项目、会话 id 带上环境作用域；断线后不能悄悄回退到本机
-- [ ] 远端运行时的安装、升级和版本兼容检查
-- [ ] 远端运行时随包上传 rg / fd（按远端 `uname` 选平台，D23），远端完全不能联网时也能用
-- [ ] 按环境区分的设置和凭证
-- [ ] 多客户端并发：同一会话的占用、接管、只读旁观
+### 3.1 连接基础
+
+- [x] 单环境切换和状态指示；断线不回退本机（3.1 只有本机 + 开发用 dev-socket，SSH 连接的保存在 3.2）
+- [x] 区分 connectionId / environmentId / instanceId；代次隔离靠“每个 renderer 连接一条远端连接”+ 整页重载。目标身份变化检测（SSH alias 指向别的机器）移到 3.2：要和 `ssh -G` 解析出的目标一起绑定，3.1 只有本机和 dev-socket，没有可变的目标
+- [x] 草稿按 environmentId + sessionPath 持久化（切换会话或重载都不丢）
+- [x] 切换环境整页重载；远端 token 只在 main 内存
+- [x] backend Unix socket 监听模式（`ARGON_SOCKET`，0700/0600，permessage-deflate）+ `bridge` 子命令 + Node 网关（`backend/src/remote/gateway.ts`）+ `npm run dev:remote`（`ARGON_REMOTE_THROTTLE_KBPS` 模拟慢链路）；已实测断开 bridge 自动重连、冻结 bridge 约 18s 判定断线
+- [x] desktop 接入网关：`connections.list / switchTo / onLinkState` 窄接口、侧栏底部环境菜单、断线原因提示、版本不兼容时的失败页（指明升级哪一边）；已用 CDP 驱动 Electron 实测切换、远端不可达时停留并显示原因、远端恢复后自动重连、切回本机
+- [x] 重连后先同步会话和待决交互再开放写操作：`SessionMirror.isSyncing`，同步期间输入框和审批卡片禁用，`respond` 也拒绝
+- [x] 定案原“待定问题”（见 remote.md“已定方案”，含与 VS Code Remote 的对照）
+- [x] 分层存活检测（5s / 20s，任意数据都算）：renderer ↔ backend 应用层 `ping`/`pong`（计时器迟到不判超时）、backend 30s ws ping 清理；main ↔ 远端 ws ping 按任意字节计时
+- [x] 协议版本策略：兼容改动不升版本、`welcome` 增加 `capabilities` 与 `instanceId`、backend 接受 `[minProtocolVersion, current]`、版本不符时返回专用错误（现在是严格相等后 `fatal`）；reducer 容忍未知事件
+- [x] `files.upload` 分块（逐块等待响应即背压，offset 续传）；`tools.upload` 不分块；main ↔ 远端启用 permessage-deflate
+- [x] 快照大小实测（2026-11-29，`npm run smoke:remote` 第 7 步）：最大会话磁盘 1.3 MB、快照 944 KB、压缩后 220 KB，1 MB/s 链路约 0.2 s 打开，远低于门槛，暂不做分页；会话更长后重测
+- [x] 发消息时连接断开 / 超时显示“结果未知”提示，不自动重发（prompt 幂等仅在 ManagedSession 实例内有效且最多 200 条）；其他有副作用请求的重试语义待逐个梳理
+- [x] 本机/远端边界：附件和拖拽走 `files.upload`（分块）；远端路径只在应用内文件面板打开（renderer 本就无法用本机打开路径）；远端环境里点 localhost / 127.x / ::1 链接先提示“指向远端机器”，可选仍然打开
+- [x] 验收：`npm run smoke:remote`（真实模型，`ARGON_SMOKE_MODEL` 选模型）覆盖断线续跑 + 重同步后状态与快照一致、半开连接（约 24 s 判定）、审批跨重连且两个客户端只生效一次、backend 重启按新 instanceId 重开、256 KB/s 慢链路上传 4 MB 不误判断线；2026-11-29 本机全部通过。切换竞态由整页重载 + 每连接独立 bridge 从结构上避免，已在 Electron 中实测切换
+
+### 3.2 SSH 与常驻运行时
+
+- [x] 定案 3.2 前的各项（见 remote.md“已定方案”7–11、14）
+- [x] 系统 SSH Host alias 发现（只读配置文本，跟随 Include，跳过模式与 Match）、`ssh -G` 解析实际目标、BatchMode 非交互认证、不接受新主机指纹、错误分类（auth / host_key / network / runtime_missing / unsupported / unreachable）；侧栏“SSH 连接…”对话框添加与移除；目标或环境 ID 变化时拦截并要求确认
+- [ ] 纯 POSIX sh 探测（OS/CPU/glibc、基础命令、已装版本、socket、linger），不创建目录、不启动 runtime
+- [x] version / start / serve / status / stop / wait-stopped / bridge（`backend/src/remote/runtime/`）；detached（Node detached = setsid），所有者锁 flock（无 flock 时 perl，macOS 开发用），传 fd、核对 inode，stop 以进程退出收尾；每次连接先 `start`（自动拉起、取 token）
+- [x] 原型门槛：`ws` `createConnection` + SSH stdio Duplex：2026-11-29 在 Docker sshd 测试机上实测握手、断开重连、服务被停后自动重启；大消息与背压由网关测试覆盖
+- [x] backend 监听私有 Unix socket；main 受控本地 WS 入口接 SSH stdio；TCP 入口检查不放宽
+- [ ] 原型门槛（完整 systemd VM）：启动方式按探测选择，有用户管理器且开 linger 用 `systemd-run --user`，否则 setsid，`KillUserProcesses=yes` 且无 linger 时提示不支持断线续跑
+- [x] 复用 `shell-environment.ts`（`-ilc`）解析 agent 执行环境（测试机上 node 只在登录 shell 的 PATH 里，服务能取到）
+- [ ] 按环境覆盖 shell 环境（解析失败时的提示与手动指定）
+- [ ] ControlMaster 复用的原型验证，决定默认值（首版固定关闭：`-oControlMaster=no -oControlPath=none`）
+- [x] Linux x64/arm64 运行包（`npm run runtime:build -- --arch …`，在对应架构的 node:24-bookworm 容器中构建）：Node 24.11.1、生产依赖（补丁已应用、去掉 `.bin`、无链接）、rg/fd、单文件安装器；只保留目标机器的原生模块；glibc 基线 2.28。arm64 包 86 MB，2026-11-29 本机构建并离线冒烟通过；x64 只在 CI 中构建（未实跑）
+- [ ] Bun（magpie）仍需联网下载，不属于离线能力
+- [x] 两阶段安装：`bootstrap.sh`（锁、校验、只解出 node 与安装器）→ `installer.mjs`（流式安全解包，拒绝链接与越界路径，候选检查，原子切换 `current`，旧版本清理）；基础命令 tar/gzip/sha256sum/flock；`probe.sh` 无副作用探测
+- [x] 发行清单 + Ed25519 签名（`runtime:keygen` / `runtime:manifest`）、desktop 下载缓存与签名 / 大小 / SHA-256 校验、可续传上传、安装锁、同版本不同摘要拒绝、不可变版本与原子切换；开发用 `ARGON_RUNTIME_DIST` + `ARGON_RUNTIME_PUBKEY`
+- [ ] 生成正式签名密钥：私钥放 GitHub secret `ARGON_RUNTIME_SIGNING_KEY`，公钥写入 `packages/desktop/src/runtime-keys.ts`（现在为空，正式版无法安装运行包）
+- [ ] CI：`runtime.yml`（x64 `ubuntu-latest`、arm64 `ubuntu-24.04-arm`）与 release 附件已写好，未实跑
+- [x] 升级：安装立即切换 `current` 但不打断运行中的服务；界面提示“有新版本”→ 安装 →“重启远端服务”（确认框列出将被中断的任务数）；重启 = stop + wait-stopped（未确认则不继续）+ 重连拉起新版本；已在测试机实测安装与重启
+- [ ] 模型/MCP OAuth 远端回调方案（沿用 auth 流程 API）与真实登录验收
+- [x] 测试环境：`npm run ssh-testbed -- up|down`（Docker Debian sshd，`AllowTcpForwarding no`、精简 PATH、独立密钥与 known_hosts、可选 `--throttle`）+ `npm run remote:dev-deploy`（rsync 源码，`current` 指向 dev 启动器）；desktop 开发版用 `ARGON_SSH_CONFIG` 指定 ssh 配置
+- [ ] 注销后存活在完整 systemd/PAM 的 VM 上验收（Docker 容器没有 logind，不能据此宣称通过）
+- [ ] 同机本机桌面与常驻服务共用 ARGON_HOME：先探测锁和 socket，可连则连接现有服务（已定方案 9）
+- [ ] 验收：目标身份变化（已实测）、Host/Origin/token 拒绝、并发启动/安装、损坏包、停止超时、慢链路大上传不误判断线、注销后存活（VM）、仓库外离线运行包
+
+### 3.3 WSL
+
+- [ ] Windows 桌面列出并选择 WSL 发行版/用户，通过 wsl.exe 部署和启动同一 Linux runtime
+- [ ] 原型门槛：`wsl.exe` stdio 二进制透明性
+- [ ] 复用 stdio bridge（`wsl.exe -d … -u … -- … bridge`）；Linux 路径与权限能力显示
+- [ ] Windows 实机验收：stdio 二进制透明性、`vmIdleTimeout` 对常驻服务的影响、多发行版、关闭/重启发行版和重连；未实测前不标记完成
+
+### 后续扩展
+
+- [ ] 操作回执查询；过期/缺失回执不等于未执行，不自动重放
+- [ ] 多客户端控制租约、接管、只读旁观及旧连接 fencing
+- [ ] 多环境同时在线、混合侧栏与后台通知
+- [ ] 远端 dev server 按需端口转发
+- [ ] 公网/私网 daemon 部署文档、TLS/反向代理、token 管理与系统服务集成
 - [ ] 托管纯 web 客户端（浏览器或手机直接访问 daemon）
+- [ ] 其他远端平台及 musl 运行包
 
 ## 工具预设与工具显示（设计见 decisions D13）
 
@@ -198,6 +249,7 @@
 
 ## 技术债与已知问题
 
+- [ ] `apply-patch.test.ts` 的 “replans inside pi's mutation queue” 在整套测试并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；2026-11-29 远程改动期间观察到两次，与远程代码无关，待查是否共用临时文件或依赖时序
 - [x] v0.1.4 的 CI / Release 被 Markdown 格式检查阻断：修正 decisions D21 列表段落缩进；Release 的打包任务此前尚未执行。
 - [ ] 排查 `apply-patch.test.ts` 的 mutation queue 用例偶发失败：扩展管理回归时一次全量运行报 `Failed to find expected lines in a: two`，单独重跑及随后两次全量均通过；尚未确定触发条件。
 
