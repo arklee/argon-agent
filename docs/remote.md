@@ -391,6 +391,9 @@ desktop 内置受信公钥列表（`packages/desktop/src/runtime-keys.ts`）。�
 - **SSH 测试机验收**（`npm run smoke:ssh`）：发现并修复并发 `start` 的竞态：服务启动期间锁已被持有而 `service.json` 未写出，另一个 `start` 原先立即返回 3（unreachable）；现在无 `service.json` 时视为“正在启动”，在同一 30 s 窗口内等待，有 `service.json` 但不可达才立即返回 3。桌面内嵌 backend 持锁时不写 `service.json`，所以远端 `start` 会等满 30 s 再报 unreachable。
 - **ControlMaster**（`npm run smoke:ssh -- --controlmaster`，本机 Docker）：冷连接 `start` 约 140 ms，复用 master 约 43 ms；`ssh -O exit` 或 SIGKILL master 后 bridge 在 10 ms 内以 255 退出、stderr 为空，`-O stop` 不影响已有 bridge；服务始终存活；容器重启后旧 master 立即失败（connection refused），不会挂起。结论：首版维持关闭，收益随 RTT 增大，以后可做成按连接的选项。
 
+- **SSH 双向慢链路**（OrbStack，`npm run smoke:ssh -- --slow-link-only`）：测试机现在用 ingress → IFB 对入方向整形，并保留出方向 tbf；`npm run ssh-testbed -- throttle 256|off` 可在部署后切换。256 kbit/s 下独立上传 256 KiB 耗时 8614 ms；经生产 gateway 上传 4 MiB 随机数据耗时 138724 ms，SHA-256 一致，没有 link lost。测试强制检查测速和上传耗时下限，避免只检查 qdisc 存在而误报通过；收尾关闭限速、恢复 dev 服务。测试容器需 NET_ADMIN，Docker 内核需支持 IFB。
+- **运行包 CI**：[首次手动运行](https://github.com/arklee/argon-agent/actions/runs/46190948695) 的 linux-x64、linux-arm64 均完成构建和仓库外离线冒烟，并上传对应 artifact。该 workflow 不执行 release 清单签名或正式发布。
+
 ## 实施顺序与验收
 
 1. 连接基础：连接配置、单环境切换、身份/代次隔离、手动连接已有 backend、心跳与未知结果展示。

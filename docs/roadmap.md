@@ -120,7 +120,7 @@
 
 ## 阶段 3：远程 agent
 
-协议按 D4 设计；实施方案见 [D25](decisions.md#d25-远程-backend常驻服务与桌面连接管理) 和 [远程 backend 设计](remote.md)。首版为本机 + SSH + WSL、单个活动环境视图。3.1 已完成；3.2 除真实 OAuth 登录、CI 实跑和部分验收外已完成；3.3 未开始。
+协议按 D4 设计；实施方案见 [D25](decisions.md#d25-远程-backend常驻服务与桌面连接管理) 和 [远程 backend 设计](remote.md)。首版为本机 + SSH + WSL、单个活动环境视图。3.1 已完成；3.2 除真实 OAuth 登录和部分验收外已完成；3.3 未开始。
 
 ### 3.1 连接基础
 
@@ -152,12 +152,12 @@
 - [x] 复用 `shell-environment.ts`（`-ilc`）解析 agent 执行环境（测试机上 node 只在登录 shell 的 PATH 里，服务能取到）
 - [x] 按环境覆盖 shell 环境：`ArgonSettings.shellEnvironment`（登录 shell / 启动环境，可指定 shell 路径），服务启动时读取；`EnvironmentInfo.shellEnvironment` 报告来源与失败原因（不含 shell 输出）；设置 → 通用 → 命令解释器中显示，改动后提示并可直接重启远端服务
 - [x] ControlMaster 复用的原型验证（2026-11-29，`npm run smoke:ssh -- --controlmaster`，见 remote.md 18）：本机测试机上复用省约 100 ms/次，master 退出或被杀时 bridge 立即以 255 退出、服务不受影响，失效的 master 立即失败不挂起。收益只和往返延迟成正比，首版维持固定关闭，高延迟链路再考虑做成选项
-- [x] Linux x64/arm64 运行包（`npm run runtime:build -- --arch …`，在对应架构的 node:24-bookworm 容器中构建）：Node 24.11.1、生产依赖（补丁已应用、去掉 `.bin`、无链接）、rg/fd、单文件安装器；只保留目标机器的原生模块；glibc 基线 2.28。arm64 包 86 MB，2026-11-29 本机构建并离线冒烟通过；x64 只在 CI 中构建（未实跑）
+- [x] Linux x64/arm64 运行包（`npm run runtime:build -- --arch …`，在对应架构的 node:24-bookworm 容器中构建）：Node 24.11.1、生产依赖（补丁已应用、去掉 `.bin`、无链接）、rg/fd、单文件安装器；只保留目标机器的原生模块；glibc 基线 2.28。arm64 包 86 MB，2026-11-29 本机构建并离线冒烟通过；x64/arm64 已于 2026-11-29 在 CI 中构建并通过离线冒烟
 - [ ] Bun（magpie）仍需联网下载，不属于离线能力
 - [x] 两阶段安装：`bootstrap.sh`（锁、校验、只解出 node 与安装器）→ `installer.mjs`（流式安全解包，拒绝链接与越界路径，候选检查，原子切换 `current`，旧版本清理）；基础命令 tar/gzip/sha256sum/flock；`probe.sh` 无副作用探测
 - [x] 发行清单 + Ed25519 签名（`runtime:keygen` / `runtime:manifest`）、desktop 下载缓存与签名 / 大小 / SHA-256 校验、可续传上传、安装锁、同版本不同摘要拒绝、不可变版本与原子切换；开发用 `ARGON_RUNTIME_DIST` + `ARGON_RUNTIME_PUBKEY`
 - [x] 生成正式签名密钥：已配置 GitHub secret `ARGON_RUNTIME_SIGNING_KEY`，公钥写入 `packages/desktop/src/runtime-keys.ts`；本地密钥匹配及签名验签通过，CI 签名仍待发布验证
-- [ ] CI：`runtime.yml`（x64 `ubuntu-latest`、arm64 `ubuntu-24.04-arm`）与 release 附件已写好，未实跑
+- [x] CI：`runtime.yml` 增加手动触发；2026-11-29 [首次运行](https://github.com/arklee/argon-agent/actions/runs/46190948695) 的 x64 `ubuntu-latest`、arm64 `ubuntu-24.04-arm` 构建与离线冒烟均通过，两份 artifact 已生成；正式 release 签名与附件发布仍待发布验证
 - [x] 升级：安装立即切换 `current` 但不打断运行中的服务；界面提示“有新版本”→ 安装 →“重启远端服务”（确认框列出将被中断的任务数）；重启 = stop + wait-stopped（未确认则不继续）+ 重连拉起新版本；已在测试机实测安装与重启
 - [x] 模型/MCP OAuth 远端回调方案：核查 pi 1.7.0，内置 provider 均有手动粘贴（Anthropic、OpenAI ChatGPT/Codex、OpenRouter、Radius）或设备码（Copilot、xAI、Kimi、Meta、Codex）路径，MCP 登录也有粘贴重定向 URL；远端环境里两处输入框显示“localhost 页面打不开属正常，复制地址栏完整网址”的提示
 - [ ] 模型/MCP OAuth 真实登录验收（需要真实账号；magpie 插件 provider 逐个确认）
@@ -165,7 +165,7 @@
 - [x] 注销后存活在完整 systemd/PAM 的 VM 上验收（2026-11-29，Ubuntu 26.04 arm64，见 remote.md 18）
 - [x] 同机本机桌面与常驻服务共用 ARGON_HOME：main 先取所有者锁，取到则内嵌 backend 并持锁到退出；锁被占且 socket 可连则经网关连接常驻服务（`localMode: "service"`，环境菜单显示“常驻服务”）；锁被占但不可达则显示失败页、不起第二份；常驻服务停掉后自动改为内嵌并重载。2026-11-29 在 macOS 开发版实测连接、回退和 `start` 拒绝（提示可能被桌面占用）
 - [x] 验收 `npm run smoke:ssh`（Docker 测试机，2026-11-29 全部通过）：并发冷启动 5 路只起一个服务（修复了并发 `start` 在服务启动中误报 unreachable 的问题）、经 SSH bridge 的 token 拒绝/接受、停止超时（exit 6）与重启、真实运行包两阶段安装、损坏包（exit 7，现有服务不受影响）、并发安装（一个 exit 5）、同版本重装复用；另见目标身份变化（3.2 第一阶段已实测）、Host/Origin 拒绝（网关单测）、注销后存活（VM）、离线运行包（`runtime:smoke`）
-- [ ] 经 SSH 的慢链路大上传：`--throttle` 的 tbf 只限容器出方向，上传方向实际未限速（4 MiB 0.9 s），需改为同时限制入方向后重测；3.1 的本机慢链路验收（`ARGON_REMOTE_THROTTLE_KBPS`）已通过
+- [x] 经 SSH 的慢链路大上传：2026-11-29 在 OrbStack 测试容器中使用 ingress → IFB + 双向 tbf（256 kbit/s），256 KiB 独立上传测速 8.6 s，4 MiB 分块上传 138.7 s，SHA-256 一致；经实际 gateway 验证心跳没有误断线。`npm run smoke:ssh -- --slow-link-only` 可单独重测，结束后关闭限速并恢复 dev 服务
 
 ### 3.3 WSL
 

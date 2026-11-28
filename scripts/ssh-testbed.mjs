@@ -27,18 +27,81 @@ function inspect() {
 	if (container.Config.Labels?.[label] !== "1") throw new Error(`Refusing to touch unrelated container ${name}.`);
 	return container;
 }
+function setThrottle(id, rate) {
+	const exec = (...argv) => run("docker", ["exec", id, ...argv]);
+	// This helper owns these qdiscs on the dedicated test container only.
+	for (const kind of ["root", "ingress"]) spawnSync("docker", ["exec", id, "tc", "qdisc", "del", "dev", "eth0", kind]);
+	spawnSync("docker", ["exec", id, "ip", "link", "del", "argon-ifb"]);
+	if (rate === "off") return;
+	try {
+		exec("ip", "link", "add", "argon-ifb", "type", "ifb");
+		exec("ip", "link", "set", "argon-ifb", "up");
+		for (const dev of ["eth0", "argon-ifb"])
+			exec(
+				"tc",
+				"qdisc",
+				"replace",
+				"dev",
+				dev,
+				"root",
+				"tbf",
+				"rate",
+				`${rate}kbit`,
+				"burst",
+				"32kbit",
+				"latency",
+				"400ms",
+			);
+		exec("tc", "qdisc", "add", "dev", "eth0", "handle", "ffff:", "ingress");
+		exec(
+			"tc",
+			"filter",
+			"add",
+			"dev",
+			"eth0",
+			"parent",
+			"ffff:",
+			"protocol",
+			"all",
+			"u32",
+			"match",
+			"u32",
+			"0",
+			"0",
+			"action",
+			"mirred",
+			"egress",
+			"redirect",
+			"dev",
+			"argon-ifb",
+		);
+	} catch (error) {
+		setThrottle(id, "off");
+		throw error;
+	}
+}
 async function main() {
+	const validRate = (value) => typeof value === "string" && /^[1-9]\d*$/.test(value);
 	if (
-		!["up", "down", "status"].includes(action) ||
-		(args.length > 0 && (action !== "up" || !throttle || !/^[1-9]\d*$/.test(throttle)))
+		!(
+			(action === "up" && (args.length === 0 || (args.length === 2 && validRate(throttle)))) ||
+			(["down", "status"].includes(action) && args.length === 0) ||
+			(action === "throttle" && args.length === 1 && (args[0] === "off" || validRate(args[0])))
+		)
 	)
-		throw new Error("Usage: npm run ssh-testbed -- up [--throttle <kbit>]|down|status");
+		throw new Error("Usage: npm run ssh-testbed -- up [--throttle <kbit>]|down|status|throttle <kbit|off>");
 	try {
 		run("docker", ["info", "--format", "{{.ServerVersion}}"]);
 	} catch (error) {
 		throw new Error(`Docker is unreachable. If using OrbStack, run 'orb start' and retry.\n${error.message}`);
 	}
 	const existing = inspect();
+	if (action === "throttle") {
+		if (!existing?.State.Running) throw new Error("Testbed is not running.");
+		setThrottle(existing.Id, args[0]);
+		console.log(`Bidirectional throttle: ${args[0] === "off" ? "off" : `${args[0]} kbit/s`}`);
+		return;
+	}
 	if (action === "status") {
 		console.log(existing?.State.Running ? "running" : "not running");
 		return;
@@ -68,30 +131,14 @@ async function main() {
 		`${label}=1`,
 		"-p",
 		"127.0.0.1:2222:22",
-		...(throttle ? ["--cap-add", "NET_ADMIN"] : []),
+		"--cap-add",
+		"NET_ADMIN",
 		name,
 	]);
 	try {
 		run("docker", ["cp", `${key}.pub`, `${id}:/tmp/argon-authorized_keys`]);
 		run("docker", ["start", id]);
-		if (throttle)
-			run("docker", [
-				"exec",
-				id,
-				"tc",
-				"qdisc",
-				"replace",
-				"dev",
-				"eth0",
-				"root",
-				"tbf",
-				"rate",
-				`${throttle}kbit`,
-				"burst",
-				"32kbit",
-				"latency",
-				"400ms",
-			]);
+		if (throttle) setThrottle(id, throttle);
 		let scanned;
 		const deadline = Date.now() + 30000;
 		while (Date.now() < deadline) {

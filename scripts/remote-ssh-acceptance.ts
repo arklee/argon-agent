@@ -8,7 +8,9 @@ import type { Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
+import { WebSocketAgentClient } from "@argon/shared";
 import WebSocket from "ws";
+import { startGateway } from "../packages/backend/src/remote/gateway.ts";
 import { PROTOCOL_VERSION, type ServerFrame } from "../packages/shared/src/protocol.ts";
 
 const config = join(homedir(), ".argon-testbed/ssh_config");
@@ -298,42 +300,89 @@ async function acceptance(temp: string) {
 			return "reused=true";
 		});
 	} else console.log("SKIP 4b–4e (0 ms): package build failed");
-	const qdisc = checked(await run("docker", ["exec", container, "tc", "qdisc", "show", "dev", "eth0"]));
-	if (!/\btbf\b/.test(qdisc)) {
-		console.log("SKIP 5 slow link (0 ms): recreate testbed with npm run ssh-testbed -- down, then up --throttle 256");
-	} else
-		await step("5 slow link 4 MiB chunked upload", async () => {
-			const b = await bridge((await cli("start")).token);
-			let uploadId: string | undefined;
-			try {
-				assert.equal(b.hello.kind, "welcome");
-				const data = randomBytes(4 * 1024 * 1024);
-				const begin = (await b.request("files.uploadBegin", {
-					name: `ssh-smoke-${randomUUID()}.bin`,
-					size: data.length,
-				})) as { uploadId: string; chunkSize: number };
-				uploadId = begin.uploadId;
-				assert.ok(begin.chunkSize > 0);
-				for (let offset = 0; offset < data.length; offset += begin.chunkSize) {
-					const chunk = data.subarray(offset, offset + begin.chunkSize);
-					const result = (await b.request("files.uploadChunk", {
-						uploadId,
-						offset,
-						data: chunk.toString("base64"),
-					})) as { received: number };
-					assert.equal(result.received, offset + chunk.length);
+	await slowLink();
+}
+
+async function slowLink() {
+	await step("5 slow link 4 MiB chunked upload through gateway", async () => {
+		const token = (await cli("start")).token;
+		checked(await run("node", ["scripts/ssh-testbed.mjs", "throttle", "256"]));
+		let gateway: Awaited<ReturnType<typeof startGateway>> | undefined;
+		let client: WebSocketAgentClient | undefined;
+		let uploadId: string | undefined;
+		let uploadedPath: string | undefined;
+		const lost: string[] = [];
+		try {
+			// Calibrate the incoming direction independently of the application protocol.
+			const probe = await ssh("cat > /dev/null", randomBytes(256 * 1024));
+			checked(probe);
+			assert.ok(probe.ms >= 6000, `Ingress throttle ineffective: 256 KiB in ${probe.ms} ms`);
+			gateway = await startGateway({
+				allowedOrigins: ["http://ssh-acceptance.local"],
+				async resolveTarget(id) {
+					return id === "testbed"
+						? {
+								spawn: { command: "ssh", args: [...direct, host, ".argon/current/bin/argon bridge"] },
+								token: async () => token,
+							}
+						: undefined;
+				},
+			});
+			gateway.onLinkState((state) => {
+				if (state.state === "lost") lost.push(state.reason);
+			});
+			class OriginWebSocket extends WebSocket {
+				constructor(url: string | URL) {
+					super(url, { origin: "http://ssh-acceptance.local" });
 				}
-				const result = (await b.request("files.uploadCommit", { uploadId, sha256: sha(data) })) as { path: string };
-				uploadId = undefined;
-				assert.equal(checked(await ssh(`sha256sum ${quote(result.path)}`)).split(/\s/)[0], sha(data));
-				checked(await ssh(`rm -f -- ${quote(result.path)}`));
-				assert.equal(b.ws.readyState, WebSocket.OPEN);
-				return `4194304 bytes verified; bridge stayed open; ${qdisc.trim()}`;
-			} finally {
-				if (uploadId) await b.request("files.uploadAbort", { uploadId }).catch(() => {});
-				await b.close();
 			}
-		});
+			client = new WebSocketAgentClient({
+				url: gateway.url("testbed"),
+				token: gateway.token,
+				clientName: "ssh-acceptance",
+				WebSocketImpl: OriginWebSocket as unknown as typeof globalThis.WebSocket,
+			});
+			const deadline = Date.now() + 30000;
+			while (client.connection.status !== "connected") {
+				assert.ok(Date.now() < deadline, "Gateway connection timed out");
+				assert.equal(lost.length, 0, lost.join("; "));
+				await delay(20);
+			}
+			const data = randomBytes(4 * 1024 * 1024);
+			const begin = await client.request("files.uploadBegin", {
+				name: `ssh-smoke-${randomUUID()}.bin`,
+				size: data.length,
+			});
+			uploadId = begin.uploadId;
+			assert.ok(begin.chunkSize > 0);
+			const started = performance.now();
+			for (let offset = 0; offset < data.length; offset += begin.chunkSize) {
+				assert.ok(performance.now() - started < 360000, "Upload exceeded six-minute deadline");
+				const chunk = data.subarray(offset, offset + begin.chunkSize);
+				const result = await client.request(
+					"files.uploadChunk",
+					{ uploadId, offset, data: chunk.toString("base64") },
+					{ timeoutMs: 120000 },
+				);
+				assert.equal(result.received, offset + chunk.length);
+			}
+			const elapsed = performance.now() - started;
+			assert.ok(elapsed >= 100000, `Upload was not throttled: 4 MiB in ${Math.round(elapsed)} ms`);
+			const result = await client.request("files.uploadCommit", { uploadId, sha256: sha(data) });
+			uploadedPath = result.path;
+			uploadId = undefined;
+			assert.equal(checked(await ssh(`sha256sum ${quote(result.path)}`)).split(/\s/)[0], sha(data));
+			assert.equal(lost.length, 0, `Gateway disconnected: ${lost.join("; ")}`);
+			assert.equal(client.connection.status, "connected");
+			return `ingress probe ${probe.ms} ms; 4194304 bytes in ${Math.round(elapsed)} ms; SHA-256 verified; production gateway heartbeat stayed connected`;
+		} finally {
+			checked(await run("node", ["scripts/ssh-testbed.mjs", "throttle", "off"]));
+			if (uploadId) await client?.request("files.uploadAbort", { uploadId }, { timeoutMs: 5000 }).catch(() => {});
+			if (uploadedPath) checked(await ssh(`rm -f -- ${quote(uploadedPath)}`));
+			client?.close();
+			await gateway?.close();
+		}
+	});
 }
 
 async function controlMaster(temp: string) {
@@ -442,8 +491,8 @@ async function controlMaster(temp: string) {
 
 async function main() {
 	assert.ok(
-		process.argv.slice(2).every((arg) => arg === "--controlmaster"),
-		"Usage: npm run smoke:ssh [-- --controlmaster]",
+		process.argv.slice(2).every((arg) => ["--controlmaster", "--slow-link-only"].includes(arg)),
+		"Usage: npm run smoke:ssh [-- --controlmaster|--slow-link-only]",
 	);
 	const ready = await step("preflight SSH and Docker", async () => {
 		const results = await Promise.all([
@@ -479,6 +528,7 @@ async function main() {
 		if (present.code === 0) await stop();
 		await deploy();
 		if (process.argv.includes("--controlmaster")) await controlMaster(temp);
+		else if (process.argv.includes("--slow-link-only")) await slowLink();
 		else await acceptance(temp);
 	} finally {
 		await step("restore dev deployment", async () => {
