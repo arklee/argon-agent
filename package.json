@@ -12,12 +12,16 @@
 	},
 	"scripts": {
 		"dev": "node scripts/dev.mjs",
+		"dev:remote": "node scripts/dev-remote.mjs",
+		"ssh-testbed": "node scripts/ssh-testbed.mjs",
+		"remote:dev-deploy": "node scripts/remote-dev-deploy.mjs",
 		"dev:backend": "npm run dev -w @argon/backend",
 		"dev:web": "npm run dev -w @argon/web",
 		"build": "npm run build -w @argon/web",
 		"typecheck": "npm run typecheck --workspaces --if-present",
 		"test": "npm run test --workspaces --if-present",
 		"smoke": "tsx scripts/smoke.ts",
+		"smoke:remote": "tsx scripts/remote-acceptance.ts",
 		"lint": "biome check .",
 		"format": "biome check --write .",
 		"postinstall": "patch-package",
@@ -26,7 +30,11 @@
 		"build:desktop": "npm run build -w @argon/desktop",
 		"pack:desktop": "npm run pack -w @argon/desktop",
 		"dist:desktop": "npm run dist -w @argon/desktop",
-		"smoke:desktop": "node scripts/desktop-smoke.mjs"
+		"smoke:desktop": "node scripts/desktop-smoke.mjs",
+		"runtime:build": "node scripts/runtime/build.mjs",
+		"runtime:manifest": "node scripts/runtime/manifest.mjs",
+		"runtime:keygen": "node scripts/runtime/keygen.mjs",
+		"runtime:smoke": "node scripts/runtime/smoke.mjs"
 	},
 	"overrides": {
 		"magpie-pi": {

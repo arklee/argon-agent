@@ -38,18 +38,38 @@ jobs:
     needs: checks
     uses: ./.github/workflows/desktop.yml
 
+  runtime:
+    needs: checks
+    uses: ./.github/workflows/runtime.yml
+
   publish:
-    needs: packages
+    needs: [packages, runtime]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - uses: actions/download-artifact@v4
         with:
           pattern: argon-*
           path: artifacts
           merge-multiple: true
-      - name: Publish release with installers
+      - name: Generate and sign runtime manifest
+        env:
+          ARGON_RUNTIME_SIGNING_KEY: ${{ secrets.ARGON_RUNTIME_SIGNING_KEY }}
+        run: |
+          if [ -z "$ARGON_RUNTIME_SIGNING_KEY" ]; then
+            echo "::warning::ARGON_RUNTIME_SIGNING_KEY is absent; skipping signing. Unsigned runtimes cannot be installed by the desktop."
+          fi
+          npm run runtime:manifest -- --dist artifacts
+      - name: Publish release with installers and runtimes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,5 +81,7 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             options+=(--prerelease)
           fi
-          gh release create "$TAG" artifacts/*.exe artifacts/*.dmg \
+          shopt -s nullglob
+          assets=(artifacts/*.exe artifacts/*.dmg artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
+          gh release create "$TAG" "${assets[@]}" \
             --verify-tag --title "$TAG" --generate-notes "${options[@]}"

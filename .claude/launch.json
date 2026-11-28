@@ -6,6 +6,12 @@
 			"runtimeExecutable": "npm",
 			"runtimeArgs": ["run", "dev", "--", "--no-open"],
 			"port": 5173
+		},
+		{
+			"name": "argon-dev-remote",
+			"runtimeExecutable": "npm",
+			"runtimeArgs": ["run", "dev:remote", "--", "--no-open"],
+			"port": 5173
 		}
 	]
 }
