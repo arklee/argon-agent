@@ -156,7 +156,7 @@
 - [ ] Bun（magpie）仍需联网下载，不属于离线能力
 - [x] 两阶段安装：`bootstrap.sh`（锁、校验、只解出 node 与安装器）→ `installer.mjs`（流式安全解包，拒绝链接与越界路径，候选检查，原子切换 `current`，旧版本清理）；基础命令 tar/gzip/sha256sum/flock；`probe.sh` 无副作用探测
 - [x] 发行清单 + Ed25519 签名（`runtime:keygen` / `runtime:manifest`）、desktop 下载缓存与签名 / 大小 / SHA-256 校验、可续传上传、安装锁、同版本不同摘要拒绝、不可变版本与原子切换；开发用 `ARGON_RUNTIME_DIST` + `ARGON_RUNTIME_PUBKEY`
-- [ ] 生成正式签名密钥：私钥放 GitHub secret `ARGON_RUNTIME_SIGNING_KEY`，公钥写入 `packages/desktop/src/runtime-keys.ts`（现在为空，正式版无法安装运行包）
+- [x] 生成正式签名密钥：已配置 GitHub secret `ARGON_RUNTIME_SIGNING_KEY`，公钥写入 `packages/desktop/src/runtime-keys.ts`；本地密钥匹配及签名验签通过，CI 签名仍待发布验证
 - [ ] CI：`runtime.yml`（x64 `ubuntu-latest`、arm64 `ubuntu-24.04-arm`）与 release 附件已写好，未实跑
 - [x] 升级：安装立即切换 `current` 但不打断运行中的服务；界面提示“有新版本”→ 安装 →“重启远端服务”（确认框列出将被中断的任务数）；重启 = stop + wait-stopped（未确认则不继续）+ 重连拉起新版本；已在测试机实测安装与重启
 - [ ] 模型/MCP OAuth 远端回调方案（沿用 auth 流程 API）与真实登录验收
