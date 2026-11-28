@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { remoteShellEnvironment } from "../../shell-environment.ts";
+import { readShellEnvironmentSetting, setServiceShellEnvironmentStatus } from "../../shell-environment-setting.ts";
 import { ARGON_VERSION } from "../../version.ts";
 import { defaultSocketPath } from "../paths.ts";
 import { CliError } from "./errors.ts";
@@ -48,7 +49,10 @@ export async function serve(home: string): Promise<void> {
 		process.env.ARGON_HOME = paths.home;
 		// Resolve with the launch environment, matching bridge even if shell startup changes TMPDIR/XDG.
 		process.env.ARGON_SOCKET ??= defaultSocketPath(paths.home, process.getuid!());
-		Object.assign(process.env, await remoteShellEnvironment());
+		const setting = await readShellEnvironmentSetting(paths.home);
+		const shellEnvironment = await remoteShellEnvironment(setting);
+		Object.assign(process.env, shellEnvironment.env);
+		setServiceShellEnvironmentStatus(shellEnvironment.status);
 		process.env.ARGON_TOKEN = randomBytes(32).toString("base64url");
 		await atomicWrite(paths.token, process.env.ARGON_TOKEN);
 		if (stopping || !(await lock.ownerIsCurrent())) throw new Error("Owner lock changed during startup");

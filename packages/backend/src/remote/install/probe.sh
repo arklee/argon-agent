@@ -39,11 +39,16 @@ status=
 if [ -x "$HOME/.argon/current/bin/argon" ]; then
     status=$("$HOME/.argon/current/bin/argon" status 2>/dev/null || :)
 fi
-for key in os arch glibc missing home current installed status; do
+linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) || linger=
+case "$linger" in yes|no) ;; *) linger= ;; esac
+systemd_user=
+if systemctl --user show-environment >/dev/null 2>&1; then systemd_user=yes; fi
+for key in os arch glibc missing home current installed status linger systemd_user; do
     case $key in
         os) value=$os ;; arch) value=$arch ;; glibc) value=$glibc ;;
         missing) value=$missing ;; home) value=$home ;; current) value=$current ;;
         installed) value=$installed ;; status) value=$status ;;
+        linger) value=$linger ;; systemd_user) value=$systemd_user ;;
     esac
     printf '%s=' "$key"
     printf '%s' "$value" | one_line

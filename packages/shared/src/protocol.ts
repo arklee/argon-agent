@@ -41,6 +41,35 @@ export interface EnvironmentInfo {
 	piVersion: string;
 	/** Whether the OS sandbox (decisions D15) works on the backend machine. */
 	sandbox: SandboxSupport;
+	/**
+	 * How the agent's environment (PATH, nvm, conda…) was loaded when this backend started. Only resident
+	 * services (remote runtime `serve`) report it; the desktop's built-in backend gets its environment
+	 * from the desktop and leaves it out.
+	 */
+	shellEnvironment?: ShellEnvironmentStatus;
+}
+
+/**
+ * Where a resident service takes its agent environment from (docs/remote.md "执行环境与本机边界").
+ * - login (default): run the shell once as `<shell> -ilc` and capture its environment. `shell` is an
+ *   absolute path overriding `$SHELL` / the passwd entry.
+ * - inherit: skip the login shell and keep the environment the service was launched with.
+ * Read only at service start: a change takes effect after the service restarts.
+ */
+export interface ShellEnvironmentSetting {
+	mode: "login" | "inherit";
+	shell?: string;
+}
+
+export interface ShellEnvironmentStatus {
+	/** login: captured from the login shell; inherited: mode "inherit"; failed: capture failed, inherited environment used. */
+	source: "login" | "inherited" | "failed";
+	/** The shell that ran (source login / failed). */
+	shell?: string;
+	/** source failed: why, never including shell output (it may contain credentials). */
+	reason?: "invalid_shell" | "spawn_failed" | "timeout" | "too_large" | "invalid_output" | "no_path";
+	/** The setting the running service started with; differs from `ArgonSettings.shellEnvironment` until a restart. */
+	setting: ShellEnvironmentSetting;
 }
 
 /**
@@ -529,6 +558,12 @@ export interface ArgonSettings {
 	sandbox: { allowedDomains: string[] };
 	/** Tool preset for new sessions (decisions D13). */
 	defaultToolPreset: ToolPresetId;
+	/**
+	 * Agent environment source for resident services (applies on the next service start). Absent from
+	 * older backends; current ones always return it (default `{ mode: "login" }`). The desktop's built-in
+	 * backend stores it but does not use it.
+	 */
+	shellEnvironment?: ShellEnvironmentSetting;
 }
 
 /**

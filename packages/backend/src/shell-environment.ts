@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { posix } from "node:path";
+import type { ShellEnvironmentSetting, ShellEnvironmentStatus } from "@argon/shared";
+
+type FailureReason = NonNullable<ShellEnvironmentStatus["reason"]>;
+class CaptureError extends Error {
+	constructor(readonly reason: FailureReason) {
+		super(reason);
+	}
+}
 
 /** Desktop launchers lack terminal initialization. Ordinary terminal CLI entry points skip this. */
 export async function desktopShellEnvironment(
@@ -17,11 +25,32 @@ export async function desktopShellEnvironment(
 	const platform = options.platform ?? process.platform;
 	const fromTerminal = options.fromTerminal ?? Boolean(process.stdin.isTTY || (env.TERM && env.TERM !== "dumb"));
 	if (platform === "win32" || fromTerminal) return env;
+	const result = await remoteShellEnvironment({ mode: "login" }, { ...options, env, platform, warn: () => {} });
+	if (result.status.source === "failed")
+		(options.warn ?? console.warn)("Could not load desktop shell environment; using inherited environment.");
+	return result.env;
+}
+
+/** Capture once at service startup, independently of whether the launcher has a terminal. */
+export async function remoteShellEnvironment(
+	setting: ShellEnvironmentSetting,
+	options: {
+		env?: NodeJS.ProcessEnv;
+		platform?: NodeJS.Platform;
+		timeoutMs?: number;
+		warn?: (message: string) => void;
+	} = {},
+): Promise<{ env: NodeJS.ProcessEnv; status: ShellEnvironmentStatus }> {
+	const env = { ...(options.env ?? process.env) };
+	const used = { ...setting };
+	if (used.mode === "inherit") return { env, status: { source: "inherited", setting: used } };
+	let shell: string | undefined;
 	try {
-		const shell = env.SHELL || userInfo().shell || (platform === "darwin" ? "/bin/zsh" : "/bin/sh");
-		if (!isAbsolute(shell)) throw new Error("invalid shell path");
+		const platform = options.platform ?? process.platform;
+		shell = used.shell || env.SHELL || userInfo().shell || (platform === "darwin" ? "/bin/zsh" : "/bin/sh");
+		if (!posix.isAbsolute(shell)) throw new CaptureError("invalid_shell");
 		const captured = await captureEnvironment(shell, env, options.timeoutMs ?? 10_000);
-		// Startup files may supply new tool variables, but cannot change Argon's launch configuration.
+		// Startup files cannot change Argon's launch configuration.
 		for (const key of Object.keys(captured)) {
 			if (
 				/^(ARGON_|PI_|ELECTRON_)/.test(key) ||
@@ -29,20 +58,13 @@ export async function desktopShellEnvironment(
 			)
 				delete captured[key];
 		}
-		return { ...captured, ...env, PATH: captured.PATH };
-	} catch {
-		// Shell output and error objects can contain credentials. Never include them in diagnostics.
-		(options.warn ?? console.warn)("Could not load desktop shell environment; using inherited environment.");
-		return env;
+		return { env: { ...captured, ...env, PATH: captured.PATH }, status: { source: "login", shell, setting: used } };
+	} catch (error) {
+		const reason = error instanceof CaptureError ? error.reason : "spawn_failed";
+		// Never log shell output or error objects: they may contain credentials.
+		(options.warn ?? console.warn)("Could not load remote shell environment; using inherited environment.");
+		return { env, status: { source: "failed", shell, reason, setting: used } };
 	}
-}
-
-/** A remote service always captures login initialization once, even when started from a terminal. */
-export function remoteShellEnvironment(): Promise<NodeJS.ProcessEnv> {
-	return desktopShellEnvironment({
-		fromTerminal: false,
-		warn: () => console.warn("Could not load remote shell environment; using inherited environment."),
-	});
 }
 
 function captureEnvironment(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<NodeJS.ProcessEnv> {
@@ -71,11 +93,11 @@ function captureEnvironment(shell: string, env: NodeJS.ProcessEnv, timeoutMs: nu
 				reject(error);
 			} else resolve(result!);
 		};
-		const timer = setTimeout(() => finish(new Error("shell initialization timed out")), timeoutMs);
-		child.on("error", () => finish(new Error("shell failed to start")));
+		const timer = setTimeout(() => finish(new CaptureError("timeout")), timeoutMs);
+		child.on("error", () => finish(new CaptureError("spawn_failed")));
 		child.stdout.on("data", (chunk: Buffer) => {
 			size += chunk.length;
-			if (size > 1024 * 1024) finish(new Error("shell output too large"));
+			if (size > 1024 * 1024) finish(new CaptureError("too_large"));
 			else chunks.push(chunk);
 		});
 		child.on("close", (code) => {
@@ -83,7 +105,7 @@ function captureEnvironment(shell: string, env: NodeJS.ProcessEnv, timeoutMs: nu
 			const output = Buffer.concat(chunks).toString("utf8");
 			const start = output.indexOf(marker);
 			const end = output.indexOf(marker, start + marker.length);
-			if (code !== 0 || start < 0 || end < 0) return finish(new Error("invalid shell output"));
+			if (code !== 0 || start < 0 || end < 0) return finish(new CaptureError("invalid_output"));
 			const result: NodeJS.ProcessEnv = {};
 			for (const entry of output.slice(start + marker.length, end).split("\0")) {
 				const equals = entry.indexOf("=");
@@ -95,7 +117,7 @@ function captureEnvironment(shell: string, env: NodeJS.ProcessEnv, timeoutMs: nu
 						writable: true,
 					});
 			}
-			if (!result.PATH) return finish(new Error("shell returned no PATH"));
+			if (!result.PATH) return finish(new CaptureError("no_path"));
 			finish(undefined, result);
 		});
 	});

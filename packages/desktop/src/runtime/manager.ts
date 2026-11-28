@@ -76,6 +76,10 @@ export function createRuntimeManager(options: {
 					const alias = await options.authorize(id);
 					emit(id, "probing");
 					const probe = parseProbe(await options.transport.probe(alias, probeScript));
+					console.error("Remote service capabilities:", {
+						linger: probe.linger === "yes" || probe.linger === "no" ? probe.linger : "",
+						systemd_user: probe.systemd_user === "yes" ? "yes" : "",
+					});
 					arches.set(id, probe.arch ?? "");
 					await refresh();
 					if (!manifest || !options.source) throw new Error("No runtime package is available");

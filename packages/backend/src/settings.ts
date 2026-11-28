@@ -22,10 +22,11 @@ import type {
 } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
-
 import { canonicalProjectPath } from "./project-trust.ts";
+import { RequestError } from "./request-error.ts";
 import { validateAllowedDomains } from "./sandbox.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
+import { parseShellEnvironmentSetting } from "./shell-environment-setting.ts";
 import { resolveToolPreset } from "./tool-presets.ts";
 
 type ThinkingArg = Parameters<SettingsManager["setDefaultThinkingLevel"]>[0];
@@ -276,6 +277,7 @@ export function writeProjectSettings(
 // ---------------------------------------------------------------------------
 
 const DEFAULT_ARGON: ArgonSettings = {
+	shellEnvironment: { mode: "login" },
 	defaultToolPreset: "classic",
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
@@ -325,6 +327,7 @@ export class ArgonSettingsStore {
 			}
 			const permissions = (data.permissions ?? {}) as Partial<ArgonSettings["permissions"]>;
 			this.current = {
+				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				defaultToolPreset: resolveToolPreset(data.defaultToolPreset).id,
 				gptApplyPatch: typeof data.gptApplyPatch === "boolean" ? data.gptApplyPatch : true,
 				openaiFeatures: isOpenaiFeaturesMode(data.openaiFeatures) ? data.openaiFeatures : "openai",
@@ -355,6 +358,11 @@ export class ArgonSettingsStore {
 	}
 
 	async update(patch: Partial<ArgonSettings>): Promise<void> {
+		const shellEnvironment =
+			patch.shellEnvironment === undefined
+				? this.current.shellEnvironment
+				: parseShellEnvironmentSetting(patch.shellEnvironment);
+		if (!shellEnvironment) throw new RequestError("bad_request", "Invalid shellEnvironment");
 		if (patch.openaiFeatures !== undefined && !isOpenaiFeaturesMode(patch.openaiFeatures))
 			throw new Error("Invalid openaiFeatures");
 		if (patch.gptApplyPatch !== undefined && typeof patch.gptApplyPatch !== "boolean")
@@ -365,6 +373,7 @@ export class ArgonSettingsStore {
 		this.current = {
 			...this.current,
 			...patch,
+			shellEnvironment,
 			defaultToolPreset: resolveToolPreset(patch.defaultToolPreset ?? this.current.defaultToolPreset).id,
 			permissions: { ...this.current.permissions, ...patch.permissions },
 		};

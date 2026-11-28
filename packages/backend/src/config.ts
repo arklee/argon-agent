@@ -11,9 +11,9 @@ import { homedir, hostname, platform } from "node:os";
 import { join, resolve } from "node:path";
 import type { EnvironmentInfo, PermissionMode } from "@argon/shared";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
-
 import { log } from "./log.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
+import { getServiceShellEnvironmentStatus } from "./shell-environment-setting.ts";
 
 import { ARGON_VERSION } from "./version.ts";
 
@@ -112,6 +112,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig 
 			homeDir: homedir(),
 			argonVersion: ARGON_VERSION,
 			piVersion: PI_VERSION,
+			shellEnvironment: getServiceShellEnvironmentStatus(),
 			sandbox: sandboxSupport(),
 		},
 	};
