@@ -134,7 +134,7 @@ unix("bridge", () => {
 		);
 		child.stdin.write(payload);
 		await complete;
-		expect(Buffer.concat(chunks)).toEqual(payload);
+		expect(Buffer.concat(chunks).equals(payload)).toBe(true);
 		const exit = once(child, "exit");
 		child.stdin.end();
 		expect((await exit)[0]).toBe(0);

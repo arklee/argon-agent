@@ -59,12 +59,20 @@ async function inUse(releases: string): Promise<Set<string> | undefined> {
 				const executable = await readlink(`/proc/${pid}/exe`);
 				if (executable.startsWith(`${releases}/`)) versions.add(executable.slice(releases.length + 1).split("/")[0]!);
 			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ESRCH")
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ESRCH") {
+					const status = await readFile(`/proc/${pid}/status`, "utf8").catch(() => "");
+					process.stderr.write(
+						`${JSON.stringify({ event: "runtime_gc_skipped", pid, uid: process.getuid?.(), code: (error as NodeJS.ErrnoException).code, syscall: (error as NodeJS.ErrnoException).syscall, status: status.split("\n").filter((line) => /^(Name|PPid|Uid|Gid|TracerPid):/.test(line)) })}\n`,
+					);
 					return undefined;
+				}
 			}
 		}
 		return versions;
-	} catch {
+	} catch (error) {
+		process.stderr.write(
+			`${JSON.stringify({ event: "runtime_gc_skipped", code: (error as NodeJS.ErrnoException).code, syscall: (error as NodeJS.ErrnoException).syscall })}\n`,
+		);
 		return undefined;
 	}
 }
