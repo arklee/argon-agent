@@ -161,7 +161,7 @@ export function Composer({ session }: { session: SessionState }) {
 				className={cn(
 					// One hairline border that darkens slightly on focus — no outer focus ring, which read as a grey
 					// halo around the border (ChatGPT / Claude style).
-					"relative rounded-2xl border bg-background shadow-[0_2px_8px_-2px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-foreground/20 focus-within:shadow-[0_4px_16px_-4px_rgb(0_0_0/0.1)]",
+					"relative rounded-2xl border bg-background shadow-[0_2px_8px_-2px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-foreground/20 focus-within:shadow-[0_4px_16px_-4px_rgb(0_0_0/0.1)] dark:bg-muted",
 					dragging && "border-primary/50",
 				)}
 				onDragOver={(e) => {
