@@ -15,13 +15,16 @@ import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import { log } from "./log.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
 
-export const ARGON_VERSION = "0.1.0";
+import { ARGON_VERSION } from "./version.ts";
+
+export { ARGON_VERSION } from "./version.ts";
 
 export interface BackendConfig {
 	argonHome: string;
 	agentDir: string;
 	host: string;
 	port: number;
+	socketPath?: string;
 	token: string;
 	/** Allowed Origin headers for WebSocket upgrades. Requests without Origin (non-browser) are allowed. */
 	allowedOrigins: string[];
@@ -97,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig 
 		agentDir: join(argonHome, "agent"),
 		host,
 		port,
+		socketPath: env.ARGON_SOCKET,
 		token,
 		allowedOrigins,
 		permissionModeOverride,

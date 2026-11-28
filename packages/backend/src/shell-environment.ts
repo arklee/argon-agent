@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute } from "node:path";
 
-/** Desktop launchers lack terminal initialization. CLI entry points must not call this. */
+/** Desktop launchers lack terminal initialization. Ordinary terminal CLI entry points skip this. */
 export async function desktopShellEnvironment(
 	options: {
 		env?: NodeJS.ProcessEnv;
@@ -35,6 +35,14 @@ export async function desktopShellEnvironment(
 		(options.warn ?? console.warn)("Could not load desktop shell environment; using inherited environment.");
 		return env;
 	}
+}
+
+/** A remote service always captures login initialization once, even when started from a terminal. */
+export function remoteShellEnvironment(): Promise<NodeJS.ProcessEnv> {
+	return desktopShellEnvironment({
+		fromTerminal: false,
+		warn: () => console.warn("Could not load remote shell environment; using inherited environment."),
+	});
 }
 
 function captureEnvironment(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<NodeJS.ProcessEnv> {

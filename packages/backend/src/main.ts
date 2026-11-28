@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 /** Argon backend entry point: `tsx src/main.ts`; the desktop utility entry shares runtime.ts. */
 
-import "./bootstrap.ts";
-
-import { log } from "./log.ts";
-import { startBackend } from "./runtime.ts";
-
 async function main(): Promise<void> {
+	const { log } = await import("./log.ts");
+	await import("./bootstrap.ts");
+	const { startBackend } = await import("./runtime.ts");
 	const backend = await startBackend();
 	const { config } = backend;
 	log.info(`Argon backend ${config.environment.argonVersion} (pi ${config.environment.piVersion})`);
@@ -30,7 +28,14 @@ async function main(): Promise<void> {
 	process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
-main().catch((error) => {
-	log.error("backend failed to start", error);
-	process.exit(1);
-});
+if (process.argv[2]) {
+	const { runCli } = await import("./remote/runtime/cli.ts");
+	await runCli(process.argv[2], process.argv.slice(3));
+} else
+	main().catch(async (error) => {
+		const { log } = await import("./log.ts");
+		log.error("backend failed to start", error);
+		process.exit(1);
+	});
+
+export {};

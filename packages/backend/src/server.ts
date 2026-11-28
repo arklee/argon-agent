@@ -6,7 +6,7 @@
  * the token in the first frame before handling anything else.
  */
 
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import {
@@ -14,16 +14,20 @@ import {
 	type MethodName,
 	type MethodParams,
 	type MethodResult,
+	MIN_PROTOCOL_VERSION,
 	PROTOCOL_VERSION,
 	type ProtocolError,
+	protocolMismatch,
 	type ServerFrame,
 } from "@argon/shared";
 import { type WebSocket, WebSocketServer } from "ws";
+import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
 import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
 import { log } from "./log.ts";
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
+import { listenUnix, removeSocket } from "./remote/socket.ts";
 import { RequestError } from "./request-error.ts";
 
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
@@ -60,6 +64,7 @@ export function isUpgradeAllowed(
 
 class Connection {
 	authenticated = false;
+	alive = true;
 	readonly attached = new Map<string, () => void>();
 	private unsubscribeGlobal: (() => void) | undefined;
 
@@ -108,7 +113,11 @@ class Connection {
 	}
 }
 
-export function createHandlers(registry: SessionRegistry, config: BackendConfig): HandlerTable {
+export function createHandlers(
+	registry: SessionRegistry,
+	config: BackendConfig,
+	uploads: ChunkedUploads,
+): HandlerTable {
 	const empty = {} as Record<string, never>;
 	return {
 		"environment.info": async () => config.environment,
@@ -120,6 +129,10 @@ export function createHandlers(registry: SessionRegistry, config: BackendConfig)
 		"fs.listDir": async (params) => listDir(params.path, params.dirsOnly ?? true),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
+		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),
+		"files.uploadChunk": async (p) => uploads.chunk(p.uploadId, p.offset, p.data),
+		"files.uploadCommit": async (p) => uploads.commit(p.uploadId, p.sha256),
+		"files.uploadAbort": async (p) => uploads.abort(p.uploadId),
 		"sessions.getImages": async (params) => ({
 			images: registry.require(params.sessionId).getImages({ toolCallId: params.toolCallId, itemId: params.itemId }),
 		}),
@@ -373,7 +386,12 @@ export interface RunningServer {
 }
 
 export async function startServer(registry: SessionRegistry, config: BackendConfig): Promise<RunningServer> {
-	const handlers = createHandlers(registry, config);
+	const socketPath = config.socketPath;
+	if (socketPath === "") throw new Error("ARGON_SOCKET must not be empty");
+	const uploads = new ChunkedUploads(config.argonHome);
+	await uploads.start();
+	const instanceId = randomUUID();
+	const handlers = createHandlers(registry, config, uploads);
 	const connections = new Set<Connection>();
 	let nextConnectionId = 1;
 
@@ -387,10 +405,14 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 		res.end();
 	});
 
-	const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
+	const wss = new WebSocketServer({
+		noServer: true,
+		maxPayload: 64 * 1024 * 1024,
+		perMessageDeflate: socketPath ? { threshold: 1024 } : false,
+	});
 
 	server.on("upgrade", (req, socket, head) => {
-		const check = isUpgradeAllowed(req, config);
+		const check = socketPath ? { ok: true as const } : isUpgradeAllowed(req, config);
 		if (!check.ok) {
 			log.warn(`rejected upgrade: ${check.reason}`);
 			socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -407,7 +429,11 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 			if (!conn.authenticated) socket.close(4401, "authentication timeout");
 		}, AUTH_TIMEOUT_MS);
 
+		socket.on("pong", () => {
+			conn.alive = true;
+		});
 		socket.on("message", (data) => {
+			conn.alive = true;
 			let frame: ClientFrame;
 			try {
 				frame = JSON.parse(data.toString());
@@ -422,11 +448,16 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					socket.close(4401, "unauthorized");
 					return;
 				}
-				if (frame.protocolVersion !== PROTOCOL_VERSION) {
+				const mismatch = protocolMismatch(
+					{ version: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION },
+					{ version: frame.protocolVersion, min: frame.minProtocolVersion ?? frame.protocolVersion },
+				);
+				if (mismatch) {
 					conn.send({
 						kind: "fatal",
 						error: {
 							code: "protocol_mismatch",
+							mismatch,
 							message: `Backend speaks protocol ${PROTOCOL_VERSION}, client ${frame.protocolVersion}`,
 						},
 					});
@@ -436,7 +467,18 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 				clearTimeout(authTimer);
 				conn.onAuthenticated();
 				log.info(`client connected #${conn.id} (${frame.clientName})`);
-				conn.send({ kind: "welcome", protocolVersion: PROTOCOL_VERSION, environment: config.environment });
+				conn.send({
+					kind: "welcome",
+					protocolVersion: PROTOCOL_VERSION,
+					environment: config.environment,
+					minProtocolVersion: MIN_PROTOCOL_VERSION,
+					instanceId,
+					capabilities: ["heartbeat", "upload.chunked"],
+				});
+				return;
+			}
+			if (frame.kind === "ping") {
+				conn.send({ kind: "pong", nonce: frame.nonce });
 				return;
 			}
 			if (frame.kind !== "request") return;
@@ -474,10 +516,30 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 		}
 	}
 
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(config.port, config.host, () => resolve());
-	});
+	try {
+		if (socketPath) await listenUnix(server, socketPath);
+		else
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(config.port, config.host, () => resolve());
+			});
+	} catch (error) {
+		wss.close();
+		await uploads.close();
+		throw error;
+	}
+
+	const heartbeat = setInterval(() => {
+		for (const conn of connections) {
+			if (!conn.alive) {
+				conn.socket.terminate();
+				continue;
+			}
+			conn.alive = false;
+			if (conn.socket.readyState === conn.socket.OPEN) conn.socket.ping();
+		}
+	}, 30_000);
+	heartbeat.unref();
 
 	const address = server.address();
 	if (address && typeof address !== "string") config.port = address.port;
@@ -485,11 +547,14 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	const hostForUrl = config.host.includes(":") ? `[${config.host}]` : config.host;
 	return {
 		server,
-		url: `ws://${hostForUrl}:${config.port}`,
+		url: socketPath ? `unix:${socketPath}` : `ws://${hostForUrl}:${config.port}`,
 		close: async () => {
+			clearInterval(heartbeat);
 			for (const conn of connections) conn.socket.terminate();
 			wss.close();
+			await uploads.close();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
+			if (socketPath) await removeSocket(socketPath);
 		},
 	};
 }
