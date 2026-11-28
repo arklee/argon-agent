@@ -92,7 +92,14 @@ export function EnvironmentSwitcher() {
 									{connection.kind === "local" ? t("environments.local") : connection.label}
 								</span>
 								<span className="block truncate text-xs text-muted-foreground">
-									{connection.kind === "local" ? (isActive ? environment?.name : undefined) : connection.detail}
+									{connection.kind === "local"
+										? [
+												isActive ? environment?.name : undefined,
+												connection.localMode === "service" ? t("environments.localService") : undefined,
+											]
+												.filter(Boolean)
+												.join(" · ") || undefined
+										: connection.detail}
 								</span>
 							</span>
 							{switching === connection.id ? (

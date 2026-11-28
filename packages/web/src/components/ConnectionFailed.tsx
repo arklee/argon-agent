@@ -83,7 +83,9 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 				</p>
 				{failure && HINTED.includes(failure) && !(installable && failure === "runtime_missing") && (
 					<p className="text-sm text-muted-foreground">
-						{t(`connection.failure.${failure as "auth"}`, { alias: active?.alias ?? name })}
+						{active?.kind === "local" && failure === "unreachable"
+							? t("connection.failure.unreachableLocal")
+							: t(`connection.failure.${failure as "auth"}`, { alias: active?.alias ?? name })}
 					</p>
 				)}
 				{failure === "identity_changed" && <IdentityChange />}

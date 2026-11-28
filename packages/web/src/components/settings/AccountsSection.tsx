@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { getClient } from "@/stores/app";
+import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { latestFlow, useSettings } from "@/stores/settings";
 
 interface RowActions {
@@ -397,6 +398,7 @@ function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo
 	const respondFlow = useSettings((s) => s.respondFlow);
 	const [value, setValue] = useState("");
 	const [sending, setSending] = useState(false);
+	const remoteName = useRemoteEnvironmentName();
 	const submit = async (answer: string) => {
 		setSending(true);
 		await respondFlow(flowId, prompt.id, answer);
@@ -436,6 +438,9 @@ function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo
 			<label htmlFor={`prompt-${prompt.id}`} className="block whitespace-pre-wrap">
 				{prompt.message}
 			</label>
+			{remoteName && prompt.type === "manual_code" && (
+				<p className="text-xs text-muted-foreground">{t("settings.accounts.remoteCallback", { name: remoteName })}</p>
+			)}
 			<div className="flex gap-2">
 				<Input
 					id={`prompt-${prompt.id}`}

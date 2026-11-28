@@ -16,6 +16,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { ModelCombobox } from "@/components/ModelCombobox";
 import { AccountsSection } from "@/components/settings/AccountsSection";
+import { AgentEnvironmentRows } from "@/components/settings/AgentEnvironmentRows";
 import { ArchivedSection } from "@/components/settings/ArchivedSection";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
@@ -622,6 +623,7 @@ function GeneralDefaults() {
 						onSave={(shellCommandPrefix) => void update({ shellCommandPrefix })}
 					/>
 				</ScopedRow>
+				{global && <AgentEnvironmentRows />}
 			</Group>
 			{global && (
 				<Group title={t("settings.general.projects")}>

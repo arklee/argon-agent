@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
@@ -17,6 +18,7 @@ export function InteractionCard({
 	toolCall?: Extract<AssistantBlock, { type: "toolCall" }>;
 	onRespond: (response: InteractionResponse) => void;
 }) {
+	const remoteName = useRemoteEnvironmentName();
 	const { t } = useTranslation();
 	const [text, setText] = useState(interaction.kind === "editor" ? (interaction.prefill ?? "") : "");
 
@@ -172,7 +174,11 @@ export function InteractionCard({
 			return frame(
 				interaction.title,
 				<div className="space-y-2 text-sm text-muted-foreground">
-					<p>{t("approval.redirectInstructions")}</p>
+					<p>
+						{remoteName
+							? t("approval.redirectInstructionsRemote", { name: remoteName })
+							: t("approval.redirectInstructions")}
+					</p>
 					<Textarea
 						value={text}
 						onChange={(e) => setText(e.target.value)}

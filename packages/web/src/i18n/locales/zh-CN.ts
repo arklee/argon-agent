@@ -22,6 +22,8 @@ export const zhCN = {
 		questionWithSummary: "是否允许 {{tool}} {{summary}}？",
 		redirectInstructions:
 			"打开登录页面并完成登录。如果跳转后的页面无法加载（例如 Argon 后端运行在另一台机器上），请将完整网址粘贴到此处。",
+		redirectInstructionsRemote:
+			"打开登录页面并完成登录。Agent 运行在 {{name}} 上，登录后浏览器跳转到的 localhost 页面会打不开，这是正常的：请从地址栏复制完整网址并粘贴到此处。",
 		redirectPlaceholder: "重定向网址（可选）",
 		ruleDescription: "保存到权限设置，适用于此后端的所有会话",
 		submitUrl: "提交网址",
@@ -139,6 +141,8 @@ export const zhCN = {
 			network: "暂时连不上 {{alias}}，Argon 会继续重试。",
 			runtime_missing: "{{alias}} 上还没有安装 Argon。开发阶段可以用 `npm run remote:dev-deploy -- {{alias}}` 部署。",
 			unreachable: "{{alias}} 上的 Argon 服务持有锁但没有响应。Argon 不会再起第二份，请到主机上检查该服务。",
+			unreachableLocal:
+				"这台电脑上的 Argon 常驻服务持有数据目录的锁，但没有响应。Argon 不会再起第二个后端；请结束该服务或等它恢复后重试。",
 			unsupported: "{{alias}} 无法运行这个版本的 Argon（平台或协议不兼容），详情见上方。",
 		},
 		identity: {
@@ -221,6 +225,7 @@ export const zhCN = {
 			title: "SSH 连接",
 		},
 		local: "本机",
+		localService: "常驻服务",
 		switch: "切换环境",
 		title: "环境",
 	},
@@ -465,6 +470,8 @@ export const zhCN = {
 			openHost: "打开 {{host}}",
 			otherProviders: "其他提供方",
 			pasteCode: "粘贴验证码或重定向网址",
+			remoteCallback:
+				"Argon 运行在 {{name}} 上：登录后浏览器会跳转到一个打不开的 localhost 页面，这是正常的。请从地址栏复制完整网址（或页面显示的验证码）粘贴到这里。",
 			plugin: "插件",
 			providers: "提供方",
 			removeKey: "移除密钥",
@@ -607,6 +614,23 @@ export const zhCN = {
 		},
 		backend: "后端：{{name}}",
 		general: {
+			agentEnvironment: "Agent 环境",
+			agentEnvironmentFailed: "无法从 {{shell}} 读取环境（{{reason}}），正在使用服务启动时的环境。",
+			agentEnvironmentInherit: "启动环境",
+			agentEnvironmentInherited: "使用服务启动时的环境。",
+			agentEnvironmentLoaded: "已从登录 shell {{shell}} 读取。",
+			agentEnvironmentLogin: "登录 shell",
+			agentEnvironmentPending: "重启远端服务后生效。",
+			agentEnvironmentReason: {
+				invalid_output: "输出异常",
+				invalid_shell: "不是绝对路径",
+				no_path: "没有 PATH",
+				spawn_failed: "无法启动",
+				timeout: "超时",
+				too_large: "输出过大",
+			},
+			agentEnvironmentShell: "登录 shell 路径",
+			agentEnvironmentShellDescription: "服务启动时运行一次，用来读取 PATH、nvm、conda 等。留空则使用账户的 shell。",
 			gptApplyPatch: "GPT 模型使用 apply_patch",
 			gptApplyPatchDescription: "GPT-5 及以上用一个补丁工具代替 edit 和 write 修改文件。从下一轮开始生效。",
 			openaiFeatures: "OpenAI 专属功能",

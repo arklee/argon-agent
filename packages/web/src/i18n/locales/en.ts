@@ -18,6 +18,8 @@ export const en = {
 		questionWithSummary: "Allow {{tool}} {{summary}}?",
 		redirectInstructions:
 			"Open the sign-in page and finish signing in. If the page you land on does not load (for example when the agent runs on another machine), paste its full URL here.",
+		redirectInstructionsRemote:
+			"Open the sign-in page and finish signing in. The agent runs on {{name}}, so the page the browser lands on afterwards (on localhost) will not load — that is expected. Copy its full URL from the address bar and paste it here.",
 		redirectPlaceholder: "Redirect URL (optional)",
 		ruleDescription: "Saved to Permissions settings; applies to every session on this backend",
 		submitUrl: "Submit URL",
@@ -140,6 +142,8 @@ export const en = {
 				"Argon is not installed on {{alias}} yet. During development, deploy it with `npm run remote:dev-deploy -- {{alias}}`.",
 			unreachable:
 				"An Argon service on {{alias}} holds its lock but does not answer. Argon does not start a second one; check the service on the host.",
+			unreachableLocal:
+				"A resident Argon service on this computer holds the data directory lock but does not answer. Argon does not start a second backend; stop that service or wait for it to recover, then try again.",
 			unsupported: "{{alias}} cannot run this version of Argon (platform or protocol). Details are above.",
 		},
 		identity: {
@@ -223,6 +227,7 @@ export const en = {
 			title: "SSH connections",
 		},
 		local: "This computer",
+		localService: "Resident service",
 		switch: "Switch environment",
 		title: "Environments",
 	},
@@ -473,6 +478,8 @@ export const en = {
 			openHost: "Open {{host}}",
 			otherProviders: "Other providers",
 			pasteCode: "Paste the code or redirect URL",
+			remoteCallback:
+				"Argon runs on {{name}}: after signing in, the browser lands on a localhost page that will not load. That is expected — copy the full URL from the address bar (or the code shown) and paste it here.",
 			plugin: "Plugin",
 			providers: "Providers",
 			removeKey: "Remove key",
@@ -619,6 +626,25 @@ export const en = {
 		},
 		backend: "Backend: {{name}}",
 		general: {
+			agentEnvironment: "Agent environment",
+			agentEnvironmentFailed:
+				"Couldn’t load the environment from {{shell}} ({{reason}}); the service’s launch environment is in use.",
+			agentEnvironmentInherit: "Launch environment",
+			agentEnvironmentInherited: "Using the environment the service was launched with.",
+			agentEnvironmentLoaded: "Loaded from the login shell {{shell}}.",
+			agentEnvironmentLogin: "Login shell",
+			agentEnvironmentPending: "Takes effect after the remote service restarts.",
+			agentEnvironmentReason: {
+				invalid_output: "unexpected output",
+				invalid_shell: "not an absolute path",
+				no_path: "no PATH",
+				spawn_failed: "couldn’t start",
+				timeout: "timed out",
+				too_large: "output too large",
+			},
+			agentEnvironmentShell: "Login shell path",
+			agentEnvironmentShellDescription:
+				"Shell run once at service start to read PATH, nvm, conda and the like. Empty: the account’s shell.",
 			gptApplyPatch: "apply_patch for GPT models",
 			gptApplyPatchDescription:
 				"GPT-5 and later edit files with one patch tool instead of edit and write. Takes effect from the next turn.",

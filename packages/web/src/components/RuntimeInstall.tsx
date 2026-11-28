@@ -86,9 +86,7 @@ export function RuntimeUpdateBanner() {
 	const runtime = useDesktop((s) => s.runtime);
 	const install = useDesktop((s) => s.install);
 	const installRuntime = useDesktop((s) => s.installRuntime);
-	const restartRuntime = useDesktop((s) => s.restartRuntime);
 	const active = useActiveConnection();
-	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
 	const [installed, setInstalled] = useState(false);
 	const [confirm, setConfirm] = useState(false);
 	if (!runtime?.updateAvailable || !runtime.available) return null;
@@ -131,30 +129,41 @@ export function RuntimeUpdateBanner() {
 					</Button>
 				)}
 			</div>
-			<Dialog open={confirm} onOpenChange={setConfirm}>
-				<DialogContent className="sm:max-w-md">
-					<DialogHeader>
-						<DialogTitle>{t("runtime.restartTitle", { name })}</DialogTitle>
-						<DialogDescription>
-							{runningCount > 0 ? t("runtime.restartRunning", { count: runningCount }) : t("runtime.restartIdle")}
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button variant="ghost" onClick={() => setConfirm(false)}>
-							{t("common.cancel")}
-						</Button>
-						<Button
-							variant={runningCount > 0 ? "destructive" : "default"}
-							onClick={() => {
-								setConfirm(false);
-								void restartRuntime();
-							}}
-						>
-							{t("runtime.restart")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<RestartServiceDialog open={confirm} onOpenChange={setConfirm} />
 		</div>
+	);
+}
+
+/** Confirms restarting the active remote's service, naming how many running tasks it interrupts. */
+export function RestartServiceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+	const { t } = useTranslation();
+	const restartRuntime = useDesktop((s) => s.restartRuntime);
+	const name = useActiveConnection()?.label ?? "";
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-md">
+				<DialogHeader>
+					<DialogTitle>{t("runtime.restartTitle", { name })}</DialogTitle>
+					<DialogDescription>
+						{runningCount > 0 ? t("runtime.restartRunning", { count: runningCount }) : t("runtime.restartIdle")}
+					</DialogDescription>
+				</DialogHeader>
+				<DialogFooter>
+					<Button variant="ghost" onClick={() => onOpenChange(false)}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						variant={runningCount > 0 ? "destructive" : "default"}
+						onClick={() => {
+							onOpenChange(false);
+							void restartRuntime();
+						}}
+					>
+						{t("runtime.restart")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }

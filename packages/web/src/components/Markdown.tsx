@@ -12,8 +12,7 @@ import { t } from "@/i18n";
 import { fileLinkTarget, rehypeFileLinks } from "@/lib/file-links";
 import { normalizeMath } from "@/lib/math-delimiters";
 import { useSmoothText } from "@/lib/smooth-text";
-import { useApp } from "@/stores/app";
-import { useActiveConnection } from "@/stores/desktop";
+import { useRemoteEnvironmentName } from "@/stores/desktop";
 
 // Single-dollar inline math is on; normalizeMath escapes dollars that do not pair (currency) before parsing.
 const plugins = { code, cjk, math: createMathPlugin({ singleDollarTextMath: true }) };
@@ -117,9 +116,7 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 		}),
 		[t],
 	);
-	const remote = useActiveConnection();
-	const environmentName = useApp((s) => s.environment?.name);
-	const remoteName = remote && remote.kind !== "local" ? (environmentName ?? remote.label) : undefined;
+	const remoteName = useRemoteEnvironmentName();
 	const components = useMemo(() => linkComponents(cwd, remoteName), [cwd, remoteName]);
 	return (
 		<Streamdown

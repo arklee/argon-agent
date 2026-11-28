@@ -15,6 +15,7 @@ import type {
 } from "@argon/shared";
 import { toast } from "sonner";
 import { create } from "zustand";
+import { useApp } from "@/stores/app";
 
 interface DesktopState {
 	available: boolean;
@@ -134,6 +135,13 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 
 export function useActiveConnection(): DesktopConnection | undefined {
 	return useDesktop((s) => s.connections.find((connection) => connection.id === s.activeId));
+}
+
+/** The active environment's name when it is another machine (not "local"); undefined on this computer or in a browser. */
+export function useRemoteEnvironmentName(): string | undefined {
+	const remote = useActiveConnection();
+	const environmentName = useApp((s) => s.environment?.name);
+	return remote && remote.kind !== "local" ? (environmentName ?? remote.label) : undefined;
 }
 
 if (bridge) {
