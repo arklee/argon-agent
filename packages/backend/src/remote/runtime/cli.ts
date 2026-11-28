@@ -65,10 +65,13 @@ async function start(home: string): Promise<void> {
 	const paths = await prepare(home);
 	const state = await inspect(paths);
 	if (state.reachable && state.service) return startInfo(paths, state.service, true);
-	if (state.running) throw new CliError(3, "unreachable", "Existing service holds the lock but is unreachable");
+	// serve removes service.json when it takes the lock and writes it once listening: without it the
+	// owner is most likely a concurrent start still coming up, so wait for it instead of failing.
+	if (state.running && !state.service) return waitForOwner(paths, false);
+	if (state.running) throw unreachableOwner();
 	// Check helper availability here, so unsupported locking is reported by start, not a 30s timeout.
 	const probe = await tryAcquire(paths.lock);
-	if (!probe) throw new CliError(3, "unreachable", "Existing service holds the lock but is unreachable");
+	if (!probe) return waitForOwner(paths, false);
 	await probe.close();
 	const mode = await launchMode();
 	const env = {
@@ -118,13 +121,31 @@ async function start(home: string): Promise<void> {
 			closeSync(fd);
 		}
 	}
+	return waitForOwner(paths, true);
+}
+
+function unreachableOwner(): CliError {
+	return new CliError(
+		3,
+		"unreachable",
+		"Existing owner holds the lock but is unreachable; it may be the Argon desktop app",
+	);
+}
+
+/**
+ * Wait up to the startup timeout for the lock owner to listen. `spawned`: this start launched serve
+ * (timeout is its own failure); otherwise another owner was already starting, and one that never
+ * answers (e.g. the desktop's embedded backend, which writes no service.json) is reported unreachable.
+ */
+async function waitForOwner(paths: Layout, spawned: boolean): Promise<void> {
 	const deadline = Date.now() + 30_000;
 	while (Date.now() < deadline) {
 		const service = await readService(paths);
 		if (service && (await isHeld(paths.lock)) && (await reachable(service.socket)))
-			return startInfo(paths, service, false);
+			return startInfo(paths, service, !spawned);
 		await delay(100);
 	}
+	if (!spawned) throw unreachableOwner();
 	throw new CliError(6, "timeout", `Service startup timed out; inspect ${paths.log}`);
 }
 

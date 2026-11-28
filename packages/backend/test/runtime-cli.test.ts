@@ -187,7 +187,23 @@ describe.skipIf(process.platform === "win32")("remote runtime CLI", () => {
 		const [helper] = await once(child.stdout, "data");
 		expect(["flock", "perl"]).toContain(String(helper).trim());
 		if (process.platform === "darwin") expect(String(helper).trim()).toBe("perl");
+		// A written service.json means the owner finished starting; a dead socket then means it is stuck.
+		// (Without service.json, start waits for an owner that is still coming up.)
+		await writeFile(
+			join(home, "run/service.json"),
+			JSON.stringify({
+				pid: child.pid,
+				version: "dev",
+				mode: "detached",
+				persistent: true,
+				socket: join(home, "missing.sock"),
+				startedAt: new Date().toISOString(),
+			}),
+			{ mode: 0o600 },
+		);
 		expect(await cli("start")).toMatchObject({ code: 3, value: { code: "unreachable" } });
+		// stop must not trust service.json alone (macOS cannot check the pid's descriptors).
+		await rm(join(home, "run/service.json"));
 		expect(await cli("stop")).toMatchObject({ code: 3, value: { code: "unreachable" } });
 		expect(await isHeld(path)).toBe(true);
 		await kill(child);
