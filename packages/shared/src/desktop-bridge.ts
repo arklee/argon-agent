@@ -22,6 +22,12 @@ export interface DesktopConnection {
 	label: string;
 	/** Secondary line, e.g. `user@host:port` or a socket path; display only. */
 	detail?: string;
+	/**
+	 * Local only. "embedded": the desktop started its own backend (it holds the ARGON_HOME owner lock).
+	 * "service": a resident service already owned this machine's ARGON_HOME, so the desktop attached to
+	 * it over its socket instead (docs/remote.md 已定方案 9). Absent from older desktops: embedded.
+	 */
+	localMode?: "embedded" | "service";
 	/** SSH only. */
 	alias?: string;
 	target?: SshTarget;

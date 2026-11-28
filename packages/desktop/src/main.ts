@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { DesktopConnections, DesktopLinkState } from "@argon/shared";
@@ -16,11 +17,12 @@ import {
 	Tray,
 	utilityProcess,
 } from "electron";
-import { type RunningGateway, startGateway } from "../../backend/src/remote/gateway.ts";
+import { type RunningGateway, startGateway, TargetError } from "../../backend/src/remote/gateway.ts";
 import { desktopShellEnvironment } from "../../backend/src/shell-environment.ts";
 import { en } from "../../web/src/i18n/locales/en.ts";
 import { zhCN } from "../../web/src/i18n/locales/zh-CN.ts";
 import { createConnections } from "./connections.ts";
+import { createLocalService, type LocalDecision } from "./local-service.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
 import { createRuntimeTransport } from "./runtime/transport.ts";
@@ -37,6 +39,9 @@ let quitRequested = false;
 let quitting = false;
 let stopped = false;
 let backendUrl: string | undefined;
+let localMode: "embedded" | "service" = "embedded";
+let localFailure: DesktopLinkState | undefined;
+let reloadLocal = false;
 let restarts = 0;
 let gateway: RunningGateway | undefined;
 let gatewayClosed = false;
@@ -172,7 +177,8 @@ function focusWindow(): void {
 }
 
 async function loadWindow(): Promise<void> {
-	if (!backendUrl) return;
+	if (process.platform === "win32" && !backendUrl) return;
+	if (activeId === "local" && localMode === "embedded" ? !backendUrl : !gateway) return;
 	if (!window || window.isDestroyed()) {
 		window = new BrowserWindow({
 			...(integratedChrome ? { titleBarStyle: "hidden" as const } : {}),
@@ -217,15 +223,19 @@ async function loadWindow(): Promise<void> {
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
 	if (integratedChrome) url.searchParams.set("windowChrome", process.platform);
 	// Changing only the fragment can be a same-document navigation. A remote id in the
-	// query ensures switching discards all renderer state; the local URL stays unchanged.
+	// query ensures switching discards all renderer state, including service → embedded.
 	if (activeId !== "local") url.searchParams.set("connection", activeId);
+	else if (localMode === "service") url.searchParams.set("localMode", "service");
 	url.hash = new URLSearchParams(
-		activeId === "local" ? { token, backend: backendUrl } : { token: gateway!.token, backend: gateway!.url(activeId) },
+		activeId === "local" && localMode === "embedded"
+			? { token, backend: backendUrl! }
+			: { token: gateway!.token, backend: gateway!.url(activeId) },
 	).toString();
 	await window.loadURL(url.toString());
 }
 
 function startBackend(): void {
+	if (quitRequested || child || localMode !== "embedded") return;
 	const worker = utilityProcess.fork(workerPath("backend"), [], {
 		cwd: app.getPath("home"),
 		env: {
@@ -247,7 +257,10 @@ function startBackend(): void {
 		clearTimeout(startup);
 		backendUrl = message.url;
 		console.error(`Desktop backend ready (Node ${message.node})`);
-		if (!window)
+		const shouldReload = reloadLocal && activeId === "local";
+		reloadLocal = false;
+		if (shouldReload) link = undefined;
+		if (!window || shouldReload)
 			void loadWindow().catch(() => {
 				console.error("Could not load environment window");
 				app.quit();
@@ -414,9 +427,40 @@ void app
 		});
 		void runtime.refresh().catch(() => console.error("Runtime manifest unavailable"));
 		activeId = catalog.activeId;
+		const home = resolve(backendEnvironment.ARGON_HOME ?? join(homedir(), ".argon"));
+		// Pin the same absolute home for the worker, whose cwd differs from main's.
+		if (process.platform !== "win32") backendEnvironment = { ...backendEnvironment, ARGON_HOME: home };
+		const local = createLocalService(home, workerPath("bridge"), backendEnvironment);
+		function applyLocal(decision: LocalDecision) {
+			localMode = decision.mode;
+			catalog.connections.find((entry) => entry.id === "local")!.localMode = localMode;
+			localFailure =
+				"error" in decision
+					? { connectionId: "local", state: "lost", failure: "unreachable", reason: decision.error.message }
+					: undefined;
+			if (localFailure) emitLink(localFailure);
+		}
+		applyLocal(await local.resolve());
 		gateway = await startGateway({
 			allowedOrigins: [rendererUrl ? new URL(rendererUrl).origin : origin],
-			resolveTarget: catalog.resolveTarget,
+			resolveTarget: async (id) => {
+				if (id !== "local") return catalog.resolveTarget(id);
+				if (quitRequested) throw new TargetError("Application is quitting", "other", false);
+				const previous = localMode;
+				const decision = await local.resolve();
+				applyLocal(decision);
+				if (quitRequested) throw new TargetError("Application is quitting", "other", false);
+				if (decision.mode === "embedded") {
+					if (previous !== "embedded") {
+						reloadLocal = true;
+						emitLink({ connectionId: "local", state: "connecting" });
+						startBackend();
+					}
+					throw new TargetError("Starting embedded backend", "other", false);
+				}
+				if ("error" in decision) throw decision.error;
+				return decision.target;
+			},
 			inspectWelcome: async (id, welcome) => {
 				const error = await catalog.inspectWelcome(id, welcome);
 				const version = catalog.remoteVersion(id);
@@ -424,8 +468,17 @@ void app
 				return error;
 			},
 		});
-		gateway.onLinkState((state) => emitLink(catalog.mergeLink(state)));
-		if (!quitRequested) startBackend();
+		gateway.onLinkState((state) => {
+			if (state.connectionId === "local") {
+				// Ignore teardown of the old gateway link after switching to the embedded URL.
+				if (localMode === "embedded") return;
+				emitLink(state.state === "lost" && localFailure ? localFailure : catalog.mergeLink(state));
+			} else emitLink(catalog.mergeLink(state));
+		});
+		if (!quitRequested) {
+			if (localMode === "embedded") startBackend();
+			else await loadWindow();
+		}
 	})
 	.catch((error) => {
 		console.error(error);
