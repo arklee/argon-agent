@@ -5,12 +5,14 @@
  */
 
 import {
+	type Capability,
 	type ClientFrame,
 	type EnvironmentInfo,
 	type GlobalEvent,
 	type MethodName,
 	type MethodParams,
 	type MethodResult,
+	MIN_PROTOCOL_VERSION,
 	PROTOCOL_VERSION,
 	type ProtocolError,
 	type ServerFrame,
@@ -19,7 +21,7 @@ import {
 
 export type ConnectionState =
 	| { status: "connecting"; attempt: number }
-	| { status: "connected"; environment: EnvironmentInfo }
+	| { status: "connected"; environment: EnvironmentInfo; instanceId?: string; capabilities: string[] }
 	| { status: "disconnected"; reason: string; retryInMs?: number }
 	| { status: "failed"; error: ProtocolError };
 
@@ -34,6 +36,7 @@ export class AgentClientError extends Error {
 
 export interface AgentClient {
 	readonly connection: ConnectionState;
+	hasCapability(name: Capability): boolean;
 	/** `timeoutMs` overrides the client's default request timeout for this call. */
 	request<M extends MethodName>(
 		method: M,
@@ -75,6 +78,10 @@ export class WebSocketAgentClient implements AgentClient {
 	private nextRequestId = 1;
 	private attempt = 0;
 	private closed = false;
+	private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+	private lastReceivedAt = 0;
+	private previousTickAt = 0;
+	private nextNonce = 0;
 	private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(private readonly options: WebSocketAgentClientOptions) {
@@ -83,6 +90,10 @@ export class WebSocketAgentClient implements AgentClient {
 
 	get connection(): ConnectionState {
 		return this.state;
+	}
+
+	hasCapability(name: Capability): boolean {
+		return !this.closed && this.state.status === "connected" && this.state.capabilities.includes(name);
 	}
 
 	request<M extends MethodName>(
@@ -126,6 +137,7 @@ export class WebSocketAgentClient implements AgentClient {
 
 	close(): void {
 		this.closed = true;
+		clearInterval(this.heartbeatTimer);
 		clearTimeout(this.reconnectTimer);
 		this.socket?.close(1000, "client closed");
 		this.failPending({ code: "disconnected", message: "Client closed" });
@@ -138,6 +150,7 @@ export class WebSocketAgentClient implements AgentClient {
 
 	private connect(): void {
 		if (this.closed) return;
+		clearInterval(this.heartbeatTimer);
 		this.setState({ status: "connecting", attempt: this.attempt });
 		const Impl = this.options.WebSocketImpl ?? globalThis.WebSocket;
 		const socket = new Impl(this.options.url);
@@ -147,11 +160,14 @@ export class WebSocketAgentClient implements AgentClient {
 			this.sendFrame({
 				kind: "hello",
 				protocolVersion: PROTOCOL_VERSION,
+				minProtocolVersion: MIN_PROTOCOL_VERSION,
 				token: this.options.token,
 				clientName: this.options.clientName,
 			});
 		};
 		socket.onmessage = (message) => {
+			if (this.socket !== socket) return;
+			this.lastReceivedAt = Date.now();
 			let frame: ServerFrame;
 			try {
 				frame = JSON.parse(typeof message.data === "string" ? message.data : String(message.data));
@@ -162,13 +178,7 @@ export class WebSocketAgentClient implements AgentClient {
 		};
 		socket.onclose = (event) => {
 			if (this.socket !== socket) return;
-			this.socket = undefined;
-			this.failPending({ code: "disconnected", message: "Connection lost" });
-			if (this.closed || this.state.status === "failed") return;
-			const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)]!;
-			this.attempt++;
-			this.setState({ status: "disconnected", reason: event.reason || `code ${event.code}`, retryInMs: delay });
-			this.reconnectTimer = setTimeout(() => this.connect(), delay);
+			this.lost(event.reason || `code ${event.code}`);
 		};
 		socket.onerror = () => {
 			// onclose follows and handles reconnection.
@@ -179,10 +189,43 @@ export class WebSocketAgentClient implements AgentClient {
 		switch (frame.kind) {
 			case "welcome": {
 				this.attempt = 0;
-				this.setState({ status: "connected", environment: frame.environment });
+				this.setState({
+					status: "connected",
+					environment: frame.environment,
+					instanceId: frame.instanceId,
+					capabilities: frame.capabilities ?? [],
+				});
+				clearInterval(this.heartbeatTimer);
+				if (this.hasCapability("heartbeat")) {
+					this.previousTickAt = Date.now();
+					this.heartbeatTimer = setInterval(() => {
+						const now = Date.now();
+						const late = now - this.previousTickAt > 10_000;
+						this.previousTickAt = now;
+						if (late) this.lastReceivedAt = now;
+						if (now - this.lastReceivedAt >= 20_000) {
+							// Abandon the socket now: on a dead link the browser only fires onclose after its closing
+							// handshake times out (about a minute in Chromium), which would delay the reconnect.
+							const dead = this.socket;
+							if (dead) {
+								dead.onopen = dead.onmessage = dead.onclose = dead.onerror = null;
+								try {
+									dead.close(4000, "heartbeat timeout");
+								} catch {
+									// already closing
+								}
+							}
+							this.lost("heartbeat timeout");
+							return;
+						}
+						this.sendFrame({ kind: "ping", nonce: String(++this.nextNonce) });
+					}, 5000);
+				}
 				for (const queued of this.queuedWhileConnecting.splice(0)) queued.send();
 				return;
 			}
+			case "pong":
+				return;
 			case "response": {
 				const pending = this.pending.get(frame.id);
 				if (!pending) return;
@@ -199,12 +242,25 @@ export class WebSocketAgentClient implements AgentClient {
 				for (const listener of this.globalListeners) listener(frame.event);
 				return;
 			case "fatal":
+				clearInterval(this.heartbeatTimer);
 				this.setState({ status: "failed", error: frame.error });
 				for (const queued of this.queuedWhileConnecting.splice(0)) queued.reject(new AgentClientError(frame.error));
 				this.failPending(frame.error);
 				this.socket?.close();
 				return;
 		}
+	}
+
+	/** The current socket is gone (closed, or abandoned after a heartbeat timeout): fail requests, schedule a reconnect. */
+	private lost(reason: string): void {
+		clearInterval(this.heartbeatTimer);
+		this.socket = undefined;
+		this.failPending({ code: "disconnected", message: "Connection lost" });
+		if (this.closed || this.state.status === "failed") return;
+		const delay = RECONNECT_DELAYS_MS[Math.min(this.attempt, RECONNECT_DELAYS_MS.length - 1)]!;
+		this.attempt++;
+		this.setState({ status: "disconnected", reason, retryInMs: delay });
+		this.reconnectTimer = setTimeout(() => this.connect(), delay);
 	}
 
 	private sendFrame(frame: ClientFrame): void {

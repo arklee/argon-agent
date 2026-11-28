@@ -13,8 +13,9 @@ import { SessionMirror } from "../src/session-store.ts";
 
 const sessionId = "s1";
 const sessionPath = "/project/s1.jsonl";
-const connected: ConnectionState = {
+const connected: Extract<ConnectionState, { status: "connected" }> = {
 	status: "connected",
+	capabilities: [],
 	environment: {
 		id: "test",
 		name: "Test backend",
@@ -29,6 +30,9 @@ const connected: ConnectionState = {
 
 class FakeAgentClient implements AgentClient {
 	connection: ConnectionState = connected;
+	hasCapability(): boolean {
+		return false;
+	}
 	readonly calls: Array<{ method: MethodName; params: unknown }> = [];
 	private readonly responses: Array<() => unknown> = [];
 	private readonly sessionListeners = new Set<(event: SessionEventEnvelope) => void>();
@@ -73,8 +77,8 @@ class FakeAgentClient implements AgentClient {
 		this.setConnection({ status: "disconnected", reason: "Test disconnect" });
 	}
 
-	reconnect(): void {
-		this.setConnection(connected);
+	reconnect(instanceId?: string): void {
+		this.setConnection({ ...connected, instanceId });
 	}
 
 	emit(event: SessionEventEnvelope): void {
@@ -170,6 +174,35 @@ describe("SessionMirror", () => {
 		expect(client.calls.at(-1)).toEqual({ method: "sessions.attach", params: { sessionId, sinceSeq: 4 } });
 		await Promise.resolve();
 		expect(mirror.get(sessionId)?.name).toBe("While disconnected");
+	});
+
+	it("reports syncing from reconnect until the replay is applied, notifying listeners at both ends", async () => {
+		const { client, mirror } = await attach();
+		const seen: boolean[] = [];
+		mirror.subscribe((id) => seen.push(mirror.isSyncing(id)));
+		let resolveReplay!: (value: MethodResult<"sessions.attach">) => void;
+		const replay = { promise: new Promise<MethodResult<"sessions.attach">>((resolve) => (resolveReplay = resolve)) };
+		client.respond("sessions.attach", { events: [] });
+		// Hold the replay so the in-between state is observable.
+		const request = client.request.bind(client);
+		client.request = (async (method: MethodName, params: never) => {
+			if (method === "sessions.attach") {
+				await request(method, params);
+				return replay.promise;
+			}
+			return request(method, params);
+		}) as typeof client.request;
+
+		expect(mirror.isSyncing(sessionId)).toBe(false);
+		client.close();
+		client.reconnect();
+		expect(mirror.isSyncing(sessionId)).toBe(true);
+		resolveReplay({ events: [rename(4, "Caught up")] });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(mirror.isSyncing(sessionId)).toBe(false);
+		expect(mirror.get(sessionId)?.name).toBe("Caught up");
+		expect(seen[0]).toBe(true);
+		expect(seen.at(-1)).toBe(false);
 	});
 
 	it("adopts a snapshot when replay is unavailable and then applies newer live events", async () => {
@@ -334,4 +367,54 @@ describe("unloaded sessions", () => {
 		client.emit({ sessionId, seq: 3, event });
 		expect(messages).toEqual(["Hello"]);
 	});
+});
+
+it("reopens by path on a changed instance and removes a replaced id", async () => {
+	const client = new FakeAgentClient();
+	client.reconnect("old");
+	const mirror = new SessionMirror(client);
+	client.respond("sessions.attach", { snapshot: snapshot(100) });
+	await mirror.attach(sessionId);
+	const listener = [] as Array<[string, boolean]>;
+	mirror.subscribe((id, state) => listener.push([id, state !== undefined]));
+	const fresh = snapshot(1, "Restarted");
+	fresh.state.sessionId = "new-id";
+	client.respond("sessions.open", fresh);
+	client.close();
+	client.reconnect("new");
+	await new Promise<void>((resolve) => queueMicrotask(resolve));
+	expect(client.calls.at(-1)).toEqual({ method: "sessions.open", params: { sessionPath } });
+	expect(mirror.get(sessionId)).toBeUndefined();
+	expect(mirror.get("new-id")?.name).toBe("Restarted");
+	expect(listener).toContainEqual([sessionId, false]);
+	mirror.dispose();
+});
+
+it("forgets pathless sessions after restart", async () => {
+	const client = new FakeAgentClient();
+	client.reconnect("old");
+	const mirror = new SessionMirror(client);
+	const initial = snapshot(10);
+	initial.state.sessionPath = undefined;
+	client.respond("sessions.attach", { snapshot: initial });
+	await mirror.attach(sessionId);
+	client.reconnect("new");
+	expect(mirror.get(sessionId)).toBeUndefined();
+	expect(client.calls).toHaveLength(1);
+});
+
+it.each([
+	["same", "same"],
+	[undefined, "new"],
+	["old", undefined],
+])("keeps sequence resync for instance %s -> %s", async (oldId, newId) => {
+	const client = new FakeAgentClient();
+	client.reconnect(oldId);
+	const mirror = new SessionMirror(client);
+	client.respond("sessions.attach", { snapshot: snapshot(10) });
+	await mirror.attach(sessionId);
+	client.respond("sessions.attach", { events: [] });
+	client.reconnect(newId);
+	expect(client.calls.at(-1)).toEqual({ method: "sessions.attach", params: { sessionId, sinceSeq: 10 } });
+	mirror.dispose();
 });

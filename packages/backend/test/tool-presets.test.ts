@@ -1,6 +1,7 @@
 import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import { createBuiltinExtensions } from "../src/builtin-extensions.ts";
+import { ChunkedUploads } from "../src/chunked-upload.ts";
 import { createHandlers } from "../src/server.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { findToolPreset, resolveToolPreset } from "../src/tool-presets.ts";
@@ -30,7 +31,7 @@ it("reads the current mode each time pi requests it", () => {
 });
 
 it("rejects an unknown preset before accessing the session", async () => {
-	const handlers = createHandlers({} as never, {} as never);
+	const handlers = createHandlers({} as never, {} as never, new ChunkedUploads("/unused"));
 	await expect(
 		handlers["sessions.setToolPreset"]({ sessionId: "session", preset: "unknown" }, {} as never),
 	).rejects.toMatchObject({ code: "bad_request" });

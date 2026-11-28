@@ -27,6 +27,16 @@ describe("upload cleanup", () => {
 		await rm(home, { recursive: true, force: true });
 	});
 
+	test("never walks or removes partial uploads", async () => {
+		const partial = join(uploadsRoot, ".partial");
+		await mkdir(partial, { recursive: true });
+		await writeFile(join(partial, "active"), "partial bytes");
+		const old = new Date(0);
+		await utimes(partial, old, old);
+		await gc.sweep();
+		expect(await readFile(join(partial, "active"), "utf8")).toBe("partial bytes");
+	});
+
 	function makeGc(readSessionFile?: (path: string) => Promise<string>): UploadsGc {
 		return new UploadsGc({
 			uploadsRoot,

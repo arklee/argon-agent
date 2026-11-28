@@ -9,7 +9,22 @@
 
 import type { FileDiff, ToolCallState, ToolDisplay, TranscriptItem, UsageInfo } from "./transcript.ts";
 
+/**
+ * Version policy (docs/remote.md "版本兼容"): additive changes (new methods, optional fields, event
+ * types, capabilities) keep the version; peers ignore what they do not know. Only a change that an
+ * older peer would misread bumps PROTOCOL_VERSION, and MIN_PROTOCOL_VERSION moves only when this build
+ * drops support for the older protocol. Peers connect when their [min, version] ranges overlap.
+ */
 export const PROTOCOL_VERSION = 2;
+export const MIN_PROTOCOL_VERSION = 2;
+
+/**
+ * Optional features a backend announces in `welcome`. Clients enable a feature only when the backend
+ * lists it and fall back (or say "remote too old") otherwise; never compare argonVersion.
+ * - "heartbeat": answers `ping` frames with `pong`.
+ * - "upload.chunked": files.uploadBegin / uploadChunk / uploadCommit / uploadAbort.
+ */
+export type Capability = "heartbeat" | "upload.chunked";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -666,7 +681,12 @@ export type SessionEvent =
 	| { type: "retry_ended" }
 	| { type: "name_changed"; name?: string }
 	| { type: "model_changed"; model?: ModelRef }
-	| { type: "thinking_level_changed"; level: ThinkingLevel }
+	| {
+			type: "thinking_level_changed";
+			level: ThinkingLevel;
+			/** The levels the current model offers, when they may have changed (e.g. after a model switch). */
+			availableLevels?: ThinkingLevel[];
+	  }
 	| { type: "permission_mode_changed"; mode: PermissionMode }
 	| { type: "tool_preset_changed"; preset: ToolPresetId; pending: boolean }
 	| { type: "project_trust_changed"; trust: ProjectTrustInfo }
@@ -805,6 +825,24 @@ export interface Methods {
 	 * for referencing it in a prompt as @"path".
 	 */
 	"files.upload": { params: { name: string; data: string }; result: { path: string } };
+	/**
+	 * Chunked variant of files.upload (capability "upload.chunked"), so a large file never blocks the
+	 * connection as one frame. Same size limit and destination as files.upload. `chunkSize` is the
+	 * backend's preferred raw (pre-base64) chunk size; the client sends chunks in order, one at a time.
+	 * An upload idle for 10 minutes is discarded (later calls: not_found).
+	 */
+	"files.uploadBegin": { params: { name: string; size: number }; result: { uploadId: string; chunkSize: number } };
+	/**
+	 * `offset` must equal the bytes received so far (else "conflict"; `received` in the message lets the
+	 * client resume after a reconnect). `data` is base64, at most chunkSize raw bytes.
+	 */
+	"files.uploadChunk": {
+		params: { uploadId: string; offset: number; data: string };
+		result: { received: number };
+	};
+	/** bad_request when fewer than `size` bytes arrived or `sha256` (hex) does not match. */
+	"files.uploadCommit": { params: { uploadId: string; sha256?: string }; result: { path: string } };
+	"files.uploadAbort": { params: { uploadId: string }; result: Record<string, never> };
 	"tools.status": { params: Record<string, never>; result: { status: SearchToolsStatus } };
 	/**
 	 * Download missing (or failed) tools in the background from `mirror` (persisted unless
@@ -1061,19 +1099,57 @@ export type ErrorCode =
 	| "conflict"
 	| "internal"
 	| "disconnected"
-	| "timeout";
+	| "timeout"
+	/**
+	 * From the desktop gateway, not a backend: the remote environment cannot be reached until the user acts
+	 * (SSH auth or host key, runtime missing or incompatible, target identity changed). Details come from
+	 * the desktop bridge (`DesktopLinkState.failure`, `identityChange`).
+	 */
+	| "remote_unavailable";
 
 export interface ProtocolError {
 	code: ErrorCode;
 	message: string;
+	/** Set with code "protocol_mismatch". */
+	mismatch?: ProtocolMismatch;
+}
+
+/** The two sides' supported ranges did not overlap; `upgrade` names the side that is too old. */
+export interface ProtocolMismatch {
+	backend: { version: number; min: number };
+	client: { version: number; min: number };
+	upgrade: "backend" | "client";
 }
 
 export type ClientFrame =
-	| { kind: "hello"; protocolVersion: number; token: string; clientName: string }
-	| { kind: "request"; id: string; method: MethodName; params: unknown };
+	| {
+			kind: "hello";
+			protocolVersion: number;
+			/** Oldest protocol the client still speaks. Absent (older clients): equal to protocolVersion. */
+			minProtocolVersion?: number;
+			token: string;
+			clientName: string;
+	  }
+	| { kind: "request"; id: string; method: MethodName; params: unknown }
+	/** Liveness probe; only sent when the backend announced "heartbeat". */
+	| { kind: "ping"; nonce: string };
 
 export type ServerFrame =
-	| { kind: "welcome"; protocolVersion: number; environment: EnvironmentInfo }
+	| {
+			kind: "welcome";
+			protocolVersion: number;
+			/** Oldest protocol the backend still accepts. Absent (older backends): equal to protocolVersion. */
+			minProtocolVersion?: number;
+			environment: EnvironmentInfo;
+			/**
+			 * Random per backend process start. A change across reconnects means the backend restarted:
+			 * seq numbers began again and loaded sessions are gone. Absent on older backends.
+			 */
+			instanceId?: string;
+			/** Absent on older backends: none. Unknown entries are ignored. */
+			capabilities?: string[];
+	  }
+	| { kind: "pong"; nonce: string }
 	| { kind: "response"; id: string; ok: true; result: unknown }
 	| { kind: "response"; id: string; ok: false; error: ProtocolError }
 	| { kind: "session_event"; envelope: SessionEventEnvelope }

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChunkedUploads } from "../src/chunked-upload.ts";
 import { InteractionBroker } from "../src/interactions.ts";
 import { ArgonSandbox, domainMatches, NetworkAttribution, runtimeConfig } from "../src/sandbox.ts";
 import { canonicalPath, effectiveMode, SandboxPolicy, sandboxSupport } from "../src/sandbox-policy.ts";
@@ -212,7 +213,7 @@ it("rejects unsupported ask updates as protocol bad_request before touching a se
 	const { loadConfig } = await import("../src/config.ts");
 	const config = loadConfig({ ARGON_HOME: argon });
 	config.environment.sandbox = sandboxSupport("linux");
-	const handlers = createHandlers({} as Parameters<typeof createHandlers>[0], config);
+	const handlers = createHandlers({} as Parameters<typeof createHandlers>[0], config, new ChunkedUploads("/unused"));
 	await expect(
 		handlers["sessions.setPermissionMode"]({ sessionId: "test", mode: "ask" }, {} as never),
 	).rejects.toMatchObject({ code: "bad_request" });

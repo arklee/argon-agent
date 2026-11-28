@@ -1204,12 +1204,13 @@ export class ManagedSession {
 		this.emit({ type: "context_usage_changed", usage });
 	}
 
+	/** Through an event, so every client's reducer learns the new levels too (CLAUDE.md boundary 4). */
 	private emitThinkingState(): void {
-		this.state = {
-			...this.state,
-			availableThinkingLevels: this.session.getAvailableThinkingLevels(),
-		};
-		this.emit({ type: "thinking_level_changed", level: this.session.thinkingLevel });
+		this.emit({
+			type: "thinking_level_changed",
+			level: this.session.thinkingLevel,
+			availableLevels: this.session.getAvailableThinkingLevels(),
+		});
 	}
 
 	markDelivered(throughSeq: number): void {
@@ -1569,7 +1570,11 @@ export class ManagedSession {
 				this.emit({ type: "name_changed", name: event.name });
 				return;
 			case "thinking_level_changed":
-				this.emit({ type: "thinking_level_changed", level: event.level });
+				this.emit({
+					type: "thinking_level_changed",
+					level: event.level,
+					availableLevels: this.session.getAvailableThinkingLevels(),
+				});
 				return;
 			default:
 				return;

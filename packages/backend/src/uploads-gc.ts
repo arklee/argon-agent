@@ -210,7 +210,9 @@ async function directoryInfo(path: string): Promise<Stats | undefined> {
 
 async function directoryNames(path: string, pattern: RegExp): Promise<string[]> {
 	const entries = await ignoreMissing(() => readdir(path, { withFileTypes: true }));
-	return (entries ?? []).filter((entry) => entry.isDirectory() && pattern.test(entry.name)).map((entry) => entry.name);
+	return (entries ?? [])
+		.filter((entry) => entry.name !== ".partial" && entry.isDirectory() && pattern.test(entry.name))
+		.map((entry) => entry.name);
 }
 
 function sameDirectory(path: string, previous: Stats, checkTimes = true): boolean {

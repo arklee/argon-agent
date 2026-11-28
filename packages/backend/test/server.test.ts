@@ -52,3 +52,68 @@ describe("desktop WebSocket transport", () => {
 		}
 	});
 });
+
+it("negotiates ranges after authentication and answers application pings", async () => {
+	const home = await mkdtemp(join(tmpdir(), "argon-negotiation-"));
+	const config = loadConfig({ ARGON_HOME: home, ARGON_PORT: "0", ARGON_TOKEN: "secret" });
+	const registry = { onGlobalEvent: () => () => {} } as unknown as SessionRegistry;
+	const server = await startServer(registry, config);
+	const sockets: WebSocket[] = [];
+	async function exchange(frame: unknown) {
+		const socket = new WebSocket(server.url);
+		sockets.push(socket);
+		await new Promise<void>((resolve, reject) => {
+			socket.once("open", resolve);
+			socket.once("error", reject);
+		});
+		const response = nextFrame(socket);
+		socket.send(JSON.stringify(frame));
+		return { socket, frame: await response };
+	}
+	function nextFrame(socket: WebSocket): Promise<import("@argon/shared").ServerFrame> {
+		return new Promise((resolve) => socket.once("message", (data) => resolve(JSON.parse(data.toString()))));
+	}
+	try {
+		const hello = { kind: "hello", token: "secret", clientName: "test", protocolVersion: 2 };
+		const first = await exchange({ ...hello, protocolVersion: 3, minProtocolVersion: 2 });
+		expect(first.frame).toMatchObject({
+			kind: "welcome",
+			minProtocolVersion: 2,
+			capabilities: ["heartbeat", "upload.chunked"],
+			instanceId: expect.any(String),
+		});
+		const second = await exchange(hello);
+		expect(second.frame).toEqual(first.frame);
+		const pong = nextFrame(first.socket);
+		first.socket.send(JSON.stringify({ kind: "ping", nonce: "probe" }));
+		expect(await pong).toEqual({ kind: "pong", nonce: "probe" });
+		for (const [version, upgrade] of [
+			[1, "client"],
+			[3, "backend"],
+		] as const) {
+			expect((await exchange({ ...hello, protocolVersion: version })).frame).toMatchObject({
+				kind: "fatal",
+				error: {
+					code: "protocol_mismatch",
+					mismatch: {
+						backend: { version: 2, min: 2 },
+						client: { version, min: version },
+						upgrade,
+					},
+				},
+			});
+		}
+		expect((await exchange({ ...hello, token: "wrong", protocolVersion: 99 })).frame).toMatchObject({
+			kind: "fatal",
+			error: { code: "unauthorized" },
+		});
+		expect((await exchange({ kind: "ping", nonce: "unauthenticated" })).frame).toMatchObject({
+			kind: "fatal",
+			error: { code: "unauthorized" },
+		});
+	} finally {
+		for (const socket of sockets) socket.terminate();
+		await server.close();
+		await rm(home, { recursive: true, force: true });
+	}
+});

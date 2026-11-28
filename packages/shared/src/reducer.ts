@@ -227,7 +227,9 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		case "model_changed":
 			return { ...state, model: event.model };
 		case "thinking_level_changed":
-			return { ...state, thinkingLevel: event.level };
+			return event.availableLevels
+				? { ...state, thinkingLevel: event.level, availableThinkingLevels: event.availableLevels }
+				: { ...state, thinkingLevel: event.level };
 		case "permission_mode_changed":
 			return { ...state, permissionMode: event.mode };
 		case "tool_preset_changed":
@@ -274,7 +276,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 			return state;
 		default: {
 			const exhaustive: never = event;
-			return exhaustive;
+			void exhaustive;
+			return state;
 		}
 	}
 }

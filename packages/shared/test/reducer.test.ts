@@ -179,3 +179,26 @@ it("retains the parent, display and source when a nested tool ends", () => {
 	]);
 	expect(state.tools["p/1"]).toMatchObject({ ...metadata, status: "done" });
 });
+
+it("ignores future events without changing state identity", () => {
+	const state = run([]);
+	expect(applySessionEvent(state, { type: "future_event" } as unknown as SessionEvent)).toBe(state);
+});
+
+it("takes the available thinking levels from thinking_level_changed when present", () => {
+	const base = {
+		...createEmptySessionState({ sessionId: "s", cwd: "/" }),
+		availableThinkingLevels: ["minimal", "low"],
+	};
+	const updated = applySessionEvent(base, {
+		type: "thinking_level_changed",
+		level: "off",
+		availableLevels: ["off", "minimal", "low"],
+	});
+	expect(updated.availableThinkingLevels).toEqual(["off", "minimal", "low"]);
+	expect(applySessionEvent(updated, { type: "thinking_level_changed", level: "low" }).availableThinkingLevels).toEqual([
+		"off",
+		"minimal",
+		"low",
+	]);
+});

@@ -29,6 +29,7 @@ export class SessionMirror {
 	private readonly listeners = new Set<SessionMirrorListener>();
 	private readonly notificationListeners = new Set<SessionNotificationListener>();
 	private wasConnected = false;
+	private instanceId?: string;
 	private readonly disposers: Array<() => void> = [];
 
 	constructor(private readonly client: AgentClient) {
@@ -50,16 +51,35 @@ export class SessionMirror {
 			client.onConnectionChange((state) => {
 				if (state.status !== "connected") return;
 				if (this.wasConnected) {
-					for (const sessionId of this.tracked.keys()) void this.resync(sessionId);
+					const restarted =
+						this.instanceId !== undefined && state.instanceId !== undefined && this.instanceId !== state.instanceId;
+					for (const sessionId of this.tracked.keys()) {
+						if (restarted) void this.reopenAfterRestart(sessionId);
+						else void this.resync(sessionId);
+					}
 				}
 				this.wasConnected = true;
+				this.instanceId = state.instanceId;
 			}),
 		);
-		if (client.connection.status === "connected") this.wasConnected = true;
+		if (client.connection.status === "connected") {
+			this.wasConnected = true;
+			this.instanceId = client.connection.instanceId;
+		}
 	}
 
 	get(sessionId: string): SessionState | undefined {
 		return this.tracked.get(sessionId)?.state;
+	}
+
+	/**
+	 * True while the session is being brought up to date after a reconnect (replay, snapshot or reopen).
+	 * Clients should hold back writes (prompts, interaction answers) until it is false: the state shown
+	 * may be stale, e.g. an approval that was already answered elsewhere.
+	 */
+	isSyncing(sessionId: string): boolean {
+		const tracked = this.tracked.get(sessionId);
+		return tracked !== undefined && (tracked.resyncing || tracked.reopening !== undefined);
 	}
 
 	isUnloaded(sessionId: string): boolean {
@@ -192,10 +212,32 @@ export class SessionMirror {
 		}
 	}
 
+	private async reopenAfterRestart(sessionId: string): Promise<void> {
+		const tracked = this.tracked.get(sessionId);
+		if (!tracked?.state.sessionPath) {
+			this.forget(sessionId);
+			return;
+		}
+		// Replace the tracking object so an outstanding attach cannot overwrite the new process.
+		const replacement: Tracked = { state: tracked.state, seq: tracked.seq, resyncing: true, buffered: [] };
+		this.tracked.set(sessionId, replacement);
+		this.emit(sessionId);
+		try {
+			const snapshot = await this.client.request("sessions.open", { sessionPath: tracked.state.sessionPath });
+			if (this.tracked.get(sessionId) !== replacement) return;
+			if (snapshot.state.sessionId !== sessionId) this.forget(sessionId);
+			this.adopt(snapshot, true);
+			for (const envelope of replacement.buffered.sort((a, b) => a.seq - b.seq)) this.handleEnvelope(envelope);
+		} catch {
+			if (this.tracked.get(sessionId) === replacement) this.forget(sessionId);
+		}
+	}
+
 	private async resync(sessionId: string): Promise<void> {
 		const tracked = this.tracked.get(sessionId);
 		if (!tracked || tracked.unloaded || tracked.resyncing) return;
 		tracked.resyncing = true;
+		this.emit(sessionId);
 		const startSeq = tracked.seq;
 		try {
 			const result = await this.client.request("sessions.attach", { sessionId, sinceSeq: tracked.seq });
@@ -226,16 +268,15 @@ export class SessionMirror {
 		} catch (error) {
 			if (this.tracked.get(sessionId) !== tracked || tracked.unloaded) return;
 			tracked.resyncing = false;
-			if (this.client.connection.status !== "connected") return;
+			if (this.client.connection.status !== "connected") {
+				this.emit(sessionId);
+				return;
+			}
 			// The backend no longer has the session loaded (e.g. it restarted): reopen it from its file.
 			const sessionPath = tracked.state.sessionPath;
 			if (error instanceof AgentClientError && error.code === "not_found" && sessionPath) {
-				try {
-					this.adopt(await this.client.request("sessions.open", { sessionPath }), true);
-					return;
-				} catch {
-					// fall through
-				}
+				await this.reopenAfterRestart(sessionId);
+				return;
 			}
 			this.forget(sessionId);
 		}

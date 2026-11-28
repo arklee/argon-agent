@@ -29,7 +29,7 @@ export async function listDir(
 	return { path: target, parent: parent !== target ? parent : undefined, entries };
 }
 
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 /**
  * Store a file the client uploaded (browsers cannot hand over paths) under `$ARGON_HOME/uploads`, so
@@ -38,15 +38,19 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export async function saveUpload(argonHome: string, name: string, base64: string): Promise<{ path: string }> {
 	const data = Buffer.from(base64, "base64");
 	if (data.length > MAX_UPLOAD_BYTES) throw new Error(`File too large (max ${MAX_UPLOAD_BYTES / 1024 / 1024} MB)`);
-	const safeName =
-		basename(name)
-			.replace(/[^\w.\- ]+/g, "_")
-			.slice(0, 120) || "file";
-	const dir = join(argonHome, "uploads", new Date().toISOString().slice(0, 10), randomUUID().slice(0, 8));
-	await mkdir(dir, { recursive: true, mode: 0o700 });
-	const path = join(dir, safeName);
+	const path = await uploadDestination(argonHome, name);
 	await writeFile(path, data, { mode: 0o600 });
 	return { path };
+}
+
+/** Shared destination policy for whole-frame and chunked uploads. */
+export async function uploadDestination(argonHome: string, name: string): Promise<string> {
+	const safeName = basename(name)
+		.replace(/[^\w.\- ]+/g, "_")
+		.slice(0, 120);
+	const dir = join(argonHome, "uploads", new Date().toISOString().slice(0, 10), randomUUID().slice(0, 8));
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	return join(dir, !safeName || safeName === "." || safeName === ".." ? "file" : safeName);
 }
 
 const MAX_TEXT_BYTES = 1024 * 1024;
