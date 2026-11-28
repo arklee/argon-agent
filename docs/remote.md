@@ -247,6 +247,8 @@ backend 增加 Unix socket 监听模式，运行时 CLI 先实现 `bridge` 子�
 
 首版统一使用手动粘贴回调 URL 或授权码（auth 流程 API 已有 prompt/respond）。3.2 验收前核查 pi 各 provider 的实现，确认都能走手动输入；不支持的 provider 在远端环境里标为“暂不支持登录，请改用 API key”。回调隧道作为后续增强。
 
+核查结论（2026-11-29，pi 1.7.0）：pi-ai 的 OAuth 统一经 `callback-server.js` 让本地回调与手动输入竞争（`manual_code` prompt），远端 backend 上回调监听在远端 localhost、浏览器跳转失败，用户粘贴地址栏 URL 即可完成。Anthropic 另有 copy-code 回调页；OpenAI Codex、GitHub Copilot、xAI、Kimi、Meta、Radius 有设备码流程，不依赖回调。MCP 登录（pi-mcp `waitForLoopbackSignIn`）同样支持粘贴重定向 URL，Argon 经 `oauth` 交互卡片收集。因此内置 provider 都无需标“暂不支持”；magpie 插件 provider 由插件实现，需逐个实测。界面上，远端环境的 `manual_code` 输入和 MCP `oauth` 卡片会说明“localhost 页面打不开属正常，复制地址栏完整网址”。真实账号登录验收仍未做。
+
 ### 11. Windows
 
 Windows 首版只支持 WSL，不支持通过 SSH 连接服务器（Windows 自带 `ssh.exe` 的差异较多）。
@@ -372,6 +374,22 @@ desktop 内置受信公钥列表（`packages/desktop/src/runtime-keys.ts`）。�
 - **桌面端到端**（SSH 测试机，开发签名）：全新主机显示“未安装”与安装按钮；安装全程 6.2 s（本机上传快），完成后自动连上并报告版本；“重启远端服务”真实停掉旧进程并由重连拉起新进程，staging 已清理。
 - 修正：还不知道远端架构时，desktop 原本只找 x64 的包，导致只有 arm64 包时不显示安装按钮；改为架构未知时任取一个包显示提示，探测后再选对应架构。
 - 未验证：x64 包与 CI；慢链路下的续传（逻辑有单元测试）；真实的新旧版本升级（需要两个版本的包）；正式签名密钥尚未生成。
+
+### 18. 3.2 第三阶段实测结论
+
+2026-11-29：
+
+- **注销后存活**（VMPal Ubuntu 26.04 arm64、systemd 259，`systemctl isolate multi-user.target` 去掉图形会话，经真实 sshd/PAM 登录，运行包经 `bootstrap.sh` 两阶段安装）：
+  - 默认（`KillUserProcesses=no`、无 linger）→ detached，`persistent: true`。SSH 断开后会话进入 `closing`，logind 因 scope 内仍有进程而保留用户和 `/run/user/<uid>`，socket 一直可达；重新连接 `start` 复用同一服务。
+  - `KillUserProcesses=yes`、无 linger → detached，`persistent: false` + `warning: "kill-user-processes"`；断开后服务被清理，下次连接重新拉起。
+  - `KillUserProcesses=yes` + linger → `systemd-run --user` transient unit（`user@<uid>.service/app.slice/argon-<hash>.service`），断开后存活；`stop` + `wait-stopped` 正常收尾，unit 消失。
+  - 注意：有图形登录会话时用户管理器和运行时目录一直存在，会掩盖无 linger 时的问题，验收必须在无其他会话的环境下做。
+- **探测脚本**在 dash 下输出新增的 `linger`、`systemd_user`；desktop 目前只记日志，启动方式仍由 `start` 时的 `launch-mode` 决定。
+- **同机共用 ARGON_HOME**（macOS 开发版，临时 ARGON_HOME）：先起常驻服务再开桌面 → 桌面经网关连接服务（`localMode: "service"`，不起内嵌 backend）；停掉服务 → 桌面拿到锁、起内嵌 backend 并重载；此时远端 `start` 返回 `unreachable`，提示可能被桌面占用。
+- **执行环境覆盖**：`ArgonSettings.shellEnvironment` 只在服务启动时读取（`serve` 在加载 pi 之前用独立的宽松读取器）；状态经 `EnvironmentInfo.shellEnvironment` 上报，内嵌 backend 不上报。
+
+- **SSH 测试机验收**（`npm run smoke:ssh`）：发现并修复并发 `start` 的竞态：服务启动期间锁已被持有而 `service.json` 未写出，另一个 `start` 原先立即返回 3（unreachable）；现在无 `service.json` 时视为“正在启动”，在同一 30 s 窗口内等待，有 `service.json` 但不可达才立即返回 3。桌面内嵌 backend 持锁时不写 `service.json`，所以远端 `start` 会等满 30 s 再报 unreachable。
+- **ControlMaster**（`npm run smoke:ssh -- --controlmaster`，本机 Docker）：冷连接 `start` 约 140 ms，复用 master 约 43 ms；`ssh -O exit` 或 SIGKILL master 后 bridge 在 10 ms 内以 255 退出、stderr 为空，`-O stop` 不影响已有 bridge；服务始终存活；容器重启后旧 master 立即失败（connection refused），不会挂起。结论：首版维持关闭，收益随 RTT 增大，以后可做成按连接的选项。
 
 ## 实施顺序与验收
 
