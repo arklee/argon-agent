@@ -9,6 +9,17 @@ import "./index.css";
 // Presentation-only hint from the desktop shell; grants no native capabilities.
 const windowChrome = new URLSearchParams(window.location.search).get("windowChrome");
 if (windowChrome === "darwin" || windowChrome === "win32") document.documentElement.dataset.windowChrome = windowChrome;
+// The native material shows through only while the window is focused; unfocused, the sidebar is solid again.
+if (new URLSearchParams(window.location.search).get("windowMaterial") === "1") {
+	const root = document.documentElement;
+	const sync = () => {
+		if (document.hasFocus()) root.dataset.windowMaterial = "";
+		else delete root.dataset.windowMaterial;
+	};
+	window.addEventListener("focus", sync);
+	window.addEventListener("blur", sync);
+	sync();
+}
 
 applyFonts();
 initTheme();

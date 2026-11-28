@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, release } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { DesktopConnections, DesktopLinkState } from "@argon/shared";
@@ -143,6 +143,9 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 app.on("second-instance", () => focusWindow());
 const integratedChrome = process.platform === "darwin" || process.platform === "win32";
+// Translucent sidebar: macOS vibrancy, Windows 11 22H2+ (build 22621) Mica. The renderer keeps the chat pane opaque.
+const windowMaterial =
+	process.platform === "darwin" || (process.platform === "win32" && Number(release().split(".")[2] ?? 0) >= 22621);
 const overlayColors = () => ({
 	color: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
 	symbolColor: nativeTheme.shouldUseDarkColors ? "#eeeeee" : "#202020",
@@ -184,6 +187,14 @@ async function loadWindow(): Promise<void> {
 			...(integratedChrome ? { titleBarStyle: "hidden" as const } : {}),
 			...(process.platform === "darwin" ? { trafficLightPosition: { x: 12, y: 17 } } : {}),
 			...(process.platform === "win32" ? { titleBarOverlay: overlayColors(), autoHideMenuBar: true } : {}),
+			...(windowMaterial
+				? {
+						backgroundColor: "#00000000",
+						...(process.platform === "darwin"
+							? { vibrancy: "sidebar" as const, visualEffectState: "followWindow" as const }
+							: { backgroundMaterial: "mica" as const }),
+					}
+				: {}),
 			width: 1200,
 			height: 820,
 			minWidth: 760,
@@ -222,6 +233,7 @@ async function loadWindow(): Promise<void> {
 	}
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
 	if (integratedChrome) url.searchParams.set("windowChrome", process.platform);
+	if (windowMaterial) url.searchParams.set("windowMaterial", "1");
 	// Changing only the fragment can be a same-document navigation. A remote id in the
 	// query ensures switching discards all renderer state, including service → embedded.
 	if (activeId !== "local") url.searchParams.set("connection", activeId);

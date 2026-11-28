@@ -188,7 +188,7 @@ export function Sidebar() {
 				inert={collapsed}
 				style={{ width: collapsed ? 0 : width }}
 				className={cn(
-					"shrink-0 overflow-hidden bg-sidebar text-sidebar-foreground",
+					"window-sidebar shrink-0 overflow-hidden bg-sidebar text-sidebar-foreground",
 					!resizing && "transition-[width] duration-200 ease-out motion-reduce:transition-none",
 				)}
 			>
