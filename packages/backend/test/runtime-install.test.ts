@@ -1,17 +1,42 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createGunzip, gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { install } from "../src/remote/install/installer.ts";
 import { extractTar } from "../src/remote/install/tar.ts";
+
+// Keep GC tests independent of the host's procfs permissions (e.g. systemd --user on CI).
+const proc = vi.hoisted(() => ({ root: undefined as string | undefined, deniedPid: undefined as string | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs/promises")>();
+	const redirect = (path: unknown) =>
+		typeof path === "string" && proc.root && (path === "/proc" || path.startsWith("/proc/"))
+			? proc.root + path.slice(5)
+			: path;
+	return {
+		...fs,
+		readdir: (...args: Parameters<typeof fs.readdir>) => fs.readdir(redirect(args[0]) as (typeof args)[0], args[1]),
+		lstat: (...args: Parameters<typeof fs.lstat>) => fs.lstat(redirect(args[0]) as (typeof args)[0], args[1]),
+		readFile: (...args: Parameters<typeof fs.readFile>) => fs.readFile(redirect(args[0]) as (typeof args)[0], args[1]),
+		readlink: (...args: Parameters<typeof fs.readlink>) => {
+			if (proc.deniedPid && args[0] === `/proc/${proc.deniedPid}/exe`)
+				return Promise.reject(
+					Object.assign(new Error("procfs access denied"), { code: "EACCES", syscall: "readlink" }),
+				);
+			return fs.readlink(redirect(args[0]) as (typeof args)[0], args[1]);
+		},
+	};
+});
 
 const version = "1.2.3";
 const prefix = `argon-${version}/`;
 const cleanup: string[] = [];
 afterEach(async () => {
+	proc.root = undefined;
+	proc.deniedPid = undefined;
 	for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true });
 });
 async function directory() {
@@ -181,6 +206,7 @@ describe.skipIf(process.platform === "win32")("runtime activation", () => {
 		expect(await readlink(join(home, "current"))).toBe(`releases/${version}`);
 	});
 	it("retains current, previous and service version during collection", async () => {
+		proc.root = await directory();
 		const { home, stage } = await fixture();
 		await install(await stage());
 		await writeFile(join(home, "run/service.json"), JSON.stringify({ version }));
@@ -189,4 +215,32 @@ describe.skipIf(process.platform === "win32")("runtime activation", () => {
 		await install(await stage("4.0.0"));
 		expect((await readdir(join(home, "releases"))).sort()).toEqual([version, "3.0.0", "4.0.0"]);
 	});
+	it.skipIf(process.platform !== "linux")(
+		"keeps all releases when a same-user executable cannot be inspected",
+		async () => {
+			proc.root = await directory();
+			await mkdir(join(proc.root, "123"));
+			await writeFile(join(proc.root, "123/status"), "Name:\tsystemd\n");
+			proc.deniedPid = "123";
+			const { home, stage } = await fixture();
+			for (const v of [version, "2.0.0", "3.0.0", "4.0.0"]) await install(await stage(v));
+			expect((await readdir(join(home, "releases"))).sort()).toEqual([version, "2.0.0", "3.0.0", "4.0.0"]);
+		},
+	);
+	it.skipIf(process.platform !== "linux")(
+		"retains an old runtime used by a process without service metadata",
+		async () => {
+			proc.root = await directory();
+			await mkdir(join(proc.root, "123"));
+			await mkdir(join(proc.root, "456")); // A process which disappeared before reading exe.
+			const { home, stage } = await fixture();
+			await install(await stage());
+			await symlink(join(home, "releases", version, "node/bin/node"), join(proc.root, "123/exe"));
+			for (const v of ["2.0.0", "3.0.0", "4.0.0"]) await install(await stage(v));
+			expect((await readdir(join(home, "releases"))).sort()).toEqual([version, "3.0.0", "4.0.0"]);
+			await rm(join(proc.root, "123"), { recursive: true });
+			await install(await stage("5.0.0"));
+			expect((await readdir(join(home, "releases"))).sort()).toEqual(["4.0.0", "5.0.0"]);
+		},
+	);
 });
