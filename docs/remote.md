@@ -247,7 +247,7 @@ backend 增加 Unix socket 监听模式，运行时 CLI 先实现 `bridge` 子�
 
 首版统一使用手动粘贴回调 URL 或授权码（auth 流程 API 已有 prompt/respond）。3.2 验收前核查 pi 各 provider 的实现，确认都能走手动输入；不支持的 provider 在远端环境里标为“暂不支持登录，请改用 API key”。回调隧道作为后续增强。
 
-核查结论（2026-11-29，pi 1.7.0）：pi-ai 的 OAuth 统一经 `callback-server.js` 让本地回调与手动输入竞争（`manual_code` prompt），远端 backend 上回调监听在远端 localhost、浏览器跳转失败，用户粘贴地址栏 URL 即可完成。Anthropic 另有 copy-code 回调页；OpenAI Codex、GitHub Copilot、xAI、Kimi、Meta、Radius 有设备码流程，不依赖回调。MCP 登录（pi-mcp `waitForLoopbackSignIn`）同样支持粘贴重定向 URL，Argon 经 `oauth` 交互卡片收集。因此内置 provider 都无需标“暂不支持”；magpie 插件 provider 由插件实现，需逐个实测。界面上，远端环境的 `manual_code` 输入和 MCP `oauth` 卡片会说明“localhost 页面打不开属正常，复制地址栏完整网址”。真实账号登录验收仍未做。
+核查结论（2026-11-29，pi 1.7.0）：pi-ai 的 OAuth 统一经 `callback-server.js` 让本地回调与手动输入竞争（`manual_code` prompt），远端 backend 上回调监听在远端 localhost、浏览器跳转失败，用户粘贴地址栏 URL 即可完成。Anthropic 另有 copy-code 回调页；OpenAI Codex、GitHub Copilot、xAI、Kimi、Meta、Radius 有设备码流程，不依赖回调。MCP 登录（pi-mcp `waitForLoopbackSignIn`）同样支持粘贴重定向 URL，Argon 经 `oauth` 交互卡片收集。因此内置 provider 都无需标“暂不支持”；magpie 插件 provider 由插件实现，需逐个实测。界面上，远端环境的 `manual_code` 输入和 MCP `oauth` 卡片会说明“localhost 页面打不开属正常，复制地址栏完整网址”。2026-11-29 已完成 OpenAI Codex 浏览器 OAuth 的真实账号验收，详见第 18 节；其他 provider、设备码与 MCP 仍待验收。
 
 ### 11. Windows
 
@@ -393,6 +393,8 @@ desktop 内置受信公钥列表（`packages/desktop/src/runtime-keys.ts`）。�
 
 - **SSH 双向慢链路**（OrbStack，`npm run smoke:ssh -- --slow-link-only`）：测试机现在用 ingress → IFB 对入方向整形，并保留出方向 tbf；`npm run ssh-testbed -- throttle 256|off` 可在部署后切换。256 kbit/s 下独立上传 256 KiB 耗时 8614 ms；经生产 gateway 上传 4 MiB 随机数据耗时 138724 ms，SHA-256 一致，没有 link lost。测试强制检查测速和上传耗时下限，避免只检查 qdisc 存在而误报通过；收尾关闭限速、恢复 dev 服务。测试容器需 NET_ADMIN，Docker 内核需支持 IFB。
 - **运行包 CI**：[首次手动运行](https://github.com/arklee/argon-agent/actions/runs/46190948695) 的 linux-x64、linux-arm64 均完成构建和仓库外离线冒烟，并上传对应 artifact。该 workflow 不执行 release 清单签名或正式发布。
+
+- **真实 OAuth**（2026-11-29，OrbStack SSH 测试机）：用户在浏览器完成 OpenAI Codex 授权，远端 `auth.flows` 返回 succeeded，`providers.list` 返回 `openai-codex` 的 stored OAuth。使用独立空目录和 `openai-codex/gpt-6-luna`，三次无工具的固定文本请求分别在 2220 / 1012 / 2240 ms 内成功：首次登录后、关闭客户端并重新连接后、`stop` → `wait-stopped` → `start` 后。普通重连保持同一 PID/instanceId；重启从 PID 612 变为 994，instanceId 改变，现有客户端自动重连，重新打开原 sessionPath 后恢复前两轮历史，凭据仍可用于新请求，无需再次登录。测试没有读取或复制凭据内容。设备码、其他 provider、MCP、magpie 插件以及过期刷新不在本次验收范围内。
 
 ## 实施顺序与验收
 

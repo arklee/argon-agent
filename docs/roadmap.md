@@ -55,7 +55,7 @@
 - [x] Provider 与登录：`auth.*` 协议，登录流程由 backend 持有（`AuthFlows`），任何客户端可应答；设置页里加/换/删 API key、OAuth 登录登出，模型选择器里有“Manage providers…”入口；magpie 社区插件的安装/移除（需二次确认）
 - [x] 社区提供方插件更新：搜索结果版本高于已安装版本时显示“更新”，二次确认后安装指定版本；不覆盖手动配置的插件。
 - [x] 自定义 provider / 模型：设置页“提供方”可添加兼容 OpenAI / Anthropic / Google 的端点（模板：Ollama、LM Studio、vLLM），填写 Base URL、API 协议、密钥（字面量 / `$ENV` / `!command`）、请求头和模型列表，OpenAI 兼容端点可一键获取模型列表；内置 provider 可设自定义端点（Base URL、请求头）。都写入 `$ARGON_HOME/agent/models.json`（`ModelsConfigStore`：先用临时 ModelRuntime 按 pi 的 schema 校验，再原子写入并 `refresh`；表单只改它管的字段，其余字段保留）。另有“编辑 JSON”直接编辑整个 models.json（带版本号防覆盖）。结构化保存会丢掉文件里的注释
-- [ ] 用真实浏览器 OAuth（auth_url 回调、device code）完整走一遍登录；目前只验证了 select 提示和取消
+- [ ] 用真实浏览器 OAuth（auth_url 回调、device code）完整走一遍登录；2026-11-29 OpenAI Codex 浏览器登录已在 SSH 环境通过，模型请求、客户端重连、backend 重启后请求均成功；device code 仍待验收
 - [x] 权限设置持久化：默认权限模式、"总是允许"的规则（`$ARGON_HOME/settings.json`；bash 规则按命令前缀，含管道/重定向等的命令永远询问），审批卡片上可直接添加，设置页里可删除
 - [x] 每个会话的模型、思考级别、权限模式，重新打开会话时恢复（模型和思考级别由 pi 从会话文件恢复，权限模式存为 `argon.permission_mode` 自定义条目；恢复失败时作为 model 诊断显示；`npm run smoke` 覆盖）
 - [x] 模型选择器支持输入搜索模型和 provider
@@ -160,7 +160,7 @@
 - [x] CI：`runtime.yml` 增加手动触发；2026-11-29 [首次运行](https://github.com/arklee/argon-agent/actions/runs/46190948695) 的 x64 `ubuntu-latest`、arm64 `ubuntu-24.04-arm` 构建与离线冒烟均通过，两份 artifact 已生成；正式 release 签名与附件发布仍待发布验证
 - [x] 升级：安装立即切换 `current` 但不打断运行中的服务；界面提示“有新版本”→ 安装 →“重启远端服务”（确认框列出将被中断的任务数）；重启 = stop + wait-stopped（未确认则不继续）+ 重连拉起新版本；已在测试机实测安装与重启
 - [x] 模型/MCP OAuth 远端回调方案：核查 pi 1.7.0，内置 provider 均有手动粘贴（Anthropic、OpenAI ChatGPT/Codex、OpenRouter、Radius）或设备码（Copilot、xAI、Kimi、Meta、Codex）路径，MCP 登录也有粘贴重定向 URL；远端环境里两处输入框显示“localhost 页面打不开属正常，复制地址栏完整网址”的提示
-- [ ] 模型/MCP OAuth 真实登录验收（需要真实账号；magpie 插件 provider 逐个确认）
+- [ ] 模型/MCP OAuth 真实登录验收：2026-11-29 OpenAI Codex 浏览器 OAuth 已通过，`gpt-6-luna` 首次请求、客户端重连后请求、backend 重启后请求均成功，远端凭据与会话历史保留；其他 provider、设备码、MCP 和 magpie 插件仍待逐个验收
 - [x] 测试环境：`npm run ssh-testbed -- up|down`（Docker Debian sshd，`AllowTcpForwarding no`、精简 PATH、独立密钥与 known_hosts、可选 `--throttle`）+ `npm run remote:dev-deploy`（rsync 源码，`current` 指向 dev 启动器）；desktop 开发版用 `ARGON_SSH_CONFIG` 指定 ssh 配置
 - [x] 注销后存活在完整 systemd/PAM 的 VM 上验收（2026-11-29，Ubuntu 26.04 arm64，见 remote.md 18）
 - [x] 同机本机桌面与常驻服务共用 ARGON_HOME：main 先取所有者锁，取到则内嵌 backend 并持锁到退出；锁被占且 socket 可连则经网关连接常驻服务（`localMode: "service"`，环境菜单显示“常驻服务”）；锁被占但不可达则显示失败页、不起第二份；常驻服务停掉后自动改为内嵌并重载。2026-11-29 在 macOS 开发版实测连接、回退和 `start` 拒绝（提示可能被桌面占用）
@@ -313,3 +313,5 @@
 - [x] `npm run smoke` 的 "Write diff" 步骤还在读 D17 之前的 `ToolCallState.diff`，GPT 模型下也不会用 write：改为检查 `diffs`，并接受 write 或 apply_patch
 - [ ] `scripts/*.ts` 不在任何 typecheck 里（tsx 直接运行），协议改字段时冒烟脚本不会报错，上面的 `diff` → `diffs` 就是这样漏掉的
 - [ ] `npm run smoke` 直接使用真实的 `~/.argon`，会继承用户设置（例如默认工具预设为 codemode_only 时 "Sandboxed bash" 会失败）；可以让冒烟使用临时 `ARGON_HOME`，只复制凭据和 environment.json
+
+- [ ] 常规 CI 的远程测试失败（[2026-11-29 分支运行](https://github.com/arklee/argon-agent/actions/runs/46191321731)）：`remote.test.ts` 的 5 MiB bridge 往返超出 5 s；运行包版本清理测试 `retains current, previous and service version during collection` 断言失败。需独立定位；`runtime.yml` 两个架构的构建与离线冒烟已通过。
