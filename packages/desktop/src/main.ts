@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { DesktopConnections, DesktopLinkState } from "@argon/shared";
 import {
 	app,
 	BrowserWindow,
@@ -15,9 +16,15 @@ import {
 	Tray,
 	utilityProcess,
 } from "electron";
+import { type RunningGateway, startGateway } from "../../backend/src/remote/gateway.ts";
 import { desktopShellEnvironment } from "../../backend/src/shell-environment.ts";
 import { en } from "../../web/src/i18n/locales/en.ts";
 import { zhCN } from "../../web/src/i18n/locales/zh-CN.ts";
+import { createConnections } from "./connections.ts";
+import { createRuntimeManager } from "./runtime/manager.ts";
+import { createPackageSource } from "./runtime/package.ts";
+import { createRuntimeTransport } from "./runtime/transport.ts";
+import { RUNTIME_PUBLIC_KEYS } from "./runtime-keys.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const origin = "argon://app";
@@ -31,6 +38,98 @@ let quitting = false;
 let stopped = false;
 let backendUrl: string | undefined;
 let restarts = 0;
+let gateway: RunningGateway | undefined;
+let gatewayClosed = false;
+let activeId = "local";
+let link: DesktopLinkState | undefined;
+let switching = Promise.resolve();
+let runtime: ReturnType<typeof createRuntimeManager>;
+let catalog: Awaited<ReturnType<typeof createConnections>>;
+function emitLink(state: DesktopLinkState): void {
+	if (state.connectionId !== activeId || quitRequested) return;
+	link = state;
+	if (window && !window.isDestroyed()) window.webContents.send("argon:connections:link-state", state);
+}
+function workerPath(name: "backend" | "bridge"): string {
+	return app.isPackaged
+		? resolve(`${app.getAppPath()}.unpacked`, `out/main/${name}.js`)
+		: resolve(directory, `${name}.js`);
+}
+function checkSender(event: Electron.IpcMainInvokeEvent): void {
+	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)
+		throw new Error("Unauthorized connection request");
+}
+ipcMain.handle("argon:connections:list", (event): DesktopConnections => {
+	checkSender(event);
+	return {
+		activeId,
+		connections: catalog.connections,
+		...(catalog.connections.find((c) => c.id === activeId)?.kind === "ssh" ? { runtime: runtime.info(activeId) } : {}),
+		...(link ? { link } : {}),
+		...(catalog.identityChange ? { identityChange: catalog.identityChange } : {}),
+	};
+});
+ipcMain.handle("argon:connections:switch", (event, id: unknown) => {
+	checkSender(event);
+	if (typeof id !== "string" || !catalog.connections.some((entry) => entry.id === id))
+		throw new Error("Unknown connection id");
+	const change = switching.then(async () => {
+		if (quitRequested) throw new Error("Application is quitting");
+		if (id === activeId) return;
+		await catalog.switchTo(id);
+		activeId = id;
+		link = undefined;
+		// Do not await navigation: it destroys the frame awaiting this IPC reply.
+		void loadWindow().catch(() => console.error("Could not load environment window"));
+	});
+	switching = change.catch(() => {});
+	return change;
+});
+function connectionMutation(
+	event: Electron.IpcMainInvokeEvent,
+	value: unknown,
+	action: (value: string) => Promise<unknown>,
+) {
+	checkSender(event);
+	if (typeof value !== "string") throw new TypeError("Expected a string");
+	const change = switching.then(() => {
+		if (quitRequested) throw new Error("Application is quitting");
+		return action(value);
+	});
+	switching = change.then(
+		() => {},
+		() => {},
+	);
+	return change;
+}
+if (process.platform !== "win32") {
+	ipcMain.handle("argon:connections:ssh-hosts", (event) => {
+		checkSender(event);
+		return catalog.sshHosts();
+	});
+	ipcMain.handle("argon:connections:add-ssh", (event, alias: unknown) =>
+		connectionMutation(event, alias, (value) => catalog.addSsh(value)),
+	);
+}
+ipcMain.handle("argon:connections:remove", (event, id: unknown) =>
+	connectionMutation(event, id, (value) => catalog.remove(value)),
+);
+ipcMain.handle("argon:connections:confirm-identity", (event, id: unknown) =>
+	connectionMutation(event, id, async (value) => {
+		await catalog.confirmIdentity(value);
+		link = undefined;
+		// Force a new document even though this connection's URL is unchanged.
+		void loadWindow().catch(() => console.error("Could not load environment window"));
+	}),
+);
+for (const [channel, action] of [
+	["install", "install"],
+	["restart", "restart"],
+] as const) {
+	ipcMain.handle(`argon:connections:${channel}`, (event, id: unknown) =>
+		connectionMutation(event, id, (value) => runtime[action](value)),
+	);
+}
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
 // Electron keys the lock on userData; the smoke run uses its own so it can run beside a real instance.
 if (process.env.ARGON_DESKTOP_SMOKE) app.setPath("userData", resolve(process.env.ARGON_DESKTOP_SMOKE, "electron"));
@@ -64,7 +163,7 @@ function external(url: string): void {
 /** Brings back the existing window; only creates and loads one when there is none (reloading would drop page state). */
 function focusWindow(): void {
 	if (!window || window.isDestroyed()) {
-		if (!quitRequested) void loadWindow().catch((error) => console.error(error));
+		if (!quitRequested) void loadWindow().catch(() => console.error("Could not load environment window"));
 		return;
 	}
 	if (window.isMinimized()) window.restore();
@@ -117,27 +216,28 @@ async function loadWindow(): Promise<void> {
 	}
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
 	if (integratedChrome) url.searchParams.set("windowChrome", process.platform);
-	url.hash = new URLSearchParams({ token, backend: backendUrl }).toString();
+	// Changing only the fragment can be a same-document navigation. A remote id in the
+	// query ensures switching discards all renderer state; the local URL stays unchanged.
+	if (activeId !== "local") url.searchParams.set("connection", activeId);
+	url.hash = new URLSearchParams(
+		activeId === "local" ? { token, backend: backendUrl } : { token: gateway!.token, backend: gateway!.url(activeId) },
+	).toString();
 	await window.loadURL(url.toString());
 }
 
 function startBackend(): void {
-	const worker = utilityProcess.fork(
-		app.isPackaged ? resolve(`${app.getAppPath()}.unpacked`, "out/main/backend.js") : resolve(directory, "backend.js"),
-		[],
-		{
-			cwd: app.getPath("home"),
-			env: {
-				...backendEnvironment,
-				...(app.isPackaged ? { ARGON_BUNDLED_TOOLS: join(process.resourcesPath, "search-tools") } : {}),
-				ARGON_HOST: "127.0.0.1",
-				ARGON_PORT: backendUrl ? new URL(backendUrl).port : "0",
-				ARGON_TOKEN: token,
-				ARGON_ALLOWED_ORIGINS: rendererUrl ? new URL(rendererUrl).origin : origin,
-			},
-			stdio: "pipe",
+	const worker = utilityProcess.fork(workerPath("backend"), [], {
+		cwd: app.getPath("home"),
+		env: {
+			...backendEnvironment,
+			...(app.isPackaged ? { ARGON_BUNDLED_TOOLS: join(process.resourcesPath, "search-tools") } : {}),
+			ARGON_HOST: "127.0.0.1",
+			ARGON_PORT: backendUrl ? new URL(backendUrl).port : "0",
+			ARGON_TOKEN: token,
+			ARGON_ALLOWED_ORIGINS: rendererUrl ? new URL(rendererUrl).origin : origin,
 		},
-	);
+		stdio: "pipe",
+	});
 	child = worker;
 	worker.stdout?.on("data", (data) => process.stderr.write(data));
 	worker.stderr?.on("data", (data) => process.stderr.write(data));
@@ -148,8 +248,8 @@ function startBackend(): void {
 		backendUrl = message.url;
 		console.error(`Desktop backend ready (Node ${message.node})`);
 		if (!window)
-			void loadWindow().catch((error) => {
-				console.error(error);
+			void loadWindow().catch(() => {
+				console.error("Could not load environment window");
 				app.quit();
 			});
 		// Existing clients reconnect to the same address and recover via SessionMirror.
@@ -185,11 +285,17 @@ function startBackend(): void {
 
 app.on("before-quit", (event) => {
 	quitRequested = true;
-	if (stopped || !child) return;
+	if ((stopped || !child) && (!gateway || gatewayClosed)) return;
 	event.preventDefault();
 	if (quitting) return;
 	quitting = true;
-	child.postMessage("shutdown");
+	if (gateway) {
+		void gateway.close().then(() => {
+			gatewayClosed = true;
+			app.quit();
+		});
+	}
+	child?.postMessage("shutdown");
 	setTimeout(() => {
 		child?.kill();
 		stopped = true;
@@ -263,6 +369,62 @@ void app
 			return net.fetch(pathToFileURL(path).toString());
 		});
 		backendEnvironment = await desktopShellEnvironment();
+		catalog = await createConnections(
+			join(app.getPath("userData"), "connections.json"),
+			app.isPackaged,
+			workerPath("bridge"),
+			backendEnvironment,
+			emitLink,
+		);
+		const dist = !app.isPackaged ? backendEnvironment.ARGON_RUNTIME_DIST : undefined;
+		runtime = createRuntimeManager({
+			source:
+				app.isPackaged || dist
+					? createPackageSource({
+							version: app.getVersion(),
+							cache: join(app.getPath("userData"), "runtime-cache"),
+							dist,
+							keys: [
+								...RUNTIME_PUBLIC_KEYS,
+								...(!app.isPackaged && backendEnvironment.ARGON_RUNTIME_PUBKEY
+									? [backendEnvironment.ARGON_RUNTIME_PUBKEY]
+									: []),
+							],
+							fetch: (url) => net.fetch(url),
+						})
+					: undefined,
+			transport: createRuntimeTransport(app.isPackaged, backendEnvironment),
+			authorize: catalog.runtimeAlias,
+			suspend: catalog.suspend,
+			changed: () => {
+				if (link) emitLink(link);
+			},
+			emit: (state) => {
+				if (state.connectionId === activeId && window && !window.isDestroyed())
+					window.webContents.send("argon:connections:install-state", state);
+			},
+			reload: (id, restart) => {
+				if (
+					id === activeId &&
+					(restart ||
+						(link?.state === "lost" && (link.failure === "runtime_missing" || link.failure === "unsupported")))
+				)
+					void loadWindow().catch(() => console.error("Could not load environment window"));
+			},
+		});
+		void runtime.refresh().catch(() => console.error("Runtime manifest unavailable"));
+		activeId = catalog.activeId;
+		gateway = await startGateway({
+			allowedOrigins: [rendererUrl ? new URL(rendererUrl).origin : origin],
+			resolveTarget: catalog.resolveTarget,
+			inspectWelcome: async (id, welcome) => {
+				const error = await catalog.inspectWelcome(id, welcome);
+				const version = catalog.remoteVersion(id);
+				if (!error && version) runtime.remoteVersion(id, version);
+				return error;
+			},
+		});
+		gateway.onLinkState((state) => emitLink(catalog.mergeLink(state)));
 		if (!quitRequested) startBackend();
 	})
 	.catch((error) => {

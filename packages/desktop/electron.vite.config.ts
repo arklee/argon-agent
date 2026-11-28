@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -7,12 +8,15 @@ const path = (value: string) => fileURLToPath(new URL(value, import.meta.url));
 
 export default defineConfig({
 	main: {
+		define: {
+			__ARGON_VERSION__: JSON.stringify(JSON.parse(readFileSync(path("./package.json"), "utf8")).version),
+		},
 		build: {
 			externalizeDeps: false,
 			rollupOptions: {
 				// Compile workspace TS, but preserve every third-party package's runtime layout.
 				external: [/^(?!@argon\/|\.{1,2}(?:\/|$)|[A-Za-z]:[\\/])[^/\\\0]/],
-				input: { index: path("./src/main.ts"), backend: path("./src/backend.ts") },
+				input: { index: path("./src/main.ts"), backend: path("./src/backend.ts"), bridge: path("./src/bridge.ts") },
 			},
 		},
 	},

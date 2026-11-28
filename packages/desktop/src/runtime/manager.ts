@@ -1,0 +1,137 @@
+import type { DesktopInstallState, DesktopRuntimeInfo } from "@argon/shared";
+import bootstrapScript from "../../../backend/src/remote/install/bootstrap.sh?raw";
+import probeScript from "../../../backend/src/remote/install/probe.sh?raw";
+import { parseProbe, unsupported, updateAvailable } from "./model.ts";
+import type { createPackageSource } from "./package.ts";
+import type { createRuntimeTransport } from "./transport.ts";
+
+export function createRuntimeManager(options: {
+	source?: ReturnType<typeof createPackageSource>;
+	transport: ReturnType<typeof createRuntimeTransport>;
+	authorize: (id: string) => Promise<string>;
+	emit: (state: DesktopInstallState) => void;
+	changed: () => void;
+	reload: (id: string, restart: boolean) => void;
+	suspend: (id: string, suspended: boolean) => void | Promise<void>;
+}) {
+	const infos = new Map<string, DesktopRuntimeInfo>();
+	const queues = new Map<string, Promise<void>>();
+	const arches = new Map<string, string>();
+	let manifest: Awaited<ReturnType<NonNullable<typeof options.source>["manifest"]>> | undefined;
+	let loading: Promise<void> | undefined;
+	function info(id: string): DesktopRuntimeInfo {
+		let value = infos.get(id);
+		if (!value) {
+			value = { updateAvailable: false };
+			infos.set(id, value);
+		}
+		// Before the probe tells the arch, any artifact is enough to offer the install (x64 first; sizes are close).
+		const arch = arches.get(id);
+		const artifact =
+			arch !== undefined
+				? manifest?.artifacts.find((a) => a.arch === arch)
+				: (manifest?.artifacts.find((a) => a.arch === "x64") ?? manifest?.artifacts[0]);
+		value.available = artifact && manifest ? { version: manifest.version, size: artifact.size } : undefined;
+		value.updateAvailable = updateAvailable(value.available?.version, value.remoteVersion);
+		return value;
+	}
+	async function refresh() {
+		if (!options.source) return;
+		if (!loading)
+			loading = options.source
+				.manifest()
+				.then((value) => {
+					manifest = value;
+					options.changed();
+				})
+				.finally(() => {
+					loading = undefined;
+				});
+		await loading;
+	}
+	function emit(id: string, phase: DesktopInstallState["phase"], extra: Partial<DesktopInstallState> = {}) {
+		const state = { connectionId: id, phase, ...extra };
+		info(id).install = state;
+		options.emit(state);
+	}
+	function serialize(id: string, action: () => Promise<void>) {
+		const next = (queues.get(id) ?? Promise.resolve()).then(action);
+		const tail = next.catch(() => {});
+		queues.set(id, tail);
+		void tail.then(() => {
+			if (queues.get(id) === tail) queues.delete(id);
+		});
+		return next;
+	}
+	return {
+		info,
+		refresh,
+		remoteVersion(id: string, version: string) {
+			info(id).remoteVersion = version;
+			options.changed();
+		},
+		install: (id: string) =>
+			serialize(id, async () => {
+				try {
+					const alias = await options.authorize(id);
+					emit(id, "probing");
+					const probe = parseProbe(await options.transport.probe(alias, probeScript));
+					arches.set(id, probe.arch ?? "");
+					await refresh();
+					if (!manifest || !options.source) throw new Error("No runtime package is available");
+					const artifact = manifest.artifacts.find((a) => a.arch === probe.arch);
+					const reason = unsupported(probe, artifact);
+					if (reason || !artifact) throw new Error(reason ?? "No runtime artifact");
+					const version = manifest.version;
+					emit(id, "downloading", { done: 0, total: artifact.size });
+					const path = await options.source.artifact(artifact, (done) =>
+						emit(id, "downloading", { done, total: artifact.size }),
+					);
+					await options.authorize(id);
+					emit(id, "uploading", { done: 0, total: artifact.size });
+					await options.transport.upload(alias, artifact.file, path, artifact.size, (done) =>
+						emit(id, "uploading", { done, total: artifact.size }),
+					);
+					emit(id, "installing");
+					await options.transport.bootstrap(alias, bootstrapScript, [
+						version,
+						artifact.file,
+						artifact.sha256,
+						String(artifact.size),
+					]);
+					emit(id, "done");
+					options.reload(id, false);
+				} catch (error) {
+					// Only our fixed errors cross IPC; filesystem/network exceptions can contain paths or credentials.
+					const message = safeMessage(error);
+					emit(id, "failed", { message });
+					throw new Error(message);
+				}
+			}),
+		restart: (id: string) =>
+			serialize(id, async () => {
+				try {
+					const alias = await options.authorize(id);
+					await options.suspend(id, true);
+					emit(id, "restarting");
+					await options.transport.restart(alias);
+					await options.suspend(id, false);
+					emit(id, "done");
+					options.reload(id, true);
+				} catch (error) {
+					// Keep automatic start blocked after an unconfirmed stop; only an explicit retry may resume it.
+					const message = safeMessage(error);
+					emit(id, "failed", { message });
+					throw new Error(message);
+				}
+			}),
+	};
+}
+function safeMessage(error: unknown): string {
+	const message = error instanceof Error ? error.message : "";
+	return /^(Runtime |Remote |Unsupported remote |Missing remote commands: |No runtime |Invalid runtime |Invalid remote staging size; |Another runtime |A different package |SSH |Could not launch SSH$|Stop not confirmed$)/.test(
+		message,
+	) && !/[\r\n/\\]/.test(message)
+		? message
+		: "Runtime operation failed";
+}
