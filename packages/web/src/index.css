@@ -339,18 +339,19 @@ body {
 
 /*
  * Native window material (macOS vibrancy, Windows 11 Mica) shows through wherever the page is
- * transparent. Only the app shell opts in: the sidebar lets it through, the chat pane stays opaque,
+ * transparent. Only the app shell opts in: the sidebar tints it, the chat pane stays opaque,
  * and every other screen (setup, errors) keeps the normal page background.
  */
 :root[data-window-material] body:has(.window-sidebar) {
 	background: transparent;
 }
 :root[data-window-material] .window-sidebar {
-	--sidebar: transparent;
+	--sidebar: oklch(0.97 0 0 / 85%);
 	--sidebar-accent: oklch(0 0 0 / 8%);
 	--sidebar-border: oklch(0 0 0 / 8%);
 }
 :root.dark[data-window-material] .window-sidebar {
+	--sidebar: oklch(0.235 0 0 / 85%);
 	--sidebar-accent: oklch(1 0 0 / 9%);
 	--sidebar-border: oklch(1 0 0 / 8%);
 }
