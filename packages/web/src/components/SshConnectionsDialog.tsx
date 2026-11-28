@@ -23,7 +23,7 @@ export function SshConnectionsDialog() {
 	const [busy, setBusy] = useState<string | undefined>();
 
 	useEffect(() => {
-		if (!manageOpen) return;
+		if (!manageOpen || useDesktop.getState().wslAvailable) return;
 		setHosts(undefined);
 		void sshHosts().then(setHosts, () => setHosts([]));
 	}, [manageOpen, sshHosts]);
@@ -40,7 +40,10 @@ export function SshConnectionsDialog() {
 	};
 
 	return (
-		<Dialog open={manageOpen} onOpenChange={(open) => useDesktop.setState({ manageOpen: open })}>
+		<Dialog
+			open={manageOpen && !useDesktop.getState().wslAvailable}
+			onOpenChange={(open) => useDesktop.setState({ manageOpen: open })}
+		>
 			<DialogContent className="sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>{t("environments.ssh.title")}</DialogTitle>

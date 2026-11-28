@@ -1,4 +1,4 @@
-import type { DesktopInstallState, DesktopRuntimeInfo } from "@argon/shared";
+import type { DesktopInstallState, DesktopRuntimeInfo, WslTarget } from "@argon/shared";
 import bootstrapScript from "../../../backend/src/remote/install/bootstrap.sh?raw";
 import probeScript from "../../../backend/src/remote/install/probe.sh?raw";
 import { parseProbe, unsupported, updateAvailable } from "./model.ts";
@@ -8,9 +8,10 @@ import type { createRuntimeTransport } from "./transport.ts";
 export function createRuntimeManager(options: {
 	source?: ReturnType<typeof createPackageSource>;
 	transport: ReturnType<typeof createRuntimeTransport>;
-	authorize: (id: string) => Promise<string>;
+	authorize: (id: string) => Promise<string | WslTarget>;
 	emit: (state: DesktopInstallState) => void;
 	changed: () => void;
+	stopped?: (id: string) => Promise<void>;
 	reload: (id: string, restart: boolean) => void;
 	suspend: (id: string, suspended: boolean) => void | Promise<void>;
 }) {
@@ -112,6 +113,21 @@ export function createRuntimeManager(options: {
 					throw new Error(message);
 				}
 			}),
+		stop: (id: string) =>
+			serialize(id, async () => {
+				try {
+					const target = await options.authorize(id);
+					await options.suspend(id, true);
+					emit(id, "stopping");
+					await options.transport.restart(target);
+					emit(id, "done");
+					await options.stopped?.(id);
+				} catch (error) {
+					const message = safeMessage(error);
+					emit(id, "failed", { message });
+					throw new Error(message);
+				}
+			}),
 		restart: (id: string) =>
 			serialize(id, async () => {
 				try {
@@ -133,7 +149,7 @@ export function createRuntimeManager(options: {
 }
 function safeMessage(error: unknown): string {
 	const message = error instanceof Error ? error.message : "";
-	return /^(Runtime |Remote |Unsupported remote |Missing remote commands: |No runtime |Invalid runtime |Invalid remote staging size; |Another runtime |A different package |SSH |Could not launch SSH$|Stop not confirmed$)/.test(
+	return /^(Runtime |Remote |Unsupported remote |Missing remote commands: |No runtime |Invalid runtime |Invalid remote staging size; |Another runtime |A different package |SSH |WSL |Could not launch SSH$|Stop not confirmed$)/.test(
 		message,
 	) && !/[\r\n/\\]/.test(message)
 		? message

@@ -98,7 +98,7 @@ $env:ARGON_SMOKE_MODEL = "openai-codex/gpt-6-luna"
 npm run smoke:desktop
 ```
 
-pi 会寻找 Git for Windows 提供的 Bash；非默认安装无法自动识别时，可在 Argon 设置中配置 `shellPath`，例如 `C:\Program Files\Git\bin\bash.exe`。不要把 WSL 项目路径直接当作 Windows backend 的项目路径：当前桌面 backend 运行在原生 Windows，WSL/SSH backend 切换仍属于远程阶段。
+pi 会寻找 Git for Windows 提供的 Bash；非默认安装无法自动识别时，可在 Argon 设置中配置 `shellPath`，例如 `C:\Program Files\Git\bin\bash.exe`。不要把 WSL 项目路径直接当作 Windows backend 的项目路径：本机 backend 运行在原生 Windows；WSL 2 项目请从环境菜单 →“WSL 连接…”选择发行版和 Linux 用户。桌面可安装 Linux runtime、保持后台运行，并提供“停止服务”。Windows 首版仍不支持 SSH 连接。
 
 `.github/workflows/desktop.yml` 在 Windows x64、macOS arm64 runner 上生成 NSIS / DMG 安装包、运行安全与路径测试以及无凭据的桌面冒烟，再上传安装包。该工作流仅由版本发布流程调用；普通分支推送和 PR 只运行 CI，不打包，也不发布 Release。工作流已配置，仍需 GitHub 实跑及实机验收。
 

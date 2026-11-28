@@ -24,7 +24,16 @@ export function connectionErrorText(error: ProtocolError, name: string): string 
 			});
 }
 
-const HINTED: DesktopLinkFailure[] = ["auth", "host_key", "runtime_missing", "unsupported", "network", "unreachable"];
+const HINTED: DesktopLinkFailure[] = [
+	"wsl_missing",
+	"wsl_keepalive",
+	"auth",
+	"host_key",
+	"runtime_missing",
+	"unsupported",
+	"network",
+	"unreachable",
+];
 
 function targetText(target: SshTarget | undefined): string {
 	if (!target) return "—";

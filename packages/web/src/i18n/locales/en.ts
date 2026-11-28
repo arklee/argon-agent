@@ -134,6 +134,8 @@ export const en = {
 		backendUrl: "Backend URL",
 		connect: "Connect",
 		failure: {
+			wsl_missing: "This WSL distribution no longer exists. Choose an installed distribution.",
+			wsl_keepalive: "The WSL background service could not be kept alive. Check Windows WMI/CIM access and try again.",
 			auth: "SSH could not log in to {{alias}}. Make sure `ssh {{alias}}` works in a terminal without a password prompt (key or ssh-agent), then try again.",
 			host_key:
 				"The host key of {{alias}} is unknown or has changed. Check it and confirm it with `ssh {{alias}}` in a terminal; Argon never accepts host keys itself.",
@@ -149,7 +151,7 @@ export const en = {
 		identity: {
 			before: "Before",
 			description:
-				"This connection now leads somewhere else than when you last used it. If you changed it on purpose (new server, reinstalled Argon), trust the new one; otherwise check your SSH config.",
+				"This connection now leads somewhere else than when you last used it. If you changed it on purpose (new server, reinstalled Argon), trust the new one; otherwise check the saved connection.",
 			now: "Now",
 			title: "This environment has changed",
 			trust: "Trust the new environment",
@@ -213,6 +215,15 @@ export const en = {
 		repeated: "×{{count, number}}",
 	},
 	environments: {
+		wsl: {
+			manage: "WSL connections…",
+			title: "WSL connections",
+			description:
+				"Choose a WSL 2 distribution and Linux user. Files and credentials stay in that environment. Background services keep WSL running until stopped.",
+			distribution: "Distribution",
+			user: "Linux user",
+			choose: "Choose…",
+		},
 		ssh: {
 			add: "Add",
 			current: "Current",
@@ -396,12 +407,17 @@ export const en = {
 		title: "Tool preset",
 	},
 	runtime: {
+		stop: "Stop service",
+		stopTitle: "Stop Argon on {{name}}?",
+		stopIdle: "Stop the background service and return to this computer. WSL can then shut down when idle.",
+		stopRunning: "This interrupts {{count}} running tasks and returns to this computer.",
 		failed: "Install failed: {{message}}",
 		install: "Install Argon",
 		installedRestart: "Argon {{version}} is installed on {{name}}. Restart the remote service to use it.",
 		installPrompt:
-			"Install Argon {{version}} on {{name}} ({{size}} download, uploaded over SSH; the host does not need internet access).",
+			"Install Argon {{version}} on {{name}} ({{size}} download, transferred to this environment; it does not need internet access).",
 		phase: {
+			stopping: "Stopping service…",
 			done: "Installed",
 			downloading: "Downloading the runtime…",
 			failed: "Failed",

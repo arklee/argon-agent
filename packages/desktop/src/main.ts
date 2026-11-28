@@ -69,7 +69,9 @@ ipcMain.handle("argon:connections:list", (event): DesktopConnections => {
 	return {
 		activeId,
 		connections: catalog.connections,
-		...(catalog.connections.find((c) => c.id === activeId)?.kind === "ssh" ? { runtime: runtime.info(activeId) } : {}),
+		...(["ssh", "wsl"].includes(catalog.connections.find((c) => c.id === activeId)?.kind ?? "")
+			? { runtime: runtime.info(activeId) }
+			: {}),
 		...(link ? { link } : {}),
 		...(catalog.identityChange ? { identityChange: catalog.identityChange } : {}),
 	};
@@ -116,6 +118,20 @@ if (process.platform !== "win32") {
 		connectionMutation(event, alias, (value) => catalog.addSsh(value)),
 	);
 }
+if (process.platform === "win32") {
+	ipcMain.handle("argon:connections:wsl-distributions", (event) => {
+		checkSender(event);
+		return catalog.wslDistributions();
+	});
+	ipcMain.handle("argon:connections:wsl-users", (event, distro: unknown) => {
+		checkSender(event);
+		if (typeof distro !== "string") throw Error("Invalid WSL distribution");
+		return catalog.wslUsers(distro);
+	});
+	ipcMain.handle("argon:connections:add-wsl", (event, target: unknown) =>
+		connectionMutation(event, JSON.stringify(target), (value) => catalog.addWsl(JSON.parse(value))),
+	);
+}
 ipcMain.handle("argon:connections:remove", (event, id: unknown) =>
 	connectionMutation(event, id, (value) => catalog.remove(value)),
 );
@@ -130,6 +146,7 @@ ipcMain.handle("argon:connections:confirm-identity", (event, id: unknown) =>
 for (const [channel, action] of [
 	["install", "install"],
 	["restart", "restart"],
+	["stop", "stop"],
 ] as const) {
 	ipcMain.handle(`argon:connections:${channel}`, (event, id: unknown) =>
 		connectionMutation(event, id, (value) => runtime[action](value)),
@@ -419,7 +436,14 @@ void app
 						})
 					: undefined,
 			transport: createRuntimeTransport(app.isPackaged, backendEnvironment),
-			authorize: catalog.runtimeAlias,
+			authorize: catalog.runtimeTarget,
+			stopped: async (id) => {
+				if (id !== activeId) return;
+				await catalog.switchTo("local");
+				activeId = "local";
+				link = undefined;
+				void loadWindow().catch(() => console.error("Could not load local environment"));
+			},
 			suspend: catalog.suspend,
 			changed: () => {
 				if (link) emitLink(link);

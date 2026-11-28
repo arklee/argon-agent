@@ -120,7 +120,7 @@
 
 ## 阶段 3：远程 agent
 
-协议按 D4 设计；实施方案见 [D25](decisions.md#d25-远程-backend常驻服务与桌面连接管理) 和 [远程 backend 设计](remote.md)。首版为本机 + SSH + WSL、单个活动环境视图。3.1 已完成；3.2 除真实 OAuth 登录和部分验收外已完成；3.3 未开始。
+协议按 D4 设计；实施方案见 [D25](decisions.md#d25-远程-backend常驻服务与桌面连接管理) 和 [远程 backend 设计](remote.md)。首版为本机 + SSH + WSL、单个活动环境视图。3.1 已完成；3.2 除真实 OAuth 登录和部分验收外已完成；3.3 已完成 WSL 2 桌面接入与 Windows 实机验收（见下）。
 
 ### 3.1 连接基础
 
@@ -169,10 +169,14 @@
 
 ### 3.3 WSL
 
-- [ ] Windows 桌面列出并选择 WSL 发行版/用户，通过 wsl.exe 部署和启动同一 Linux runtime
-- [ ] 原型门槛：`wsl.exe` stdio 二进制透明性
-- [ ] 复用 stdio bridge（`wsl.exe -d … -u … -- … bridge`）；Linux 路径与权限能力显示
-- [ ] Windows 实机验收：stdio 二进制透明性、`vmIdleTimeout` 对常驻服务的影响、多发行版、关闭/重启发行版和重连；未实测前不标记完成
+- [x] Windows 桌面列出并选择 WSL 2 发行版/用户，保存/移除连接；通过 wsl.exe 流式部署和启动同一 Linux runtime，复用签名验证、续传、安装进度与重启流程
+- [x] 原型门槛：`wsl.exe` stdio 二进制透明性：2026-11-29 Windows 11 + WSL 2.7.1 / Arch x64 实测，Windows Node 直接 spawn `wsl.exe`，约 16 MiB 全字节值/随机数据往返逐字节一致，慢读背压通过；实际 runtime bridge 的 WS 握手和 `fs.listDir` 通过（见 remote.md“WSL 实机原型”）
+- [x] 复用 stdio bridge（`wsl.exe -d … -u … -- … bridge`）、网关、身份确认和重连；显示发行版/Linux 用户、Linux 路径与真实权限能力
+- [x] Windows 实机验收（2026-11-29）：Windows 11 Electron 开发构建 + Arch（systemd）/临时 Debian（无 systemd）；二进制透明性、默认空闲退出与独立保活、多发行版、桌面点击安装/停止、重启、主动 terminate 后自动重连；强制退出 Electron 后 150 秒 pi 扩展后台命令完成，187 秒后检查 PID/instanceId 不变且事件回放包含完成消息。没有调用外部模型；真实 provider/MCP OAuth 仍按 3.2 单独验收
+- [x] WSL 后台存活原型：2026-11-29 Windows 独立进程入口启动 detached `wsl.exe` 等待 backend 所有者锁；启动者正常退出后 144 秒、强制结束后 135 秒，发行版仍运行且 backend instanceId 不变，stop 后持有者自动退出。无持有者的 systemd + linger 基线会空闲停止。复测脚本 `scripts/wsl-lifecycle-prototype.mjs`，见 remote.md“WSL 后台保活方案”
+- [x] 保活正式接入 Windows 桌面：并发 start 合并、Linux flock 去重、PID/实例/锁就绪核验、独立 WMI/PowerShell 启动、停止/升级联动；就绪后才报告 persistent=true，失败显示 WSL 专属提示。环境菜单“停止服务”确认后返回本机并抑制重新拉起
+
+- [ ] 提交前审查修复后的 Windows 实机复测：发行版名称前缀匹配、helper 原子安装和锁错误处理已通过本地回归/Linux 容器检查；笔记本 SSH 暂时超时，待恢复连接后复测启动/停止与后台保活
 
 ### 后续扩展
 

@@ -135,6 +135,8 @@ export const zhCN = {
 		backendUrl: "后端地址",
 		connect: "连接",
 		failure: {
+			wsl_missing: "此 WSL 发行版已不存在，请选择已安装的发行版。",
+			wsl_keepalive: "无法保持 WSL 后台服务运行，请检查 Windows WMI/CIM 访问权限后重试。",
 			auth: "SSH 无法登录 {{alias}}。请确认在终端里 `ssh {{alias}}` 不需要输入密码就能连上（密钥或 ssh-agent），然后重试。",
 			host_key:
 				"{{alias}} 的主机指纹未知或已变化。请核对后在终端里用 `ssh {{alias}}` 确认；Argon 不会自行接受主机指纹。",
@@ -148,7 +150,7 @@ export const zhCN = {
 		identity: {
 			before: "之前",
 			description:
-				"这个连接现在指向的环境和上次使用时不同。如果是你有意更改（换了服务器、重装了 Argon），可以信任新环境；否则请检查 SSH 配置。",
+				"这个连接现在指向的环境和上次使用时不同。如果是你有意更改（换了服务器、重装了 Argon），可以信任新环境；否则请检查保存的连接。",
 			now: "现在",
 			title: "环境已变化",
 			trust: "信任新环境",
@@ -211,6 +213,14 @@ export const zhCN = {
 		repeated: "×{{count, number}}",
 	},
 	environments: {
+		wsl: {
+			manage: "WSL 连接…",
+			title: "WSL 连接",
+			description: "选择 WSL 2 发行版和 Linux 用户。文件与凭据保留在该环境中；后台服务会保持 WSL 运行，直到手动停止。",
+			distribution: "发行版",
+			user: "Linux 用户",
+			choose: "请选择…",
+		},
 		ssh: {
 			add: "添加",
 			current: "当前",
@@ -392,11 +402,16 @@ export const zhCN = {
 		title: "工具预设",
 	},
 	runtime: {
+		stop: "停止服务",
+		stopTitle: "停止 {{name}} 上的 Argon？",
+		stopIdle: "停止后台服务并返回本机。WSL 随后可以在空闲时关闭。",
+		stopRunning: "这会中断 {{count}} 个运行中的任务，并返回本机。",
 		failed: "安装失败：{{message}}",
 		install: "安装 Argon",
 		installedRestart: "{{name}} 上已安装 Argon {{version}}，重启远端服务后生效。",
 		installPrompt: "在 {{name}} 上安装 Argon {{version}}（下载 {{size}}，经 SSH 上传，远端无需联网）。",
 		phase: {
+			stopping: "正在停止服务…",
 			done: "已安装",
 			downloading: "正在下载运行包…",
 			failed: "失败",

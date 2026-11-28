@@ -13,7 +13,12 @@ const bridge: ArgonDesktopBridge = {
 						return ipcRenderer.invoke("argon:connections:add-ssh", alias);
 					},
 				}
-			: {}),
+			: {
+					wslDistributions: () => ipcRenderer.invoke("argon:connections:wsl-distributions"),
+					wslUsers: (distro: string) => ipcRenderer.invoke("argon:connections:wsl-users", distro),
+					addWsl: (target: import("@argon/shared").WslTarget) =>
+						ipcRenderer.invoke("argon:connections:add-wsl", target),
+				}),
 		remove: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:remove", id);
@@ -25,6 +30,10 @@ const bridge: ArgonDesktopBridge = {
 		installRuntime: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:install", id);
+		},
+		stopRuntime: async (id) => {
+			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
+			await ipcRenderer.invoke("argon:connections:stop", id);
 		},
 		restartRuntime: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");

@@ -33,6 +33,7 @@ function fixture() {
 		changed: vi.fn(),
 		reload: vi.fn(),
 		suspend: vi.fn(),
+		stopped: vi.fn(async () => {}),
 	};
 	return { options, manager: createRuntimeManager(options) };
 }
@@ -92,4 +93,15 @@ it("serializes install and restart on the same connection", async () => {
 	release();
 	await Promise.all([install, restart]);
 	expect(options.transport.restart).toHaveBeenCalledOnce();
+});
+
+it("keeps a stopped environment suspended and switches away only after confirmed shutdown", async () => {
+	const { options, manager } = fixture();
+	options.transport.restart.mockRejectedValueOnce(new Error("Stop not confirmed"));
+	await expect(manager.stop("wsl:test")).rejects.toThrow("Stop not confirmed");
+	expect(options.stopped).not.toHaveBeenCalled();
+	await manager.stop("wsl:test");
+	expect(options.stopped).toHaveBeenCalledWith("wsl:test");
+	expect(options.reload).not.toHaveBeenCalled();
+	expect(options.suspend.mock.calls.every(([, value]) => value === true)).toBe(true);
 });

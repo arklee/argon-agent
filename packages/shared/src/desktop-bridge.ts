@@ -5,10 +5,19 @@
  * JSON values and callbacks only; no shell commands, paths for IO, or tokens cross it.
  */
 
-/** "wsl" joins in 3.3; "dev-socket" exists only when main was started with ARGON_DEV_REMOTE_SOCKET. */
-export type DesktopConnectionKind = "local" | "dev-socket" | "ssh";
+/** "dev-socket" exists only when main was started with ARGON_DEV_REMOTE_SOCKET. */
+export type DesktopConnectionKind = "local" | "dev-socket" | "ssh" | "wsl";
 
 /** Where an SSH alias actually points, as `ssh -G <alias>` resolved it when the connection was added or last confirmed. */
+export interface WslTarget {
+	distro: string;
+	user: string;
+}
+export interface DesktopWslDistribution {
+	name: string;
+	version: number;
+}
+
 export interface SshTarget {
 	hostname: string;
 	user: string;
@@ -29,6 +38,7 @@ export interface DesktopConnection {
 	 */
 	localMode?: "embedded" | "service";
 	/** SSH only. */
+	wsl?: WslTarget;
 	alias?: string;
 	target?: SshTarget;
 }
@@ -57,6 +67,8 @@ export interface DesktopSshHost {
  * - remote_ended / link_timeout / other
  */
 export type DesktopLinkFailure =
+	| "wsl_missing"
+	| "wsl_keepalive"
 	| "auth"
 	| "host_key"
 	| "network"
@@ -89,7 +101,7 @@ export interface DesktopIdentityChange {
 /** Progress of installing or updating the Argon runtime on a remote (docs/remote.md 16). */
 export interface DesktopInstallState {
 	connectionId: string;
-	phase: "probing" | "downloading" | "uploading" | "installing" | "restarting" | "done" | "failed";
+	phase: "probing" | "downloading" | "uploading" | "installing" | "restarting" | "stopping" | "done" | "failed";
 	/** Bytes done / total, for downloading and uploading. */
 	done?: number;
 	total?: number;
@@ -115,7 +127,7 @@ export interface DesktopConnections {
 	link?: DesktopLinkState;
 	/** Pending identity change of the active connection; the link stays down until confirmed. */
 	identityChange?: DesktopIdentityChange;
-	/** Remote runtime status of the active connection (SSH only). */
+	/** Remote runtime status of the active SSH or WSL connection. */
 	runtime?: DesktopRuntimeInfo;
 }
 
@@ -128,6 +140,12 @@ export interface DesktopConnectionsBridge {
 	switchTo(id: string): Promise<void>;
 	/** Link changes of the active connection. Returns an unsubscribe function. */
 	onLinkState(listener: (state: DesktopLinkState) => void): () => void;
+	/** WSL discovery and connection management, available on Windows. */
+	wslDistributions?(): Promise<DesktopWslDistribution[]>;
+	wslUsers?(distro: string): Promise<{ users: string[]; defaultUser: string }>;
+	addWsl?(target: WslTarget): Promise<DesktopConnection>;
+	/** Stop the active service and return to local, without automatically starting it again. */
+	stopRuntime?(id: string): Promise<void>;
 	/** Host aliases from the user's SSH config. Absent on platforms without SSH support (Windows in 3.2). */
 	sshHosts?(): Promise<DesktopSshHost[]>;
 	/**
@@ -140,7 +158,7 @@ export interface DesktopConnectionsBridge {
 	/** Accept the new target / environment of the active connection and reconnect (window reloads). */
 	confirmIdentity?(id: string): Promise<void>;
 	/**
-	 * Install (or update to) this desktop's runtime on the active SSH connection: probe, download or reuse
+	 * Install (or update to) this desktop's runtime on the active remote connection: probe, download or reuse
 	 * the verified package, upload (resumable), unpack. Progress arrives through onInstallState. Never
 	 * stops a running service; resolves when installed (the new version is used from the next service start).
 	 */

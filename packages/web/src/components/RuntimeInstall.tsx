@@ -15,7 +15,14 @@ import { formatBytes } from "@/lib/format";
 import { useApp } from "@/stores/app";
 import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
-const BUSY: DesktopInstallState["phase"][] = ["probing", "downloading", "uploading", "installing", "restarting"];
+const BUSY: DesktopInstallState["phase"][] = [
+	"probing",
+	"downloading",
+	"uploading",
+	"installing",
+	"restarting",
+	"stopping",
+];
 
 export function installBusy(install: DesktopInstallState | undefined): boolean {
 	return install !== undefined && BUSY.includes(install.phase);
@@ -135,18 +142,28 @@ export function RuntimeUpdateBanner() {
 }
 
 /** Confirms restarting the active remote's service, naming how many running tasks it interrupts. */
-export function RestartServiceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RestartServiceDialog({
+	open,
+	onOpenChange,
+	stop = false,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	stop?: boolean;
+}) {
 	const { t } = useTranslation();
-	const restartRuntime = useDesktop((s) => s.restartRuntime);
+	const restartRuntime = useDesktop((s) => (stop ? s.stopRuntime : s.restartRuntime));
 	const name = useActiveConnection()?.label ?? "";
 	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
-					<DialogTitle>{t("runtime.restartTitle", { name })}</DialogTitle>
+					<DialogTitle>{t(stop ? "runtime.stopTitle" : "runtime.restartTitle", { name })}</DialogTitle>
 					<DialogDescription>
-						{runningCount > 0 ? t("runtime.restartRunning", { count: runningCount }) : t("runtime.restartIdle")}
+						{runningCount > 0
+							? t(stop ? "runtime.stopRunning" : "runtime.restartRunning", { count: runningCount })
+							: t(stop ? "runtime.stopIdle" : "runtime.restartIdle")}
 					</DialogDescription>
 				</DialogHeader>
 				<DialogFooter>
@@ -160,7 +177,7 @@ export function RestartServiceDialog({ open, onOpenChange }: { open: boolean; on
 							void restartRuntime();
 						}}
 					>
-						{t("runtime.restart")}
+						{t(stop ? "runtime.stop" : "runtime.restart")}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

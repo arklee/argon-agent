@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Welcome } from "@/components/Welcome";
+import { WslConnectionsDialog } from "@/components/WslConnectionsDialog";
 import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } from "@/lib/connection";
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
 import { useResolvedTheme } from "@/lib/theme";
@@ -76,7 +77,12 @@ function Shell() {
 			<KeyboardShortcuts />
 			<SettingsDialog />
 			<AddProjectDialog />
-			{desktopConnections && <SshConnectionsDialog />}
+			{desktopConnections && (
+				<>
+					<SshConnectionsDialog />
+					<WslConnectionsDialog />
+				</>
+			)}
 			<Sidebar />
 			<main className="window-workspace flex min-w-0 flex-1 flex-col">
 				{(connection?.status === "disconnected" || (connection?.status === "connecting" && connection.attempt > 0)) && (

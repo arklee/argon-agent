@@ -236,7 +236,7 @@ backend 增加 Unix socket 监听模式，运行时 CLI 先实现 `bridge` 子�
 ### 8. 运行包与安装
 
 - 按需下载：CI 按 x64/arm64 构建，发布地址为 GitHub Releases。清单（版本、文件、大小、SHA-256）用 Ed25519 签名，公钥随桌面发布；桌面下载后校验并缓存在本机。
-- 上传：`ssh … sh -c 'cat > staging/…'` 经 stdin 传输，支持断点续传（先查询已有字节数）。WSL 读取 `/mnt/<drive>` 下的本机缓存。
+- 上传：`ssh … sh -c 'cat > staging/…'` 经 stdin 传输，支持断点续传（先查询已有字节数）。WSL 同样经 stdin 流式传输桌面缓存，复用背压与断点续传，不依赖 `/mnt/<drive>` 自动挂载。
 - 开发模式：`npm run remote:dev-deploy <alias>` 用 rsync 同步源码，远端已装 Node 后用 tsx 运行。仅供开发，不进发行流程。
 
 ### 9. 同机共用 ARGON_HOME
@@ -417,3 +417,80 @@ desktop 内置受信公钥列表（`packages/desktop/src/runtime-keys.ts`）。�
 - **完整 systemd VM**：验证 `KillUserProcesses`、linger、`systemd-run --user` 的注销后存活；arm64 和真实服务器同样用 VM 补测。
 
 每阶段完成对应路线图后再勾选。最低验收覆盖：切换后迟到响应不污染状态；断网/退出桌面任务继续；半开连接被识别；审批重连后可回答且只生效一次；响应丢失不重复提交；backend 重启按新实例恢复；SSH 目标变化不串环境；慢链路上传大文件不触发误判断线；超大会话可打开和重连；三种启动方式下注销后的存活行为符合预期（VM 实测）；Host/Origin/token 负向测试；并发启动/安装、停止超时及损坏包不会覆盖已有服务；Linux x64/arm64 仓库外离线运行 worker/WASM、扩展、MCP 和搜索工具；Windows 上 WSL stdio 透明性、空闲关机与多发行版实测。模型及 MCP OAuth 另有真实服务验收，不能用离线测试替代。
+
+### WSL 实机原型（2026-11-29）
+
+测试环境为 Windows 11（build 26300.9974）、WSL 2.7.1.0、内核 6.6.114.1、Arch Linux x64 / glibc 2.43，systemd 已启用、测试用户 linger=yes。Windows Node 22.19.0 通过 `spawn("wsl.exe", …)` 直接连接 Linux 进程；SSH 仅用于远程启动 Windows 测试脚本，不替代被测通道。现有 `.wslconfig` 为 mirrored 网络，未设置 `vmIdleTimeout`；测试没有修改该配置。
+
+- 二进制通道：每次 16,777,487 字节，包含 0–255 全部字节、CR/LF、NUL、中文、emoji、控制字符和 16 MiB 随机数据，经 Linux `cat` 返回后逐字节一致。正常读取约 3.34 秒；每次输出暂停 5 ms 的慢读约 4.06 秒，写入端均观察到背压，stderr 为空。
+- `wsl --list --verbose` 输出需按 UTF-16LE 解码；不能把列表的编码处理套到二进制 bridge 上。
+- 使用 CI run 46190948695 的 x64 0.1.5 runtime，在独立的 `/home/arkli/.argon-wsl-prototype/.argon` 安装（两阶段安装器校验大小及 SHA-256），没有复制模型凭据或调用模型。Windows Node 的 `ws.createConnection` 接 wsl.exe stdio，真实 Unix socket bridge 的 token 认证、welcome 和 `fs.listDir` 成功。
+- **生命周期未通过**：runtime 选择 systemd 并报告 `persistent: true`，但测试进程和 SSH 连接退出后约一分钟，Windows 侧 `wsl --list --verbose` 显示发行版 Stopped。重新进入后 runtime status 为 running=false / reachable=false；start 能拉起新服务，WS/RPC 再次通过，但 PID、instanceId 均改变、reused=false。因此 Linux 的 systemd/linger 判断不足以对 WSL 承诺断开后续跑。该观察未单独区分发行版空闲退出与 VM 空闲回收，不能据此断言只改 `vmIdleTimeout` 就能解决。
+- 结束时已 stop + wait-stopped 确认测试服务退出；保留隔离运行包和测试脚本供复测。此轮未验证独立保活方案；后续验证见下一节。多发行版、主动停止/重启、真实任务续跑和 Windows 桌面 UI 仍未验收，WSL 整体验收保持未完成。
+
+### WSL 后台保活方案（2026-11-29）
+
+微软明确说明 [systemd 服务不会保持 WSL 实例存活](https://learn.microsoft.com/en-us/windows/wsl/systemd/)。因此保留 Linux 常驻服务，但增加 Windows 侧独立的 `wsl.exe` 生命周期持有者；bridge 仍只负责客户端数据传输。
+
+候选流程：先 `argon start` 确认服务已持有所有者锁，再独立启动 `wsl.exe -d <distro> -u <user> -- flock --shared <ARGON_HOME>/run/owner.lock true`。该命令阻塞等待 backend 的独占锁；等待期间 WSL 有一个前台命令，backend 释放锁时命令取得共享锁并立即退出。它不轮询业务接口，不传 token，不自行重启 backend，不改变系统的 WSL 空闲配置。升级仍须 stop + wait-stopped，并为新实例重新建立持有者。
+
+Windows 的进程启动上下文也是验收的一部分：在本机 Windows OpenSSH 会话中直接用 Node `detached: true` / `stdio: ignore` / `unref()`，SSH 退出后子进程也消失；因此这些选项不能被当作脱离 Windows Job 的保证。原型通过 `Win32_Process.Create` 从 SSH 启动独立 Windows Node 启动者，再由它创建 detached wsl.exe，分开验证启动者退出与 WSL 存活。正式接入时必须验证实际 Electron main 的启动上下文，必要时使用同类独立启动入口，不能从随窗口销毁的 utilityProcess 托管保活。
+
+可复测脚本：`scripts/wsl-lifecycle-prototype.mjs`，运行在 Windows，依赖 Node 和 ws，使用已安装的隔离 runtime：
+
+```text
+node wsl-lifecycle-prototype.mjs start DISTRO USER ARGON_HOME STATE_FILE [--hold]
+# 让启动者退出（或 --hold 后只终止启动者），至少 120 秒不进入 WSL
+node wsl-lifecycle-prototype.mjs check DISTRO USER ARGON_HOME STATE_FILE
+node wsl-lifecycle-prototype.mjs stop DISTRO USER ARGON_HOME STATE_FILE
+```
+
+`start` 应从独立 Windows 进程入口启动；`check` 先从 Windows 观察发行版状态，再调用 status 和 WS 认证/RPC，**不调用 start**，避免把自动拉起的新实例当作存活。状态文件只记录进程和实例标识，不保存 token。原型的 flock 等待有 600 秒安全上限，不是正式长期托管实现。stop 核对原实例、停止服务并验证持有者自动退出。
+
+正式实现仍需处理：每个 Windows 用户/发行版/Linux 用户/规范化 ARGON_HOME 的持有者去重与就绪确认；启动失败和持有者意外退出；WSL 专属 persistence 能力报告（不能仅凭 Linux systemd/linger 返回 true）；安装升级与停止流程集成。Windows 注销/重启、用户主动终止发行版属于环境停止，不自动拉起或重做任务。保活会延长 WSL 的资源占用，后续界面需要提供明确的停止服务操作。
+
+本机实测结果（同一 Windows 11 + Arch WSL2，未修改 `.wslconfig`，未注册计划任务或 Windows 服务）：
+
+| 场景                                                         | 等待与观察                                     | 结果                                                                                         |
+| ------------------------------------------------------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 启动者正常退出，SSH 连接也结束                               | 状态记录后 144,499 ms，期间不进入 WSL          | 启动者已退出，持有者仍在；发行版 Running，backend instanceId 不变，WS 认证和 fs.listDir 成功 |
+| `--hold` 启动者被 `taskkill /PID … /F` 强制结束（不使用 /T） | 强制结束后 135,300 ms；状态记录后约 140,591 ms | 持有者仍在；发行版 Running，backend instanceId 不变，WS/RPC 成功                             |
+| 两轮结束时主动 stop                                          | stop + wait-stopped 后检查 Windows 进程        | backend 确认停止，持有者自动退出，无需杀保活进程                                             |
+
+结论：独立 Windows 进程持有 WSL 前台命令的方案在这台机器上可行，解决了已观察到的空闲退出问题。验证覆盖正常退出和仅启动者崩溃，不覆盖整棵进程树被终止、Windows 注销/睡眠/重启、持有者崩溃或其他发行版。没有调用模型，也没有验证真实 agent 工具任务；同一 instanceId 与真实 RPC 用于证明 backend 没有被重新启动。两轮测试均已停止服务并确认持有者退出。
+
+### WSL 桌面接入（2026-11-29）
+
+Windows 的环境菜单现在提供“WSL 连接…”：列出发行版版本，选择 Linux 用户，添加/移除收藏，切换时整页重载。首版要求 WSL 2，WSL 1 显示在列表中但不可选择。连接按发行版和用户保存，欢迎帧的 environmentId 沿用现有身份变化确认；renderer 仍只通过 AgentClient 访问 Linux 路径、文件、权限和会话。
+
+安装/升级复用已签名的 Linux x64/arm64 runtime 和安装器。桌面流式传输缓存包到发行版内的 staging（支持续传），不依赖盘符映射或系统 Node。运行时命令明确使用该 Linux 用户的 `.argon`；Linux/WSL 沙箱能力仍由 backend 报告，没有新增 Linux 沙箱。
+
+保活由 `desktop/src/wsl.ts` 和随桌面发布的 `wsl-keeper.mjs` 实现：
+
+- 启动期间暂时保留一条 stdin 未关闭的 WSL 命令，避免探测/独立进程启动期间空闲退出。同一目标的并发 start 共用一个 Promise。
+- WMI/CIM 创建独立、隐藏的 PowerShell 持有者，使用 .NET Process 给 wsl.exe 提供有效标准句柄并排空输出。它不随 Electron 或 SSH 会话退出，不注册计划任务，不修改系统配置。
+- Linux 持有者使用私有目录和独立 flock 去重；就绪文件包含 keeper PID、backend PID 和 startedAt，桌面检查进程、锁与服务实例一致后才报告 persistent=true。helper 按内容摘要安装，不需要修改已发布的 runtime。
+- backend 释放所有者锁后，Linux helper 和 Windows 持有者退出。停止/升级先禁止重连，确认服务退出并等待 keeper 锁释放；“停止服务”确认中断任务后返回本机，不立即重新拉起，重新选择环境才会启动。失败时保持自动 start 禁用，允许明确重试。
+- 持有者不自行重启 backend。Windows 注销/重启或主动停止发行版属于环境停止；仍打开的桌面可按现有重连机制重新启动服务，但不会重发上一条消息。
+
+实机调试发现 `wsl.exe` 的选项解析与普通 argv 不完全相同：不要无条件把 `-d` 等选项加双引号；仅对需要引号的参数执行 Windows 转义。列表按 UTF-16LE 解码，发行版名来自 quiet 列表，再匹配 verbose 中的版本，避免本地化状态词含空格时误识别名称。Windows Node 仅用于验收；正式持有者使用系统 PowerShell 和 runtime 自带的 Linux Node。
+
+#### 桌面验收结果
+
+2026-11-29，在同一 Windows 11 x64 笔记本运行当前代码的 Electron 开发构建（隔离 userData / ARGON_HOME），经实际 preload IPC、桌面网关和 renderer 验收。额外导入一次性 Debian bookworm WSL2（无 systemd），与原有 Arch WSL2（systemd + linger）共同验证；只终止/注销一次性发行版，没有终止用户的 Arch。
+
+- 发行版/用户发现、保存与移除、重启桌面后恢复收藏、Linux 用户/发行版菜单、两环境切换通过。已截图检查实际对话框布局。
+- 从桌面缺少 runtime 的失败页点击 Install Argon，完成开发测试密钥签名清单验证、86.7 MB x64 包缓存/流式上传、两阶段安装和自动连接。使用 CI 的 0.1.5 包，未发布新 release；同版本运行包复用与重启通过，版本比较/升级排序由运行时管理器单测覆盖。
+- 四路并发 start 返回同一服务 token 且 keeper ready，连接解析成功；WS 认证、environment.info、fs.listDir、sessions.create 通过。Debian 中 rg/fd 均为 managed/ready，sandbox.supported=false，与当前 Linux 能力一致。
+- 在一次性 Debian 注册不调用模型的 `wsl-survival` pi 扩展命令：等待 150 秒、写入完成标记并发送自定义消息。提交后断开测试客户端并强制结束 Electron 主进程；187 秒后再检查，backend 仍为 PID 569、instanceId `5b56ff92-6091-4dbe-9b1c-0259487219af`，标记时间间隔 150,003 ms；重新 attach 得到完成消息。检查前没有调用 start，避免掩盖后台被重启的问题。
+- 重新打开 Electron，主动 `wsl --terminate` 一次性发行版，桌面自动重新连接到同一保存环境，未重发命令（原完成标记未变）。这验证环境重启恢复连接；不承诺恢复已终止的执行中工具。
+- 实际点击环境菜单 Stop service，显示确认框，完成 stop + wait-stopped + keeper 锁释放后返回本机；检查 running=false/reachable=false 且 wsl-keeper.json 已清理。Arch 也通过该入口停止。
+- 一次性 Debian 连接和发行版已移除。Arch 运行包保留、服务已停止；没有复制模型凭据或修改 `.wslconfig`。验收用 Windows 工作目录和脚本保留供复测。
+
+本地检查：typecheck、lint、桌面构建通过；596 项测试通过，4 项平台/环境相关测试跳过。新增的 Linux keeper 锁生命周期单测在 macOS 跳过，keeper 行为由上述真实 WSL 验收覆盖。未在此轮重做真实模型/MCP OAuth，也未发布 Windows 安装包。
+
+#### 提交前审查
+
+修复发行版名称互为前缀时版本可能匹配错行的问题；保活 helper 改为唯一临时文件写完后原子替换，避免并发读取半截文件，也能修复旧的中断写入；owner flock 必须明确返回锁冲突才允许报告就绪。WSL 传输失败不再套用 SSH 诊断。增加名称前缀、并发安装/残留恢复、WSL 参数及错误提示回归测试。
+
+本轮完整检查通过（598 项测试通过、4 项跳过），随后新增 WSL 传输回归测试并通过 desktop 测试（62 项通过、1 项跳过）；typecheck、lint、桌面构建通过。Linux 容器补测保活去重、停止后清理和 flock 错误拒绝通过。原有 Windows 实机验收结果见上；本轮再次连接笔记本时 SSH 超时，尚未在 Windows 复测审查后的修复。

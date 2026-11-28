@@ -8,10 +8,11 @@ import type {
 	DesktopLinkState,
 	ServerFrame,
 	SshTarget,
+	WslTarget,
 } from "@argon/shared";
 import { type RemoteTarget, TargetError } from "../../backend/src/remote/gateway.ts";
-
 import { createSsh, sameTarget, targetDetail } from "./ssh.ts";
+import { createWsl, validWslTarget } from "./wsl.ts";
 
 /** Targets are constructed only from main's startup configuration, never renderer input. */
 export function connectionCatalog(packaged: boolean, bridgePath: string, env: NodeJS.ProcessEnv = process.env) {
@@ -24,6 +25,7 @@ export function connectionCatalog(packaged: boolean, bridgePath: string, env: No
 	const resolvers: Record<DesktopConnectionKind, () => RemoteTarget | undefined> = {
 		local: () => undefined,
 		ssh: () => undefined,
+		wsl: () => undefined,
 		"dev-socket": () => ({
 			spawn: {
 				command: process.execPath,
@@ -45,7 +47,7 @@ export function connectionCatalog(packaged: boolean, bridgePath: string, env: No
 export interface ConnectionFile {
 	activeId: string;
 	connections: DesktopConnection[];
-	identities: Record<string, { target: SshTarget; environmentId?: string }>;
+	identities: Record<string, { target?: SshTarget; environmentId?: string }>;
 }
 function validTarget(value: unknown): value is SshTarget {
 	if (!value || typeof value !== "object") return false;
@@ -66,6 +68,29 @@ export async function readConnections(path: string): Promise<ConnectionFile> {
 		if (typeof saved.activeId === "string") result.activeId = saved.activeId;
 		if (Array.isArray(saved.connections))
 			for (const entry of saved.connections) {
+				if (
+					entry?.kind === "wsl" &&
+					typeof entry.id === "string" &&
+					entry.id.startsWith("wsl:") &&
+					validWslTarget(entry.wsl)
+				) {
+					if (
+						result.connections.some(
+							(c) => c.id === entry.id || (c.wsl?.distro === entry.wsl.distro && c.wsl?.user === entry.wsl.user),
+						)
+					)
+						continue;
+					result.connections.push({
+						id: entry.id,
+						kind: "wsl",
+						wsl: entry.wsl,
+						label: entry.wsl.distro,
+						detail: `${entry.wsl.user} · WSL 2`,
+					});
+					const environmentId = saved.identities?.[entry.id]?.environmentId;
+					result.identities[entry.id] = typeof environmentId === "string" ? { environmentId } : {};
+					continue;
+				}
 				if (
 					entry?.kind !== "ssh" ||
 					typeof entry.id !== "string" ||
@@ -118,9 +143,12 @@ export async function createConnections(
 ) {
 	const catalog = connectionCatalog(packaged, bridgePath, env);
 	let saved = await readConnections(path);
-	if (platform !== "win32") catalog.connections.push(...saved.connections);
+	catalog.connections.push(
+		...saved.connections.filter((c) => (platform === "win32" ? c.kind === "wsl" : c.kind === "ssh")),
+	);
 	if (!catalog.connections.some((c) => c.id === saved.activeId)) saved.activeId = "local";
 	const ssh = createSsh(packaged, env);
+	const wsl = createWsl(env);
 	const pending = new Map<string, DesktopIdentityChange>();
 	const suspended = new Set<string>();
 	const starts = new Map<string, Promise<Awaited<ReturnType<typeof ssh.start>>>>();
@@ -146,7 +174,7 @@ export async function createConnections(
 		return new TargetError("Remote environment identity changed", "identity_changed", true);
 	}
 	function recordFailure(id: string, error: unknown): TargetError {
-		const failure = error instanceof TargetError ? error : new TargetError("SSH connection failed", "other", false);
+		const failure = error instanceof TargetError ? error : new TargetError("Remote connection failed", "other", false);
 		const state: DesktopLinkState & { state: "lost" } = {
 			connectionId: id,
 			state: "lost",
@@ -166,13 +194,18 @@ export async function createConnections(
 				await starts.get(id)?.catch(() => {});
 			} else suspended.delete(id);
 		},
-		async runtimeAlias(id: string) {
+		async runtimeTarget(id: string) {
 			const connection = catalog.connections.find((c) => c.id === id);
+			if (id === saved.activeId && connection?.kind === "wsl" && connection.wsl) {
+				if (pending.has(id)) throw new Error("Remote environment identity changed");
+				await wsl.validate(connection.wsl);
+				return connection.wsl;
+			}
 			if (id !== saved.activeId || connection?.kind !== "ssh" || !connection.alias)
 				throw new Error("No active SSH connection");
 			if (pending.has(id)) throw new Error("Remote environment identity changed");
 			const target = await ssh.target(connection.alias);
-			if (!sameTarget(saved.identities[id]!.target, target)) throw recordFailure(id, identityError(id, { target }));
+			if (!sameTarget(saved.identities[id]!.target!, target)) throw recordFailure(id, identityError(id, { target }));
 			return connection.alias;
 		},
 		get activeId() {
@@ -188,8 +221,33 @@ export async function createConnections(
 			await mutate(async () => {
 				if (!catalog.connections.some((c) => c.id === id)) throw new Error("Unknown connection id");
 				await persist({ ...saved, activeId: id });
+				suspended.delete(id);
 			});
 		},
+		wslDistributions: () => wsl.distributions(),
+		wslUsers: (distro: string) => wsl.users(distro),
+		addWsl: (target: WslTarget) =>
+			mutate(async () => {
+				if (platform !== "win32" || !validWslTarget(target)) throw new Error("Invalid WSL target");
+				await wsl.validate(target);
+				if (!(await wsl.users(target.distro)).users.includes(target.user)) throw new Error("Unknown WSL user");
+				if (catalog.connections.some((c) => c.wsl?.distro === target.distro && c.wsl?.user === target.user))
+					throw new Error("WSL connection already added");
+				const entry: DesktopConnection = {
+					id: `wsl:${randomUUID()}`,
+					kind: "wsl",
+					wsl: target,
+					label: target.distro,
+					detail: `${target.user} · WSL 2`,
+				};
+				await persist({
+					...saved,
+					connections: [...saved.connections, entry],
+					identities: { ...saved.identities, [entry.id]: {} },
+				});
+				catalog.connections.push(entry);
+				return entry;
+			}),
 		sshHosts: async () =>
 			(await ssh.hosts()).map((host) => ({ ...host, added: catalog.connections.some((c) => c.alias === host.alias) })),
 		addSsh: (alias: string) =>
@@ -238,11 +296,11 @@ export async function createConnections(
 					...(change.actual.environmentId ? { environmentId: change.actual.environmentId } : {}),
 				};
 				const entries = saved.connections.map((c) =>
-					c.id === id ? { ...c, target, detail: targetDetail(target) } : c,
+					c.id === id ? { ...c, ...(target ? { target, detail: targetDetail(target) } : {}) } : c,
 				);
 				await persist({ ...saved, connections: entries, identities: { ...saved.identities, [id]: nextIdentity } });
 				const entry = catalog.connections.find((c) => c.id === id);
-				if (entry) {
+				if (entry && target) {
 					entry.target = target;
 					entry.detail = targetDetail(target);
 				}
@@ -251,25 +309,28 @@ export async function createConnections(
 			}),
 		async resolveTarget(id: string): Promise<RemoteTarget | undefined> {
 			const connection = catalog.connections.find((c) => c.id === id);
-			if (connection?.kind !== "ssh") return catalog.resolveTarget(id);
+			if (connection?.kind !== "ssh" && connection?.kind !== "wsl") return catalog.resolveTarget(id);
 			if (suspended.has(id)) throw new TargetError("Stop not confirmed", "other", true);
 			failures.delete(id);
 			metadata.delete(id);
 			try {
 				if (pending.has(id)) throw new TargetError("Remote environment identity changed", "identity_changed", true);
-				const target = await ssh.target(connection.alias!);
+				const target = connection.kind === "ssh" ? await ssh.target(connection.alias!) : undefined;
 				const identity = saved.identities[id]!;
-				if (!sameTarget(identity.target, target)) throw identityError(id, { target });
+				if (target && (!identity.target || !sameTarget(identity.target, target))) throw identityError(id, { target });
 				emit({ connectionId: id, state: "connecting", step: "starting" });
 				if (suspended.has(id)) throw new TargetError("Stop not confirmed", "other", true);
-				const starting = ssh.start(connection.alias!);
+				const starting = connection.kind === "wsl" ? wsl.start(connection.wsl!) : ssh.start(connection.alias!);
 				starts.set(id, starting);
 				const started = await starting.finally(() => {
 					if (starts.get(id) === starting) starts.delete(id);
 				});
 				metadata.set(id, { persistent: started.persistent, ...(started.warning ? { warning: started.warning } : {}) });
 				emit({ connectionId: id, state: "connecting", step: "bridging" });
-				return { spawn: ssh.bridge(connection.alias!), token: async () => started.token };
+				return {
+					spawn: connection.kind === "wsl" ? wsl.bridge(connection.wsl!) : ssh.bridge(connection.alias!),
+					token: async () => started.token,
+				};
 			} catch (error) {
 				throw recordFailure(id, error);
 			}

@@ -12,6 +12,8 @@ import type {
 	DesktopLinkState,
 	DesktopRuntimeInfo,
 	DesktopSshHost,
+	DesktopWslDistribution,
+	WslTarget,
 } from "@argon/shared";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -21,6 +23,11 @@ interface DesktopState {
 	available: boolean;
 	/** The shell can list and add SSH connections (not on Windows in 3.2). */
 	sshAvailable: boolean;
+	wslAvailable: boolean;
+	wslDistributions(): Promise<DesktopWslDistribution[]>;
+	wslUsers(distro: string): Promise<{ users: string[]; defaultUser: string }>;
+	addWsl(target: WslTarget): Promise<void>;
+	stopRuntime(): Promise<void>;
 	connections: DesktopConnection[];
 	activeId?: string;
 	link?: DesktopLinkState;
@@ -51,6 +58,22 @@ function errorText(error: unknown): string {
 export const useDesktop = create<DesktopState>((set, get) => ({
 	available: bridge !== undefined,
 	sshAvailable: bridge?.sshHosts !== undefined && bridge.addSsh !== undefined,
+	wslAvailable: bridge?.wslDistributions !== undefined,
+	wslDistributions: async () => (await bridge?.wslDistributions?.()) ?? [],
+	wslUsers: async (distro) => (await bridge?.wslUsers?.(distro)) ?? { users: [], defaultUser: "" },
+	async addWsl(target) {
+		await bridge?.addWsl?.(target);
+		await get().refresh();
+	},
+	async stopRuntime() {
+		const id = get().activeId;
+		if (!id || !bridge?.stopRuntime) return;
+		try {
+			await bridge.stopRuntime(id);
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
 	connections: [],
 	manageOpen: false,
 	async switchTo(id) {
@@ -141,7 +164,11 @@ export function useActiveConnection(): DesktopConnection | undefined {
 export function useRemoteEnvironmentName(): string | undefined {
 	const remote = useActiveConnection();
 	const environmentName = useApp((s) => s.environment?.name);
-	return remote && remote.kind !== "local" ? (environmentName ?? remote.label) : undefined;
+	return remote && remote.kind !== "local"
+		? remote.kind === "wsl"
+			? remote.label
+			: (environmentName ?? remote.label)
+		: undefined;
 }
 
 if (bridge) {

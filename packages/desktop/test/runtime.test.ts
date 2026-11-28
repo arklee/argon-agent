@@ -168,3 +168,21 @@ it("does not offer updates based on malformed semver", () => {
 	for (const version of ["2.0.0-01", "2.0.0-rc..1", "02.0.0", "2.0.0+"])
 		expect(updateAvailable(version, "1.0.0")).toBe(false);
 });
+
+it("uses WSL argument boundaries and reports WSL failures without SSH diagnostics", async () => {
+	const fake = ((command: string, args: string[], options: Parameters<typeof spawn>[2]) => {
+		expect(command).toBe("wsl.exe");
+		expect(args).toEqual(["-d", "Arch Linux", "-u", "alice", "--cd", "~", "--exec", "sh", "-s"]);
+		return spawn(
+			process.execPath,
+			[
+				"-e",
+				"process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write('Permission denied');process.exit(1)})",
+			],
+			options,
+		);
+	}) as typeof spawn;
+	await expect(
+		createRuntimeTransport(false, {}, fake).probe({ distro: "Arch Linux", user: "alice" }, "echo test"),
+	).rejects.toThrow("WSL command failed");
+});
