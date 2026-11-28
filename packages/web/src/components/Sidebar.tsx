@@ -1,8 +1,9 @@
 import type { SessionSummary } from "@argon/shared";
-import { Archive, FolderOpen, FolderPlus, PanelLeft, Pin, Plus, Server, Settings, SquarePen } from "lucide-react";
+import { Archive, FolderOpen, FolderPlus, PanelLeft, Pin, Plus, Settings, SquarePen } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
+import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { SessionContextMenu, SessionNameInput, useSessionActions } from "@/components/SessionMenu";
 import { Button } from "@/components/ui/button";
@@ -157,7 +158,6 @@ export function Sidebar() {
 	const { t } = useTranslation();
 	const sessions = useApp((s) => s.sessions);
 	const environment = useApp((s) => s.environment);
-	const connection = useApp((s) => s.connection);
 	const setAddProjectOpen = useApp((s) => s.setAddProjectOpen);
 	const newSession = useApp((s) => s.newSession);
 	const projects = useApp((s) => s.projects);
@@ -383,17 +383,7 @@ export function Sidebar() {
 					</nav>
 
 					<div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-						<Server className="size-3.5" />
-						<span className="min-w-0 flex-1 truncate" title={environment?.homeDir}>
-							{environment ? environment.name : "—"}
-						</span>
-						<span
-							className={cn(
-								"size-2 rounded-full",
-								connection?.status === "connected" ? "bg-emerald-500" : "animate-pulse bg-amber-500",
-							)}
-							title={connection && t(`connection.status.${connection.status}`)}
-						/>
+						<EnvironmentSwitcher />
 						<Button
 							variant="ghost"
 							size="icon-xs"

@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 
 import {
 	type AgentClient,
+	AgentClientError,
 	type ConnectionState,
 	type EnvironmentInfo,
 	type ImageData,
@@ -47,6 +48,8 @@ interface AppState {
 	search: string;
 	showHidden: boolean;
 	unloadedSessions: Record<string, true>;
+	/** Sessions catching up after a reconnect; writes wait until they are current (SessionMirror.isSyncing). */
+	syncingSessions: Record<string, true>;
 	modelScopes: Record<string, { scoped: (ModelRef & { thinkingLevel?: ThinkingLevel })[]; warnings: string[] } | null>;
 	refreshModelScope(cwd: string): Promise<void>;
 	/** Archiving shows a toast with an undo action. */
@@ -200,6 +203,7 @@ export const useApp = create<AppState>((set, get) => ({
 	search: "",
 	showHidden: false,
 	unloadedSessions: {},
+	syncingSessions: {},
 	modelScopes: {},
 	composerDrafts: {},
 	sessionStates: {},
@@ -223,10 +227,18 @@ export const useApp = create<AppState>((set, get) => ({
 					const unloadedSessions = { ...s.unloadedSessions };
 					if (m.isUnloaded(sessionId)) unloadedSessions[sessionId] = true;
 					else delete unloadedSessions[sessionId];
+					const syncingSessions = { ...s.syncingSessions };
+					if (state && m.isSyncing(sessionId)) syncingSessions[sessionId] = true;
+					else delete syncingSessions[sessionId];
 					if (state) next[sessionId] = state;
 					else delete next[sessionId];
 					const activeGone = !state && s.activeSessionId === sessionId;
-					return { unloadedSessions, sessionStates: next, activeSessionId: activeGone ? undefined : s.activeSessionId };
+					return {
+						unloadedSessions,
+						syncingSessions,
+						sessionStates: next,
+						activeSessionId: activeGone ? undefined : s.activeSessionId,
+					};
 				});
 			}),
 			m.onNotification((_sessionId, event) => {
@@ -297,6 +309,7 @@ export const useApp = create<AppState>((set, get) => ({
 			search: "",
 			showHidden: false,
 			unloadedSessions: {},
+			syncingSessions: {},
 			modelScopes: {},
 			composerDrafts: {},
 		});
@@ -557,7 +570,11 @@ export const useApp = create<AppState>((set, get) => ({
 				throw error;
 			}
 		} catch (error) {
-			toast.error(errorMessage(error));
+			// Lost after the request went out: the backend may have run it. Never resend automatically
+			// (clientMessageId dedup does not outlive the session instance); let the user check first.
+			if (error instanceof AgentClientError && (error.code === "disconnected" || error.code === "timeout"))
+				toast.warning(t("composer.resultUnknown"), { duration: 10_000 });
+			else toast.error(errorMessage(error));
 			throw error;
 		}
 	},
@@ -570,7 +587,8 @@ export const useApp = create<AppState>((set, get) => ({
 
 	async respond(interactionId, response) {
 		const sessionId = get().activeSessionId;
-		if (!client || !sessionId || mirror?.isUnloaded(sessionId)) return;
+		// A session still syncing may show an interaction that was already answered elsewhere.
+		if (!client || !sessionId || mirror?.isUnloaded(sessionId) || mirror?.isSyncing(sessionId)) return;
 		try {
 			const { accepted } = await client.request("interactions.respond", { sessionId, interactionId, response });
 			if (!accepted) toast.warning(t("notifications.answered"));

@@ -1,0 +1,160 @@
+import type { DesktopInstallState } from "@argon/shared";
+import { Download, LoaderCircle, RotateCw } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { formatBytes } from "@/lib/format";
+import { useApp } from "@/stores/app";
+import { useActiveConnection, useDesktop } from "@/stores/desktop";
+
+const BUSY: DesktopInstallState["phase"][] = ["probing", "downloading", "uploading", "installing", "restarting"];
+
+export function installBusy(install: DesktopInstallState | undefined): boolean {
+	return install !== undefined && BUSY.includes(install.phase);
+}
+
+/** One line of install / restart progress, with a bar while bytes are moving. */
+export function InstallProgress({ install }: { install: DesktopInstallState }) {
+	const { t } = useTranslation();
+	const fraction = install.total ? Math.min(1, (install.done ?? 0) / install.total) : undefined;
+	if (install.phase === "failed")
+		return (
+			<p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+				{t("runtime.failed", { message: install.message ?? "" })}
+			</p>
+		);
+	return (
+		<div className="space-y-1.5" role="status">
+			<div className="flex items-center gap-2 text-sm text-muted-foreground">
+				{installBusy(install) && <LoaderCircle className="size-3.5 animate-spin" />}
+				<span className="min-w-0 flex-1 truncate">{t(`runtime.phase.${install.phase}`)}</span>
+				{install.total !== undefined && (
+					<span className="tabular-nums">
+						{formatBytes(install.done ?? 0)} / {formatBytes(install.total)}
+					</span>
+				)}
+			</div>
+			{fraction !== undefined && (
+				<div className="h-1 overflow-hidden rounded-full bg-muted">
+					<div className="h-full bg-primary transition-[width]" style={{ width: `${fraction * 100}%` }} />
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** "Install Argon on <host>" for a remote without (a compatible) runtime. */
+export function InstallRuntimeAction() {
+	const { t } = useTranslation();
+	const runtime = useDesktop((s) => s.runtime);
+	const install = useDesktop((s) => s.install);
+	const installRuntime = useDesktop((s) => s.installRuntime);
+	const active = useActiveConnection();
+	if (!runtime?.available) return null;
+	return (
+		<div className="space-y-3 rounded-md border p-3">
+			<p className="text-sm">
+				{t("runtime.installPrompt", {
+					name: active?.label ?? "",
+					version: runtime.available.version,
+					size: formatBytes(runtime.available.size),
+				})}
+			</p>
+			{install && install.phase !== "done" && <InstallProgress install={install} />}
+			<Button size="sm" disabled={installBusy(install)} onClick={() => void installRuntime()}>
+				<Download />
+				{t("runtime.install")}
+			</Button>
+		</div>
+	);
+}
+
+/**
+ * Connected to a remote whose service runs an older Argon: offer the update, then the restart that
+ * makes it take effect. Never restarts on its own — that would interrupt running tasks.
+ */
+export function RuntimeUpdateBanner() {
+	const { t } = useTranslation();
+	const runtime = useDesktop((s) => s.runtime);
+	const install = useDesktop((s) => s.install);
+	const installRuntime = useDesktop((s) => s.installRuntime);
+	const restartRuntime = useDesktop((s) => s.restartRuntime);
+	const active = useActiveConnection();
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+	const [installed, setInstalled] = useState(false);
+	const [confirm, setConfirm] = useState(false);
+	if (!runtime?.updateAvailable || !runtime.available) return null;
+	const name = active?.label ?? "";
+	const busy = installBusy(install);
+	return (
+		<div className="window-offline-banner">
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-sm">
+				<span className="min-w-0 flex-1">
+					{installed || install?.phase === "done"
+						? t("runtime.installedRestart", { name, version: runtime.available.version })
+						: t("runtime.updateAvailable", {
+								name,
+								current: runtime.remoteVersion ?? "?",
+								version: runtime.available.version,
+							})}
+				</span>
+				{install && busy && (
+					<span className="w-56">
+						<InstallProgress install={install} />
+					</span>
+				)}
+				{install?.phase === "failed" && (
+					<span className="text-destructive">{t("runtime.failed", { message: install.message ?? "" })}</span>
+				)}
+				{installed || install?.phase === "done" ? (
+					<Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>
+						<RotateCw />
+						{t("runtime.restart")}
+					</Button>
+				) : (
+					<Button
+						size="xs"
+						variant="outline"
+						disabled={busy}
+						onClick={() => void installRuntime().then((ok) => setInstalled(ok))}
+					>
+						<Download />
+						{t("runtime.update")}
+					</Button>
+				)}
+			</div>
+			<Dialog open={confirm} onOpenChange={setConfirm}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>{t("runtime.restartTitle", { name })}</DialogTitle>
+						<DialogDescription>
+							{runningCount > 0 ? t("runtime.restartRunning", { count: runningCount }) : t("runtime.restartIdle")}
+						</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="ghost" onClick={() => setConfirm(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button
+							variant={runningCount > 0 ? "destructive" : "default"}
+							onClick={() => {
+								setConfirm(false);
+								void restartRuntime();
+							}}
+						>
+							{t("runtime.restart")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</div>
+	);
+}

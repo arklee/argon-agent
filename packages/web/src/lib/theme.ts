@@ -1,3 +1,4 @@
+import type { ArgonDesktopBridge } from "@argon/shared";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -9,8 +10,8 @@ export type ResolvedTheme = "light" | "dark";
 
 declare global {
 	interface Window {
-		/** Present only in the desktop shell; presentation hints, no native capabilities. */
-		argonDesktop?: { setTheme(theme: ThemePreference): void };
+		/** Present only in the desktop shell: presentation hints and environment switching, nothing else. */
+		argonDesktop?: ArgonDesktopBridge;
 	}
 }
 

@@ -124,11 +124,42 @@ export const en = {
 		queueFollowUp: "Queue a follow-up… (⌥↵ to steer)",
 		restoreQueue: "Move queued messages back into the input",
 		stop: "Stop (Esc)",
+		resultUnknown:
+			"The connection dropped while sending. The message may have arrived — check the conversation after reconnecting before sending it again.",
 		unsupportedCommand: "/{{command}} is a pi terminal command and is not available in Argon yet",
 	},
 	connection: {
 		backendUrl: "Backend URL",
 		connect: "Connect",
+		failure: {
+			auth: "SSH could not log in to {{alias}}. Make sure `ssh {{alias}}` works in a terminal without a password prompt (key or ssh-agent), then try again.",
+			host_key:
+				"The host key of {{alias}} is unknown or has changed. Check it and confirm it with `ssh {{alias}}` in a terminal; Argon never accepts host keys itself.",
+			network: "{{alias}} cannot be reached right now. Argon keeps retrying.",
+			runtime_missing:
+				"Argon is not installed on {{alias}} yet. During development, deploy it with `npm run remote:dev-deploy -- {{alias}}`.",
+			unreachable:
+				"An Argon service on {{alias}} holds its lock but does not answer. Argon does not start a second one; check the service on the host.",
+			unsupported: "{{alias}} cannot run this version of Argon (platform or protocol). Details are above.",
+		},
+		identity: {
+			before: "Before",
+			description:
+				"This connection now leads somewhere else than when you last used it. If you changed it on purpose (new server, reinstalled Argon), trust the new one; otherwise check your SSH config.",
+			now: "Now",
+			title: "This environment has changed",
+			trust: "Trust the new environment",
+		},
+		notPersistent:
+			"Tasks on {{name}} stop when the SSH session ends: the host clears user processes at logout. Ask an admin to run `loginctl enable-linger` for your user.",
+		starting: "Starting Argon on {{name}}…",
+		failedTitle: "Can't connect to {{name}}",
+		linkLost: "Lost the link to {{name}}: {{reason}} — reconnecting…",
+		retry: "Try again",
+		upgradeBackend:
+			"{{name}} runs an older Argon backend (protocol {{backend}}). This app needs protocol {{min}} or later — upgrade the backend to connect.",
+		upgradeClient:
+			"{{name}} needs a newer Argon app (protocol {{min}} or later; this app speaks {{client}}). Update this app to connect.",
 		instructions:
 			"Start the backend with <command>npm run dev</command> and open the link it prints, or paste the token here.",
 		offline: "Disconnected from the backend — reconnecting…",
@@ -176,6 +207,24 @@ export const en = {
 		clear: "Clear",
 		clearDescription: "Clear extension and model problems. Loading problems stay until they are fixed.",
 		repeated: "×{{count, number}}",
+	},
+	environments: {
+		ssh: {
+			add: "Add",
+			current: "Current",
+			description:
+				"Hosts from your SSH config (<code>~/.ssh/config</code>). Argon uses your keys and ssh-agent; it never asks for passwords. Confirm new host keys in a terminal first.",
+			empty:
+				"No hosts found. Add a <code>Host</code> entry to <code>~/.ssh/config</code>, check that <code>ssh &lt;alias&gt;</code> works in a terminal, then reopen this window.",
+			manage: "SSH connections…",
+			open: "Open",
+			remove: "Remove",
+			removeActive: "Switch to another environment before removing this one",
+			title: "SSH connections",
+		},
+		local: "This computer",
+		switch: "Switch environment",
+		title: "Environments",
 	},
 	files: {
 		binary: "Binary file ({{size}}), can’t be shown",
@@ -265,6 +314,9 @@ export const en = {
 		toolsWithResources_other: "{{count, number}} tools · resources",
 	},
 	markdown: {
+		openAnyway: "Open anyway",
+		remoteLocalhost:
+			"This link points to localhost on {{name}}, not on this computer. Opening it here shows this computer's server instead.",
 		copied: "Copied",
 		copyCode: "Copy Code",
 		copyLink: "Copy link",
@@ -337,6 +389,29 @@ export const en = {
 		},
 		pending: "Applies after this turn",
 		title: "Tool preset",
+	},
+	runtime: {
+		failed: "Install failed: {{message}}",
+		install: "Install Argon",
+		installedRestart: "Argon {{version}} is installed on {{name}}. Restart the remote service to use it.",
+		installPrompt:
+			"Install Argon {{version}} on {{name}} ({{size}} download, uploaded over SSH; the host does not need internet access).",
+		phase: {
+			done: "Installed",
+			downloading: "Downloading the runtime…",
+			failed: "Failed",
+			installing: "Unpacking on the remote…",
+			probing: "Checking the remote…",
+			restarting: "Restarting the remote service…",
+			uploading: "Uploading to the remote…",
+		},
+		restart: "Restart remote service",
+		restartIdle: "No task is running. The window reconnects once the new version is up.",
+		restartRunning_one: "{{count}} task is running and will be interrupted. Restart anyway?",
+		restartRunning_other: "{{count}} tasks are running and will be interrupted. Restart anyway?",
+		restartTitle: "Restart Argon on {{name}}?",
+		update: "Update",
+		updateAvailable: "{{name}} runs Argon {{current}}; {{version}} is available.",
 	},
 	sessionMenu: {
 		confirmDelete: "Delete session?",

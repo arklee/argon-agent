@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AddProjectDialog } from "@/components/AddProjectDialog";
 import { ChatView } from "@/components/ChatView";
+import { ConnectionFailed, connectionErrorText } from "@/components/ConnectionFailed";
 import { ConnectScreen } from "@/components/ConnectScreen";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { RuntimeUpdateBanner } from "@/components/RuntimeInstall";
 import { Sidebar, SidebarToggle } from "@/components/Sidebar";
+import { SshConnectionsDialog } from "@/components/SshConnectionsDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
@@ -14,6 +17,7 @@ import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } fro
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
 import { useResolvedTheme } from "@/lib/theme";
 import { useActiveSession, useApp } from "@/stores/app";
+import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
 export function App() {
 	const theme = useResolvedTheme();
@@ -32,6 +36,11 @@ function Shell() {
 	const disconnect = useApp((s) => s.disconnect);
 	const connection = useApp((s) => s.connection);
 	const active = useActiveSession();
+	const { t } = useTranslation();
+	const desktopConnections = useDesktop((s) => s.available);
+	const link = useDesktop((s) => s.link);
+	const activeConnection = useActiveConnection();
+	const environmentName = useApp((s) => s.environment?.name);
 
 	// Opening a new `#token=` link in an already loaded tab only changes the hash.
 	useEffect(() => {
@@ -49,10 +58,11 @@ function Shell() {
 		return () => disconnect();
 	}, [config, connect, disconnect]);
 
+	if (desktopConnections && connection?.status === "failed") return <ConnectionFailed error={connection.error} />;
 	if (!config || connection?.status === "failed") {
 		return (
 			<ConnectScreen
-				error={connection?.status === "failed" ? connection.error.message : undefined}
+				error={connection?.status === "failed" ? connectionErrorText(connection.error, "Argon backend") : undefined}
 				onConnect={(next) => {
 					saveConnectionConfig(next);
 					setConfig({ ...next });
@@ -66,6 +76,7 @@ function Shell() {
 			<KeyboardShortcuts />
 			<SettingsDialog />
 			<AddProjectDialog />
+			{desktopConnections && <SshConnectionsDialog />}
 			<Sidebar />
 			<main className="window-workspace flex min-w-0 flex-1 flex-col">
 				{(connection?.status === "disconnected" || (connection?.status === "connecting" && connection.attempt > 0)) && (
@@ -73,9 +84,29 @@ function Shell() {
 						<OfflineBanner
 							key={connection.status}
 							retryInMs={connection.status === "disconnected" ? connection.retryInMs : undefined}
+							linkLost={
+								link?.state === "lost"
+									? { name: environmentName ?? activeConnection?.label ?? "", reason: link.reason }
+									: undefined
+							}
 						/>
 					</div>
 				)}
+				{connection?.status !== "connected" && link?.state === "connecting" && link.step === "starting" && (
+					<div className="window-offline-banner">
+						<div role="status" className="border-b bg-muted/60 px-4 py-1.5 text-sm text-muted-foreground">
+							{t("connection.starting", { name: activeConnection?.label ?? "" })}
+						</div>
+					</div>
+				)}
+				{connection?.status === "connected" && link?.state === "connected" && link.persistent === false && (
+					<div className="window-offline-banner">
+						<div role="status" className="border-b bg-amber-500/10 px-4 py-1.5 text-sm">
+							{t("connection.notPersistent", { name: environmentName ?? activeConnection?.label ?? "" })}
+						</div>
+					</div>
+				)}
+				{connection?.status === "connected" && <RuntimeUpdateBanner />}
 				{active ? <ChatView session={active} /> : <Welcome />}
 			</main>
 			{/* Last in the DOM: Electron resolves app-region overlaps in document order, not by z-index. */}

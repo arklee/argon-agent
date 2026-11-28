@@ -126,11 +126,39 @@ export const zhCN = {
 		queueFollowUp: "排队一条后续消息…（⌥↵ 改为引导）",
 		restoreQueue: "将排队的消息移回输入框",
 		stop: "停止（Esc）",
+		resultUnknown: "发送时连接断开，消息可能已经送达。重连后请先查看对话，再决定是否重发。",
 		unsupportedCommand: "/{{command}} 是 pi 终端命令，Argon 暂不支持",
 	},
 	connection: {
 		backendUrl: "后端地址",
 		connect: "连接",
+		failure: {
+			auth: "SSH 无法登录 {{alias}}。请确认在终端里 `ssh {{alias}}` 不需要输入密码就能连上（密钥或 ssh-agent），然后重试。",
+			host_key:
+				"{{alias}} 的主机指纹未知或已变化。请核对后在终端里用 `ssh {{alias}}` 确认；Argon 不会自行接受主机指纹。",
+			network: "暂时连不上 {{alias}}，Argon 会继续重试。",
+			runtime_missing: "{{alias}} 上还没有安装 Argon。开发阶段可以用 `npm run remote:dev-deploy -- {{alias}}` 部署。",
+			unreachable: "{{alias}} 上的 Argon 服务持有锁但没有响应。Argon 不会再起第二份，请到主机上检查该服务。",
+			unsupported: "{{alias}} 无法运行这个版本的 Argon（平台或协议不兼容），详情见上方。",
+		},
+		identity: {
+			before: "之前",
+			description:
+				"这个连接现在指向的环境和上次使用时不同。如果是你有意更改（换了服务器、重装了 Argon），可以信任新环境；否则请检查 SSH 配置。",
+			now: "现在",
+			title: "环境已变化",
+			trust: "信任新环境",
+		},
+		notPersistent:
+			"{{name}} 上的任务会在 SSH 会话结束时停止：该主机在注销时会清理用户进程。请管理员为你的用户执行 `loginctl enable-linger`。",
+		starting: "正在 {{name}} 上启动 Argon…",
+		failedTitle: "无法连接到 {{name}}",
+		linkLost: "与 {{name}} 的链路已断开：{{reason}}，正在重新连接…",
+		retry: "重试",
+		upgradeBackend:
+			"{{name}} 上的 Argon 后端版本较旧（协议 {{backend}}），本应用需要协议 {{min}} 或更新。升级远端后即可连接。",
+		upgradeClient:
+			"{{name}} 需要更新版本的 Argon 应用（协议 {{min}} 或更新，本应用为 {{client}}）。更新本应用后即可连接。",
 		instructions: "运行 <command>npm run dev</command> 启动后端，然后打开终端显示的链接，或在此粘贴令牌。",
 		offline: "与后端的连接已断开，正在重新连接…",
 		offlineCountdown: "与后端的连接已断开，正在重新连接…（{{seconds, number}} 秒）",
@@ -177,6 +205,24 @@ export const zhCN = {
 		clear: "清除",
 		clearDescription: "清除扩展和模型问题。加载问题会保留到修复为止。",
 		repeated: "×{{count, number}}",
+	},
+	environments: {
+		ssh: {
+			add: "添加",
+			current: "当前",
+			description:
+				"列出 SSH 配置（<code>~/.ssh/config</code>）里的主机。Argon 使用你的密钥和 ssh-agent，不会询问密码；新主机的指纹请先在终端里确认。",
+			empty:
+				"没有找到主机。在 <code>~/.ssh/config</code> 里添加 <code>Host</code>，确认终端里 <code>ssh &lt;别名&gt;</code> 能连上，再重新打开此窗口。",
+			manage: "SSH 连接…",
+			open: "打开",
+			remove: "移除",
+			removeActive: "先切换到其他环境再移除",
+			title: "SSH 连接",
+		},
+		local: "本机",
+		switch: "切换环境",
+		title: "环境",
 	},
 	files: {
 		binary: "二进制文件（{{size}}），无法显示",
@@ -265,6 +311,8 @@ export const zhCN = {
 		toolsWithResources_other: "{{count, number}} 个工具 · 有资源",
 	},
 	markdown: {
+		openAnyway: "仍然打开",
+		remoteLocalhost: "这个链接指向 {{name}} 上的 localhost，不是本机。在本机打开会访问本机的服务。",
 		copied: "已复制",
 		copyCode: "复制代码",
 		copyLink: "复制链接",
@@ -337,6 +385,28 @@ export const zhCN = {
 		},
 		pending: "本轮结束后生效",
 		title: "工具预设",
+	},
+	runtime: {
+		failed: "安装失败：{{message}}",
+		install: "安装 Argon",
+		installedRestart: "{{name}} 上已安装 Argon {{version}}，重启远端服务后生效。",
+		installPrompt: "在 {{name}} 上安装 Argon {{version}}（下载 {{size}}，经 SSH 上传，远端无需联网）。",
+		phase: {
+			done: "已安装",
+			downloading: "正在下载运行包…",
+			failed: "失败",
+			installing: "正在远端解包…",
+			probing: "正在检查远端…",
+			restarting: "正在重启远端服务…",
+			uploading: "正在上传到远端…",
+		},
+		restart: "重启远端服务",
+		restartIdle: "当前没有运行中的任务。新版本启动后窗口会自动重连。",
+		restartRunning_one: "有 {{count}} 个任务正在运行，重启会中断它。仍要重启吗？",
+		restartRunning_other: "有 {{count}} 个任务正在运行，重启会中断它们。仍要重启吗？",
+		restartTitle: "重启 {{name}} 上的 Argon？",
+		update: "更新",
+		updateAvailable: "{{name}} 上运行的是 Argon {{current}}，可更新到 {{version}}。",
 	},
 	sessionMenu: {
 		confirmDelete: "删除会话？",

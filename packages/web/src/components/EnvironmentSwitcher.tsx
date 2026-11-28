@@ -1,0 +1,118 @@
+import type { DesktopConnection } from "@argon/shared";
+import { Check, ChevronsUpDown, Laptop, LoaderCircle, Plus, Server } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/stores/app";
+import { useActiveConnection, useDesktop } from "@/stores/desktop";
+
+function ConnectionIcon({ connection, className }: { connection?: DesktopConnection; className?: string }) {
+	const Icon = !connection || connection.kind === "local" ? Laptop : Server;
+	return <Icon className={cn("size-3.5 shrink-0", className)} />;
+}
+
+/** Green when connected, red when the connection failed for good, pulsing amber while (re)connecting. */
+export function ConnectionDot() {
+	const { t } = useTranslation();
+	const connection = useApp((s) => s.connection);
+	return (
+		<span
+			className={cn(
+				"size-2 shrink-0 rounded-full",
+				connection?.status === "connected"
+					? "bg-emerald-500"
+					: connection?.status === "failed"
+						? "bg-destructive"
+						: "animate-pulse bg-amber-500",
+			)}
+			title={connection && t(`connection.status.${connection.status}`)}
+		/>
+	);
+}
+
+/**
+ * Sidebar footer: which environment this window shows. In the desktop shell with more than one
+ * environment it is a menu; choosing another reloads the window onto it (never a silent fallback).
+ */
+export function EnvironmentSwitcher() {
+	const { t } = useTranslation();
+	const environment = useApp((s) => s.environment);
+	const { connections, activeId, switching, switchTo, sshAvailable } = useDesktop();
+	const active = useActiveConnection();
+	// The backend's own name once connected; until then what the desktop calls the connection.
+	const name = environment?.name ?? (active?.kind === "local" ? t("environments.local") : active?.label) ?? "—";
+
+	if (connections.length < 2 && !sshAvailable) {
+		return (
+			<div className="flex min-w-0 flex-1 items-center gap-2">
+				{active ? <ConnectionIcon connection={active} /> : <Server className="size-3.5 shrink-0" />}
+				<span className="min-w-0 flex-1 truncate" title={environment?.homeDir}>
+					{name}
+				</span>
+				<ConnectionDot />
+			</div>
+		);
+	}
+
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button
+					type="button"
+					className="-mx-1.5 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+					title={t("environments.switch")}
+				>
+					<ConnectionIcon connection={active} />
+					<span className="min-w-0 flex-1 truncate">{name}</span>
+					<ConnectionDot />
+					<ChevronsUpDown className="size-3 shrink-0 opacity-60" />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent side="top" align="start" className="w-64">
+				<DropdownMenuLabel className="text-xs text-muted-foreground">{t("environments.title")}</DropdownMenuLabel>
+				{connections.map((connection) => {
+					const isActive = connection.id === activeId;
+					return (
+						<DropdownMenuItem
+							key={connection.id}
+							disabled={switching !== undefined}
+							onSelect={() => void switchTo(connection.id)}
+							className="items-start gap-2"
+						>
+							<ConnectionIcon connection={connection} className="mt-0.5" />
+							<span className="min-w-0 flex-1">
+								<span className="block truncate">
+									{connection.kind === "local" ? t("environments.local") : connection.label}
+								</span>
+								<span className="block truncate text-xs text-muted-foreground">
+									{connection.kind === "local" ? (isActive ? environment?.name : undefined) : connection.detail}
+								</span>
+							</span>
+							{switching === connection.id ? (
+								<LoaderCircle className="mt-0.5 size-3.5 animate-spin" />
+							) : (
+								isActive && <Check className="mt-0.5 size-3.5" />
+							)}
+						</DropdownMenuItem>
+					);
+				})}
+				{sshAvailable && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={() => useDesktop.setState({ manageOpen: true })}>
+							<Plus className="size-3.5" />
+							{t("environments.ssh.manage")}
+						</DropdownMenuItem>
+					</>
+				)}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}

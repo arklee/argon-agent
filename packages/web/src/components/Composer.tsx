@@ -12,12 +12,30 @@ import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/comp
 import { ToolPresetPicker } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
+import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
 export function Composer({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
-	const [text, setText] = useState("");
+	const environmentId = useApp((s) => s.environment?.id);
+	const storedDraftKey = draftKey(session);
+	const [text, setText] = useState(() => loadDraft(environmentId, storedDraftKey));
+	// Persist unsent text (debounced; flushed when the composer unmounts or the key changes).
+	const latest = useRef({ environmentId, key: storedDraftKey, text });
+	latest.current = { environmentId, key: storedDraftKey, text };
+	useEffect(() => {
+		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text), 300);
+		return () => clearTimeout(timer);
+	}, [environmentId, storedDraftKey, text]);
+	useEffect(() => {
+		const flush = () => saveDraft(latest.current.environmentId, latest.current.key, latest.current.text);
+		window.addEventListener("pagehide", flush);
+		return () => {
+			window.removeEventListener("pagehide", flush);
+			flush();
+		};
+	}, []);
 	const draft = useApp((s) => s.composerDrafts[session.sessionId]);
 	useEffect(() => {
 		if (draft === undefined) return;
@@ -29,7 +47,8 @@ export function Composer({ session }: { session: SessionState }) {
 		});
 	}, [session.sessionId, draft]);
 	const [sending, setSending] = useState(false);
-	const connected = useApp((s) => s.connection?.status === "connected");
+	// Disconnected, or reconnected but this session is still catching up: no writes yet.
+	const connected = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sendPrompt = useApp((s) => s.sendPrompt);
 	const abort = useApp((s) => s.abort);
 	const clearQueue = useApp((s) => s.clearQueue);
@@ -101,6 +120,8 @@ export function Composer({ session }: { session: SessionState }) {
 		setSending(true);
 		// The message shows in the transcript at once, so it leaves the composer at once too.
 		setText("");
+		// Clear now: sending gives a new session its path, which changes the draft key before the debounce runs.
+		saveDraft(environmentId, storedDraftKey, "");
 		try {
 			await sendPrompt(
 				value,

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { IMAGE_TYPES, readFileAsBase64, Thumbnail, toDataUrl } from "@/components/Images";
 import { Button } from "@/components/ui/button";
+import { uploadFile } from "@/lib/upload";
 import { getClient } from "@/stores/app";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -42,8 +43,7 @@ export function useAttachments(insertText: (text: string) => void) {
 						if (file.size > MAX_FILE_BYTES) throw new Error(t("attachments.tooLarge", { file: file.name, limit: 25 }));
 						setUploading((n) => n + 1);
 						try {
-							const data = await readFileAsBase64(file);
-							const { path } = await getClient().request("files.upload", { name: file.name, data });
+							const { path } = await uploadFile(getClient(), file);
 							insertText(`${fileReference(path)} `);
 						} finally {
 							setUploading((n) => n - 1);

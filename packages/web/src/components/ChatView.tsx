@@ -18,6 +18,7 @@ export function ChatView({ session }: { session: SessionState }) {
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
 	const respond = useApp((s) => s.respond);
+	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
 	// A first message on its way (or a run without one) already shows in the transcript.
 	const empty =
@@ -67,7 +68,13 @@ export function ChatView({ session }: { session: SessionState }) {
 					)}
 
 					{session.pendingInteractions.length > 0 && (
-						<div className="mx-auto w-full max-w-3xl space-y-2 px-6 pb-2">
+						// Disabled until the session is current again: an approval shown from before a reconnect
+						// may already have been answered by another client.
+						<fieldset
+							disabled={!writable}
+							aria-busy={!writable}
+							className="mx-auto w-full min-w-0 max-w-3xl space-y-2 px-6 pb-2 disabled:opacity-60"
+						>
 							{session.pendingInteractions.map((interaction) => (
 								<InteractionCard
 									key={interaction.id}
@@ -80,7 +87,7 @@ export function ChatView({ session }: { session: SessionState }) {
 									onRespond={(response) => void respond(interaction.id, response)}
 								/>
 							))}
-						</div>
+						</fieldset>
 					)}
 
 					<Composer key={`composer:${session.sessionId}`} session={session} />
