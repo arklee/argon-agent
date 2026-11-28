@@ -314,4 +314,4 @@
 - [ ] `scripts/*.ts` 不在任何 typecheck 里（tsx 直接运行），协议改字段时冒烟脚本不会报错，上面的 `diff` → `diffs` 就是这样漏掉的
 - [ ] `npm run smoke` 直接使用真实的 `~/.argon`，会继承用户设置（例如默认工具预设为 codemode_only 时 "Sandboxed bash" 会失败）；可以让冒烟使用临时 `ARGON_HOME`，只复制凭据和 environment.json
 
-- [ ] 常规 CI 的远程测试失败（[2026-11-29 分支运行](https://github.com/arklee/argon-agent/actions/runs/46191321731)）：`remote.test.ts` 的 5 MiB bridge 往返超出 5 s；运行包版本清理测试 `retains current, previous and service version during collection` 断言失败。需独立定位；`runtime.yml` 两个架构的构建与离线冒烟已通过。
+- [x] 常规 CI 的两项远程测试失败已修复（2026-11-29，[通过记录](https://github.com/arklee/argon-agent/actions/runs/46192749813)）：5 MiB bridge 校验改用 `Buffer.equals()`，CI 耗时 318 ms；清理失败诊断确认为同用户 systemd 的 `/proc/<pid>/exe` 返回 EACCES，触发保守跳过清理。清理规则测试改用可控 procfs 夹具，增加权限不足时保留全部版本、活动旧运行包保留及退出后回收测试；不放宽生产清理保护，保留 stderr 诊断。全量 typecheck、lint、tests 通过。
