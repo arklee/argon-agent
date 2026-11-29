@@ -152,4 +152,14 @@ describe("readFileForDisplay", () => {
 		expect(result).toMatchObject({ kind: "image", size: 10 * LIMIT + 1 });
 		expect(result.image).toBeUndefined();
 	});
+
+	it("skips the content when ifChanged matches size and mtime", async () => {
+		const path = join(dir, "same.txt");
+		await writeFile(path, "one\n");
+		const first = await readFileForDisplay(path, dir);
+		const known = { size: first.size, modifiedAt: first.modifiedAt };
+		expect(await readFileForDisplay(path, dir, known)).toEqual({ path, ...known, unchanged: true });
+		await writeFile(path, "two!\n");
+		expect(await readFileForDisplay(path, dir, known)).toMatchObject({ kind: "text", text: "two!\n" });
+	});
 });

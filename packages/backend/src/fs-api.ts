@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import type { DirEntry, FileContent } from "@argon/shared";
+import type { DirEntry, FileContent, FileUnchanged } from "@argon/shared";
 
 import { ignoredEntries } from "./git.ts";
 import { resolveDisplayTarget } from "./path-target.ts";
@@ -86,12 +86,24 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
 };
 
 /** Bounded reads for previews; paths and file IO belong exclusively to the backend. */
-export async function readFileForDisplay(target: string, cwd: string | undefined): Promise<FileContent> {
+export async function readFileForDisplay(target: string, cwd: string | undefined): Promise<FileContent>;
+export async function readFileForDisplay(
+	target: string,
+	cwd: string | undefined,
+	ifChanged?: { size: number; modifiedAt: number },
+): Promise<FileContent | FileUnchanged>;
+export async function readFileForDisplay(
+	target: string,
+	cwd: string | undefined,
+	ifChanged?: { size: number; modifiedAt: number },
+): Promise<FileContent | FileUnchanged> {
 	try {
 		const resolved = resolveDisplayTarget(target, cwd);
 		const info = await stat(resolved.path);
 		if (!info.isFile()) throw new RequestError("bad_request", `Not a regular file: ${resolved.path}`);
 		const base = { ...resolved, size: info.size, modifiedAt: info.mtimeMs };
+		if (ifChanged && ifChanged.size === info.size && ifChanged.modifiedAt === info.mtimeMs)
+			return { path: resolved.path, size: info.size, modifiedAt: info.mtimeMs, unchanged: true };
 		const mimeType = IMAGE_MIME_TYPES[extname(resolved.path).toLowerCase()];
 		if (mimeType && info.size > MAX_IMAGE_BYTES) return { ...base, kind: "image" };
 		const handle = await open(resolved.path, "r");

@@ -10,7 +10,7 @@ import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { formatBytes, isMarkdownPath, languageFor } from "@/lib/file-links";
-import { watchFileTree } from "@/lib/file-tree-refresh";
+import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -107,16 +107,22 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const [preview, setPreview] = useState(true);
 	const connected = useApp((s) => s.connection?.status === "connected");
 	const request = useRef(0);
-	const pending = useRef(false);
+	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
+	const known = useRef<{ size: number; modifiedAt: number }>(undefined);
 
 	const fetchFile = useCallback(async () => {
-		if (pending.current) return;
-		pending.current = true;
-		const id = ++request.current;
+		const id = request.current;
 		setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
 		try {
-			const content = await getClient().request("fs.readFile", { target: file.target, cwd: file.cwd });
+			const content = await getClient().request("fs.readFile", {
+				target: file.target,
+				cwd: file.cwd,
+				...(known.current ? { ifChanged: known.current } : {}),
+			});
 			if (id !== request.current) return;
+			known.current = { size: content.size, modifiedAt: content.modifiedAt };
+			if ("unchanged" in content) return;
+			// Older backends always send the content: keep the state object when nothing changed.
 			setLoad((current) =>
 				current.status === "ready" &&
 				Object.entries(content).every(([key, value]) =>
@@ -131,29 +137,30 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			);
 		} catch (error) {
 			if (id !== request.current) return;
+			known.current = undefined;
 			const message =
 				error instanceof AgentClientError && error.code === "not_found"
 					? t("files.notFound")
 					: t("files.error", { error: error instanceof Error ? error.message : String(error) });
 			setLoad({ status: "error", message });
-		} finally {
-			if (id === request.current) pending.current = false;
 		}
 	}, [file.target, file.cwd, t]);
 
 	useEffect(() => {
 		if (!connected) return;
-		void fetchFile();
+		// One read at a time; a refresh that lands mid-request reruns once afterwards.
+		const reader = coalescer(fetchFile);
+		reader.run(undefined);
 		const stop = watchFileTree(
 			getClient(),
 			sessionCwd,
 			(id) => useApp.getState().sessionStates[id]?.cwd,
-			() => void fetchFile(),
+			() => reader.run(undefined),
 		);
 		return () => {
 			stop();
+			reader.reset();
 			request.current++;
-			pending.current = false;
 		};
 	}, [connected, sessionCwd, fetchFile]);
 

@@ -185,7 +185,7 @@ export function createHandlers(
 		"git.diff": async (params) => gitDiff(params),
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
-		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd),
+		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
 		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),
 		"files.uploadChunk": async (p) => uploads.chunk(p.uploadId, p.offset, p.data),

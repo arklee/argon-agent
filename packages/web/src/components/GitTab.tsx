@@ -7,12 +7,26 @@ import type {
 	GitStatus,
 	MethodResult,
 } from "@argon/shared";
-import { ArrowDown, ArrowUp, ChevronRight, FileSearch, GitBranch, RotateCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	ArrowDown,
+	ArrowLeft,
+	ArrowUp,
+	ChevronDown,
+	ChevronRight,
+	ChevronUp,
+	Cloud,
+	File,
+	FileSearch,
+	GitBranch,
+	RotateCw,
+	Tag,
+} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DiffView } from "@/components/DiffView";
+import { DiffView, diffStats } from "@/components/DiffView";
 import { Button } from "@/components/ui/button";
 import { basename, relativeTime } from "@/lib/format";
+import { commitFileInfo, type RefBadge, refBadges, remoteNames, splitPath } from "@/lib/git-display";
 import { unifiedToDisplay } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -46,15 +60,51 @@ function useGitRefresh(repoRoot: string | undefined, refresh: () => void) {
 	}, [connected, repoRoot, refresh]);
 }
 
+// ---------------------------------------------------------------------------
+// What the detail view shows: one file of the working tree or of a commit
+// ---------------------------------------------------------------------------
+
+type ChangeKind = GitChangeKind | "untracked";
+
+type DiffTarget =
+	| {
+			source: "work";
+			key: string;
+			repoRoot: string;
+			file: GitFileStatus;
+			staged: boolean;
+			kind: ChangeKind | undefined;
+			group: Group["id"];
+	  }
+	| {
+			source: "commit";
+			key: string;
+			repoRoot: string;
+			commit: GitCommit;
+			diff: FileDiff;
+			kind: ChangeKind;
+			origPath?: string;
+	  };
+
+interface Selection {
+	items: DiffTarget[];
+	index: number;
+}
+
+type Select = (items: DiffTarget[], index: number) => void;
+
 /**
  * The Git tab of the side panel (decisions D26, docs/git.md P1): read-only status, diffs and recent
- * commits of the repositories at and below the session cwd.
+ * commits of the repositories at and below the session cwd. Like VS Code, the list stays compact and a
+ * file's diff opens in its own full-height view; the list stays mounted (expansion, scroll) meanwhile.
  */
 export function GitTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const [repos, setRepos] = useState<Load<{ repositories: GitRepositoryRef[]; truncated?: boolean }>>({
 		status: "loading",
 	});
+	const [selection, setSelection] = useState<Selection>();
+	const [lastKey, setLastKey] = useState<string>();
 
 	const scan = useCallback(async () => {
 		setRepos((current) => (current.status === "ready" ? { status: "loading", value: current.value } : current));
@@ -67,47 +117,95 @@ export function GitTab({ cwd }: { cwd: string }) {
 
 	useEffect(() => {
 		setRepos({ status: "loading" });
+		setSelection(undefined);
 		void scan();
 	}, [scan]);
 
+	const select = useCallback<Select>((items, index) => {
+		setSelection({ items, index });
+		setLastKey(items[index]?.key);
+	}, []);
+
 	const list = repos.status === "error" ? undefined : repos.value;
+	const single = list?.repositories.length === 1;
+	const rescan = (
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			aria-label={t("git.rescan")}
+			title={t("git.rescan")}
+			onClick={() => void scan()}
+		>
+			<RotateCw />
+		</Button>
+	);
+	const current = selection?.items[selection.index];
+
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex h-8 shrink-0 items-center gap-1 border-b pr-1.5 pl-3">
-				<span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
-					{list ? t("git.repositories", { count: list.repositories.length }) : t("git.title")}
-				</span>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					aria-label={t("git.rescan")}
-					title={t("git.rescan")}
-					onClick={() => void scan()}
-				>
-					<RotateCw />
-				</Button>
-			</div>
-			<div className="min-h-0 flex-1 overflow-auto">
-				{repos.status === "error" ? (
-					<Note tone="error">{repos.message}</Note>
-				) : !list ? (
-					<Note>{t("common.loading")}</Note>
-				) : list.repositories.length === 0 ? (
-					<Note>{t("git.noRepository")}</Note>
-				) : (
-					<>
-						{list.repositories.map((repo) => (
-							<RepositorySection key={repo.root} cwd={cwd} repo={repo} single={list.repositories.length === 1} />
-						))}
-						{list.truncated && <Note>{t("git.moreRepositories")}</Note>}
-					</>
+			{current && selection && (
+				<DiffDetail
+					cwd={cwd}
+					target={current}
+					index={selection.index}
+					total={selection.items.length}
+					onMove={(index) => select(selection.items, index)}
+					onBack={() => setSelection(undefined)}
+				/>
+			)}
+			<div className={cn("flex min-h-0 flex-1 flex-col", current && "hidden")}>
+				{!single && (
+					<div className="flex h-8 shrink-0 items-center gap-1 border-b pr-1.5 pl-3">
+						<span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
+							{list ? t("git.repositories", { count: list.repositories.length }) : t("git.title")}
+						</span>
+						{rescan}
+					</div>
 				)}
+				<div className="min-h-0 flex-1 overflow-auto">
+					{repos.status === "error" ? (
+						<Note tone="error">{repos.message}</Note>
+					) : !list ? (
+						<Note>{t("common.loading")}</Note>
+					) : list.repositories.length === 0 ? (
+						<Note>{t("git.noRepository")}</Note>
+					) : (
+						<>
+							{list.repositories.map((repo) => (
+								<RepositorySection
+									key={repo.root}
+									cwd={cwd}
+									repo={repo}
+									single={single}
+									actions={single ? rescan : undefined}
+									lastKey={lastKey}
+									onSelect={select}
+								/>
+							))}
+							{list.truncated && <Note>{t("git.moreRepositories")}</Note>}
+						</>
+					)}
+				</div>
 			</div>
 		</div>
 	);
 }
 
-function RepositorySection({ cwd, repo, single }: { cwd: string; repo: GitRepositoryRef; single: boolean }) {
+function RepositorySection({
+	cwd,
+	repo,
+	single,
+	actions,
+	lastKey,
+	onSelect,
+}: {
+	cwd: string;
+	repo: GitRepositoryRef;
+	single: boolean;
+	actions?: ReactNode;
+	lastKey?: string;
+	onSelect: Select;
+}) {
 	const { t } = useTranslation();
 	const collapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed.includes(repo.root));
 	const setGitCollapsed = useSidePanel((s) => s.setGitCollapsed);
@@ -134,92 +232,119 @@ function RepositorySection({ cwd, repo, single }: { cwd: string; repo: GitReposi
 
 	return (
 		<section className={cn(!single && "border-b")}>
-			{!single && (
+			{single ? (
+				<div className="flex h-8 items-center gap-2 border-b pr-1.5 pl-3">
+					{value ? <BranchSummary status={value} /> : <span className="flex-1" />}
+					{actions}
+				</div>
+			) : (
 				<button
 					type="button"
 					aria-expanded={open}
 					onClick={() => setGitCollapsed(cwd, repo.root, open)}
-					className="flex h-8 w-full items-center gap-1.5 px-2 text-left text-sm font-medium hover:bg-muted"
+					className="flex h-8 w-full items-center gap-1.5 px-2 text-left text-sm hover:bg-muted"
 					title={repo.root}
 				>
 					<ChevronRight
 						className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
 					/>
-					<span className="min-w-0 truncate">{name}</span>
-					{value?.branch && <BranchLabel status={value} />}
+					<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+					{value && <BranchSummary status={value} compact />}
 					{value && value.files.length > 0 && (
-						<span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+						<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
 							{value.files.length}
 						</span>
 					)}
 				</button>
 			)}
-			{open && (
-				<div className={cn("pb-2", !single && "pl-3")}>
-					{status.status === "error" ? (
-						<Note tone="error">{status.message}</Note>
-					) : !value ? (
-						<Note>{t("common.loading")}</Note>
-					) : (
-						<>
-							<RepositoryHeader status={value} showBranch={single} />
-							<Changes cwd={cwd} status={value} />
-							<RecentCommits repoRoot={repo.root} version={logVersion} />
-						</>
-					)}
-				</div>
-			)}
+			{open &&
+				(status.status === "error" ? (
+					<Note tone="error">{status.message}</Note>
+				) : !value ? (
+					<Note>{t("common.loading")}</Note>
+				) : (
+					<div className="pb-2">
+						<Changes status={value} lastKey={lastKey} onSelect={onSelect} />
+						<RecentCommits
+							repoRoot={repo.root}
+							upstream={value.upstream}
+							version={logVersion}
+							lastKey={lastKey}
+							onSelect={onSelect}
+						/>
+					</div>
+				))}
 		</section>
 	);
 }
 
-function BranchLabel({ status }: { status: GitStatus }) {
-	return (
-		<span className="flex min-w-0 shrink items-center gap-1 text-xs font-normal text-muted-foreground">
-			<GitBranch className="size-3 shrink-0" />
-			<span className="truncate">{status.branch}</span>
-		</span>
-	);
-}
-
-function RepositoryHeader({ status, showBranch }: { status: GitStatus; showBranch: boolean }) {
+/** Branch, sync state against the upstream, and an in-progress operation, on one line. */
+function BranchSummary({ status, compact }: { status: GitStatus; compact?: boolean }) {
 	const { t } = useTranslation();
 	const details = [
 		status.operation && t(`git.operation.${status.operation}`),
 		status.worktreeOf && t("git.worktreeOf", { path: basename(status.worktreeOf) }),
 	].filter(Boolean);
 	return (
-		<div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs text-muted-foreground">
-			{showBranch && (
-				<span className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground">
-					<GitBranch className="size-3.5 shrink-0" />
-					<span className="truncate">{status.branch ?? t("git.detached", { head: status.head ?? "" })}</span>
-				</span>
-			)}
-			{!showBranch && !status.branch && <span>{t("git.detached", { head: status.head ?? "" })}</span>}
+		<span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+			<span className={cn("flex min-w-0 items-center gap-1", !compact && "text-sm font-medium text-foreground")}>
+				<GitBranch className="size-3.5 shrink-0" />
+				<span className="truncate">{status.branch ?? t("git.detached", { head: status.head ?? "" })}</span>
+			</span>
 			{status.upstream && (
-				<span className="flex items-center gap-1.5 tabular-nums" title={status.upstream}>
-					{!!status.ahead && (
-						<span className="flex items-center" title={t("git.ahead", { count: status.ahead })}>
-							<ArrowUp className="size-3" />
-							{status.ahead}
-						</span>
+				<span className="flex shrink-0 items-center gap-1.5 tabular-nums" title={status.upstream}>
+					{status.ahead || status.behind ? (
+						<>
+							{!!status.ahead && (
+								<span className="flex items-center" title={t("git.ahead", { count: status.ahead })}>
+									<ArrowUp className="size-3" />
+									{status.ahead}
+								</span>
+							)}
+							{!!status.behind && (
+								<span className="flex items-center" title={t("git.behind", { count: status.behind })}>
+									<ArrowDown className="size-3" />
+									{status.behind}
+								</span>
+							)}
+						</>
+					) : (
+						!compact && t("git.upToDate")
 					)}
-					{!!status.behind && (
-						<span className="flex items-center" title={t("git.behind", { count: status.behind })}>
-							<ArrowDown className="size-3" />
-							{status.behind}
-						</span>
-					)}
-					{!status.ahead && !status.behind && t("git.upToDate")}
 				</span>
 			)}
 			{details.map((detail) => (
-				<span key={detail} className="rounded bg-amber-500/15 px-1.5 text-amber-700 dark:text-amber-300">
+				<span key={detail} className="shrink-0 rounded bg-amber-500/15 px-1.5 text-amber-700 dark:text-amber-300">
 					{detail}
 				</span>
 			))}
-		</div>
+		</span>
+	);
+}
+
+/** A collapsible view heading inside a repository, VS Code style. */
+function SectionHeader({
+	title,
+	count,
+	open,
+	onToggle,
+}: {
+	title: string;
+	count?: number;
+	open: boolean;
+	onToggle: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			aria-expanded={open}
+			onClick={onToggle}
+			className="mt-1 flex h-6 w-full items-center gap-1 pr-3 pl-1.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+		>
+			<ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+			<span className="flex-1">{title}</span>
+			{count !== undefined && <span className="tabular-nums">{count}</span>}
+		</button>
 	);
 }
 
@@ -235,35 +360,69 @@ function groups(files: GitFileStatus[]): Group[] {
 	return out.filter((g) => g.files.length > 0);
 }
 
-function Changes({ cwd, status }: { cwd: string; status: GitStatus }) {
+function Changes({ status, lastKey, onSelect }: { status: GitStatus; lastKey?: string; onSelect: Select }) {
 	const { t } = useTranslation();
-	const list = groups(status.files);
-	if (list.length === 0) return <Note>{t("git.clean")}</Note>;
+	const [open, setOpen] = useState(true);
+	const list = useMemo(() => groups(status.files), [status.files]);
+	// One flat list, so the detail view can step through every change of the repository.
+	const targets = useMemo(
+		() =>
+			list.flatMap((group) =>
+				group.files.map(
+					(file): DiffTarget => ({
+						source: "work",
+						key: `work:${status.root}:${group.id}:${file.path}`,
+						repoRoot: status.root,
+						file,
+						staged: group.staged,
+						group: group.id,
+						kind: group.id === "untracked" ? "untracked" : group.staged ? file.staged : file.unstaged,
+					}),
+				),
+			),
+		[list, status.root],
+	);
+	const total = targets.length;
 	return (
-		<div className="space-y-2">
-			{list.map((group) => (
-				<div key={group.id}>
-					<div className="px-3 py-1 text-xs font-medium text-muted-foreground">
-						{t(`git.group.${group.id}`)} <span className="tabular-nums">{group.files.length}</span>
-					</div>
-					{group.files.map((file) => (
-						<ChangeRow
-							key={`${group.id}:${file.path}`}
-							cwd={cwd}
-							repoRoot={status.root}
-							file={file}
-							staged={group.staged}
-							kind={group.id === "untracked" ? "untracked" : group.staged ? file.staged : file.unstaged}
-						/>
-					))}
-				</div>
-			))}
-			{status.truncated && <Note>{t("git.truncated")}</Note>}
+		<div>
+			<SectionHeader title={t("git.changes")} count={total} open={open} onToggle={() => setOpen(!open)} />
+			{open &&
+				(total === 0 ? (
+					<p className="py-1 pr-3 pl-7 text-xs text-muted-foreground">{t("git.clean")}</p>
+				) : (
+					<>
+						{list.map((group) => (
+							<div key={group.id}>
+								{list.length > 1 && (
+									<div className="flex h-6 items-center pr-3 pl-7 text-xs text-muted-foreground">
+										<span className="flex-1">{t(`git.group.${group.id}`)}</span>
+										<span className="tabular-nums">{group.files.length}</span>
+									</div>
+								)}
+								{targets.map(
+									(target, index) =>
+										target.source === "work" &&
+										target.group === group.id && (
+											<FileRow
+												key={target.key}
+												path={target.file.path}
+												origPath={target.file.origPath}
+												kind={target.kind}
+												conflicted={target.file.conflicted}
+												active={target.key === lastKey}
+												indent="pl-7"
+												onSelect={() => onSelect(targets, index)}
+											/>
+										),
+								)}
+							</div>
+						))}
+						{status.truncated && <Note>{t("git.truncated")}</Note>}
+					</>
+				))}
 		</div>
 	);
 }
-
-type ChangeKind = GitChangeKind | "untracked";
 
 const KIND_LETTER: Record<ChangeKind, string> = {
 	added: "A",
@@ -279,119 +438,102 @@ const KIND_COLOR: Partial<Record<ChangeKind, string>> = {
 	untracked: "text-emerald-600 dark:text-emerald-400",
 	deleted: "text-red-600 dark:text-red-400",
 	modified: "text-amber-600 dark:text-amber-400",
+	renamed: "text-sky-600 dark:text-sky-400",
+	copied: "text-sky-600 dark:text-sky-400",
 };
 
-function ChangeRow({
-	cwd,
-	repoRoot,
-	file,
-	staged,
-	kind,
-}: {
-	cwd: string;
-	repoRoot: string;
-	file: GitFileStatus;
-	staged: boolean;
-	kind: ChangeKind | undefined;
-}) {
+function KindLetter({ kind, conflicted }: { kind: ChangeKind | undefined; conflicted?: boolean }) {
 	const { t } = useTranslation();
-	const openFile = useSidePanel((s) => s.openFile);
-	const [expanded, setExpanded] = useState(false);
-	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>({ status: "loading" });
-	const name = basename(file.path);
-	const dir = file.path.length > name.length ? file.path.slice(0, file.path.length - name.length - 1) : "";
-	const letter = file.conflicted ? "!" : kind ? KIND_LETTER[kind] : "?";
-
-	const loadDiff = useCallback(async () => {
-		try {
-			const result = await getClient().request("git.diff", { repoRoot, path: file.path, staged });
-			// DiffView reads pi's display format; git.diff sends unified diffs.
-			const value = { ...result, diffs: result.diffs.map((d) => ({ ...d, diff: unifiedToDisplay(d.diff) })) };
-			setDiff({ status: "ready", value });
-			return value.diffs;
-		} catch (error) {
-			setDiff({ status: "error", message: errorText(error) });
-			return undefined;
-		}
-	}, [repoRoot, file.path, staged]);
-
-	// Reload an expanded diff whenever the row's status object changes (every refresh).
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `file` identity marks a refresh
-	useEffect(() => {
-		if (expanded) void loadDiff();
-	}, [expanded, loadDiff, file]);
-
-	const openInFiles = async () => {
-		const diffs = diff.status === "ready" ? diff.value.diffs : await loadDiff();
-		openFile(cwd, { target: file.path, cwd: repoRoot, diffs });
-	};
-
 	return (
-		<div>
-			<div className="group flex h-7 items-center gap-1 pr-1.5 pl-2 text-sm hover:bg-muted">
-				<button
-					type="button"
-					aria-expanded={expanded}
-					onClick={() => setExpanded(!expanded)}
-					className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-					title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
-				>
-					<ChevronRight
-						className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")}
-					/>
-					<span className="min-w-0 shrink truncate">{name}</span>
-					{dir && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{dir}</span>}
-				</button>
-				{kind !== "deleted" && (
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={`${t("files.open")}: ${file.path}`}
-						title={t("files.open")}
-						onClick={() => void openInFiles()}
-						className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-					>
-						<FileSearch />
-					</Button>
-				)}
-				<span
-					className={cn(
-						"w-4 shrink-0 text-center font-mono text-xs font-semibold",
-						file.conflicted ? "text-red-600 dark:text-red-400" : (kind && KIND_COLOR[kind]) || "text-muted-foreground",
-					)}
-					title={file.conflicted ? t("git.group.conflicted") : kind && t(`git.kind.${kind}`)}
-				>
-					{letter}
-				</span>
-			</div>
-			{expanded && (
-				<div className="px-2 pt-1 pb-2">
-					{diff.status === "loading" ? (
-						<Note>{t("common.loading")}</Note>
-					) : diff.status === "error" ? (
-						<Note tone="error">{diff.message}</Note>
-					) : diff.value.diffs.length === 0 ? (
-						<Note>{t("git.noDiff")}</Note>
-					) : (
-						diff.value.diffs.map((d, i) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
-							<DiffView key={i} diff={d.diff} className="max-h-96" />
-						))
-					)}
-				</div>
+		<span
+			className={cn(
+				"w-3.5 shrink-0 text-center font-mono text-xs font-semibold",
+				conflicted ? "text-red-600 dark:text-red-400" : (kind && KIND_COLOR[kind]) || "text-muted-foreground",
 			)}
-		</div>
+			title={conflicted ? t("git.group.conflicted") : kind && t(`git.kind.${kind}`)}
+		>
+			{conflicted ? "!" : kind ? KIND_LETTER[kind] : "?"}
+		</span>
 	);
 }
 
-function RecentCommits({ repoRoot, version }: { repoRoot: string; version: number }) {
+/** One changed file: the same row for working-tree changes and for files of a commit. */
+function FileRow({
+	path,
+	origPath,
+	kind,
+	conflicted,
+	stats,
+	active,
+	indent,
+	onSelect,
+}: {
+	path: string;
+	origPath?: string;
+	kind: ChangeKind | undefined;
+	conflicted?: boolean;
+	stats?: { added: number; removed: number };
+	active?: boolean;
+	indent: string;
+	onSelect: () => void;
+}) {
+	const [name, dir] = splitPath(path);
+	return (
+		<button
+			type="button"
+			onClick={onSelect}
+			title={origPath ? `${origPath} → ${path}` : path}
+			className={cn(
+				"flex h-6 w-full items-center gap-1.5 pr-3 text-left text-sm hover:bg-muted",
+				indent,
+				active && "bg-muted/70",
+			)}
+		>
+			<File className="size-3.5 shrink-0 text-muted-foreground" />
+			<span
+				className={cn("min-w-0 shrink truncate", kind === "deleted" && "line-through decoration-muted-foreground/60")}
+			>
+				{name}
+			</span>
+			<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{dir}</span>
+			{stats && (stats.added > 0 || stats.removed > 0) && (
+				<span className="shrink-0 font-mono text-xs tabular-nums">
+					{stats.added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>}
+					{stats.added > 0 && stats.removed > 0 && " "}
+					{stats.removed > 0 && <span className="text-red-600 dark:text-red-400">−{stats.removed}</span>}
+				</span>
+			)}
+			<KindLetter kind={kind} conflicted={conflicted} />
+		</button>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Commit graph
+// ---------------------------------------------------------------------------
+
+function RecentCommits({
+	repoRoot,
+	upstream,
+	version,
+	lastKey,
+	onSelect,
+}: {
+	repoRoot: string;
+	upstream?: string;
+	version: number;
+	lastKey?: string;
+	onSelect: Select;
+}) {
 	const { t } = useTranslation();
+	const [open, setOpen] = useState(true);
 	const [history, setHistory] = useState<MethodResult<"git.log">>();
 	const commits = history?.commits;
 	const hasMore = history?.hasMore;
 	const [error, setError] = useState<string>();
 	const [loadingMore, setLoadingMore] = useState(false);
 	const generation = useRef(0);
+	const remotes = useMemo(() => remoteNames(commits?.map((c) => c.refs) ?? [], upstream), [commits, upstream]);
 
 	// Each refresh reloads the first page (a new commit or a checkout changes it).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `version` triggers the reload
@@ -424,7 +566,7 @@ function RecentCommits({ repoRoot, version }: { repoRoot: string; version: numbe
 		};
 	}, [repoRoot, version]);
 
-	const more = async () => {
+	const loadMore = async () => {
 		const last = commits?.at(-1);
 		if (!last) return;
 		setLoadingMore(true);
@@ -441,65 +583,159 @@ function RecentCommits({ repoRoot, version }: { repoRoot: string; version: numbe
 	};
 
 	return (
-		<div className="mt-3">
-			<div className="px-3 py-1 text-xs font-medium text-muted-foreground">{t("git.recentCommits")}</div>
-			{error ? (
-				<Note tone="error">{error}</Note>
-			) : !commits ? (
-				<Note>{t("common.loading")}</Note>
-			) : commits.length === 0 ? (
-				<Note>{t("git.noCommits")}</Note>
-			) : (
-				<ol>
-					{commits.map((commit) => (
-						<CommitRow key={commit.hash} repoRoot={repoRoot} commit={commit} />
-					))}
-				</ol>
-			)}
-			{hasMore && !error && (
-				<div className="px-3 pt-1">
-					<Button variant="ghost" size="xs" disabled={loadingMore} onClick={() => void more()}>
-						{t("git.loadMore")}
-					</Button>
-				</div>
-			)}
+		<div>
+			<SectionHeader title={t("git.recentCommits")} open={open} onToggle={() => setOpen(!open)} />
+			{open &&
+				(error && !commits ? (
+					<Note tone="error">{error}</Note>
+				) : !commits ? (
+					<Note>{t("common.loading")}</Note>
+				) : commits.length === 0 ? (
+					<p className="py-1 pr-3 pl-7 text-xs text-muted-foreground">{t("git.noCommits")}</p>
+				) : (
+					<>
+						<ol>
+							{commits.map((commit, i) => (
+								<CommitRow
+									key={commit.hash}
+									repoRoot={repoRoot}
+									commit={commit}
+									badges={refBadges(commit.refs, remotes)}
+									first={i === 0}
+									last={i === commits.length - 1 && !hasMore}
+									lastKey={lastKey}
+									onSelect={onSelect}
+								/>
+							))}
+						</ol>
+						{hasMore && (
+							<div className="py-1 pl-7">
+								<Button size="xs" variant="ghost" disabled={loadingMore} onClick={() => void loadMore()}>
+									{t("git.loadMore")}
+								</Button>
+							</div>
+						)}
+					</>
+				))}
 		</div>
 	);
 }
 
-function CommitRow({ repoRoot, commit }: { repoRoot: string; commit: GitCommit }) {
+/** Graph lane: x of the line inside the row (left padding 0.5rem + half the 0.875rem gutter). */
+const LANE = "left-[0.9375rem]";
+
+function CommitRow({
+	repoRoot,
+	commit,
+	badges,
+	first,
+	last,
+	lastKey,
+	onSelect,
+}: {
+	repoRoot: string;
+	commit: GitCommit;
+	badges: RefBadge[];
+	first: boolean;
+	last: boolean;
+	lastKey?: string;
+	onSelect: Select;
+}) {
+	const { t } = useTranslation();
 	const supported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("git.commitDiff"),
 	);
 	const [expanded, setExpanded] = useState(false);
+	const head = badges.some((b) => b.kind === "head" || (b.kind === "branch" && b.head));
+	const shown = badges.slice(0, 2);
+	const hidden = badges.slice(2);
+	const date = new Date(commit.authoredAt).toLocaleString();
 	return (
-		<li>
+		<li className="relative">
+			{/* The lane runs through expanded file rows and stops at the first and last dots (row centre: 0.875rem). */}
+			{!(first && last) && (
+				<span
+					aria-hidden
+					className={cn("absolute w-px bg-sky-500/50", LANE, first ? "top-3.5" : "top-0", last ? "h-3.5" : "bottom-0")}
+				/>
+			)}
 			<button
 				type="button"
 				disabled={!supported}
-				aria-expanded={expanded}
+				aria-expanded={supported ? expanded : undefined}
 				onClick={() => setExpanded(!expanded)}
-				className="flex w-full items-baseline gap-2 px-3 py-1 text-left text-sm enabled:hover:bg-muted"
-				title={`${commit.hash}\n${commit.authorName}\n${new Date(commit.authoredAt).toLocaleString()}`}
+				className="relative flex h-7 w-full items-center gap-2 pr-3 pl-7 text-left text-sm enabled:hover:bg-muted"
+				title={`${commit.subject}\n\n${commit.shortHash} · ${commit.authorName} · ${date}`}
 			>
-				{supported && <ChevronRight className={cn("size-3 shrink-0 self-center", expanded && "rotate-90")} />}
-				<span className="shrink-0 font-mono text-xs text-muted-foreground">{commit.shortHash}</span>
-				<span className="min-w-0 flex-1 truncate">
-					{commit.refs?.map((ref) => (
-						<span key={ref} className="mr-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">
-							{ref}
-						</span>
-					))}
-					{commit.subject}
-				</span>
-				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(commit.authoredAt)}</span>
+				<span
+					aria-hidden
+					className={cn(
+						"absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-sky-500",
+						LANE,
+						head ? "bg-sky-500" : "bg-background",
+					)}
+				/>
+				<span className={cn("min-w-0 flex-1 truncate", head && "font-medium")}>{commit.subject}</span>
+				{shown.map((badge) => (
+					<RefPill key={badgeKey(badge)} badge={badge} />
+				))}
+				{hidden.length > 0 && (
+					<span
+						className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground"
+						title={hidden.map(badgeKey).join("\n")}
+					>
+						+{hidden.length}
+					</span>
+				)}
+				<span className="shrink-0 text-xs text-muted-foreground tabular-nums">{relativeTime(commit.authoredAt)}</span>
 			</button>
-			{expanded && supported && <CommitDetails repoRoot={repoRoot} commit={commit} />}
+			{expanded && supported && (
+				<CommitFiles repoRoot={repoRoot} commit={commit} lastKey={lastKey} onSelect={onSelect} />
+			)}
+			{expanded && !supported && <Note>{t("git.noDiff")}</Note>}
 		</li>
 	);
 }
 
-function CommitDetails({ repoRoot, commit }: { repoRoot: string; commit: GitCommit }) {
+function badgeKey(badge: RefBadge): string {
+	return badge.kind === "head" ? "HEAD" : `${badge.kind}:${badge.name}`;
+}
+
+function RefPill({ badge }: { badge: RefBadge }) {
+	const { t } = useTranslation();
+	if (badge.kind === "head")
+		return <span className="shrink-0 rounded bg-muted px-1 font-mono text-xs text-muted-foreground">HEAD</span>;
+	const Icon = badge.kind === "tag" ? Tag : badge.kind === "remote" ? Cloud : GitBranch;
+	return (
+		<span
+			className={cn(
+				"flex max-w-32 shrink-0 items-center gap-1 rounded px-1 text-xs",
+				badge.kind === "branch" ? "bg-sky-500/15 text-sky-700 dark:text-sky-300" : "bg-muted text-muted-foreground",
+			)}
+			title={
+				badge.kind === "branch" && badge.synced
+					? t("git.syncedWith", { name: badge.name, remote: badge.synced })
+					: badge.name
+			}
+		>
+			<Icon className="size-3 shrink-0" />
+			<span className="truncate">{badge.name}</span>
+			{badge.kind === "branch" && badge.synced && <Cloud className="size-3 shrink-0 opacity-70" />}
+		</span>
+	);
+}
+
+function CommitFiles({
+	repoRoot,
+	commit,
+	lastKey,
+	onSelect,
+}: {
+	repoRoot: string;
+	commit: GitCommit;
+	lastKey?: string;
+	onSelect: Select;
+}) {
 	const { t } = useTranslation();
 	const [result, setResult] = useState<Load<MethodResult<"git.commitDiff">>>({ status: "loading" });
 	const [attempt, retry] = useState(0);
@@ -521,47 +757,226 @@ function CommitDetails({ repoRoot, commit }: { repoRoot: string; commit: GitComm
 			live = false;
 		};
 	}, [repoRoot, commit.hash, attempt]);
+
+	const targets = useMemo(
+		() =>
+			result.status === "ready"
+				? result.value.diffs.map((diff): DiffTarget => {
+						const info = commitFileInfo(diff.diff);
+						return {
+							source: "commit",
+							key: `commit:${commit.hash}:${diff.path}`,
+							repoRoot,
+							commit,
+							diff: { ...diff, diff: unifiedToDisplay(diff.diff) || diff.diff },
+							kind: info.kind,
+							origPath: info.origPath,
+						};
+					})
+				: [],
+		[result, commit, repoRoot],
+	);
+
+	const meta = `${commit.shortHash} · ${commit.authorName} · ${new Date(commit.authoredAt).toLocaleString()}`;
 	return (
-		<div className="space-y-2 border-y bg-muted/20 px-3 py-2">
-			<div className="break-words text-sm">{commit.subject}</div>
-			<div className="break-all text-xs text-muted-foreground">
-				{commit.hash}
-				<br />
-				{commit.authorName} · {new Date(commit.authoredAt).toLocaleString()}
-			</div>
+		<div className="pb-1">
+			<p className="truncate py-0.5 pr-3 pl-10 font-mono text-xs text-muted-foreground" title={commit.hash}>
+				{meta}
+			</p>
 			{result.status === "loading" ? (
-				<Note>{t("common.loading")}</Note>
+				<p className="py-0.5 pl-10 text-xs text-muted-foreground">{t("common.loading")}</p>
 			) : result.status === "error" ? (
-				<>
-					<Note tone="error">{result.message}</Note>
+				<div className="flex items-center gap-2 py-0.5 pr-3 pl-10 text-xs text-destructive">
+					<span className="min-w-0 flex-1 truncate">{result.message}</span>
 					<Button size="xs" variant="ghost" onClick={() => retry((n) => n + 1)}>
 						{t("files.refresh")}
 					</Button>
-				</>
+				</div>
 			) : (
-				result.value && (
-					<>
-						<p className="text-xs text-muted-foreground">
-							{result.value.parent
-								? t("git.commitBase", { hash: result.value.parent.slice(0, 7) })
-								: t("git.rootCommit")}
-						</p>
-						{result.value.truncated && <Note>{t("git.diffTruncated")}</Note>}
-						{result.value.diffs.length === 0 && <Note>{t("git.noDiff")}</Note>}
-						{result.value.diffs.map((diff) => (
-							<details key={diff.path} className="rounded border">
-								<summary className="cursor-pointer break-all px-2 py-1 font-mono text-xs">{diff.path}</summary>
-								<DiffView diff={unifiedToDisplay(diff.diff) || diff.diff} className="max-h-96" />
-							</details>
-						))}
-					</>
-				)
+				<>
+					{result.value.truncated && (
+						<p className="py-0.5 pr-3 pl-10 text-xs text-muted-foreground">{t("git.diffTruncated")}</p>
+					)}
+					{targets.length === 0 && <p className="py-0.5 pl-10 text-xs text-muted-foreground">{t("git.noDiff")}</p>}
+					{targets.map(
+						(target, index) =>
+							target.source === "commit" && (
+								<FileRow
+									key={target.key}
+									path={target.diff.path}
+									origPath={target.origPath}
+									kind={target.kind}
+									stats={diffStats(target.diff.diff)}
+									active={target.key === lastKey}
+									indent="pl-10"
+									onSelect={() => onSelect(targets, index)}
+								/>
+							),
+					)}
+				</>
 			)}
 		</div>
 	);
 }
 
-function Note({ tone, children }: { tone?: "error"; children: React.ReactNode }) {
+// ---------------------------------------------------------------------------
+// Full-height diff of one file
+// ---------------------------------------------------------------------------
+
+function DiffDetail({
+	cwd,
+	target,
+	index,
+	total,
+	onMove,
+	onBack,
+}: {
+	cwd: string;
+	target: DiffTarget;
+	index: number;
+	total: number;
+	onMove: (index: number) => void;
+	onBack: () => void;
+}) {
+	const { t } = useTranslation();
+	const openFile = useSidePanel((s) => s.openFile);
+	const path = target.source === "work" ? target.file.path : target.diff.path;
+	const [name, dir] = splitPath(path);
+	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>(
+		target.source === "commit" ? { status: "ready", value: { diffs: [target.diff] } } : { status: "loading" },
+	);
+	const back = useRef<HTMLButtonElement>(null);
+
+	const loadWork = useCallback(async () => {
+		if (target.source !== "work") return undefined;
+		try {
+			const result = await getClient().request("git.diff", {
+				repoRoot: target.repoRoot,
+				path: target.file.path,
+				staged: target.staged,
+			});
+			// DiffView reads pi's display format; git.diff sends unified diffs.
+			const value = { ...result, diffs: result.diffs.map((d) => ({ ...d, diff: unifiedToDisplay(d.diff) })) };
+			setDiff({ status: "ready", value });
+			return value.diffs;
+		} catch (error) {
+			setDiff({ status: "error", message: errorText(error) });
+			return undefined;
+		}
+	}, [target]);
+
+	useEffect(() => {
+		if (target.source === "commit") setDiff({ status: "ready", value: { diffs: [target.diff] } });
+		else {
+			setDiff({ status: "loading" });
+			void loadWork();
+		}
+		back.current?.focus();
+	}, [target, loadWork]);
+	useGitRefresh(target.source === "work" ? target.repoRoot : undefined, loadWork);
+
+	const context =
+		target.source === "work" ? t(`git.group.${target.group}`) : `${target.commit.shortHash} · ${target.commit.subject}`;
+	const canOpen = target.source === "work" && target.kind !== "deleted";
+	const openInFiles = async () => {
+		if (target.source !== "work") return;
+		const diffs = diff.status === "ready" ? diff.value.diffs : await loadWork();
+		openFile(cwd, { target: target.file.path, cwd: target.repoRoot, diffs });
+	};
+
+	return (
+		<section
+			aria-label={path}
+			className="flex min-h-0 flex-1 flex-col"
+			onKeyDown={(e) => {
+				if (e.nativeEvent.isComposing) return;
+				// Esc goes back to the list first; the panel closes on the next one.
+				if (e.key === "Escape") {
+					e.stopPropagation();
+					onBack();
+				} else if (e.altKey && e.key === "ArrowDown" && index < total - 1) onMove(index + 1);
+				else if (e.altKey && e.key === "ArrowUp" && index > 0) onMove(index - 1);
+			}}
+		>
+			<div className="flex h-10 shrink-0 items-center gap-1 border-b pr-1.5 pl-1">
+				<Button
+					ref={back}
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("git.backToList")}
+					title={t("git.backToList")}
+					onClick={onBack}
+				>
+					<ArrowLeft />
+				</Button>
+				<div className="min-w-0 flex-1 leading-tight" title={path}>
+					<div className="flex items-center gap-1.5">
+						<span className="truncate text-sm font-medium">{name}</span>
+						<KindLetter kind={target.kind} conflicted={target.source === "work" && target.file.conflicted} />
+					</div>
+					<div className="truncate text-xs text-muted-foreground">{[context, dir].filter(Boolean).join(" · ")}</div>
+				</div>
+				{total > 1 && (
+					<>
+						<span className="px-1 text-xs text-muted-foreground tabular-nums">
+							{index + 1}/{total}
+						</span>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={t("git.previousFile")}
+							title={`${t("git.previousFile")} (Alt+↑)`}
+							disabled={index === 0}
+							onClick={() => onMove(index - 1)}
+						>
+							<ChevronUp />
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={t("git.nextFile")}
+							title={`${t("git.nextFile")} (Alt+↓)`}
+							disabled={index === total - 1}
+							onClick={() => onMove(index + 1)}
+						>
+							<ChevronDown />
+						</Button>
+					</>
+				)}
+				{canOpen && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={`${t("files.open")}: ${path}`}
+						title={t("files.open")}
+						onClick={() => void openInFiles()}
+					>
+						<FileSearch />
+					</Button>
+				)}
+			</div>
+			<div className="min-h-0 flex-1 overflow-auto">
+				{diff.status === "loading" ? (
+					<Note>{t("common.loading")}</Note>
+				) : diff.status === "error" ? (
+					<Note tone="error">{diff.message}</Note>
+				) : diff.value.diffs.length === 0 ? (
+					<Note>{t("git.noDiff")}</Note>
+				) : (
+					<>
+						{diff.value.truncated && <Note>{t("git.diffTruncated")}</Note>}
+						{diff.value.diffs.map((d, i) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
+							<DiffView key={i} diff={d.diff} className="overflow-visible rounded-none border-0" />
+						))}
+					</>
+				)}
+			</div>
+		</section>
+	);
+}
+
+function Note({ tone, children }: { tone?: "error"; children: ReactNode }) {
 	return (
 		<p className={cn("px-3 py-2 text-xs text-muted-foreground", tone === "error" && "text-destructive")}>{children}</p>
 	);

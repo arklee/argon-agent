@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { VList } from "virtua";
 import { Button } from "@/components/ui/button";
 import { setDraggedPath } from "@/lib/file-drag";
-import { watchFileTree } from "@/lib/file-tree-refresh";
+import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -39,12 +39,9 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const [dirs, setDirs] = useState<Record<string, Dir>>({});
 	const [root, setRoot] = useState<string>();
 	const connected = useApp((s) => s.connection?.status === "connected");
-	const pending = useRef(new Set<string>());
 
-	const load = useCallback(
+	const fetchDir = useCallback(
 		async (path: string) => {
-			if (pending.current.has(path)) return;
-			pending.current.add(path);
 			setDirs((current) => ({
 				...current,
 				[path]: { status: "loading", entries: current[path]?.status === "ready" ? current[path].entries : undefined },
@@ -55,36 +52,39 @@ export function FileTree({ cwd }: { cwd: string }) {
 					...current,
 					[path]: { status: "ready", entries: result.entries, truncated: result.truncated },
 				}));
-				return result.path;
 			} catch (error) {
 				setDirs((current) => ({
 					...current,
 					[path]: { status: "error", message: error instanceof Error ? error.message : String(error) },
 				}));
-				return undefined;
-			} finally {
-				pending.current.delete(path);
 			}
 		},
 		[tree],
 	);
+	// One listing per directory at a time; a refresh that lands mid-request reruns once afterwards.
+	const loader = useMemo(() => coalescer(fetchDir), [fetchDir]);
+	const load = loader.run;
 
 	// The root listing is requested by the cwd as given; entries under it carry backend paths.
 	useEffect(() => {
 		setDirs({});
 		setRoot(cwd);
-		void load(cwd);
-	}, [cwd, load]);
+		load(cwd);
+		return loader.reset;
+	}, [cwd, load, loader]);
 
 	// Load expanded directories restored from the store (switching back to this cwd).
 	useEffect(() => {
-		for (const path of expanded) if (!dirs[path]) void load(path);
+		for (const path of expanded) if (!dirs[path]) load(path);
 	}, [expanded, dirs, load]);
 
+	// Read through a ref so expanding or collapsing a directory does not resubscribe (and refresh everything).
+	const expandedRef = useRef(expanded);
+	expandedRef.current = expanded;
 	const refresh = useCallback(() => {
-		void load(cwd);
-		for (const path of expanded) void load(path);
-	}, [cwd, expanded, load]);
+		load(cwd);
+		for (const path of expandedRef.current) load(path);
+	}, [cwd, load]);
 
 	useEffect(() => {
 		if (!connected) return;
@@ -150,7 +150,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 							onActivate={() => {
 								if (row.entry.isDir) {
 									setExpanded(cwd, row.entry.path, !row.expanded);
-									if (!row.expanded && !row.dir) void load(row.entry.path);
+									if (!row.expanded && !row.dir) load(row.entry.path);
 								} else {
 									openFile(cwd, { target: row.entry.path, cwd });
 								}

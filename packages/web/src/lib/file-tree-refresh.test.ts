@@ -1,6 +1,6 @@
 import type { SessionEventEnvelope } from "@argon/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import { watchFileTree } from "./file-tree-refresh";
+import { coalescer, watchFileTree } from "./file-tree-refresh";
 
 afterEach(() => vi.useRealTimers());
 
@@ -60,4 +60,25 @@ it("polls external changes only while visible and refreshes on returning to the 
 	vi.advanceTimersByTime(200);
 	expect(refresh).toHaveBeenCalledTimes(3);
 	stop();
+});
+
+it("coalesces calls during a run into one rerun and ignores runs from before a reset", async () => {
+	const resolvers: (() => void)[] = [];
+	const task = vi.fn((_key: string) => new Promise<void>((resolve) => resolvers.push(resolve)));
+	const { run, reset } = coalescer(task);
+	run("a");
+	run("a");
+	run("a");
+	run("b");
+	expect(task).toHaveBeenCalledTimes(2);
+	resolvers.shift()!();
+	await vi.waitFor(() => expect(task).toHaveBeenCalledTimes(3));
+	expect(task.mock.calls.map((c) => c[0])).toEqual(["a", "b", "a"]);
+	reset();
+	run("b");
+	expect(task).toHaveBeenCalledTimes(4);
+	for (const resolve of resolvers.splice(0)) resolve();
+	await Promise.resolve();
+	await new Promise((r) => setTimeout(r, 0));
+	expect(task).toHaveBeenCalledTimes(4);
 });

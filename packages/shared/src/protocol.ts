@@ -861,6 +861,14 @@ export interface FileContent {
 	image?: ImageData;
 }
 
+/** fs.readFile answer when `ifChanged` matched the file's current size and mtime: the caller keeps what it has. */
+export interface FileUnchanged {
+	path: string;
+	size: number;
+	modifiedAt: number;
+	unchanged: true;
+}
+
 // ---------------------------------------------------------------------------
 // Git (read only, decisions D26 / docs/git.md P1)
 // ---------------------------------------------------------------------------
@@ -1123,7 +1131,15 @@ export interface Methods {
 	};
 	/** Kill the shell (if running) and forget the terminal and its history. Closing an unknown id is a no-op. */
 	"terminal.close": { params: { terminalId: string }; result: Record<string, never> };
-	"fs.readFile": { params: { target: string; cwd?: string }; result: FileContent };
+	/**
+	 * `ifChanged`: size and modifiedAt of the copy the client already has; when both still match, the
+	 * result is a FileUnchanged without content. Backends that predate it ignore the field and always
+	 * send FileContent, so callers must accept either.
+	 */
+	"fs.readFile": {
+		params: { target: string; cwd?: string; ifChanged?: { size: number; modifiedAt: number } };
+		result: FileContent | FileUnchanged;
+	};
 	/**
 	 * Re-send a user message with new text: the conversation branches off before that message (the old
 	 * branch stays in the session tree). The client gets a `reset` event with the new history, then the

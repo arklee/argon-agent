@@ -67,7 +67,7 @@ export function useAttachments(insertText: (text: string) => void) {
 			}
 			try {
 				const content = await getClient().request("fs.readFile", { target: item.path });
-				if (content.kind !== "image" || !content.image) {
+				if ("unchanged" in content || content.kind !== "image" || !content.image) {
 					throw new Error(t("attachments.tooLarge", { file: item.name, limit: 10 }));
 				}
 				const image = content.image;
