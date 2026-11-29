@@ -18,9 +18,11 @@ interface PendingInteraction {
 export interface InteractionHost {
 	onRequested(interaction: Interaction): void;
 	onResolved(interactionId: string): void;
+	onUpdated?(interaction: Interaction): void;
 }
 
 export class InteractionBroker {
+	private readonly cancellationListeners = new Set<() => void>();
 	private readonly pending = new Map<string, PendingInteraction>();
 
 	constructor(private readonly host: InteractionHost) {}
@@ -59,17 +61,47 @@ export class InteractionBroker {
 		});
 	}
 
+	/** Backend-owned interaction; cancellation invokes its component's dismiss callback. */
+	requestLive(draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) {
+		const interaction: Interaction = { ...draft, id: randomUUID(), createdAt: Date.now() };
+		this.pending.set(interaction.id, { interaction, resolve: dismiss });
+		this.host.onRequested(interaction);
+		return interaction.id;
+	}
+
+	updateLive(interaction: Extract<Interaction, { kind: "tui" }>): void {
+		const pending = this.pending.get(interaction.id);
+		if (pending?.interaction.kind !== "tui") return;
+		pending.interaction = interaction;
+		this.host.onUpdated?.(interaction);
+	}
+
+	resolveLive(id: string): void {
+		if (this.pending.get(id)?.interaction.kind !== "tui") return;
+		this.pending.delete(id);
+		this.host.onResolved(id);
+	}
+
 	/** Returns false when the interaction is no longer pending (already answered, expired, cancelled). */
 	respond(interactionId: string, response: InteractionResponse): boolean {
 		const pending = this.pending.get(interactionId);
-		if (!pending) return false;
+		if (!pending || pending.interaction.kind === "tui") return false;
 		pending.resolve(
 			pending.interaction.kind === "ask" ? validateAskResponse(pending.interaction.prompts, response) : response,
 		);
 		return true;
 	}
 
+	/** Include custom factories that have not produced a component yet. */
+	onCancel(listener: () => void): () => void {
+		this.cancellationListeners.add(listener);
+		return () => {
+			this.cancellationListeners.delete(listener);
+		};
+	}
+
 	cancelAll(): void {
+		for (const listener of [...this.cancellationListeners]) listener();
 		for (const pending of [...this.pending.values()]) pending.resolve({ cancelled: true });
 	}
 

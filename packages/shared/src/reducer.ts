@@ -179,6 +179,26 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				},
 			};
 		}
+		case "tool_view": {
+			const prev = state.tools[event.toolCallId];
+			return {
+				...state,
+				tools: {
+					...state.tools,
+					[event.toolCallId]: {
+						...(prev ?? { toolCallId: event.toolCallId, name: "", args: undefined, status: "pending" as const }),
+						extensionView: event.view,
+					},
+				},
+			};
+		}
+		case "extension_chrome_changed": {
+			const chrome = { ...state.extensionChrome };
+			if (event.lines === undefined) delete chrome[event.slot];
+			else chrome[event.slot] = event.lines;
+			const { extensionChrome: _previous, ...rest } = state;
+			return chrome.header === undefined && chrome.footer === undefined ? rest : { ...rest, extensionChrome: chrome };
+		}
 		case "tool_diff": {
 			// May arrive before tool_started (previews are computed in the tool_call hook).
 			const prev = state.tools[event.toolCallId];
@@ -199,6 +219,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				tools: {
 					...state.tools,
 					[event.toolCallId]: {
+						...prev,
 						toolCallId: event.toolCallId,
 						name: prev?.name ?? "",
 						args: prev?.args,
@@ -241,6 +262,14 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		case "interaction_requested":
 			if (state.pendingInteractions.some((i) => i.id === event.interaction.id)) return state;
 			return { ...state, pendingInteractions: [...state.pendingInteractions, event.interaction] };
+		case "interaction_updated":
+			if (!state.pendingInteractions.some((i) => i.id === event.interaction.id)) return state;
+			return {
+				...state,
+				pendingInteractions: state.pendingInteractions.map((i) =>
+					i.id === event.interaction.id ? event.interaction : i,
+				),
+			};
 		case "interaction_resolved":
 			return {
 				...state,

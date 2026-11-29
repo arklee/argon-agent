@@ -18,6 +18,7 @@ export const en = {
 		next: "Next",
 	},
 	approval: {
+		expiresIn: "{{seconds, number}}s left",
 		allow: "Allow",
 		allowSession: "Allow {{tool}} for this session",
 		allowHostSession: "Allow for this session",
@@ -1110,6 +1111,18 @@ export const en = {
 		},
 		verb: { file_change: "Edited", file_read: "Read", script: "Script", search: "Searched", shell: "Ran" },
 		waitingApproval: "Waiting for approval",
+		rawView: "Show raw output",
+		extensionView: "Show the extension’s view",
+	},
+	tui: {
+		untitled: "Extension",
+		back: "Back",
+		showTerminal: "Show as terminal",
+		showControls: "Show as controls",
+		filter: "Filter…",
+		empty: "Nothing to show",
+		terminalHint: "Keys you type here go to the extension.",
+		actionFailed: "The extension couldn’t apply that",
 	},
 	trust: {
 		allow: "Trust",

@@ -127,6 +127,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"projects.setTrust": "exclusive",
 	"sessions.unload": "exclusive",
 	"interactions.respond": "free",
+	"interactions.tuiAction": "free",
 };
 
 const AUTH_TIMEOUT_MS = 5000;
@@ -526,6 +527,8 @@ export function createHandlers(
 			await registry.unload(params.sessionId);
 			return empty;
 		},
+		"interactions.tuiAction": async (params) =>
+			registry.require(params.sessionId).tuiAction(params.interactionId, params.revision, params.action),
 		"interactions.respond": async (params) => {
 			const accepted = registry.require(params.sessionId).respond(params.interactionId, params.response);
 			return { accepted };
@@ -635,6 +638,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"packages.manage",
 						"upload.chunked",
 						"interaction.ask",
+						"interaction.tui",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

@@ -3,6 +3,7 @@ import { ArrowUp, Paperclip, Pencil, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { AnsiBlock } from "@/components/AnsiBlock";
 import { AttachmentStrip, useAttachments } from "@/components/Attachments";
 import { ContextMeter } from "@/components/ContextMeter";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
@@ -356,6 +357,10 @@ export function Composer({ session }: { session: SessionState }) {
 					{session.statusEntries.map((s) => s.text).join(" · ")}
 				</div>
 			)}
+			{session.extensionChrome?.footer?.length ? (
+				// pi's setFooter: an extension's own footer, drawn as it would be in the terminal.
+				<AnsiBlock lines={session.extensionChrome.footer} className="mt-1.5" />
+			) : null}
 			<ExtensionWidgets widgets={session.widgets} placement="belowEditor" className="mt-2" />
 		</div>
 	);

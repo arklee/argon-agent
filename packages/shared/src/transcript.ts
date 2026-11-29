@@ -86,6 +86,17 @@ export interface ToolCallState {
 	parentToolCallId?: string;
 	display?: ToolDisplay;
 	source?: string;
+	/** What the tool's own renderers (pi's renderCall / renderResult) draw, when it has them (decisions D27). */
+	extensionView?: ExtensionToolView;
+}
+
+/**
+ * Lines a pi extension renderer produced, rendered headlessly at 100 columns with pi's dark theme. They
+ * keep ANSI SGR sequences (colors, bold, …); clients show them as a styled monospace block.
+ */
+export interface ExtensionToolView {
+	call?: string[];
+	result?: string[];
 }
 
 export type TranscriptItem =
@@ -125,6 +136,11 @@ export type TranscriptItem =
 			text?: string;
 			/** compaction only: the older history is an opaque server checkpoint, with no readable summary. */
 			remoteCheckpoint?: boolean;
+			/**
+			 * custom only: what the extension's message or entry renderer draws (ANSI lines, as in
+			 * ExtensionToolView). Shown instead of `text` when present.
+			 */
+			lines?: string[];
 			timestamp: number;
 	  };
 

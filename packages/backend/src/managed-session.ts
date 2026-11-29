@@ -8,7 +8,7 @@
  */
 
 import { existsSync } from "node:fs";
-import type { FileDiff } from "@argon/shared";
+import type { ExtensionToolView, FileDiff, TranscriptItem } from "@argon/shared";
 import {
 	applySessionEvent,
 	type BranchPoint,
@@ -29,11 +29,14 @@ import {
 	type SessionState,
 	type SlashCommand,
 	type ThinkingLevel,
+	type TuiAction,
+	type TuiActionResult,
 } from "@argon/shared";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
+	type AgentToolResult,
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -42,8 +45,10 @@ import {
 	type LoadExtensionsResult,
 	type ModelRuntime,
 	type ResourceDiagnostic,
+	type SessionEntry,
 	SessionManager,
 	SettingsManager,
+	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
@@ -51,6 +56,7 @@ import { generateTitle, titleModel } from "./auto-title.ts";
 import { createBuiltinExtensions, sessionMcpOptions } from "./builtin-extensions.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
 import type { ExtensionConfigStore } from "./extension-config.ts";
+import { displayHints, ExtensionRenderer } from "./extension-render.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { InteractionBroker } from "./interactions.ts";
 import { log } from "./log.ts";
@@ -79,8 +85,27 @@ import {
 	projectHistory,
 	toolResultOutput,
 } from "./translate.ts";
+import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
 import { createWriteDiffExtension } from "./write-diff.ts";
+
+type RenderComponent = import("@earendil-works/pi-tui").Component;
+interface ToolViewRow {
+	name: string;
+	args: unknown;
+	executionStarted: boolean;
+	renderers: ToolRenderers;
+	state: Record<string, unknown>;
+	components: Partial<Record<"call" | "result", RenderComponent>>;
+	timers: Partial<Record<"call" | "result", NodeJS.Timeout>>;
+	lastRender: Partial<Record<"call" | "result", number>>;
+	historyResult?: unknown;
+	view: ExtensionToolView;
+	result?: AgentToolResult<unknown>;
+	partial: boolean;
+	isError: boolean;
+	durationMs?: number;
+}
 
 const REPLAY_BUFFER_SIZE = 5000;
 const TOOL_PRESET_ENTRY = "argon.tool_preset";
@@ -144,6 +169,7 @@ export class ManagedSession {
 	private state: SessionState;
 	private seq = 0;
 	private readonly buffer: SessionEventEnvelope[] = [];
+	private replayOmittedThrough = 0;
 	private readonly listeners = new Set<(envelope: SessionEventEnvelope) => void>();
 	private clientCount = 0;
 	private undeliveredNotifications: {
@@ -152,9 +178,13 @@ export class ManagedSession {
 		seq: number;
 	}[] = [];
 	private shutdownRequested = false;
+	private displayRenderer = new ExtensionRenderer();
+	private toolViews = new Map<string, ToolViewRow>();
+	private noticeViews = new Map<string, string[] | undefined>();
 	private disposeWidgets: () => void = () => {};
 	/** When the session was created (its file header), for listing sessions that have no file yet. */
 	readonly createdAt: number;
+	private tuiHost?: TuiHost;
 	private readonly broker: InteractionBroker;
 	private readonly promptResults = new Map<string, Promise<PromptDisposition>>();
 	private unsandboxedBashAllowed = false;
@@ -214,6 +244,7 @@ export class ManagedSession {
 		this.appliedProjectTrust = projectTrust?.trusted;
 		this.state.mcp = mcp.status;
 		this.broker = new InteractionBroker({
+			onUpdated: (interaction) => this.emit({ type: "interaction_updated", interaction }),
 			onRequested: (interaction) => this.emit({ type: "interaction_requested", interaction }),
 			onResolved: (interactionId) => this.emit({ type: "interaction_resolved", interactionId }),
 		});
@@ -394,11 +425,11 @@ export class ManagedSession {
 
 	/** Events after `sinceSeq`, or undefined when the buffer no longer covers that range. */
 	eventsSince(sinceSeq: number): SessionEventEnvelope[] | undefined {
-		if (sinceSeq > this.seq) return undefined;
+		if (sinceSeq > this.seq || sinceSeq < this.replayOmittedThrough) return undefined;
 		if (sinceSeq === this.seq) return [];
 		const first = this.buffer[0];
 		if (!first || first.seq > sinceSeq + 1) return undefined;
-		return this.buffer.slice(sinceSeq + 1 - first.seq);
+		return this.buffer.filter((envelope) => envelope.seq > sinceSeq);
 	}
 
 	subscribe(listener: (envelope: SessionEventEnvelope) => void): () => void {
@@ -990,6 +1021,10 @@ export class ManagedSession {
 		return Promise.resolve(undefined);
 	}
 
+	tuiAction(id: string, revision: number, action: TuiAction): TuiActionResult {
+		return this.tuiHost?.action(id, revision, action) ?? { ok: false, reason: "gone" };
+	}
+
 	respond(interactionId: string, response: InteractionResponse): boolean {
 		return this.broker.respond(interactionId, response);
 	}
@@ -997,6 +1032,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.clearDisplayCache();
 		if (this.settings) sandboxFor(this.settings).attribution.forget(this.state.sessionId);
 		this.broker.cancelAll();
 		this.disposeWidgets();
@@ -1019,9 +1055,12 @@ export class ManagedSession {
 		this.resetFromSession();
 		const ui = createUIBridge(this.broker, (event) => this.emit(event));
 		this.disposeWidgets = ui.disposeWidgets;
+		this.tuiHost = ui.tuiHost;
 		await session.bindExtensions({
 			uiContext: ui,
-			mode: "rpc",
+			// pi tells extensions to guard custom components with `ctx.mode === "tui"`; Argon renders them
+			// (decisions D27). Custom editors remain unsupported.
+			mode: "tui",
 			shutdownHandler: () => {
 				this.shutdownRequested = true;
 				this.resumePendingChanges();
@@ -1077,7 +1116,15 @@ export class ManagedSession {
 		try {
 			this.disposeWidgets();
 			for (const { key } of this.state.widgets) this.emit({ type: "widget_changed", key });
+			this.clearDisplayCache();
 			await this.session.reload();
+			this.clearDisplayCache();
+			const previousState = this.state;
+			const previousDisplay = JSON.stringify([this.state.items, this.state.tools]);
+			this.resetFromSession();
+			if (previousDisplay !== JSON.stringify([this.state.items, this.state.tools]))
+				this.emit({ type: "reset", state: this.state });
+			else this.state = previousState;
 			if (!this.trustRefresh && this.trust.decision) {
 				this.appliedProjectTrust = this.trust.decision.trusted;
 				this.emit({ type: "project_trust_changed", trust: this.trust.decision.info });
@@ -1167,6 +1214,188 @@ export class ManagedSession {
 		this.emit({ type: "diagnostics_changed", diagnostics: next });
 	}
 
+	private clearDisplayCache(): void {
+		for (const row of this.toolViews.values()) for (const timer of Object.values(row.timers)) clearTimeout(timer);
+		this.toolViews.clear();
+		this.noticeViews.clear();
+	}
+
+	private renderToolView(toolCallId: string, slot: "call" | "result", partial = false, publish = true): void {
+		const row = this.toolViews.get(toolCallId);
+		if (!row) return;
+		clearTimeout(row.timers[slot]);
+		delete row.timers[slot];
+		row.lastRender[slot] = Date.now();
+		const key = `tool:${row.name}:${slot}`;
+		const lines = this.displayRenderer.render(key, () => {
+			const context = {
+				...displayHints,
+				args: row.args,
+				toolCallId,
+				cwd: this.state.cwd,
+				executionStarted: row.executionStarted,
+				argsComplete: true,
+				expanded: true,
+				isPartial: partial,
+				isError: row.isError,
+				durationMs: partial ? undefined : row.durationMs,
+				showImages: false,
+				outputPad: 0,
+				state: row.state,
+				lastComponent: row.components[slot],
+				invalidate: () => this.scheduleToolView(toolCallId, slot),
+			};
+			const component =
+				slot === "call"
+					? row.renderers.renderCall?.(row.args, displayTheme, context)
+					: row.result &&
+						row.renderers.renderResult?.(row.result, { expanded: true, isPartial: partial }, displayTheme, context);
+			row.components[slot] = component;
+			return component;
+		});
+		const view = { ...row.view };
+		if (lines === undefined) delete view[slot];
+		else view[slot] = lines;
+		if (JSON.stringify(view) === JSON.stringify(row.view)) return;
+		row.view = view;
+		if (publish) this.emit({ type: "tool_view", toolCallId, view });
+	}
+
+	private scheduleToolView(toolCallId: string, slot: "call" | "result"): void {
+		const row = this.toolViews.get(toolCallId);
+		if (!row || row.timers[slot] || this.disposed) return;
+		row.timers[slot] = setTimeout(
+			() => {
+				if (this.toolViews.get(toolCallId) !== row || !this.state.tools[toolCallId]) return;
+				this.renderToolView(toolCallId, slot, row.partial);
+			},
+			Math.max(1, 200 - (Date.now() - (row.lastRender[slot] ?? 0))),
+		);
+	}
+
+	private startToolView(
+		toolCallId: string,
+		name: string,
+		args: unknown,
+		executionStarted = true,
+		publish = true,
+	): void {
+		const cached = this.toolViews.get(toolCallId);
+		if (cached) {
+			if (executionStarted && !cached.executionStarted) {
+				cached.args = args;
+				cached.executionStarted = true;
+				this.renderToolView(toolCallId, "call", false, publish);
+			}
+			return;
+		}
+		const runner = this.session.extensionRunner;
+		const definition = this.session.getToolDefinition(name);
+		const renderers = this.displayRenderer.guard(`tool:${name}:resolver`, () =>
+			runner.resolveToolRenderers(name, () => definition),
+		);
+		if (!renderers?.renderCall && !renderers?.renderResult) return;
+		// Built-in renderers duplicate Argon's dedicated cards. A replacement definition or resolver
+		// supplied by an extension is intentional and takes precedence over that default.
+		const special = new Set([
+			"read",
+			"write",
+			"edit",
+			"bash",
+			"powershell",
+			"grep",
+			"find",
+			"ls",
+			"apply_patch",
+			"web_run",
+			"codex_imagegen",
+			"codemode",
+		]);
+		const sourceInfo = this.session.getAllTools().find((tool) => tool.name === name)?.sourceInfo;
+		const overridden =
+			sourceInfo !== undefined &&
+			sourceInfo.source !== "builtin" &&
+			sourceInfo.source !== "sdk" &&
+			sourceInfo.path !== "<inline:argon-sandbox>";
+		const resolvedOverride =
+			renderers.renderCall !== definition?.renderCall || renderers.renderResult !== definition?.renderResult;
+		if (special.has(name) && !overridden && !resolvedOverride) return;
+		this.toolViews.set(toolCallId, {
+			name,
+			args,
+			executionStarted,
+			renderers,
+			state: {},
+			components: {},
+			timers: {},
+			lastRender: {},
+			view: {},
+			partial: false,
+			isError: false,
+		});
+		this.renderToolView(toolCallId, "call", false, publish);
+	}
+
+	private decorateMessage(item: TranscriptItem | undefined, message: unknown): TranscriptItem | undefined {
+		if (item?.kind !== "notice" || item.variant !== "custom") return item;
+		if (!this.noticeViews.has(item.id)) {
+			const renderer = this.session.extensionRunner.getMessageRenderer(item.title);
+			this.noticeViews.set(
+				item.id,
+				renderer
+					? this.displayRenderer.render(`message:${item.title}`, () =>
+							renderer(
+								message as Parameters<typeof renderer>[0],
+								{ ...displayHints, expanded: true, outputPad: 0 },
+								displayTheme,
+							),
+						)
+					: undefined,
+			);
+		}
+		const lines = this.noticeViews.get(item.id);
+		return lines === undefined ? item : { ...item, lines };
+	}
+
+	private projectDisplayHistory(entries: SessionEntry[]) {
+		const history = projectHistory(entries, this.toolSourceResolver());
+		for (const entry of entries) {
+			if (entry.type === "custom") {
+				const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
+				if (!renderer) continue;
+				if (!this.noticeViews.has(entry.id))
+					this.noticeViews.set(
+						entry.id,
+						this.displayRenderer.render(`entry:${entry.customType}`, () =>
+							renderer(entry, { ...displayHints, expanded: true }, displayTheme),
+						),
+					);
+				const lines = this.noticeViews.get(entry.id);
+				if (lines !== undefined)
+					history.items.push({
+						kind: "notice",
+						variant: "custom",
+						id: entry.id,
+						title: entry.customType,
+						text: "",
+						lines,
+						timestamp: Date.parse(entry.timestamp),
+					});
+			} else if (entry.type === "custom_message" || (entry.type === "message" && entry.message.role === "custom")) {
+				const index = history.items.findIndex((item) => item.id === entry.id);
+				if (index < 0) continue;
+				const message =
+					entry.type === "message"
+						? entry.message
+						: { ...entry, role: "custom", timestamp: Date.parse(entry.timestamp) };
+				history.items[index] = this.decorateMessage(history.items[index], message)!;
+			}
+		}
+		const order = new Map(entries.map((entry, i) => [entry.id, i]));
+		history.items.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+		return history;
+	}
+
 	// Read the current registry at translation time so extension registration and reloads are reflected.
 	private toolSourceResolver(): (name: string) => string | undefined {
 		const sources = new Map(this.session.getAllTools().map(({ name, sourceInfo }) => [name, sourceInfo.source]));
@@ -1176,7 +1405,12 @@ export class ManagedSession {
 	/** Rebuild the full state from the session tree (on load). */
 	private resetFromSession(): void {
 		const session = this.session;
-		const history = projectHistory(session.sessionManager.getBranch(), this.toolSourceResolver());
+		for (const row of this.toolViews.values()) {
+			for (const timer of Object.values(row.timers)) clearTimeout(timer);
+			row.timers = {};
+		}
+		const entries = session.sessionManager.getBranch();
+		const history = this.projectDisplayHistory(entries);
 		const next: SessionState = {
 			...this.state,
 			sessionId: session.sessionId,
@@ -1199,6 +1433,34 @@ export class ManagedSession {
 			if (state.tools[toolCallId]) state = applySessionEvent(state, { type: "tool_blocked", toolCallId, reason });
 		}
 		for (const event of history.nestedToolEvents) state = applySessionEvent(state, event);
+		const results = new Map(
+			entries.flatMap((entry) =>
+				entry.type === "message" && entry.message.role === "toolResult"
+					? [[entry.message.toolCallId, entry.message] as const]
+					: [],
+			),
+		);
+		for (const tool of Object.values(state.tools)) {
+			this.startToolView(
+				tool.toolCallId,
+				tool.name,
+				tool.args,
+				tool.status === "done" || tool.status === "error",
+				false,
+			);
+			const row = this.toolViews.get(tool.toolCallId);
+			const result = results.get(tool.toolCallId);
+			if (row && result && row.historyResult !== result) {
+				row.historyResult = result;
+				row.result = { content: result.content, details: result.details };
+				row.isError = result.isError;
+				row.durationMs = result.durationMs;
+				row.partial = false;
+				this.renderToolView(tool.toolCallId, "result", false, false);
+			}
+			if (row && Object.keys(row.view).length)
+				state = applySessionEvent(state, { type: "tool_view", toolCallId: tool.toolCallId, view: row.view });
+		}
 		this.state = { ...state, contextUsage: this.readContextUsage(), userBranches: this.computeUserBranches() };
 	}
 
@@ -1240,6 +1502,17 @@ export class ManagedSession {
 		}
 		this.state = applySessionEvent(this.state, event);
 		const envelope: SessionEventEnvelope = { sessionId: this.state.sessionId, seq: ++this.seq, event };
+		// Animated custom UIs must not evict unrelated events. Keep only the latest update
+		// per interaction; clients needing a removed sequence receive the authoritative snapshot.
+		if (event.type === "interaction_updated") {
+			const previous = this.buffer.findIndex(
+				(entry) => entry.event.type === "interaction_updated" && entry.event.interaction.id === event.interaction.id,
+			);
+			if (previous !== -1) {
+				const removed = this.buffer.splice(previous, 1)[0]!;
+				this.replayOmittedThrough = Math.max(this.replayOmittedThrough, removed.seq);
+			}
+		}
 		this.buffer.push(envelope);
 		if (this.buffer.length > REPLAY_BUFFER_SIZE) this.buffer.splice(0, this.buffer.length - REPLAY_BUFFER_SIZE);
 		for (const listener of this.listeners) {
@@ -1433,7 +1706,7 @@ export class ManagedSession {
 				const message = event.message as { role: string };
 				if (message.role === "toolResult") return;
 				const id = this.nextItemId();
-				const item = messageToItem(message, id, message.role === "assistant");
+				const item = this.decorateMessage(messageToItem(message, id, message.role === "assistant"), event.message);
 				if (!item) return;
 				if (message.role === "assistant") {
 					this.currentAssistantItemId = id;
@@ -1511,7 +1784,7 @@ export class ManagedSession {
 					};
 					this.persistMessageTiming(event.message, timing);
 				}
-				const item = messageToItem(message, id, false, resolveToolSource, timing);
+				const item = this.decorateMessage(messageToItem(message, id, false, resolveToolSource, timing), event.message);
 				if (item) this.emit({ type: "item_replaced", item });
 				if (message.role === "user") this.emitBranches();
 				if (message.role === "assistant") {
@@ -1522,6 +1795,7 @@ export class ManagedSession {
 				return;
 			}
 			case "tool_execution_start":
+				this.startToolView(event.toolCallId, event.toolName, event.args);
 				this.emit({
 					type: "tool_started",
 					toolCallId: event.toolCallId,
@@ -1537,11 +1811,25 @@ export class ManagedSession {
 				});
 				return;
 			case "tool_execution_update": {
+				const row = this.toolViews.get(event.toolCallId);
+				if (row) {
+					row.result = event.partialResult;
+					row.partial = true;
+					this.scheduleToolView(event.toolCallId, "result");
+				}
 				const { output } = toolResultOutput(event.partialResult);
 				this.emit({ type: "tool_updated", toolCallId: event.toolCallId, output });
 				return;
 			}
 			case "tool_execution_end": {
+				const row = this.toolViews.get(event.toolCallId);
+				if (row) {
+					row.result = event.result;
+					row.partial = false;
+					row.isError = event.isError;
+					row.durationMs = event.durationMs;
+					this.renderToolView(event.toolCallId, "result");
+				}
 				const { output, imageCount } = toolResultOutput(event.result);
 				this.emit({
 					type: "tool_ended",
@@ -1576,8 +1864,8 @@ export class ManagedSession {
 				return;
 			case "entry_appended": {
 				const entry = event.entry;
-				if (entry.type === "compaction" || entry.type === "branch_summary") {
-					const { items } = projectHistory([entry]);
+				if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "custom") {
+					const { items } = this.projectDisplayHistory([entry]);
 					for (const item of items) this.emit({ type: "item_added", item });
 				}
 				return;

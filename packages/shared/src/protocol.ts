@@ -7,7 +7,14 @@
  * - Paths are opaque strings that belong to the backend's environment; clients never do IO with them.
  */
 
-import type { FileDiff, ToolCallState, ToolDisplay, TranscriptItem, UsageInfo } from "./transcript.ts";
+import type {
+	ExtensionToolView,
+	FileDiff,
+	ToolCallState,
+	ToolDisplay,
+	TranscriptItem,
+	UsageInfo,
+} from "./transcript.ts";
 
 /**
  * Version policy (docs/remote.md "版本兼容"): additive changes (new methods, optional fields, event
@@ -31,6 +38,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   git is not installed on the backend machine.
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
  *   module cannot load on the backend machine.
+ * - "interaction.tui": extension TUI components (`ctx.ui.custom()`) shown as `tui` interactions,
+ *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
  */
 export type Capability =
 	| "packages.manage"
@@ -40,7 +49,8 @@ export type Capability =
 	| "fs.tree"
 	| "git"
 	| "git.commitDiff"
-	| "terminal";
+	| "terminal"
+	| "interaction.tui";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -170,7 +180,8 @@ export type InteractionKind =
 	| "tool_approval"
 	| "oauth"
 	| "network_access"
-	| "ask";
+	| "ask"
+	| "tui";
 
 export interface InteractionBase {
 	id: string;
@@ -207,7 +218,99 @@ export type Interaction =
 	 * Answered with a `decision`: allow (this connection), allow_session, allow_always (saved to
 	 * settings), deny.
 	 */
-	| (InteractionBase & { kind: "network_access"; host: string; port?: number; toolCallId?: string });
+	| (InteractionBase & { kind: "network_access"; host: string; port?: number; toolCallId?: string })
+	/**
+	 * A live extension TUI component (pi's ctx.ui.custom(), decisions D27). Unlike other kinds it is
+	 * updated in place (`interaction_updated`) and driven with interactions.tuiAction; it ends when the
+	 * extension closes it. Never answered through interactions.respond.
+	 */
+	| (InteractionBase & {
+			kind: "tui";
+			/** The extension that opened it (display only). */
+			source?: string;
+			/** Bumped on every snapshot; actions carry it so stale clicks are rejected. */
+			revision: number;
+			view: TuiView;
+	  });
+
+/** What a `tui` interaction currently shows (docs/tui-compat.md). */
+export type TuiView =
+	| {
+			mode: "settings";
+			title?: string;
+			/** Other text lines of the component (ANSI removed). */
+			text: string[];
+			items: TuiSettingItem[];
+			/** Index into `items` of the highlighted row. */
+			selected?: number;
+			/** Present when the list has search enabled: the current query. */
+			query?: string;
+			/** Labels of the submenus opened above this view, outermost first. */
+			breadcrumb: string[];
+	  }
+	| {
+			mode: "select";
+			title?: string;
+			text: string[];
+			/** The options currently shown (after filtering); `pick` indexes into this list. */
+			options: TuiSelectOption[];
+			selected?: number;
+			query?: string;
+			breadcrumb: string[];
+	  }
+	| {
+			mode: "terminal";
+			columns: number;
+			/** Rendered lines, with ANSI SGR sequences kept. */
+			lines: string[];
+			/** True when the user switched to the terminal view although a semantic view was available. */
+			forced?: boolean;
+	  };
+
+export interface TuiSettingItem {
+	id: string;
+	label: string;
+	description?: string;
+	value: string;
+	/**
+	 * Values Enter cycles through. Absent: the value is display-only (or set through a submenu). A single
+	 * value marks an action row: Enter (`activate`) makes the extension do something.
+	 */
+	values?: string[];
+	hasSubmenu: boolean;
+}
+
+export interface TuiSelectOption {
+	label: string;
+	description?: string;
+}
+
+export type TuiAction =
+	/** SettingsList: set an item to one of its `values`. */
+	| { type: "set"; id: string; value: string }
+	/** SettingsList: open an item's submenu. */
+	| { type: "open"; id: string }
+	/** SettingsList: press Enter on an item once (action rows, e.g. `values: [""]`). */
+	| { type: "activate"; id: string }
+	/** SelectList: choose `options[index]`. */
+	| { type: "pick"; index: number }
+	/** Searchable list: replace the query. */
+	| { type: "filter"; query: string }
+	/** Esc: leave a submenu, or (at the root) let the extension close itself. */
+	| { type: "back" }
+	/** Close without the extension's involvement: custom() resolves undefined. */
+	| { type: "dismiss" }
+	/** Terminal view: raw terminal input for the component. Not checked against `revision`. */
+	| { type: "keys"; data: string }
+	/** Terminal view width. Not checked against `revision`. */
+	| { type: "resize"; columns: number }
+	/** Force the terminal view, or go back to automatic detection. */
+	| { type: "mode"; mode: "terminal" | "auto" };
+
+export type TuiActionResult =
+	| { ok: true }
+	/** stale: `revision` is not the current one (wait for the next snapshot); gone: no longer pending. */
+	| { ok: false; reason: "stale" | "gone" | "invalid"; message?: string };
 
 export type InteractionResponse =
 	| { answers: AskAnswer[] }
@@ -745,6 +848,8 @@ export interface SessionState {
 	statusEntries: StatusEntry[];
 	/** Extension widgets, in the order they were first set. */
 	widgets: ExtensionWidget[];
+	/** pi's setHeader / setFooter components, rendered as ANSI lines (decisions D27). */
+	extensionChrome?: { header?: string[]; footer?: string[] };
 	/** Replaces the generic "working" label while a turn runs (pi's setWorkingMessage). */
 	workingMessage?: string;
 	compacting: boolean;
@@ -813,6 +918,8 @@ export type SessionEvent =
 			diffs?: FileDiff[];
 	  }
 	| { type: "tool_diff"; toolCallId: string; diffs: FileDiff[] }
+	/** The tool's own renderers drew something new. Replaces the whole view; may precede tool_started. */
+	| { type: "tool_view"; toolCallId: string; view: ExtensionToolView }
 	| { type: "tool_blocked"; toolCallId: string; reason: string }
 	| { type: "queue_updated"; steering: string[]; followUp: string[] }
 	| { type: "compaction_started" }
@@ -833,10 +940,14 @@ export type SessionEvent =
 	| { type: "diagnostics_changed"; diagnostics: SessionDiagnostic[] }
 	| { type: "interaction_requested"; interaction: Interaction }
 	| { type: "interaction_resolved"; interactionId: string }
+	/** A pending interaction changed in place (only `tui` today). Ignored when it is not pending. */
+	| { type: "interaction_updated"; interaction: Interaction }
 	| { type: "status_entry"; key: string; text?: string }
 	/** `widget` undefined: removed. */
 	| { type: "widget_changed"; key: string; widget?: ExtensionWidget }
 	| { type: "working_message_changed"; message?: string }
+	/** `lines` undefined: the extension removed its header / footer. */
+	| { type: "extension_chrome_changed"; slot: "header" | "footer"; lines?: string[] }
 	| { type: "notification"; level: "info" | "warning" | "error"; message: string }
 	| { type: "mcp_changed"; mcp: McpStatus }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
@@ -1425,6 +1536,11 @@ export interface Methods {
 	"interactions.respond": {
 		params: { sessionId: string; interactionId: string; response: InteractionResponse };
 		result: { accepted: boolean };
+	};
+	/** Drive a `tui` interaction (capability "interaction.tui"). */
+	"interactions.tuiAction": {
+		params: { sessionId: string; interactionId: string; revision: number; action: TuiAction };
+		result: TuiActionResult;
 	};
 }
 

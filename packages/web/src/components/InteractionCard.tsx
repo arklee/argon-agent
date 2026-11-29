@@ -1,12 +1,13 @@
 import type { AssistantBlock, Interaction, InteractionResponse, PermissionRule } from "@argon/shared";
 import { ExternalLink, ShieldQuestion } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
 import { AskCard } from "./AskCard";
+import { TuiCard } from "./TuiCard";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
 export function InteractionCard({
@@ -23,11 +24,17 @@ export function InteractionCard({
 	const { t } = useTranslation();
 	const [text, setText] = useState(interaction.kind === "editor" ? (interaction.prefill ?? "") : "");
 
+	const secondsLeft = useCountdown(interaction);
 	const frame = (title: string, body: ReactNode, actions: ReactNode) => (
 		<div className="rounded-xl border bg-card p-3 shadow-sm">
 			<div className="mb-2 flex items-center gap-2 text-sm font-medium">
 				<ShieldQuestion className="size-4 text-amber-600 dark:text-amber-400" />
 				<span className="min-w-0 flex-1 whitespace-pre-wrap">{title}</span>
+				{secondsLeft !== undefined && (
+					<span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+						{t("approval.expiresIn", { seconds: secondsLeft })}
+					</span>
+				)}
 			</div>
 			{body}
 			<div className="mt-3 flex flex-wrap justify-end gap-2">{actions}</div>
@@ -69,6 +76,8 @@ export function InteractionCard({
 	switch (interaction.kind) {
 		case "ask":
 			return <AskCard interaction={interaction} onRespond={onRespond} />;
+		case "tui":
+			return <TuiCard interaction={interaction} />;
 		case "tool_approval": {
 			const view: ToolView = {
 				toolCallId: interaction.toolCallId,
@@ -225,4 +234,22 @@ export function InteractionCard({
 				</>,
 			);
 	}
+}
+
+/**
+ * Seconds until the backend answers the interaction with its default, for dialogs with a timeout.
+ * Counted from when the card appeared, using the backend's own duration (expiresAt - createdAt), so a
+ * remote backend's clock does not need to agree with this one.
+ */
+function useCountdown(interaction: Interaction): number | undefined {
+	const duration = interaction.expiresAt === undefined ? undefined : interaction.expiresAt - interaction.createdAt;
+	const [shownAt] = useState(() => Date.now());
+	const [now, setNow] = useState(shownAt);
+	useEffect(() => {
+		if (duration === undefined) return;
+		const timer = setInterval(() => setNow(Date.now()), 250);
+		return () => clearInterval(timer);
+	}, [duration]);
+	if (duration === undefined) return undefined;
+	return Math.max(0, Math.ceil((duration - (now - shownAt)) / 1000));
 }

@@ -23,6 +23,7 @@ export const zhCN = {
 		next: "下一题",
 	},
 	approval: {
+		expiresIn: "剩余 {{seconds, number}} 秒",
 		allow: "允许",
 		allowSession: "本会话中始终允许 {{tool}}",
 		allowHostSession: "本会话中允许",
@@ -1084,6 +1085,18 @@ export const zhCN = {
 		},
 		verb: { file_change: "编辑", file_read: "读取", script: "脚本", search: "搜索", shell: "运行" },
 		waitingApproval: "等待审批",
+		rawView: "显示原始输出",
+		extensionView: "显示扩展的视图",
+	},
+	tui: {
+		untitled: "扩展",
+		back: "返回",
+		showTerminal: "以终端显示",
+		showControls: "以控件显示",
+		filter: "筛选…",
+		empty: "没有内容",
+		terminalHint: "在这里输入的按键会发给扩展。",
+		actionFailed: "扩展未能应用这项操作",
 	},
 	trust: {
 		allow: "信任",

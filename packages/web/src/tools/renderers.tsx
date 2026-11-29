@@ -5,14 +5,22 @@
 
 import type { FileDiff, ToolDisplay } from "@argon/shared";
 import { Globe, ImageIcon, Loader2 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AnsiBlock } from "@/components/AnsiBlock";
 import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
 import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { registerKindRenderer, registerToolRenderer, type ToolView } from "./registry";
+import {
+	baseRendererFor,
+	registerKindRenderer,
+	registerToolRenderer,
+	setExtensionViewRenderer,
+	type ToolView,
+} from "./registry";
 
 import { webSearchSources } from "./web-search";
 
@@ -288,4 +296,58 @@ registerToolRenderer("web_run", {
 				<Output view={view} />
 			</>
 		),
+});
+
+// Tools that draw themselves (pi's renderCall / renderResult, decisions D27): their own view first,
+// with the regular card body one click away.
+function ExtensionViewBody({ view }: { view: ToolView }) {
+	const { t } = useTranslation();
+	const [raw, setRaw] = useState(false);
+	const ext = view.tool?.extensionView;
+	const base = baseRendererFor(view);
+	return (
+		<div className="min-w-0 space-y-1.5">
+			{raw ? (
+				<>
+					<base.Body view={view} />
+					{!base.placesChildren && view.renderChildren()}
+				</>
+			) : (
+				<>
+					{ext?.call?.length ? <AnsiBlock lines={ext.call} /> : null}
+					{ext?.result?.length ? <AnsiBlock lines={ext.result} /> : null}
+					{view.renderChildren()}
+				</>
+			)}
+			<button
+				type="button"
+				className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+				onClick={() => setRaw((r) => !r)}
+			>
+				{raw ? t("tools.extensionView") : t("tools.rawView")}
+			</button>
+		</div>
+	);
+}
+
+function ExtensionViewInline({ view }: { view: ToolView }) {
+	const Inline = baseRendererFor(view).Inline;
+	return Inline ? <Inline view={view} /> : null;
+}
+
+function ExtensionViewPreview({ view, diffs }: { view: ToolView; diffs?: FileDiff[] }) {
+	const base = baseRendererFor(view);
+	const Preview = base.Preview;
+	return Preview ? <Preview view={view} diffs={diffs} /> : <base.Body view={view} />;
+}
+
+setExtensionViewRenderer({
+	summary: (view) => {
+		const base = baseRendererFor(view);
+		return base.summary?.(view) ?? view.display.summary ?? "";
+	},
+	Body: ExtensionViewBody,
+	Inline: ExtensionViewInline,
+	Preview: ExtensionViewPreview,
+	placesChildren: true,
 });

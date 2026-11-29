@@ -56,7 +56,18 @@ export function registerToolRenderer(name: string, renderer: ToolRenderer, sourc
 	overrides.set(overrideKey(name, source), renderer);
 }
 
-export function rendererFor(view: ToolView): ToolRenderer {
+let extensionViewRenderer: ToolRenderer | undefined;
+
+/**
+ * How calls whose tool draws itself (pi's renderCall / renderResult, `ToolCallState.extensionView`)
+ * are shown. Its parts reach the renderer the call would otherwise use through `baseRendererFor`.
+ */
+export function setExtensionViewRenderer(renderer: ToolRenderer): void {
+	extensionViewRenderer = renderer;
+}
+
+/** The renderer for the call, ignoring any extension view. */
+export function baseRendererFor(view: ToolView): ToolRenderer {
 	const renderer =
 		(view.source !== undefined ? overrides.get(overrideKey(view.name, view.source)) : undefined) ??
 		overrides.get(overrideKey(view.name)) ??
@@ -64,6 +75,12 @@ export function rendererFor(view: ToolView): ToolRenderer {
 		kindRenderers.get("generic");
 	if (!renderer) throw new Error("No generic tool renderer registered");
 	return renderer;
+}
+
+export function rendererFor(view: ToolView): ToolRenderer {
+	const ext = view.tool?.extensionView;
+	if (extensionViewRenderer && (ext?.call?.length || ext?.result?.length)) return extensionViewRenderer;
+	return baseRendererFor(view);
 }
 
 /** The backend's description, or a generic one while the call streams or when the backend sent none. */

@@ -78,7 +78,11 @@ async function loadSession(
 				getPrompts: () => ({ diagnostics: [] }),
 				getThemes: () => ({ diagnostics: [] }),
 			},
+			getToolDefinition: () => undefined,
 			extensionRunner: {
+				resolveToolRenderers: () => undefined,
+				getMessageRenderer: () => undefined,
+				getEntryRenderer: () => undefined,
 				getCommandDiagnostics: () => [],
 				getShortcutDiagnostics: () => [],
 			},
@@ -819,4 +823,25 @@ it("adds the compaction notice when compaction ends, once even if entry_appended
 		errorMessage: "x",
 	} as AgentSessionEvent);
 	expect(notices()).toHaveLength(1);
+});
+
+it("coalesces TUI replay updates without evicting unrelated events or replaying sequence gaps", async () => {
+	const { managed } = await loadSession();
+	const emit = (event: SessionEvent) => (managed as unknown as { emit(event: SessionEvent): void }).emit(event);
+	const interaction = {
+		kind: "tui" as const,
+		id: "live",
+		createdAt: 1,
+		revision: 1,
+		view: { mode: "terminal" as const, columns: 100, lines: ["1"] },
+	};
+	emit({ type: "interaction_requested", interaction });
+	const requestedSeq = managed.snapshot().seq;
+	emit({ type: "interaction_updated", interaction: { ...interaction, revision: 2 } });
+	const removedSeq = managed.snapshot().seq;
+	emit({ type: "status_entry", key: "keep", text: "keep" });
+	emit({ type: "interaction_updated", interaction: { ...interaction, revision: 3 } });
+	expect(managed.eventsSince(requestedSeq)).toBeUndefined();
+	expect(managed.eventsSince(removedSeq)?.map((e) => e.event.type)).toEqual(["status_entry", "interaction_updated"]);
+	expect(managed.snapshot().state.pendingInteractions).toMatchObject([{ revision: 3 }]);
 });

@@ -281,6 +281,22 @@
 - [ ] P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
 - [ ] P4 增强：setup 脚本、生成 commit message、创建 PR、diff 评论发给 agent
 
+## pi 扩展的 TUI 兼容（设计见 decisions D27）
+
+决策见 [D27](decisions.md#d27-pi-扩展的-tui-兼容)，细节见 [tui-compat.md](tui-compat.md)。后端交给 Codex，前端由 Claude 实现。
+
+- [x] T0 门槛：`initTheme("dark")`；pi 示例 `tools.ts` / `preset.ts` 的真实 SDK 测试；桌面构建把 pi / pi-tui 作为外部依赖，去重后只有一份，无需补丁（安装后的应用未实测）
+- [x] T1 backend `tui-host.ts`：抓取式渲染识别 SettingsList / SelectList，动作翻译，终端视图兜底，活交互与 `interactions.tuiAction`、`interaction_updated`
+- [x] T2 前端 `TuiCard`：设置面板 / 选择列表 / 面包屑返回，xterm 终端视图（2026-11-29 浏览器实测：开关、分段、下拉、子菜单、选择、关闭、终端按键与宽度）
+- [x] `ctx.mode` 改报 `"tui"`：pi 文档让扩展用 `ctx.mode === "tui"` 守卫自定义组件，报 `"rpc"` 时 pi 示例 `tools.ts` / `todo.ts` / `qna.ts` 直接拒绝运行；集成测试改用未修改的 `tools.ts`。项目信任阶段（无 UI）仍报 `"rpc"`
+- [x] 用已安装的 pi-codex-conversion（`/codex`）和 billion-context 实测（2026-11-29）。修复：根标题在子菜单中保持不变、去掉框线和重复的子菜单标题、单值条目作为可点击的操作行（新增 `activate` 动作）、pi-tui 光标标记（APC 序列）转成反显（否则 xterm 会吞掉整行，输入框的值不可见）、xterm 在 resize 后写入时崩溃并拖垮整个页面
+- [ ] 语义视图里用不了的扩展自有交互（如 `/codex` 用 Tab 切换标签页）：不为单个扩展的画法做专门组件（2026-11-29 决定，已撤回标签页识别），改用通用的 TUI 兼容手段，候选：语义视图的说明文字保留 ANSI 样式、卡片获得焦点时把控件不处理的按键转发给扩展
+- [ ] billion-context 的 `/acp-fleet` 未实测：默认配置下它走原生通道，子代理部分让位，命令不注册。它的检查器是自写组件（`ui.custom` + overlay），预计落到终端视图；启用 delegate 后再测
+- [x] T3 backend 显示类：工具 `renderCall` / `renderResult`（含 `registerToolRenderer`，内置工具除非被扩展覆盖否则不走）、消息与条目渲染器、footer / header，历史投影缓存；新增 `tool_view`、`extension_chrome_changed` 事件
+- [x] T4 前端 `AnsiBlock`：工具卡片扩展视图（可切回原始输出）、notice、header / footer（2026-11-29 用 pi-ai 的 faux 模型 + 测试扩展实测，含 backend 重启后的历史投影）
+- [x] T5 用 pi 自带的 12 个示例扩展冒烟（结果见 tui-compat.md“冒烟”）；CLAUDE.md 的 pi 升级检查清单加上 pi-tui 私有字段、keybinding id、主题模块、光标标记和 ToolRenderContext 的核对
+- [ ] 以后：输入框类（`setEditorText` 等）、`registerShortcut` 入口、小游戏与交互式 diff 的专门适配
+
 ## 阶段 4：对 pi 的深度定制（按需）
 
 按 D7 的优先级处理，先确认官方是否已有等价入口。

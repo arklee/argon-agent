@@ -1,6 +1,6 @@
 /**
  * ExtensionUIContext implementation that maps pi extension UI calls onto Argon interactions and
- * events. Mirrors what pi's own RPC mode supports; TUI-only features degrade to no-ops.
+ * events. Display components render headlessly; interactive components are hosted by TuiHost.
  */
 
 import type { ExtensionWidget, InteractionResponse, SessionEvent } from "@argon/shared";
@@ -9,17 +9,35 @@ import type {
 	ExtensionUIDialogOptions,
 	ExtensionWidgetOptions,
 } from "@earendil-works/pi-coding-agent";
+import { ExtensionRenderer } from "./extension-render.ts";
 import type { InteractionBroker } from "./interactions.ts";
 import { log } from "./log.ts";
+import { theme as displayTheme, TuiHost } from "./tui-host.ts";
 
 /** Columns component widgets are rendered at (the GUI shows them in a monospace block). */
 export const WIDGET_COLUMNS = 100;
 const MAX_WIDGET_LINES = 200;
 const RENDER_DELAY_MS = 50;
 
-// CSI sequences, OSC sequences (e.g. hyperlinks) and other two-byte escapes.
+// CSI sequences, OSC sequences (e.g. hyperlinks), APC sequences (pi-tui's cursor markers) and other
+// two-byte escapes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal escape sequences
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[\]_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+
+/**
+ * What pi's TUI does to a rendered line before writing it to the terminal: its private cursor markers
+ * (APC sequences terminated by BEL, which a real terminal would treat as an unterminated control string
+ * and swallow the rest of the line with) become reverse video or disappear.
+ */
+export function toTerminalLine(line: string): string {
+	return (
+		line
+			.replaceAll("\x1b_pi:fc\x07", "\x1b[7m")
+			.replaceAll("\x1b_pi:/fc\x07", "\x1b[27m")
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal escape sequences
+			.replace(/\x1b_[^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+	);
+}
 
 export function stripAnsi(text: string): string {
 	return text.replace(ANSI, "");
@@ -37,11 +55,24 @@ type WidgetFactory = (tui: unknown, theme: ExtensionUIContext["theme"]) => Widge
  * Just enough of pi-tui's TUI for widget components: they call requestRender() when their content
  * changes and may read the terminal size. Anything else is a no-op.
  */
-function createHeadlessTui(requestRender: () => void): unknown {
+export function createHeadlessTui(requestRender: () => void, columns = () => WIDGET_COLUMNS): unknown {
 	const noop = () => undefined;
-	const terminal = { columns: WIDGET_COLUMNS, rows: 40, write: noop };
+	const terminal = {
+		get columns() {
+			return columns();
+		},
+		rows: 40,
+		write: noop,
+	};
 	return new Proxy(
-		{ requestRender, terminal, columns: WIDGET_COLUMNS, rows: 40 },
+		{
+			requestRender,
+			terminal,
+			get columns() {
+				return columns();
+			},
+			rows: 40,
+		},
 		{
 			get: (target, prop) => {
 				if (prop === "then") return undefined;
@@ -81,10 +112,71 @@ function dialogOptions(opts: ExtensionUIDialogOptions | undefined) {
 export function createUIBridge(
 	broker: InteractionBroker,
 	emit: (event: SessionEvent) => void,
-): ExtensionUIContext & { disposeWidgets(): void } {
+): ExtensionUIContext & { disposeWidgets(): void; tuiHost: TuiHost } {
 	const theme = createPlainTheme();
+	const tuiHost = new TuiHost(broker, emit);
 	const valueFrom = (r: InteractionResponse) => ("value" in r ? r.value : undefined);
 	const components = new Map<string, { component: WidgetComponent; timer?: NodeJS.Timeout }>();
+
+	const displayRenderer = new ExtensionRenderer();
+	const statuses = new Map<string, string>();
+	const chrome = new Map<
+		string,
+		{
+			component: import("@earendil-works/pi-tui").Component & { dispose?(): void };
+			timer?: NodeJS.Timeout;
+			requestRender: () => void;
+		}
+	>();
+	const unmountChrome = (slot: "header" | "footer") => {
+		const old = chrome.get(slot);
+		chrome.delete(slot);
+		if (old) {
+			clearTimeout(old.timer);
+			displayRenderer.guard(`${slot}:dispose`, () => old.component.dispose?.());
+		}
+		if (old) emit({ type: "extension_chrome_changed", slot });
+	};
+	const mountChrome = (slot: "header" | "footer", factory: Parameters<ExtensionUIContext["setFooter"]>[0]) => {
+		unmountChrome(slot);
+		if (!factory) return;
+		let previous: string | undefined;
+		const entry = {
+			component: { render: () => [], invalidate() {} } as import("@earendil-works/pi-tui").Component & {
+				dispose?(): void;
+			},
+			timer: undefined as NodeJS.Timeout | undefined,
+			requestRender: () => {},
+		};
+		const render = () => {
+			entry.timer = undefined;
+			if (chrome.get(slot) !== entry) return;
+			const lines = displayRenderer.render(slot, () => entry.component as import("@earendil-works/pi-tui").Component);
+			const serialized = JSON.stringify(lines);
+			if (serialized !== previous) {
+				previous = serialized;
+				emit({ type: "extension_chrome_changed", slot, lines });
+			}
+		};
+		entry.requestRender = () => {
+			if (chrome.get(slot) === entry && !entry.timer) entry.timer = setTimeout(render, RENDER_DELAY_MS);
+		};
+		chrome.set(slot, entry);
+		const component = displayRenderer.guard(`${slot}:factory`, () =>
+			factory(createHeadlessTui(entry.requestRender) as Parameters<NonNullable<typeof factory>>[0], displayTheme, {
+				getGitBranch: () => null,
+				getExtensionStatuses: () => new Map(statuses),
+				getAvailableProviderCount: () => 0,
+				onBranchChange: () => () => {},
+			}),
+		);
+		if (!component) {
+			unmountChrome(slot);
+			return;
+		}
+		entry.component = component;
+		render();
+	};
 
 	const emitWidget = (key: string, lines: string[] | undefined, placement: ExtensionWidget["placement"]) => {
 		if (lines === undefined) {
@@ -162,6 +254,9 @@ export function createUIBridge(
 			emit({ type: "notification", level: type ?? "info", message });
 		},
 		setStatus(key, text) {
+			if (text === undefined) statuses.delete(key);
+			else statuses.set(key, text);
+			chrome.get("footer")?.requestRender();
 			emit({ type: "status_entry", key, text });
 		},
 		setWidget(key: string, content: unknown, options?: ExtensionWidgetOptions) {
@@ -178,12 +273,10 @@ export function createUIBridge(
 		setWorkingVisible() {},
 		setWorkingIndicator() {},
 		setHiddenThinkingLabel() {},
-		setFooter() {},
-		setHeader() {},
+		setFooter: (factory) => mountChrome("footer", factory),
+		setHeader: (factory) => mountChrome("header", factory),
 		setTitle() {},
-		async custom() {
-			return undefined as never;
-		},
+		custom: tuiHost.custom,
 		pasteToEditor() {},
 		setEditorText() {},
 		getEditorText: () => "",
@@ -200,7 +293,9 @@ export function createUIBridge(
 		setToolsExpanded() {},
 	} as ExtensionUIContext;
 	return Object.assign(ui, {
+		tuiHost,
 		disposeWidgets() {
+			for (const slot of ["header", "footer"] as const) unmountChrome(slot);
 			for (const key of [...components.keys()]) unmount(key);
 		},
 	});

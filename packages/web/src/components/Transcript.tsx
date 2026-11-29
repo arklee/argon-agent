@@ -16,6 +16,7 @@ import {
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
+import { AnsiBlock } from "@/components/AnsiBlock";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat, DiffView, diffsStats } from "@/components/DiffView";
 import { OpenFileButton, openFileInPanel } from "@/components/FileLink";
@@ -99,7 +100,9 @@ const NOTICE_ICON = {
 
 function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
+	// An extension's renderer drew it: shown open, the way pi's TUI shows it.
+	const lines = item.lines?.length ? item.lines : undefined;
+	const [open, setOpen] = useState(Boolean(lines));
 	const Icon = NOTICE_ICON[item.variant];
 	// Compaction titles are Argon's own; other notices carry text from pi or extensions.
 	const compaction = item.variant === "compaction";
@@ -110,12 +113,18 @@ function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> })
 			<button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpen((o) => !o)}>
 				<Icon className="size-3.5 shrink-0" />
 				<span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-				{text && <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />}
+				{(lines || text) && <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />}
 			</button>
-			{text && (
-				<Collapse open={open} className="pt-2 text-[0.93em] whitespace-pre-wrap">
-					{text}
+			{lines ? (
+				<Collapse open={open} className="pt-2">
+					<AnsiBlock lines={lines} />
 				</Collapse>
+			) : (
+				text && (
+					<Collapse open={open} className="pt-2 text-[0.93em] whitespace-pre-wrap">
+						{text}
+					</Collapse>
+				)
 			)}
 		</div>
 	);

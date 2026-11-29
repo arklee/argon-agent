@@ -1,6 +1,7 @@
 import type { SessionState } from "@argon/shared";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InteractionCard } from "@/components/InteractionCard";
@@ -62,6 +63,10 @@ export function ChatView({ session }: { session: SessionState }) {
 				<div className={cn("flex min-w-0 flex-1 flex-col", panelOpen && "@max-[42.5rem]/panels:invisible")}>
 					{empty ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
+							{session.extensionChrome?.header?.length ? (
+								// pi's setHeader: shown at the start of a session, above the chat.
+								<AnsiBlock lines={session.extensionChrome.header} className="mb-4 max-w-full text-left" />
+							) : null}
 							<p className="text-lg font-medium">{t("chat.welcome")}</p>
 							<p className="font-mono text-xs text-muted-foreground">
 								{displayPath(session.cwd, environment?.homeDir)}

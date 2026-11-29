@@ -202,3 +202,55 @@ it("takes the available thinking levels from thinking_level_changed when present
 		"low",
 	]);
 });
+
+it("updates only existing interactions immutably", () => {
+	const interaction = {
+		id: "tui",
+		createdAt: 1,
+		kind: "tui",
+		revision: 1,
+		view: { mode: "terminal", columns: 100, lines: ["before"] },
+	} as const;
+	const before = run([
+		{
+			type: "interaction_requested",
+			interaction: { ...interaction, view: { ...interaction.view, lines: ["before"] } },
+		},
+	]);
+	Object.freeze(before);
+	Object.freeze(before.pendingInteractions);
+	Object.freeze(before.pendingInteractions[0]);
+	const updated = { ...before.pendingInteractions[0]!, revision: 2 };
+	const after = applySessionEvent(before, { type: "interaction_updated", interaction: updated });
+	expect(after).not.toBe(before);
+	expect(after.pendingInteractions).toEqual([updated]);
+	expect(before.pendingInteractions[0]).toMatchObject({ revision: 1 });
+	expect(applySessionEvent(before, { type: "interaction_updated", interaction: { ...updated, id: "missing" } })).toBe(
+		before,
+	);
+});
+
+it("replaces tool views before and after tool_started without mutating old states", () => {
+	const initial = run([]);
+	const early = run([{ type: "tool_view", toolCallId: "x", view: { call: ["call"] } }], initial);
+	Object.freeze(early.tools.x);
+	Object.freeze(early.tools);
+	const started = run([{ type: "tool_started", toolCallId: "x", name: "example", args: {} }], early);
+	const changed = run([{ type: "tool_view", toolCallId: "x", view: { result: ["result"] } }], started);
+	expect(initial.tools).toEqual({});
+	expect(early.tools.x).toMatchObject({ status: "pending", extensionView: { call: ["call"] } });
+	expect(started.tools.x?.extensionView).toEqual({ call: ["call"] });
+	expect(changed.tools.x).toMatchObject({ name: "example", status: "running", extensionView: { result: ["result"] } });
+});
+
+it("sets and removes chrome slots immutably, removing the empty container", () => {
+	const header = run([{ type: "extension_chrome_changed", slot: "header", lines: ["header"] }]);
+	Object.freeze(header.extensionChrome);
+	const both = run([{ type: "extension_chrome_changed", slot: "footer", lines: ["footer"] }], header);
+	const footer = run([{ type: "extension_chrome_changed", slot: "header" }], both);
+	const empty = run([{ type: "extension_chrome_changed", slot: "footer" }], footer);
+	expect(header.extensionChrome).toEqual({ header: ["header"] });
+	expect(both.extensionChrome).toEqual({ header: ["header"], footer: ["footer"] });
+	expect(footer.extensionChrome).toEqual({ footer: ["footer"] });
+	expect(Object.hasOwn(empty, "extensionChrome")).toBe(false);
+});

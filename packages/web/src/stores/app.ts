@@ -24,6 +24,8 @@ import {
 	type ThinkingLevel,
 	type ToolPresetId,
 	type ToolPresetInfo,
+	type TuiAction,
+	type TuiActionResult,
 	WebSocketAgentClient,
 } from "@argon/shared";
 import { toast } from "sonner";
@@ -90,6 +92,8 @@ interface AppState {
 	sendingPrompt: { sessionId: string; text: string; userCount: number } | undefined;
 	abort(): Promise<void>;
 	respond(interactionId: string, response: InteractionResponse): Promise<void>;
+	/** Drive a `tui` interaction (decisions D27). Undefined when it could not be sent. */
+	tuiAction(interactionId: string, revision: number, action: TuiAction): Promise<TuiActionResult | undefined>;
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -598,6 +602,20 @@ export const useApp = create<AppState>((set, get) => ({
 			if (!accepted) toast.warning(t("notifications.answered"));
 		} catch (error) {
 			toast.error(errorMessage(error));
+		}
+	},
+
+	async tuiAction(interactionId, revision, action) {
+		const sessionId = get().activeSessionId;
+		if (!client || !sessionId || mirror?.isUnloaded(sessionId) || mirror?.isSyncing(sessionId)) return undefined;
+		try {
+			const result = await client.request("interactions.tuiAction", { sessionId, interactionId, revision, action });
+			// stale: a newer snapshot is on its way; gone: another client (or the extension) closed it.
+			if (!result.ok && result.reason === "invalid") toast.error(result.message ?? t("tui.actionFailed"));
+			return result;
+		} catch (error) {
+			toast.error(errorMessage(error));
+			return undefined;
 		}
 	},
 
