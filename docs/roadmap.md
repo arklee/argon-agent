@@ -176,7 +176,7 @@
 - [x] WSL 后台存活原型：2026-11-29 Windows 独立进程入口启动 detached `wsl.exe` 等待 backend 所有者锁；启动者正常退出后 144 秒、强制结束后 135 秒，发行版仍运行且 backend instanceId 不变，stop 后持有者自动退出。无持有者的 systemd + linger 基线会空闲停止。复测脚本 `scripts/wsl-lifecycle-prototype.mjs`，见 remote.md“WSL 后台保活方案”
 - [x] 保活正式接入 Windows 桌面：并发 start 合并、Linux flock 去重、PID/实例/锁就绪核验、独立 WMI/PowerShell 启动、停止/升级联动；就绪后才报告 persistent=true，失败显示 WSL 专属提示。环境菜单“停止服务”确认后返回本机并抑制重新拉起
 
-- [ ] 提交前审查修复后的 Windows 实机复测：发行版名称前缀匹配、helper 原子安装和锁错误处理已通过本地回归/Linux 容器检查；笔记本 SSH 暂时超时，待恢复连接后复测启动/停止与后台保活
+- [x] 提交前审查修复后的 Windows 实机复测（2026-11-29）：名称前缀、helper 并发原子安装/中断残留恢复、锁错误拒绝、WSL 错误提示通过；四路并发启动后启动器退出，158 秒不访问 WSL，backend PID/startedAt 与 keeper PID 不变；停止清理、再次启动，以及修复后的 Electron 连接/菜单停止并返回本机通过
 
 ### 后续扩展
 

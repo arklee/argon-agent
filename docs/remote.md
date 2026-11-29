@@ -494,3 +494,13 @@ Windows 的环境菜单现在提供“WSL 连接…”：列出发行版版本�
 修复发行版名称互为前缀时版本可能匹配错行的问题；保活 helper 改为唯一临时文件写完后原子替换，避免并发读取半截文件，也能修复旧的中断写入；owner flock 必须明确返回锁冲突才允许报告就绪。WSL 传输失败不再套用 SSH 诊断。增加名称前缀、并发安装/残留恢复、WSL 参数及错误提示回归测试。
 
 本轮完整检查通过（598 项测试通过、4 项跳过），随后新增 WSL 传输回归测试并通过 desktop 测试（62 项通过、1 项跳过）；typecheck、lint、桌面构建通过。Linux 容器补测保活去重、停止后清理和 flock 错误拒绝通过。原有 Windows 实机验收结果见上；本轮再次连接笔记本时 SSH 超时，尚未在 Windows 复测审查后的修复。
+
+#### 审查修复后的 Windows 复测
+
+2026-11-29 笔记本唤醒后，对提交 `ce044e6` 的源码重新构建并复测（同一 Windows 11 + Arch WSL2）：
+
+- Windows 端 UTF-16 列表名称前缀回归通过。经真实 wsl.exe 调用 Linux Node，四路并发原子安装及半截 helper 文件恢复通过；隔离临时目录中的 keeper 去重、owner flock 报错时拒绝就绪、停止后清理通过。WSL 非零退出显示 WSL 专属错误。
+- 四路并发启动返回同一服务 token 和 persistent=true。启动脚本和 SSH 会话退出后，158,677 ms 不访问 WSL；随后先查询 status 而不调用 start，服务仍运行，backend PID 365、startedAt 与 keeper PID 444 均保持不变。
+- stop + wait-stopped + keeper 锁释放与就绪文件清理通过；再次启动得到新服务实例，随后停止通过。
+- 用修复后的 Electron 开发构建，通过真实 preload 切换 Arch，连接状态为 connected/persistent=true。实际点击环境菜单 Stop service 并确认后返回本机；独立检查 running=false、就绪文件已清理。
+- 测试 Electron 已关闭，Arch 服务保持停止，运行包保留。没有修改 `.wslconfig`、终止用户发行版或调用外部模型。本轮复测完成，解除此前 SSH 超时导致的验收待办。
