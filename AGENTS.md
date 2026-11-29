@@ -40,10 +40,11 @@ packages/web      React 19 + Vite + Tailwind v4 + shadcn/ui（radix-nova）+ zus
 - `agent_end` 不代表一轮结束，后面还可能有重试、压缩或续跑。判断结束要以 `agent_settled` 为准。
 - UI 里的历史从 `sessionManager.getBranch()` 投影得到（包含压缩之前的条目），不能用 `session.messages`，因为那是模型实际看到的、可能已被压缩的上下文。
 - pi 默认不审批任何工具调用。Argon 用 `argon-permissions` inline extension 拦截 `tool_call`：只读工具（read/grep/find/ls）直接放行，其他都要询问。codemode 的嵌套调用（带 `parentToolCallId`）随父调用一起审批。
+- 扩展以 `mode: "tui"` 绑定（pi 让扩展用 `ctx.mode === "tui"` 守卫自定义组件，见 D27）。`ctx.ui.custom()` 由 `backend/src/tui-host.ts` 在无界面的 TUI 里运行：识别出 pi-tui 的 `SettingsList` / `SelectList` 时翻译成 GUI 控件，否则以终端视图显示、转发按键；工具 / 消息 / 条目渲染器和 header / footer 渲染成带 ANSI 的行（`extension-render.ts`）。不为单个扩展的画法做专门组件。
 - 所有会话共用同一个 `ModelRuntime`（由 `SessionRegistry` 创建），它读写 `$ARGON_HOME/agent/auth.json`，配置、登录状态、会话均与 pi CLI 隔离。项目配置使用 `.argon/`。
 - `patches/` 里有 patch-package 补丁（`postinstall` 自动应用）：给内置 MCP 扩展加了 `argon:mcp:*` 事件通道（由 `backend/src/mcp-bridge.ts` 使用），以及 `registeredServerConfig` / `updateRegisteredConfig` 两个选项（扩展注册的服务器也能按会话启停，见 D16）。改 pi 文件后补丁要手动用 `git diff --no-index` 重新生成（patch-package 自己生成会失败）。
 - MCP 扩展通过 `loadConfig` / `updateConfig` 实现会话级启停（见 D16）；MCP 配置辅助函数按文件 URL 导入，升级 pi 时需核对路径和接口。
-- 升级 pi 时：先看 CHANGELOG，确认补丁还能应用（或官方已提供等价接口，可以删掉补丁），再检查 `translate.ts` / `managed-session.ts` 依赖的事件结构，跑一遍真实会话冒烟（发消息、工具审批、重连）。`magpie-pi` 的 peer 依赖钉在旧的 pi 小版本上，根 `package.json` 的 `overrides` 要同步改成新版本；装完用 `npm ls @earendil-works/pi-coding-agent` 确认只有一份（有两份时补丁会打在旧的那份上）。
+- 升级 pi 时：先看 CHANGELOG，确认补丁还能应用（或官方已提供等价接口，可以删掉补丁），再检查 `translate.ts` / `managed-session.ts` 依赖的事件结构，跑一遍真实会话冒烟（发消息、工具审批、重连）。TUI 兼容还要核对：`tui-host.ts` 的 `readList` 读到的 pi-tui 私有字段（`items`、`filteredItems`、`selectedIndex`、`searchEnabled`、`searchInput`、`submenuComponent`）、`keyData` 用的 keybinding id、按文件路径导入的 pi 主题模块、`ui-bridge.ts` 的 `toTerminalLine` 处理的光标标记（`\x1b_pi:…`），以及 `ToolRenderContext` 的字段；然后用 pi 自带的示例扩展冒烟（做法见 docs/tui-compat.md“冒烟”）。`magpie-pi` 的 peer 依赖钉在旧的 pi 小版本上，根 `package.json` 的 `overrides` 要同步改成新版本；装完用 `npm ls @earendil-works/pi-coding-agent` 确认只有一份（有两份时补丁会打在旧的那份上）。
 
 ## 安全
 
@@ -68,3 +69,4 @@ npm run vendor -- check   # vendor 是否有上游更新；sync / diff / add 见
 - Biome 负责格式化和 lint（tab 缩进，行宽 120）。`packages/web/src/components/ui` 是 shadcn 生成的代码，不参与 lint，需要时用 `npx shadcn add` 更新。
 - 前端输入框处理 Enter 时必须检查 `isComposing`（中文输入法）。
 - 界面文字统一使用 i18next。以 `en.ts` 为源，新增词条时同步更新 `en.ts` 和 `zh-CN.ts`。后端、pi 和扩展提供的文本保留原文。
+- 代码改动完成后跑 `npm run typecheck`、`npm test`、`npm run lint` 验收；除非用户明确要求，否则不要自动 `git commit`。
