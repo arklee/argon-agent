@@ -1,7 +1,7 @@
 import type { Capability } from "@argon/shared";
 import type { ParseKeys } from "i18next";
 import { FileText, GitBranch, type LucideIcon, PanelRight, PanelRightClose, SquareTerminal } from "lucide-react";
-import { type ComponentType, useRef } from "react";
+import { type ComponentType, type CSSProperties, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
@@ -81,10 +81,20 @@ export function SidePanel({ cwd }: { cwd: string }) {
 	const show = useSidePanel((s) => s.show);
 	const setOpen = useSidePanel((s) => s.setOpen);
 	const panel = useRef<HTMLElement>(null);
+	const [resizing, setResizing] = useState(false);
+	const [mounted, setMounted] = useState(open);
+	useEffect(() => {
+		if (open) {
+			setMounted(true);
+			return;
+		}
+		const timer = window.setTimeout(() => setMounted(false), 200);
+		return () => window.clearTimeout(timer);
+	}, [open]);
 
 	const tabs = sidePanelTabs.filter((tab) => tab.available(env));
 	const tab = tabs.find((x) => x.id === active) ?? tabs[0];
-	if (!open || !tab) return null;
+	if (!tab) return null;
 	const Content = tab.component;
 	const hideLabel = t("sidePanel.hide", { shortcut: shortcutLabels.toggleSidePanel });
 
@@ -93,6 +103,8 @@ export function SidePanel({ cwd }: { cwd: string }) {
 			<div className="contents @max-[42.5rem]/panels:hidden">
 				<ResizeHandle
 					label={t("sidePanel.resize")}
+					disabled={!open}
+					onResizingChange={setResizing}
 					width={width ?? 0}
 					min={SIDE_PANEL_MIN_WIDTH}
 					direction={-1}
@@ -108,49 +120,54 @@ export function SidePanel({ cwd }: { cwd: string }) {
 			<aside
 				ref={panel}
 				aria-label={t("sidePanel.label")}
-				style={width === undefined ? undefined : { width }}
+				inert={!open}
+				aria-hidden={!open}
+				data-open={open}
+				style={{ "--side-panel-width": width === undefined ? "min(44rem, 50cqw)" : `${width}px` } as CSSProperties}
 				className={cn(
-					"flex max-w-[calc(100%-22.5rem)] min-w-80 shrink-0 flex-col border-l bg-background @max-[42.5rem]/panels:absolute @max-[42.5rem]/panels:inset-0 @max-[42.5rem]/panels:z-10 @max-[42.5rem]/panels:w-full! @max-[42.5rem]/panels:max-w-none @max-[42.5rem]/panels:min-w-0",
-					width === undefined && "w-[min(44rem,50%)]",
+					"sliding-side-panel shrink-0 overflow-hidden @max-[42.5rem]/panels:absolute @max-[42.5rem]/panels:inset-y-0 @max-[42.5rem]/panels:right-0 @max-[42.5rem]/panels:z-10",
+					!resizing && "transition-[width] duration-200 ease-out motion-reduce:transition-none",
 				)}
 				onKeyDown={(e) => {
 					if (e.key === "Escape" && !e.nativeEvent.isComposing) setOpen(false);
 				}}
 			>
-				<div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-1.5" role="tablist">
-					{tabs.map((x) => {
-						const Icon = x.icon;
-						const selected = x.id === tab.id;
-						return (
-							<button
-								key={x.id}
-								type="button"
-								role="tab"
-								aria-selected={selected}
-								onClick={() => show(x.id)}
-								className={cn(
-									"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
-									selected && "bg-muted font-medium text-foreground",
-								)}
-							>
-								<Icon className="size-4" />
-								{t(x.title)}
-							</button>
-						);
-					})}
-					<div className="flex-1" />
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={hideLabel}
-						title={hideLabel}
-						onClick={() => setOpen(false)}
-					>
-						<PanelRightClose />
-					</Button>
-				</div>
-				<div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-					<Content key={cwd} cwd={cwd} />
+				<div className="sliding-side-panel-content flex h-full flex-col border-l bg-background">
+					<div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-1.5" role="tablist">
+						{tabs.map((x) => {
+							const Icon = x.icon;
+							const selected = x.id === tab.id;
+							return (
+								<button
+									key={x.id}
+									type="button"
+									role="tab"
+									aria-selected={selected}
+									onClick={() => show(x.id)}
+									className={cn(
+										"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
+										selected && "bg-muted font-medium text-foreground",
+									)}
+								>
+									<Icon className="size-4" />
+									{t(x.title)}
+								</button>
+							);
+						})}
+						<div className="flex-1" />
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={hideLabel}
+							title={hideLabel}
+							onClick={() => setOpen(false)}
+						>
+							<PanelRightClose />
+						</Button>
+					</div>
+					<div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
+						{(open || mounted) && <Content key={cwd} cwd={cwd} />}
+					</div>
 				</div>
 			</aside>
 		</>

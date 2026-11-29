@@ -358,3 +358,18 @@ body {
 :root[data-window-material] .window-workspace {
 	background: var(--background);
 }
+
+/* Keep content at its expanded width while the outer panel slides shut. */
+.sliding-side-panel {
+	--side-panel-expanded-width: max(20rem, min(var(--side-panel-width), calc(100cqw - 22.5rem)));
+	width: 0;
+}
+.sliding-side-panel[data-open="true"],
+.sliding-side-panel-content {
+	width: var(--side-panel-expanded-width);
+}
+@container panels (max-width: 42.5rem) {
+	.sliding-side-panel {
+		--side-panel-expanded-width: 100cqw;
+	}
+}

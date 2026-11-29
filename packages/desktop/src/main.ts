@@ -12,6 +12,7 @@ import {
 	nativeTheme,
 	net,
 	protocol,
+	screen,
 	session,
 	shell,
 	Tray,
@@ -27,6 +28,7 @@ import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
 import { createRuntimeTransport } from "./runtime/transport.ts";
 import { RUNTIME_PUBLIC_KEYS } from "./runtime-keys.ts";
+import { displayWorkAreas, fitWindowBounds, readWindowState, trackWindowState } from "./window-state.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const origin = "argon://app";
@@ -200,6 +202,9 @@ async function loadWindow(): Promise<void> {
 	if (process.platform === "win32" && !backendUrl) return;
 	if (activeId === "local" && localMode === "embedded" ? !backendUrl : !gateway) return;
 	if (!window || window.isDestroyed()) {
+		const statePath = join(app.getPath("userData"), "window-state.json");
+		const saved = readWindowState(statePath);
+		const bounds = fitWindowBounds(saved?.bounds, displayWorkAreas(screen));
 		window = new BrowserWindow({
 			...(integratedChrome ? { titleBarStyle: "hidden" as const } : {}),
 			...(process.platform === "darwin" ? { trafficLightPosition: { x: 12, y: 17 } } : {}),
@@ -212,11 +217,10 @@ async function loadWindow(): Promise<void> {
 							: { backgroundMaterial: "mica" as const }),
 					}
 				: {}),
-			width: 1200,
-			height: 820,
-			minWidth: 760,
-			minHeight: 540,
-			show: !process.env.ARGON_DESKTOP_SMOKE,
+			...bounds,
+			minWidth: Math.min(760, bounds.width),
+			minHeight: Math.min(540, bounds.height),
+			show: false,
 			webPreferences: {
 				sandbox: true,
 				contextIsolation: true,
@@ -224,6 +228,9 @@ async function loadWindow(): Promise<void> {
 				preload: resolve(directory, "../preload/index.cjs"),
 			},
 		});
+		if (saved?.maximized) window.maximize();
+		trackWindowState(window, screen, app, statePath, { bounds, maximized: saved?.maximized ?? false });
+		if (!process.env.ARGON_DESKTOP_SMOKE) window.show();
 		window.on("close", (event) => {
 			if (integratedChrome && !quitRequested) {
 				event.preventDefault();
