@@ -225,3 +225,52 @@ describe("global extension configuration", () => {
 		}
 	});
 });
+
+it("lists hidden entries only on request and can disable or re-enable them", async () => {
+	const path = addExtension("hidden");
+	const item = (await store.list()).items.find((item) => item.path === path)!;
+	expect(item.package).toBeUndefined();
+	expect((await store.list()).items.find((item) => item.builtin)?.package).toBeUndefined();
+	await store.change(item.id, { remove: true });
+	expect((await store.list()).items.some((entry) => entry.id === item.id)).toBe(false);
+	expect((await store.list(true)).items).toContainEqual({ ...item, hidden: true, enabled: false });
+	await store.change(item.id, { enabled: false });
+	expect((await store.list(true)).items).toContainEqual({ ...item, hidden: true, enabled: false });
+	await store.change(item.id, { enabled: true });
+	expect((await store.list()).items).toContainEqual(item);
+	expect(JSON.parse(readFileSync(store.path, "utf8"))[item.id]).toEqual({ enabled: true });
+	await expect(store.change("path:missing", { enabled: true })).rejects.toThrow("Unknown");
+});
+
+it.each(["ssh://git@example.com/org/repo", "git:git@host:org/repo", "git://example.com/org/repo"])(
+	"honors old path policies for %s before import and during listing and changes",
+	async (source) => {
+		const path = join(root, "pkg", "a.js");
+		const resource = {
+			path,
+			enabled: true,
+			metadata: { source, packageRoot: join(root, "pkg"), scope: "user" as const, origin: "package" as const },
+		};
+		const id = extensionId(resource);
+		expect(id).toBe(JSON.stringify([source, "a.js"]));
+		writeFileSync(store.path, JSON.stringify({ [`path:${path}`]: { enabled: false, removed: true } }));
+		await store.refresh();
+		expect(store.filter(resource)).toBe(false);
+		expect(store.allowsLoaded(path)).toBe(false);
+		const { DefaultPackageManager } = await import("@earendil-works/pi-coding-agent");
+		const spy = vi
+			.spyOn(DefaultPackageManager.prototype, "resolve")
+			.mockResolvedValue({ extensions: [resource], skills: [], prompts: [], themes: [] });
+		try {
+			expect((await store.list()).items).toEqual([]);
+			expect((await store.list(true)).items[0]).toMatchObject({ id, hidden: true, enabled: false, package: source });
+			await store.change(`path:${path}`, { enabled: true });
+			expect(store.filter(resource)).toBe(true);
+			expect(store.allowsLoaded(path)).toBe(true);
+			await store.change(id, { remove: true });
+			expect(store.filter(resource)).toBe(false);
+		} finally {
+			spy.mockRestore();
+		}
+	},
+);

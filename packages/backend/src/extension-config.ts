@@ -11,6 +11,7 @@ import type { ExtensionInfo } from "@argon/shared";
 import { DefaultPackageManager, type DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { BUILTIN_EXTENSION_NAMES } from "./builtin-extensions.ts";
+import { packageKind } from "./package-source.ts";
 import { RequestError } from "./request-error.ts";
 
 type Resource = Parameters<NonNullable<ConstructorParameters<typeof DefaultResourceLoader>[0]["extensionFilter"]>>[0];
@@ -20,7 +21,7 @@ export function extensionId(resource: Resource): string {
 	if (resource.path.startsWith("builtin:")) return resource.path;
 	const { source, packageRoot } = resource.metadata;
 	// npm versions share an identity, as in pi. Keep package-relative IDs across project installations.
-	if (packageRoot && /^(npm:|git:|https?:\/\/)/.test(source)) {
+	if (packageRoot && packageKind(source) !== "local") {
 		const identity = source.startsWith("npm:") ? source.replace(/@[^/@]+$/, "") : source;
 		return JSON.stringify([identity, relative(packageRoot, resource.path).replaceAll("\\", "/")]);
 	}
@@ -70,18 +71,18 @@ export class ExtensionConfigStore {
 	readonly filter = (resource: Resource): boolean => {
 		const id = extensionId(resource);
 		this.idsByPath.set(resource.path, id);
-		const entry = this.policy[id];
+		const entry = this.policy[id] ?? this.policy[`path:${resolve(resource.path)}`];
 		return entry?.removed ? false : (entry?.enabled ?? resource.enabled);
 	};
 
 	/** Do not invoke a disabled extension's old project_trust handler while preparing its reload. */
 	allowsLoaded(path: string): boolean {
 		const id = this.idsByPath.get(path) ?? (path.startsWith("builtin:") ? path : `path:${resolve(path)}`);
-		const entry = this.policy[id];
+		const entry = this.policy[id] ?? this.policy[`path:${resolve(path)}`];
 		return !entry?.removed && entry?.enabled !== false;
 	}
 
-	async list(): Promise<{ items: ExtensionInfo[]; warnings: string[] }> {
+	async list(includeHidden = false): Promise<{ items: ExtensionInfo[]; warnings: string[] }> {
 		const settingsManager = SettingsManager.create(this.agentDir, this.agentDir, { projectTrusted: false });
 		const manager = new DefaultPackageManager({
 			cwd: this.agentDir,
@@ -95,7 +96,8 @@ export class ExtensionConfigStore {
 		for (const resource of resolved.extensions) {
 			if (resource.metadata.scope !== "user") continue;
 			const id = extensionId(resource);
-			if (this.policy[id]?.removed) continue;
+			const hidden = (this.policy[id] ?? this.policy[`path:${resolve(resource.path)}`])?.removed;
+			if (hidden && !includeHidden) continue;
 			const builtin = resource.path.startsWith("builtin:");
 			items.set(id, {
 				id,
@@ -103,6 +105,8 @@ export class ExtensionConfigStore {
 				path: resource.path,
 				source: resource.metadata.source,
 				builtin,
+				...(resource.metadata.origin === "package" ? { package: resource.metadata.source } : {}),
+				...(hidden ? { hidden: true } : {}),
 				enabled: this.filter(resource),
 			});
 		}
@@ -135,11 +139,17 @@ export class ExtensionConfigStore {
 					this.policy = this.readPolicy();
 					// Retrying a successful removal is harmless.
 					if ("remove" in action && this.policy[id]?.removed) return;
-					const item = (await this.list()).items.find((item) => item.id === id);
+					const item = (await this.list(true)).items.find(
+						(item) => item.id === id || `path:${resolve(item.path)}` === id,
+					);
 					if (!item) throw new RequestError("bad_request", "Unknown global extension");
 					if ("remove" in action && item.builtin)
 						throw new RequestError("bad_request", "Built-in extensions cannot be removed");
-					const next = { ...this.policy, [id]: "remove" in action ? { enabled: false, removed: true } : action };
+					if ("enabled" in action && !action.enabled && item.hidden) return;
+					const next = { ...this.policy, [item.id]: "remove" in action ? { enabled: false, removed: true } : action };
+					// Canonical writes supersede a pre-classifier path policy, including requests from old clients.
+					const legacyId = `path:${resolve(item.path)}`;
+					if (legacyId !== item.id) delete next[legacyId];
 					const temp = `${this.path}.${randomUUID()}.tmp`;
 					try {
 						await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });

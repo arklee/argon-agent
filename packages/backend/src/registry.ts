@@ -35,12 +35,14 @@ import { MagpieHost } from "./magpie-host.ts";
 import { type ExtensionSessionHost, ManagedSession, type SessionTarget } from "./managed-session.ts";
 import { McpConfigStore } from "./mcp-config.ts";
 import { ModelsConfigStore } from "./models-config.ts";
+import { PackageManagement } from "./package-management.ts";
 import {
 	canonicalProjectPath,
 	projectTrustParent,
 	resolveProjectTrust,
 	resolveProjectTrustWithExtensions,
 } from "./project-trust.ts";
+import { RequestError } from "./request-error.ts";
 import { SearchTools } from "./search-tools.ts";
 import { SessionIndex } from "./session-index.ts";
 import { SessionPrefs } from "./session-prefs.ts";
@@ -86,6 +88,9 @@ export class SessionRegistry {
 
 	readonly magpie: MagpieHost;
 	readonly extensionConfig: ExtensionConfigStore;
+	readonly packages: PackageManagement;
+	private resourceUsers = 0;
+	private packageReservation = false;
 	readonly searchTools: SearchTools;
 	readonly mcpConfig: McpConfigStore;
 	readonly modelsConfig: ModelsConfigStore;
@@ -101,6 +106,26 @@ export class SessionRegistry {
 		void this.searchTools.start().catch((error) => log.warn("Search tool startup", error));
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
+		this.packages = new PackageManagement(options.agentDir, {
+			reserve: () => {
+				if (
+					this.packageReservation ||
+					this.resourceUsers ||
+					this.unloading.size ||
+					[...this.sessions.values()].some((s) => !s.canChangePackages)
+				)
+					throw new RequestError(
+						"conflict",
+						"Wait for all conversations and configuration changes to finish before managing packages",
+					);
+				this.packageReservation = true;
+				return () => {
+					this.packageReservation = false;
+				};
+			},
+			reload: () => this.reloadExtensions(),
+			changed: () => this.broadcast({ type: "packages_changed" }),
+		});
 		this.prefs = new SessionPrefs(options.argonHome);
 		const sessions = this.sessions;
 		const unloading = this.unloading;
@@ -160,6 +185,18 @@ export class SessionRegistry {
 		void this.magpie.start().catch((error) => log.warn(String(error)));
 	}
 
+	/** Coordinate RPC work and session loading with package filesystem mutations. */
+	async withPackageResources<T>(action: () => Promise<T>): Promise<T> {
+		if (this.packageReservation)
+			throw new RequestError("conflict", "Package maintenance is in progress; retry when it finishes");
+		this.resourceUsers++;
+		try {
+			return await action();
+		} finally {
+			this.resourceUsers--;
+		}
+	}
+
 	readSettings(cwd: string | undefined): MethodResult<"settings.get"> {
 		return {
 			...readPiSettings(this.options.agentDir, cwd),
@@ -173,9 +210,9 @@ export class SessionRegistry {
 		};
 	}
 
-	async listExtensions(): Promise<MethodResult<"extensions.list">> {
+	async listExtensions(includeHidden = false): Promise<MethodResult<"extensions.list">> {
 		return {
-			...(await this.extensionConfig.list()),
+			...(await this.extensionConfig.list(includeHidden)),
 			pendingSessions: [...this.sessions.values()].filter((s) => s.configRefreshPending).map((s) => s.sessionId),
 		};
 	}
@@ -520,6 +557,7 @@ export class SessionRegistry {
 	}
 
 	async dispose(): Promise<void> {
+		await this.packages.dispose();
 		this.gitWatcher.dispose();
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();
@@ -531,7 +569,11 @@ export class SessionRegistry {
 		await this.modelRuntime.settleCredentialWrites().catch(() => undefined);
 	}
 
-	private async load(target: SessionTarget): Promise<ManagedSession> {
+	private load(target: SessionTarget): Promise<ManagedSession> {
+		return this.withPackageResources(() => this.loadWithResources(target));
+	}
+
+	private async loadWithResources(target: SessionTarget): Promise<ManagedSession> {
 		let revision = this.trustRevision;
 		let extensionRevision = this.extensionConfig.revision;
 		const session = await ManagedSession.load(target, {

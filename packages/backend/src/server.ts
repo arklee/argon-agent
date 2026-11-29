@@ -35,6 +35,100 @@ import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
 
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 
+// Keep every protocol method explicitly classified when Methods grows.
+export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
+	"packages.list": "free",
+	"packages.change": "free",
+	"extensions.list": "free",
+	"extensions.setEnabled": "exclusive",
+	"extensions.remove": "exclusive",
+	"extensions.reload": "exclusive",
+	"environment.info": "free",
+	"fs.listDir": "free",
+	"models.list": "free",
+	"sessions.list": "free",
+	"sessions.create": "exclusive",
+	"sessions.open": "exclusive",
+	"sessions.attach": "free",
+	"sessions.detach": "free",
+	"sessions.prompt": "exclusive",
+	"sessions.getImages": "exclusive",
+	"files.upload": "free",
+	"files.uploadBegin": "free",
+	"files.uploadChunk": "free",
+	"files.uploadCommit": "free",
+	"files.uploadAbort": "free",
+	"toolPresets.list": "free",
+	"tools.status": "free",
+	"tools.install": "free",
+	"tools.upload": "free",
+	"git.repositories": "free",
+	"git.status": "free",
+	"git.diff": "free",
+	"git.commitDiff": "free",
+	"git.log": "free",
+	"terminal.list": "free",
+	"terminal.create": "free",
+	"terminal.attach": "free",
+	"terminal.detach": "free",
+	"terminal.write": "free",
+	"terminal.resize": "free",
+	"terminal.close": "free",
+	"fs.readFile": "free",
+	"sessions.editMessage": "exclusive",
+	"sessions.clearQueue": "exclusive",
+	"sessions.abort": "free",
+	"sessions.setModel": "exclusive",
+	"sessions.setThinkingLevel": "exclusive",
+	"sessions.setPermissionMode": "exclusive",
+	"sessions.setToolPreset": "exclusive",
+	"sessions.rename": "exclusive",
+	"sessions.mcpAction": "exclusive",
+	"sessions.compact": "exclusive",
+	"sessions.commands": "exclusive",
+	"sessions.completeCommand": "exclusive",
+	"sessions.completeFile": "exclusive",
+	"sessions.setArchived": "exclusive",
+	"sessions.setPinned": "exclusive",
+	"sessions.clearDiagnostics": "exclusive",
+	"sessions.delete": "exclusive",
+	"sessions.switchBranch": "exclusive",
+	"sessions.fork": "exclusive",
+	"sessions.clone": "exclusive",
+	"providers.list": "free",
+	"auth.login": "free",
+	"auth.flows": "free",
+	"auth.respond": "free",
+	"auth.cancel": "free",
+	"auth.logout": "free",
+	"models.config.get": "free",
+	"models.config.set": "free",
+	"providers.save": "free",
+	"providers.remove": "free",
+	"providers.discoverModels": "free",
+	"plugins.list": "free",
+	"plugins.enable": "free",
+	"plugins.disable": "free",
+	"plugins.search": "free",
+	"plugins.change": "free",
+	"settings.get": "free",
+	"settings.update": "exclusive",
+	"settings.updateProject": "exclusive",
+	"settings.updateArgonProject": "exclusive",
+	"mcp.config.get": "exclusive",
+	"mcp.config.saveServer": "exclusive",
+	"mcp.config.removeServer": "exclusive",
+	"mcp.config.importServers": "exclusive",
+	"mcp.config.setEnabled": "exclusive",
+	"mcp.config.getText": "exclusive",
+	"mcp.config.setText": "exclusive",
+	"projects.list": "free",
+	"projects.update": "exclusive",
+	"projects.setTrust": "exclusive",
+	"sessions.unload": "exclusive",
+	"interactions.respond": "free",
+};
+
 const AUTH_TIMEOUT_MS = 5000;
 const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
 
@@ -374,7 +468,9 @@ export function createHandlers(
 			return empty;
 		},
 		"settings.get": async (params) => registry.readSettings(params.cwd),
-		"extensions.list": async () => registry.listExtensions(),
+		"packages.list": async () => registry.packages.status(),
+		"packages.change": async (params) => registry.packages.start(params),
+		"extensions.list": async ({ includeHidden }) => registry.listExtensions(includeHidden === true),
 		"extensions.setEnabled": async (params) => {
 			await registry.changeExtension(params.id, { enabled: params.enabled });
 			return empty;
@@ -536,6 +632,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					instanceId,
 					capabilities: [
 						"heartbeat",
+						"packages.manage",
 						"upload.chunked",
 						"interaction.ask",
 						...optionalCapabilities,
@@ -572,7 +669,11 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 			return;
 		}
 		try {
-			const result = await handler((frame.params ?? {}) as never, conn);
+			// Reads needed for reconnect/progress remain available during maintenance. Other session/config
+			// operations reserve access through their async preflight, closing prompt/load races.
+			const usesResources = PACKAGE_LOCK[frame.method] === "exclusive";
+			const invoke = () => handler((frame.params ?? {}) as never, conn);
+			const result = usesResources ? await registry.withPackageResources(invoke) : await invoke();
 			conn.send({ kind: "response", id: frame.id, ok: true, result });
 		} catch (error) {
 			const code: ProtocolError["code"] =

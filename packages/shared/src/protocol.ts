@@ -33,6 +33,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   module cannot load on the backend machine.
  */
 export type Capability =
+	| "packages.manage"
 	| "heartbeat"
 	| "upload.chunked"
 	| "interaction.ask"
@@ -566,6 +567,13 @@ export interface ExtensionInfo {
 	builtin: boolean;
 	/** Configured permission to load, not a claim that loading succeeded. */
 	enabled: boolean;
+	/**
+	 * Source of the global package (an entry of `PackagesStatus.items`) this extension comes from. Absent for
+	 * built-ins and stand-alone extensions (auto-discovered files, `extensions` paths in settings).
+	 */
+	package?: string;
+	/** Hidden by `extensions.remove`. Only listed when `extensions.list` is called with `includeHidden`. */
+	hidden?: boolean;
 }
 
 export interface ExtensionsStatus {
@@ -574,6 +582,34 @@ export interface ExtensionsStatus {
 	warnings: string[];
 	/** Loaded sessions still waiting for an idle reload (or retry after a failed reload). */
 	pendingSessions: string[];
+}
+
+/** Global packages on the connected backend. Local sources are references, never copied/deleted. */
+export interface GlobalPackageInfo {
+	source: string;
+	kind: "npm" | "git" | "local";
+	installed: boolean;
+	path?: string;
+	/** Resources the installed package provides (not counted when it is not installed). */
+	contents?: { extensions: number; skills: number; prompts: number; themes: number };
+}
+
+export interface PackageOperation {
+	id: string;
+	action: "install" | "update" | "uninstall";
+	source: string;
+	state: "running" | "succeeded" | "failed";
+	phase: "package" | "reload" | "done";
+	messages: string[];
+	error?: string;
+	/** Package mutation succeeded, but conversations could not all reload. */
+	reloadError?: string;
+}
+
+export interface PackagesStatus {
+	items: GlobalPackageInfo[];
+	tools: { name: string; available: boolean }[];
+	operation?: PackageOperation;
 }
 
 export interface ResourceSettings {
@@ -793,6 +829,7 @@ export interface SessionEventEnvelope {
 /** Backend-wide events, not tied to one session. */
 export type GlobalEvent =
 	| { type: "extensions_changed" }
+	| { type: "packages_changed" }
 	| { type: "sessions_changed" }
 	| { type: "session_unloaded"; sessionId: string }
 	| { type: "projects_changed" }
@@ -970,9 +1007,20 @@ export type TerminalEvent =
 	| { type: "title"; terminalId: string; title: string };
 
 export interface Methods {
-	"extensions.list": { params: Record<string, never>; result: ExtensionsStatus };
+	"packages.list": { params: Record<string, never>; result: PackagesStatus };
+	/** Starts an environment-wide background task. IDs deduplicate retries for this backend lifetime (last 50). */
+	"packages.change": {
+		params: { requestId: string; action: "install" | "update" | "uninstall"; source: string };
+		result: PackageOperation;
+	};
+	/** `includeHidden` also lists extensions hidden by `extensions.remove` (marked `hidden`, always disabled). */
+	"extensions.list": { params: { includeHidden?: boolean }; result: ExtensionsStatus };
+	/** Enabling a hidden extension also un-hides it. */
 	"extensions.setEnabled": { params: { id: string; enabled: boolean }; result: Record<string, never> };
-	/** Remove a user extension from Argon; source files and other package resources are retained. */
+	/**
+	 * Legacy: hide a user extension and keep it from loading; files are retained. Current clients disable
+	 * extensions and uninstall whole packages (`packages.change`) instead.
+	 */
 	"extensions.remove": { params: { id: string }; result: Record<string, never> };
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };

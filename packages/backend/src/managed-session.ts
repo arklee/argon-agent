@@ -488,6 +488,10 @@ export class ManagedSession {
 		return this.trustRefreshPending && this.isIdleForChanges();
 	}
 
+	get canChangePackages(): boolean {
+		return this.isIdleForChanges() && !this.trustRefresh;
+	}
+
 	private isIdleForChanges(): boolean {
 		return (
 			!this.disposed &&

@@ -64,6 +64,39 @@ export function Loading() {
 	return <p className="py-8 text-center text-sm text-muted-foreground">{t("common.loading")}</p>;
 }
 
+/** Segmented switch between views of one settings section (scope, tabs). */
+export function Segmented<T extends string>({
+	value,
+	options,
+	onChange,
+	ariaLabel,
+}: {
+	value: T;
+	options: readonly { value: T; label: string; title?: string }[];
+	onChange: (value: T) => void;
+	ariaLabel: string;
+}) {
+	return (
+		<fieldset aria-label={ariaLabel} className="m-0 min-w-0 border-0 mb-5 flex rounded-lg bg-muted p-0.5">
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					aria-pressed={value === option.value}
+					title={option.title}
+					onClick={() => onChange(option.value)}
+					className={cn(
+						"min-w-0 flex-1 truncate rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors",
+						value === option.value && "bg-background font-medium text-foreground shadow-xs",
+					)}
+				>
+					{option.label}
+				</button>
+			))}
+		</fieldset>
+	);
+}
+
 /** "All projects" / "Project · name" switch for sections with project-level settings (needs a project). */
 export function ScopeSwitch() {
 	const { t } = useTranslation();
@@ -71,31 +104,16 @@ export function ScopeSwitch() {
 	const scope = useSettings((s) => s.scope);
 	const setScope = useSettings((s) => s.setScope);
 	if (!cwd) return null;
-	const options = [
-		{ value: "global", label: t("settings.general.scopeGlobal") },
-		{ value: "project", label: `${t("settings.general.scopeProject")} · ${basename(cwd) || cwd}` },
-	] as const;
 	return (
-		<fieldset
-			aria-label={t("settings.general.scope")}
-			className="m-0 min-w-0 border-0 mb-5 flex rounded-lg bg-muted p-0.5"
-		>
-			{options.map((option) => (
-				<button
-					key={option.value}
-					type="button"
-					aria-pressed={scope === option.value}
-					title={option.value === "project" ? cwd : undefined}
-					onClick={() => setScope(option.value)}
-					className={cn(
-						"min-w-0 flex-1 truncate rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors",
-						scope === option.value && "bg-background font-medium text-foreground shadow-xs",
-					)}
-				>
-					{option.label}
-				</button>
-			))}
-		</fieldset>
+		<Segmented
+			ariaLabel={t("settings.general.scope")}
+			value={scope}
+			onChange={setScope}
+			options={[
+				{ value: "global", label: t("settings.general.scopeGlobal") },
+				{ value: "project", label: `${t("settings.general.scopeProject")} · ${basename(cwd) || cwd}`, title: cwd },
+			]}
+		/>
 	);
 }
 

@@ -1,9 +1,10 @@
 import type { ExtensionInfo, ExtensionsStatus } from "@argon/shared";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { Choice, Group, Loading, Row } from "@/components/settings/parts";
+import { InstallPackage, PackageGroup, usePackages } from "@/components/settings/PackagesSection";
+import { Choice, Group, Loading, Row, Segmented } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -14,14 +15,18 @@ import { useSettings } from "@/stores/settings";
 const OPENAI_FEATURE_EXTENSIONS = ["builtin:codex-compact", "builtin:codex-web-run", "builtin:codex-imagegen"];
 const OPENAI_EXTENSIONS = ["builtin:apply-patch", ...OPENAI_FEATURE_EXTENSIONS];
 
+type Tab = "builtin" | "installed";
+
 export function ExtensionsSection() {
 	const { t } = useTranslation();
 	const connection = useApp((s) => s.connection);
+	const [tab, setTab] = useState<Tab>("builtin");
 	const [status, setStatus] = useState<ExtensionsStatus>();
 	const [error, setError] = useState<string>();
-	const [busy, setBusy] = useState(false);
-	const [removing, setRemoving] = useState<ExtensionInfo>();
+	const [changing, setChanging] = useState(false);
 	const [revision, setRevision] = useState(0);
+	const packages = usePackages();
+	const busy = changing || packages.busy;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Explicit refreshes must restart the request and cancel stale responses.
 	useEffect(() => {
@@ -34,7 +39,8 @@ export function ExtensionsSection() {
 			const request = ++sequence;
 			clearTimeout(timer);
 			try {
-				const next = await client.request("extensions.list", {});
+				// Older backends ignore includeHidden; extensions they hid then simply stay out of the list.
+				const next = await client.request("extensions.list", { includeHidden: true });
 				if (!active || request !== sequence) return;
 				setStatus(next);
 				setError(undefined);
@@ -54,15 +60,22 @@ export function ExtensionsSection() {
 		};
 	}, [connection, revision]);
 
+	// A finished install / uninstall changes which extensions exist.
+	const operationDone = packages.status?.operation && packages.status.operation.state !== "running";
+	const operationId = packages.status?.operation?.id;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Re-read once per finished operation.
+	useEffect(() => {
+		if (operationDone) setRevision((r) => r + 1);
+	}, [operationDone, operationId]);
+
 	const change = async (action: () => Promise<unknown>) => {
-		setBusy(true);
+		setChanging(true);
 		try {
 			await action();
-			setRemoving(undefined);
 		} catch (error) {
 			toast.error(String(error));
 		} finally {
-			setBusy(false);
+			setChanging(false);
 			setRevision((r) => r + 1);
 		}
 	};
@@ -86,15 +99,17 @@ export function ExtensionsSection() {
 			</SubSetting>
 		) : null;
 
-	const row = (item: ExtensionInfo) => (
+	/** Inside a package (`root`: where it is installed), show the file relative to it. */
+	const row = (item: ExtensionInfo, root?: string) => (
 		<div key={item.id} className="py-3">
 			<div className="flex items-center gap-3">
 				<div className="min-w-0 flex-1">
 					<div className="text-sm">{item.name}</div>
-					<div className="truncate font-mono text-xs text-muted-foreground" title={item.path}>
-						{item.path}
-					</div>
-					{!item.builtin && <div className="truncate text-xs text-muted-foreground">{item.source}</div>}
+					{!item.builtin && (
+						<div className="truncate font-mono text-xs text-muted-foreground" title={item.path}>
+							{relativeTo(item.path, root)}
+						</div>
+					)}
 				</div>
 				<Switch
 					checked={item.enabled}
@@ -104,55 +119,39 @@ export function ExtensionsSection() {
 						void change(() => getClient().request("extensions.setEnabled", { id: item.id, enabled }))
 					}
 				/>
-				{!item.builtin && (
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						disabled={busy || removing?.id === item.id}
-						aria-label={t("settings.extensions.removeName", { name: item.name })}
-						onClick={() => setRemoving(item)}
-					>
-						<Trash2 />
-					</Button>
-				)}
 			</div>
 			{subSetting(item)}
-			{removing?.id === item.id && (
-				<div role="alert" className="mt-3 space-y-2 rounded-md bg-muted/60 p-3">
-					<p className="text-sm">{t("settings.extensions.confirmRemove", { name: item.name })}</p>
-					<p className="text-xs text-muted-foreground">{t("settings.extensions.removeDescription")}</p>
-					<div className="flex gap-2">
-						<Button
-							variant="destructive"
-							size="sm"
-							disabled={busy}
-							onClick={() => void change(() => getClient().request("extensions.remove", { id: item.id }))}
-						>
-							{t("settings.extensions.remove")}
-						</Button>
-						<Button variant="ghost" size="sm" disabled={busy} onClick={() => setRemoving(undefined)}>
-							{t("settings.extensions.cancel")}
-						</Button>
-					</div>
-				</div>
-			)}
 		</div>
 	);
 
-	const builtins = status?.items.filter((i) => i.builtin) ?? [];
+	const items = status?.items ?? [];
+	const builtins = items.filter((i) => i.builtin);
 	const openai = builtins.filter((i) => OPENAI_EXTENSIONS.includes(i.id));
 	const openaiFeaturesEnabled = openai.some((i) => i.enabled && OPENAI_FEATURE_EXTENSIONS.includes(i.id));
-	const users = status?.items.filter((i) => !i.builtin) ?? [];
+	const packageItems = packages.status?.items ?? [];
+	const packageSources = new Set(packageItems.map((p) => p.source));
+	const users = items.filter((i) => !i.builtin);
+	const standalone = users.filter((i) => !i.package || !packageSources.has(i.package));
+	const installedCount = packageItems.length + standalone.length;
 
 	return (
-		<div className="space-y-4">
-			<p className="text-xs text-muted-foreground">{t("settings.extensions.scope")}</p>
-			{error && (
-				<p role="alert" className="text-sm text-destructive">
-					{error}
-				</p>
-			)}
-			<div className="flex items-center gap-2">
+		<div>
+			<Segmented<Tab>
+				ariaLabel={t("settings.extensions.title")}
+				value={tab}
+				onChange={setTab}
+				options={[
+					{ value: "builtin", label: t("settings.extensions.tabBuiltin") },
+					{
+						value: "installed",
+						label: status
+							? t("settings.extensions.tabInstalledCount", { count: installedCount })
+							: t("settings.extensions.tabInstalled"),
+					},
+				]}
+			/>
+			<div className="mb-4 flex items-start gap-2">
+				<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("settings.extensions.scope")}</p>
 				<Button
 					variant="outline"
 					size="sm"
@@ -162,26 +161,32 @@ export function ExtensionsSection() {
 					<RefreshCw />
 					{t("settings.extensions.reload")}
 				</Button>
-				<Button variant="ghost" size="sm" disabled={busy} onClick={() => setRevision((r) => r + 1)}>
+				<Button
+					variant="ghost"
+					size="sm"
+					disabled={busy}
+					onClick={() => {
+						setRevision((r) => r + 1);
+						packages.refresh();
+					}}
+				>
 					{t("settings.extensions.refresh")}
 				</Button>
 			</div>
-			{!status && !error && <Loading />}
+			{error && (
+				<p role="alert" className="mb-4 text-sm text-destructive">
+					{error}
+				</p>
+			)}
 			{!!status?.pendingSessions.length && (
-				<p role="status" className="text-sm text-muted-foreground">
+				<p role="status" className="mb-4 text-sm text-muted-foreground">
 					{t("settings.extensions.pending", { count: status.pendingSessions.length })}
 				</p>
 			)}
-			{status?.warnings.map((warning) => (
-				<p key={warning} className="text-xs text-destructive">
-					{warning}
-				</p>
-			))}
-			{status && (
+			{!status && !error && <Loading />}
+			{status && tab === "builtin" && (
 				<>
-					<Group title={t("settings.extensions.builtin")}>
-						{builtins.filter((i) => !OPENAI_EXTENSIONS.includes(i.id)).map(row)}
-					</Group>
+					<Group>{builtins.filter((i) => !OPENAI_EXTENSIONS.includes(i.id)).map((i) => row(i))}</Group>
 					{openai.length > 0 && (
 						<Group title={t("settings.extensions.openai")}>
 							{argon && (
@@ -206,20 +211,51 @@ export function ExtensionsSection() {
 									/>
 								</Row>
 							)}
-							{openai.map(row)}
+							{openai.map((i) => row(i))}
 						</Group>
 					)}
-					<Group title={t("settings.extensions.user")}>
-						{users.map(row)}
-						{users.length === 0 && (
-							<p className="py-3 text-sm text-muted-foreground">{t("settings.extensions.empty")}</p>
-						)}
-					</Group>
+					<p className="text-xs text-muted-foreground">{t("settings.extensions.protected")}</p>
 				</>
 			)}
-			<p className="text-xs text-muted-foreground">{t("settings.extensions.protected")}</p>
+			{status && tab === "installed" && (
+				<>
+					{packages.supported && <InstallPackage packages={packages} />}
+					{status.warnings.map((warning) => (
+						<p key={warning} className="mb-2 text-xs text-destructive">
+							{warning}
+						</p>
+					))}
+					{packageItems.length > 0 && (
+						<section className="mb-6">
+							<h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+								{t("settings.extensions.packages")}
+							</h3>
+							{packageItems.map((item) => (
+								<PackageGroup key={item.source} item={item} packages={packages} disabled={busy}>
+									{users.filter((i) => i.package === item.source).map((i) => row(i, item.path))}
+								</PackageGroup>
+							))}
+						</section>
+					)}
+					{standalone.length > 0 && (
+						<Group title={t("settings.extensions.standalone")}>{standalone.map((i) => row(i))}</Group>
+					)}
+					{installedCount === 0 && (
+						<p className="py-6 text-center text-sm text-muted-foreground">{t("settings.extensions.empty")}</p>
+					)}
+					{standalone.length > 0 && (
+						<p className="text-xs text-muted-foreground">{t("settings.extensions.standaloneDescription")}</p>
+					)}
+				</>
+			)}
 		</div>
 	);
+}
+
+/** An extension's path inside its package, when the backend reports where the package lives. */
+function relativeTo(path: string, root: string | undefined): string {
+	if (root && path.startsWith(root)) return path.slice(root.length).replace(/^[\\/]/, "") || path;
+	return path;
 }
 
 /** A setting of the extension above it; dimmed, with a note, while that extension is off. */
