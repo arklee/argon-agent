@@ -1,11 +1,17 @@
 import type { ToolDisplay } from "@argon/shared";
 import {
 	Ban,
+	Bot,
 	CircleDashed,
 	Code,
+	FileMinus,
 	FilePen,
+	FilePlus,
 	FileText,
+	FolderOpen,
+	Globe,
 	Hand,
+	ImageIcon,
 	Loader2,
 	type LucideIcon,
 	Search,
@@ -34,27 +40,107 @@ export function useCountLabels(): (counts: readonly CategoryCount[]) => string[]
 	);
 }
 
-/** Verb for a call's row ("Ran", "Read"); generic tools keep their own title. */
-export function useToolVerb(): (display: ToolDisplay, name: string) => string {
+type VerbKey =
+	| "file_add"
+	| "file_change"
+	| "file_delete"
+	| "file_move"
+	| "file_read"
+	| "file_write"
+	| "imagegen"
+	| "list"
+	| "script"
+	| "search"
+	| "search_files"
+	| "shell"
+	| "subagent"
+	| "web_search";
+
+function verbKeyOf(display: ToolDisplay, name: string): VerbKey | undefined {
+	switch (display.kind) {
+		case "file_read":
+			return "file_read";
+		case "search":
+			if (display.mode === "list") return "list";
+			return display.mode === "files" ? "search_files" : "search";
+		case "file_change": {
+			if (display.files.length === 1) {
+				const op = display.files[0]?.op;
+				if (op === "add") return "file_add";
+				if (op === "delete") return "file_delete";
+				if (op === "move") return "file_move";
+				if (!op && name === "write") return "file_write";
+			} else if (display.files.length === 0 && name === "write") {
+				return "file_write";
+			}
+			return "file_change";
+		}
+		case "shell":
+			return "shell";
+		case "script":
+			return "script";
+		case "subagent":
+			return "subagent";
+		case "generic":
+			if (name === "web_run") return "web_search";
+			if (name === "codex_imagegen") return "imagegen";
+			return undefined;
+	}
+}
+
+/** State-aware verb for a call's row ("Reading" -> "Read", "Editing" -> "Edited"). */
+export function useToolVerb(): (display: ToolDisplay, name: string, active?: boolean) => string {
 	const { t } = useTranslation();
 	return useCallback(
-		(display, name) => (display.kind === "generic" ? display.title || name : t(`tools.verb.${display.kind}`)),
+		(display, name, active = false) => {
+			const key = verbKeyOf(display, name);
+			if (!key) return display.title || name;
+			return active ? t(`tools.activeVerb.${key}`) : t(`tools.verb.${key}`);
+		},
 		[t],
 	);
 }
 
-const KIND_ICON: Record<string, LucideIcon> = {
-	shell: TerminalSquare,
-	file_read: FileText,
-	search: Search,
-	file_change: FilePen,
-	script: Code,
-};
+function iconForDisplay(display?: ToolDisplay, name?: string): LucideIcon {
+	if (!display) return Wrench;
+	switch (display.kind) {
+		case "shell":
+			return TerminalSquare;
+		case "file_read":
+			return FileText;
+		case "search":
+			return display.mode === "list" ? FolderOpen : Search;
+		case "file_change": {
+			const op = display.files.length === 1 ? display.files[0]?.op : undefined;
+			if (op === "add") return FilePlus;
+			if (op === "delete") return FileMinus;
+			return FilePen;
+		}
+		case "script":
+			return Code;
+		case "subagent":
+			return Bot;
+		case "generic":
+			if (name === "web_run") return Globe;
+			if (name === "codex_imagegen") return ImageIcon;
+			return Wrench;
+	}
+}
 
 export type CallState = "pending" | "running" | "done" | "error" | "blocked" | "approval";
 
-/** Status for live states, the tool's kind once it has finished well. */
-export function CallIcon({ state, kind, className }: { state: CallState; kind?: string; className?: string }) {
+/** Status for live states, the tool's semantic icon once settled. */
+export function CallIcon({
+	state,
+	display,
+	name,
+	className,
+}: {
+	state: CallState;
+	display?: ToolDisplay;
+	name?: string;
+	className?: string;
+}) {
 	const base = cn("size-3.5 shrink-0", className);
 	switch (state) {
 		case "approval":
@@ -68,7 +154,7 @@ export function CallIcon({ state, kind, className }: { state: CallState; kind?: 
 		case "blocked":
 			return <Ban className={cn(base, "text-amber-600 dark:text-amber-400")} />;
 		default: {
-			const Icon = (kind && KIND_ICON[kind]) || Wrench;
+			const Icon = iconForDisplay(display, name);
 			return <Icon className={cn(base, "text-muted-foreground")} />;
 		}
 	}

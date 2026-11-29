@@ -28,8 +28,8 @@ export interface ToolRenderer {
 	summary?: (view: ToolView) => string;
 	/** Expanded card content. */
 	Body: ComponentType<{ view: ToolView }>;
-	/** Shown below the header whether or not the card is expanded (e.g. a generated image). */
-	Inline?: ComponentType<{ view: ToolView }>;
+	/** Shown below the header whether or not the card is expanded (e.g. a generated image, live command output). */
+	Inline?: ComponentType<{ view: ToolView; open?: boolean }>;
 	/** What the approval card shows before the call runs. `diffs` is the backend's preview, if any. */
 	Preview?: ComponentType<{ view: ToolView; diffs?: FileDiff[] }>;
 	/** Body places the nested calls itself (via view.renderChildren); otherwise the card appends them. */
@@ -83,7 +83,7 @@ export function rendererFor(view: ToolView): ToolRenderer {
 	return baseRendererFor(view);
 }
 
-/** The backend's description, or a generic one while the call streams or when the backend sent none. */
+/** The backend's description, or an inferred one while the call streams or when the backend sent none. */
 export function displayFor(
 	name: string,
 	args: unknown,
@@ -91,9 +91,115 @@ export function displayFor(
 	argsText?: string,
 ): ToolDisplay {
 	if (display) return display;
+	const inferred = inferStreamingDisplay(name, args, argsText);
+	if (inferred) return inferred;
 	// Arguments still streaming: the raw JSON is noise, show what it says so far.
 	const summary = compactArgs(args) || (argsText === undefined ? "" : partialArgsSummary(argsText));
 	return { kind: "generic", title: name, summary };
+}
+
+function inferStreamingDisplay(name: string, args: unknown, argsText?: string): ToolDisplay | undefined {
+	switch (name) {
+		case "bash":
+		case "powershell": {
+			const command = argField(args, argsText, ["command"], true) ?? "";
+			const firstLine = command.split(/\r\n?|\n/, 1)[0] ?? "";
+			return { kind: "shell", title: name, command, summary: firstLine };
+		}
+		case "read": {
+			const path = argField(args, argsText, ["path", "file_path"]) ?? "";
+			return { kind: "file_read", title: name, path, summary: path };
+		}
+		case "edit":
+		case "write": {
+			const path = argField(args, argsText, ["path", "file_path"]) ?? "";
+			const files = path ? [name === "edit" ? { path, op: "update" as const } : { path }] : [];
+			return { kind: "file_change", title: name, files, summary: path };
+		}
+		case "apply_patch": {
+			const patch = argField(args, argsText, ["input"], true) ?? argsText ?? "";
+			const files = streamingPatchFiles(patch);
+			const summary = files.length ? `${files[0]!.path}${files.length > 1 ? ` +${files.length - 1}` : ""}` : "";
+			return { kind: "file_change", title: name, files, summary };
+		}
+		case "grep":
+		case "find": {
+			const pattern = argField(args, argsText, ["pattern"]) ?? "";
+			const path = argField(args, argsText, ["path"]);
+			return {
+				kind: "search",
+				title: name,
+				mode: name === "grep" ? "content" : "files",
+				pattern,
+				...(path ? { path } : {}),
+				summary: pattern && path ? `${pattern} · ${path}` : pattern || path || "",
+			};
+		}
+		case "ls": {
+			const path = argField(args, argsText, ["path"]) ?? "";
+			return { kind: "search", title: name, mode: "list", path, summary: path };
+		}
+		case "codemode": {
+			const source = argField(args, argsText, ["code"], true) ?? "";
+			const summary =
+				source
+					.split(/\r\n?|\n/)
+					.map((line) => line.trim())
+					.find((line) => line && !line.startsWith("// @options:")) ?? "";
+			return { kind: "script", title: name, language: "javascript", source, summary };
+		}
+		case "subagent": {
+			const task = argField(args, argsText, ["task"], true) ?? "";
+			const agent = argField(args, argsText, ["agent"]) || "worker";
+			const firstLine = (task.trim().split(/\r\n?|\n/, 1)[0] ?? "").slice(0, 120);
+			return {
+				kind: "subagent",
+				title: name,
+				mode: "single",
+				runs: firstLine ? [{ agent, task, status: "running" }] : [],
+				summary: firstLine ? `${agent}: ${firstLine}` : "",
+			};
+		}
+		default:
+			return undefined;
+	}
+}
+
+function argField(
+	args: unknown,
+	argsText: string | undefined,
+	keys: readonly string[],
+	keepNewlines = false,
+): string | undefined {
+	if (args && typeof args === "object" && !Array.isArray(args)) {
+		const record = args as Record<string, unknown>;
+		for (const key of keys) {
+			if (typeof record[key] === "string") return record[key];
+		}
+	}
+	if (argsText === undefined) return undefined;
+	for (const key of keys) {
+		const match = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`).exec(argsText);
+		if (match?.[1] !== undefined) {
+			const raw = unescapeJson(match[1]);
+			return keepNewlines ? raw.trim() : raw.replace(/\s+/g, " ").trim().slice(0, 200);
+		}
+	}
+	return undefined;
+}
+
+function streamingPatchFiles(
+	patch: string,
+): { path: string; op?: "add" | "update" | "delete" | "move"; movePath?: string }[] {
+	const files: { path: string; op?: "add" | "update" | "delete" | "move"; movePath?: string }[] = [];
+	for (const match of patch.matchAll(/^\*\*\*\s+(Add|Update|Delete)\s+File:\s*(.+?)\s*$/gm)) {
+		const kind = match[1];
+		const path = match[2]?.trim();
+		if (!path) continue;
+		const op = kind === "Add" ? "add" : kind === "Delete" ? "delete" : "update";
+		files.push({ path, op });
+	}
+	return files;
 }
 
 /** Keys whose value describes a call best, in order of preference. */

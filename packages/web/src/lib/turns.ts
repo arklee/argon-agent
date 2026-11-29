@@ -103,8 +103,16 @@ export interface ProcessGroup {
 	live: boolean;
 }
 
-/** Decides whether a group is shown; `last` is the turn's last group. */
-export type IsOpen = (turn: Turn, group: ProcessGroup, last: boolean) => boolean;
+/**
+ * How a group of process segments is shown:
+ * - "closed": folded into one `turnHeader` row.
+ * - "open": expanded beneath a `turnHeader` row so the user can fold it shut again.
+ * - "inline": segments flow directly in the transcript without a `turnHeader` wrapper.
+ */
+export type FoldState = "closed" | "open" | "inline";
+
+/** Decides how a group is shown; `last` is the turn's last group. */
+export type ResolveFold = (turn: Turn, group: ProcessGroup, last: boolean) => FoldState;
 
 /**
  * Group the transcript into rows. With `splitAtText`, texts in the process stay visible and split it
@@ -113,7 +121,7 @@ export type IsOpen = (turn: Turn, group: ProcessGroup, last: boolean) => boolean
 export function transcriptRows(
 	items: readonly TranscriptItem[],
 	running: boolean,
-	isOpen: IsOpen,
+	resolveFold: ResolveFold,
 	splitAtText = false,
 ): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
@@ -131,9 +139,9 @@ export function transcriptRows(
 		const group: AssistantItem[] = [];
 		while (items[index]?.kind === "assistant") group.push(items[index++] as AssistantItem);
 		const turn = buildTurn(group, user, running && index === items.length);
-		if (splitAtText) pushSplit(rows, turn, isOpen);
+		if (splitAtText) pushSplit(rows, turn, resolveFold);
 		else if (turn.process.length > 0)
-			pushGroup(rows, turn, { id: turn.id, segments: turn.process, live: turn.live }, true, true, isOpen);
+			pushGroup(rows, turn, { id: turn.id, segments: turn.process, live: turn.live }, true, true, resolveFold);
 		if (hasAnswerRow(turn)) rows.push({ kind: "answer", key: `answer-${turn.id}`, turn });
 	}
 	return rows;
@@ -149,15 +157,30 @@ function hasAnswerRow(turn: Turn): boolean {
 	return !!last && (!!last.errorMessage || last.stopReason === "error" || last.stopReason === "aborted");
 }
 
+function isLoneFinishedThought(segments: readonly ProcessSegment[], live: boolean): boolean {
+	return !live && segments.length === 1 && segments[0]?.type === "thinking";
+}
+
 function pushGroup(
 	rows: TranscriptRow[],
 	turn: Turn,
 	group: ProcessGroup,
 	first: boolean,
 	last: boolean,
-	isOpen: IsOpen,
-): void {
-	const open = isOpen(turn, group, last);
+	resolveFold: ResolveFold,
+): boolean {
+	// A lone finished thought needs no outer fold: ThinkingBlock already folds into one line.
+	if (isLoneFinishedThought(group.segments, group.live)) {
+		const only = group.segments[0]!;
+		rows.push({ kind: "segment", key: `seg-${only.key}`, turn, segment: only });
+		return false;
+	}
+	const state = resolveFold(turn, group, last);
+	if (state === "inline") {
+		for (const segment of group.segments) rows.push({ kind: "segment", key: `seg-${segment.key}`, turn, segment });
+		return false;
+	}
+	const open = state === "open";
 	rows.push({
 		kind: "turnHeader",
 		key: `head-${group.id}`,
@@ -171,9 +194,10 @@ function pushGroup(
 	if (open)
 		for (const segment of group.segments)
 			rows.push({ kind: "segment", key: `seg-${segment.key}`, turn, segment, groupId: group.id });
+	return true;
 }
 
-function pushSplit(rows: TranscriptRow[], turn: Turn, isOpen: IsOpen): void {
+function pushSplit(rows: TranscriptRow[], turn: Turn, resolveFold: ResolveFold): void {
 	// Runs of thinking / tools, with the texts between them.
 	const parts: (ProcessSegment[] | ProcessSegment)[] = [];
 	for (const segment of turn.process) {
@@ -194,13 +218,9 @@ function pushSplit(rows: TranscriptRow[], turn: Turn, isOpen: IsOpen): void {
 		// a text after it streams.
 		const live = turn.live && last;
 		const only = part[0];
-		// A lone finished thought needs no fold of its own: its block already folds.
-		if (part.length === 1 && only?.type === "thinking" && !live) {
-			rows.push({ kind: "segment", key: `seg-${only.key}`, turn, segment: only });
-			return;
+		if (pushGroup(rows, turn, { id: only?.key ?? turn.id, segments: part, live }, first, last, resolveFold)) {
+			first = false;
 		}
-		pushGroup(rows, turn, { id: only?.key ?? turn.id, segments: part, live }, first, last, isOpen);
-		first = false;
 	});
 }
 
@@ -215,11 +235,16 @@ export function defaultOpen(turn: Turn, fold: ProcessFold = "auto"): boolean {
 	return fold === "auto";
 }
 
+/** Default fold state before user overrides: open by default flows inline without a redundant header. */
+export function defaultFold(turn: Turn, fold: ProcessFold = "auto"): FoldState {
+	return defaultOpen(turn, fold) ? "inline" : "closed";
+}
+
 // ---------------------------------------------------------------------------
 // Tool summaries
 // ---------------------------------------------------------------------------
 
-export type ToolCategory = "read" | "search" | "command" | "edit" | "other";
+export type ToolCategory = "read" | "search" | "list" | "command" | "edit" | "other";
 
 export interface CategoryCount {
 	category: ToolCategory;
@@ -266,7 +291,7 @@ export function categoryOf(display: ToolDisplay | undefined): ToolCategory {
 		case "file_read":
 			return "read";
 		case "search":
-			return "search";
+			return display.mode === "list" ? "list" : "search";
 		case "shell":
 			return "command";
 		case "file_change":

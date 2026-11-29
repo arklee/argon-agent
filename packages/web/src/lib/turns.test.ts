@@ -1,6 +1,15 @@
 import type { AssistantBlock, ToolCallState, TranscriptItem } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { buildTurn, defaultOpen, flattenCalls, summarize, transcriptRows, turnChanges, turnTiming } from "./turns";
+import {
+	buildTurn,
+	defaultFold,
+	defaultOpen,
+	flattenCalls,
+	summarize,
+	transcriptRows,
+	turnChanges,
+	turnTiming,
+} from "./turns";
 
 type Assistant = Extract<TranscriptItem, { kind: "assistant" }>;
 
@@ -40,28 +49,65 @@ describe("buildTurn", () => {
 		expect(tools?.type === "tools" && tools.calls.map((c) => c.toolCallId)).toEqual(["1", "2", "3"]);
 	});
 
-	it("has no answer while the last item ends with a call, and stays open", () => {
+	it("has no answer while the last item ends with a call, and stays inline", () => {
 		const turn = buildTurn([assistant("a1", [text("Checking"), call("1")])], undefined, true);
 		expect(turn.answer).toBeUndefined();
 		expect(defaultOpen(turn)).toBe(true);
+		expect(defaultFold(turn)).toBe("inline");
 	});
 
-	it("keeps commentary after a call open while the turn runs, folds once it ends", () => {
+	it("keeps commentary after a call inline while the turn runs, folds once it ends", () => {
 		const items = [assistant("a1", [call("1"), text("Now the tests")])];
 		const live = buildTurn(items, undefined, true);
 		expect(live.answer).toBeDefined();
-		expect(defaultOpen(live, "auto")).toBe(true);
-		expect(defaultOpen(live, "collapsed")).toBe(false);
-		expect(defaultOpen(live, "expanded")).toBe(true);
+		expect(defaultFold(live, "auto")).toBe("inline");
+		expect(defaultFold(live, "collapsed")).toBe("closed");
+		expect(defaultFold(live, "expanded")).toBe("inline");
 		const done = buildTurn(items, undefined, false);
-		expect(defaultOpen(done, "auto")).toBe(false);
-		expect(defaultOpen(done, "collapsed")).toBe(false);
-		expect(defaultOpen(done, "expanded")).toBe(true);
+		expect(defaultFold(done, "auto")).toBe("closed");
+		expect(defaultFold(done, "collapsed")).toBe("closed");
+		expect(defaultFold(done, "expanded")).toBe("inline");
 	});
 
-	it("a finished turn without an answer stays open in every mode", () => {
+	it("a finished turn without an answer stays inline in every mode", () => {
 		const turn = buildTurn([assistant("a1", [call("1")])], undefined, false);
-		for (const fold of ["auto", "expanded", "collapsed"] as const) expect(defaultOpen(turn, fold)).toBe(true);
+		for (const fold of ["auto", "expanded", "collapsed"] as const) {
+			expect(defaultOpen(turn, fold)).toBe(true);
+			expect(defaultFold(turn, fold)).toBe("inline");
+		}
+	});
+
+	it("does not wrap a lone finished thought in a second fold header", () => {
+		const thought: AssistantBlock = { type: "thinking", text: "hmm" };
+		const rows = transcriptRows([user, assistant("a1", [thought, text("Done")])], false, () => "closed");
+		expect(rows.map((r) => (r.kind === "segment" ? `seg:${r.segment.type}` : r.kind))).toEqual([
+			"item",
+			"seg:thinking",
+			"answer",
+		]);
+	});
+
+	it("keeps the fold header as a collapse toggle when a folded turn is opened by the user", () => {
+		const items = [user, assistant("a1", [text("Step 1"), call("1"), text("Done")])];
+		const closed = transcriptRows(items, false, () => "closed");
+		expect(closed.map((r) => r.kind)).toEqual(["item", "turnHeader", "answer"]);
+
+		const opened = transcriptRows(items, false, () => "open");
+		expect(opened.map((r) => (r.kind === "segment" ? `seg:${r.segment.type}` : r.kind))).toEqual([
+			"item",
+			"turnHeader",
+			"seg:text",
+			"seg:tools",
+			"answer",
+		]);
+
+		const inline = transcriptRows(items, true, () => "inline");
+		expect(inline.map((r) => (r.kind === "segment" ? `seg:${r.segment.type}` : r.kind))).toEqual([
+			"item",
+			"seg:text",
+			"seg:tools",
+			"answer",
+		]);
 	});
 
 	it("splits the process at texts into separate folds", () => {
@@ -70,7 +116,7 @@ describe("buildTurn", () => {
 			user,
 			assistant("a1", [thought, text("First"), call("1"), call("2"), text("Then"), call("3"), text("Done")]),
 		];
-		const rows = transcriptRows(items, false, () => false, true);
+		const rows = transcriptRows(items, false, () => "closed", true);
 		expect(rows.map((r) => (r.kind === "segment" ? `seg:${r.segment.type}` : r.kind))).toEqual([
 			"item",
 			// A lone finished thought shows as its own (folding) block.
@@ -92,19 +138,19 @@ describe("buildTurn", () => {
 		const rows = transcriptRows(
 			[user, assistant("a1", [call("1"), text("Next"), call("2")], { streaming: true })],
 			true,
-			() => false,
+			() => "closed",
 			true,
 		);
 		expect(rows.flatMap((r) => (r.kind === "turnHeader" ? [r.live] : []))).toEqual([false, true]);
 	});
 
 	it("a running turn gets no answer row until the answer shows something", () => {
-		const empty = transcriptRows([user, assistant("a1", [], { streaming: true })], true, () => true);
+		const empty = transcriptRows([user, assistant("a1", [], { streaming: true })], true, () => "inline");
 		expect(empty.map((r) => r.kind)).toEqual(["item"]);
 		const failed = transcriptRows(
 			[user, assistant("a1", [], { errorMessage: "boom", stopReason: "error" })],
 			true,
-			() => true,
+			() => "inline",
 		);
 		expect(failed.map((r) => r.kind)).toEqual(["item", "answer"]);
 	});
@@ -113,20 +159,20 @@ describe("buildTurn", () => {
 		const rows = transcriptRows(
 			[user, assistant("a1", [call("1"), text("Next"), call("2"), text("Done")], { streaming: true })],
 			true,
-			() => false,
+			() => "closed",
 			true,
 		);
 		expect(rows.flatMap((r) => (r.kind === "turnHeader" ? [r.live] : []))).toEqual([false, true]);
 	});
 
 	it("a plain reply has no process rows", () => {
-		const rows = transcriptRows([user, assistant("a1", [text("Hello")])], false, () => false);
+		const rows = transcriptRows([user, assistant("a1", [text("Hello")])], false, () => "closed");
 		expect(rows.map((r) => r.kind)).toEqual(["item", "answer"]);
 	});
 });
 
 describe("summaries", () => {
-	it("counts a script's nested calls instead of the script", () => {
+	it("counts a script's nested calls and separates directory listings from content searches", () => {
 		const tools: Record<string, ToolCallState> = {
 			s: { toolCallId: "s", name: "code", args: {}, status: "done" },
 			"s/1": {
@@ -145,12 +191,21 @@ describe("summaries", () => {
 				parentToolCallId: "s",
 				display: { kind: "shell", title: "bash", command: "ls" },
 			},
+			"s/3": {
+				toolCallId: "s/3",
+				name: "ls",
+				args: {},
+				status: "done",
+				parentToolCallId: "s",
+				display: { kind: "search", title: "ls", mode: "list", path: "src" },
+			},
 		};
 		const script = call("s", "script");
 		if (script.type !== "toolCall") throw new Error();
 		expect(summarize(flattenCalls([script], tools))).toEqual([
 			{ category: "read", title: undefined, count: 1 },
 			{ category: "command", title: undefined, count: 1 },
+			{ category: "list", title: undefined, count: 1 },
 		]);
 	});
 

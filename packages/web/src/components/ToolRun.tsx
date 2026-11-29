@@ -1,23 +1,29 @@
 import type { ToolCallState } from "@argon/shared";
-import { ChevronRight, Layers } from "lucide-react";
+import { ChevronRight, FolderSearch } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { callState, isCardCall, ToolCallCard } from "@/components/ToolCallCard";
 import { CallIcon, useCountLabels, useToolVerb } from "@/components/ToolSummary";
+import { basename } from "@/lib/format";
 import { flattenCalls, summarize, type ToolCallBlock } from "@/lib/turns";
 import { cn } from "@/lib/utils";
 import { displayFor } from "@/tools";
 
 type Part = { type: "single"; call: ToolCallBlock } | { type: "group"; calls: ToolCallBlock[] };
 
-/** Cards stand alone; runs of two or more other calls fold into one group line. */
+const EXPLORE_GROUP_MIN = 4;
+
+/** Cards stand alone; bursts of 4+ consecutive exploration calls fold into one scannable group line. */
 function partition(calls: readonly ToolCallBlock[], pending: ReadonlySet<string>): Part[] {
 	const parts: Part[] = [];
 	let run: ToolCallBlock[] = [];
 	const flush = () => {
-		if (run.length === 1 && run[0]) parts.push({ type: "single", call: run[0] });
-		else if (run.length > 1) parts.push({ type: "group", calls: run });
+		if (run.length < EXPLORE_GROUP_MIN) {
+			for (const call of run) parts.push({ type: "single", call });
+		} else {
+			parts.push({ type: "group", calls: run });
+		}
 		run = [];
 	};
 	for (const call of calls) {
@@ -57,6 +63,37 @@ function Call({
 	);
 }
 
+/** Unique short targets (filenames or search patterns) for a group's preview hint. */
+function groupTargetsPreview(calls: readonly ToolCallBlock[], tools: Record<string, ToolCallState>): string {
+	const seen = new Set<string>();
+	for (const call of calls) {
+		const tool = tools[call.toolCallId];
+		const display = displayFor(call.name, tool?.args ?? call.args, call.display ?? tool?.display, call.argsText);
+		let label = "";
+		if (display.kind === "file_read" && display.path) label = basename(display.path);
+		else if (display.kind === "search") {
+			label = display.mode === "list" ? basename(display.path || ".") : (display.pattern ?? "");
+		} else if (display.summary) {
+			label = display.summary;
+		}
+		if (label && !seen.has(label)) {
+			seen.add(label);
+			if (seen.size >= 4) break;
+		}
+	}
+	if (seen.size === 0) return "";
+	const items = [...seen];
+	return items.length > 3 ? `${items.slice(0, 3).join(", ")}…` : items.join(", ");
+}
+
+function activeTargetLabel(call: ToolCallBlock, tools: Record<string, ToolCallState>): string {
+	const tool = tools[call.toolCallId];
+	const display = displayFor(call.name, tool?.args ?? call.args, call.display ?? tool?.display, call.argsText);
+	if (display.kind === "file_read" && display.path) return basename(display.path);
+	if (display.kind === "search") return display.pattern || display.path || "";
+	return display.summary ?? "";
+}
+
 function ToolGroup({
 	calls,
 	tools,
@@ -74,26 +111,38 @@ function ToolGroup({
 	const active = calls.findLast((_, i) => states[i] === "running" || states[i] === "pending");
 	const failed = states.filter((s) => s === "error" || s === "blocked").length;
 	const labels = countLabels(summarize(flattenCalls(calls, tools)));
-	const activeDisplay = active && displayFor(active.name, active.args, active.display, active.argsText);
+	const activeDisplay =
+		active &&
+		displayFor(
+			active.name,
+			tools[active.toolCallId]?.args ?? active.args,
+			active.display ?? tools[active.toolCallId]?.display,
+			active.argsText,
+		);
+	const preview = !active && !open ? groupTargetsPreview(calls, tools) : "";
 	return (
 		<div className="my-0.5">
 			<button
 				type="button"
 				onClick={() => setOpen(!open)}
-				className="group/tool flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-muted-foreground hover:text-foreground"
+				className="-mx-1.5 group/tool flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
 			>
 				{active ? (
 					<CallIcon state="running" />
 				) : failed ? (
 					<CallIcon state="error" />
 				) : (
-					<Layers className="size-3.5 shrink-0" />
+					<FolderSearch className="size-3.5 shrink-0" />
 				)}
-				<span className="min-w-0 truncate">{labels.join(" · ")}</span>
-				{activeDisplay && (
+				<span className="shrink-0">{labels.join(" · ")}</span>
+				{active && activeDisplay ? (
 					<span className="min-w-0 flex-1 truncate font-mono fs-code text-muted-foreground/80">
-						{verb(activeDisplay, active.name)} {activeDisplay.summary}
+						{verb(activeDisplay, active.name, true)} {activeTargetLabel(active, tools)}
 					</span>
+				) : preview ? (
+					<span className="min-w-0 flex-1 truncate font-mono fs-code text-muted-foreground/70">{preview}</span>
+				) : (
+					<span className="flex-1" />
 				)}
 				{!active && failed > 0 && (
 					<span className="shrink-0 text-[0.9em] text-destructive">{t("tools.failedCount", { count: failed })}</span>
@@ -105,7 +154,7 @@ function ToolGroup({
 					)}
 				/>
 			</button>
-			<Collapse open={open} className="mt-0.5 ml-1.5 border-l pl-3.5">
+			<Collapse open={open} className="mt-1 ml-1.5 border-l border-border/75 pl-3">
 				{calls.map((call) => (
 					<Call key={call.toolCallId} call={call} tools={tools} pending={pending} nested />
 				))}
@@ -125,7 +174,7 @@ export function ToolRun({
 	pendingApprovals: ReadonlySet<string>;
 }) {
 	return (
-		<>
+		<div>
 			{partition(calls, pendingApprovals).map((part) =>
 				part.type === "single" ? (
 					<Call key={part.call.toolCallId} call={part.call} tools={tools} pending={pendingApprovals} />
@@ -133,6 +182,6 @@ export function ToolRun({
 					<ToolGroup key={part.calls[0]?.toolCallId} calls={part.calls} tools={tools} pending={pendingApprovals} />
 				),
 			)}
-		</>
+		</div>
 	);
 }

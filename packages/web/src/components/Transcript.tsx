@@ -11,6 +11,7 @@ import {
 	Info,
 	Layers,
 	Loader2,
+	Sparkles,
 	TerminalSquare,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -25,14 +26,15 @@ import { Markdown } from "@/components/Markdown";
 import { assistantText, CopyButton, IconAction, MessageEditor, Pencil, RotateCcw } from "@/components/MessageActions";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { ToolRun } from "@/components/ToolRun";
-import { useCountLabels } from "@/components/ToolSummary";
+import { useCountLabels, useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { type Activity, callKind, liveActivity, turnStartedAt } from "@/lib/activity";
+import { type Activity, callKind, liveActivity, thoughtTitle, turnStartedAt } from "@/lib/activity";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
 import { useProcessFold } from "@/lib/process-fold";
 import {
-	defaultOpen,
+	defaultFold,
+	type FoldState,
 	flattenCalls,
 	type ProcessSegment,
 	summarize,
@@ -46,6 +48,7 @@ import {
 } from "@/lib/turns";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
+import { displayFor } from "@/tools";
 
 type Tools = SessionState["tools"];
 
@@ -63,27 +66,31 @@ function useTicker(active: boolean, ms = 1000): number {
 function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const heading = streaming ? thoughtTitle(text) : undefined;
 	return (
 		<div className="my-0.5">
 			<button
 				type="button"
 				onClick={() => setOpen((o) => !o)}
-				className="group/think flex items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground"
+				className="-mx-1.5 group/think inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.93em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
 			>
-				<Brain className={cn("size-3.5", streaming && "animate-pulse")} />
-				{streaming ? t("chat.thinkingInProgress") : t("chat.thought")}
+				<Brain className="size-3.5 shrink-0" />
+				<span className={cn("shrink-0", streaming && "argon-shimmer")}>
+					{streaming ? t("chat.thinkingInProgress") : t("chat.thought")}
+				</span>
+				{heading && <span className="min-w-0 truncate text-muted-foreground/75">· {heading}</span>}
 				<ChevronRight
 					className={cn(
-						"size-3.5 transition-transform",
-						open ? "rotate-90" : "opacity-0 group-hover/think:opacity-100",
+						"size-3.5 shrink-0 transition-transform",
+						open ? "rotate-90" : "opacity-60 group-hover/think:opacity-100",
 					)}
 				/>
 			</button>
 			<Collapse
 				open={open}
-				className="mt-1 mb-1.5 ml-1.5 border-l pl-3.5 text-[0.95em] whitespace-pre-wrap text-muted-foreground"
+				className="mt-1.5 mb-1 ml-1.5 border-l-2 border-border/75 pl-3.5 text-[0.94em] text-muted-foreground"
 			>
-				{text}
+				<Markdown text={text} streaming={streaming} />
 			</Collapse>
 		</div>
 	);
@@ -242,9 +249,9 @@ function groupCalls(group: readonly ProcessSegment[]): ToolCallBlock[] {
 }
 
 /**
- * The fold line above a turn's process (or one group of it). The running turn's last group carries the
- * live status (what the agent is doing, for how long), so the indicator sits at the top of the work and
- * steps grow below it; afterwards the line shows the turn's time and counts.
+ * Disclosure pill above a folded (or user-expanded) process block. When folded while running ("collapsed"
+ * mode), it shows the live activity and counts; once finished, it summarizes duration and tool counts, and
+ * expands the full steps inline as normal body content when clicked.
  */
 function TurnHeader({
 	turn,
@@ -263,7 +270,6 @@ function TurnHeader({
 	live: boolean;
 	open: boolean;
 	tools: Tools;
-	/** The live status, on the running turn's last group (absent while a card or banner speaks instead). */
 	activity?: Activity;
 	startedAt?: number;
 	onToggle: () => void;
@@ -273,90 +279,139 @@ function TurnHeader({
 	const timing = turnTiming(turn);
 	const calls = groupCalls(group);
 	const labels = countLabels(summarize(flattenCalls(calls, tools)));
-	let title: string | undefined;
-	if (live) title = labels.length ? undefined : t("chat.inProgress");
-	else if (calls.length === 0) title = t("chat.thought");
-	else if (first && !turn.live)
-		title = timing.endedAt
-			? t("chat.workedFor", { duration: formatElapsed(timing.endedAt - timing.startedAt) })
-			: t("chat.worked");
-	const counts = (!open || live) && labels.length > 0 && (
-		<span
-			className={cn("min-w-0 truncate", title && "text-muted-foreground/70 group-hover/head:text-muted-foreground")}
-		>
-			{title && "· "}
-			{labels.join(" · ")}
-		</span>
-	);
 	const chevron = <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />;
-	if (live && activity)
+
+	if (live && !open && activity) {
 		return (
 			<button
 				type="button"
 				onClick={onToggle}
 				aria-expanded={open}
-				className={cn(STATUS_LINE, "group/head text-left hover:text-foreground")}
+				className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.92em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
 			>
-				<LiveStatus activity={activity} startedAt={startedAt} />
 				{chevron}
+				<LiveStatus activity={activity} startedAt={startedAt} tools={tools} />
 			</button>
 		);
+	}
+
+	let title: string | undefined;
+	if (live) title = open || !labels.length ? t("chat.inProgress") : undefined;
+	else if (calls.length === 0) title = t("chat.thought");
+	else if (first && !turn.live)
+		title = timing.endedAt
+			? t("chat.workedFor", { duration: formatElapsed(timing.endedAt - timing.startedAt) })
+			: t("chat.worked");
+
+	const counts = !open && labels.length > 0 && (
+		<span className={cn("min-w-0 truncate", title && "text-muted-foreground/75 group-hover/head:text-foreground")}>
+			{title && "· "}
+			{labels.join(" · ")}
+		</span>
+	);
+
 	return (
 		<button
 			type="button"
 			onClick={onToggle}
 			aria-expanded={open}
-			className={cn(STATUS_LINE, "group/head text-left hover:text-foreground")}
+			className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.92em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
 		>
-			{title && <span className="shrink-0">{title}</span>}
-			{counts}
-			{!title && !counts && open && <span className="shrink-0">{t("chat.worked")}</span>}
 			{chevron}
+			{title && <span className="shrink-0 font-medium">{title}</span>}
+			{counts}
+			{open && (
+				<span className="shrink-0 text-muted-foreground/75 group-hover/head:text-foreground">
+					{title ? `· ${t("chat.hideSteps")}` : t("chat.hideSteps")}
+				</span>
+			)}
 		</button>
 	);
 }
 
-/** One line of the turn's status: the live group header and the status row share it, so they line up. */
-const STATUS_LINE = "flex max-w-full min-w-0 items-center gap-2 py-0.5 text-muted-foreground";
+/** One line of the turn's status at the active bottom frontier of the transcript. */
+const STATUS_LINE = "flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.93em] text-muted-foreground";
+
+function callTargetHint(call: ToolCallBlock, tools?: Tools): string {
+	const state = tools?.[call.toolCallId];
+	const display = displayFor(call.name, state?.args ?? call.args, call.display ?? state?.display, call.argsText);
+	if (display.kind === "file_read" && display.path) return basename(display.path);
+	if (display.kind === "file_change" && display.files.length > 0) {
+		const first = basename(display.files[0]!.path);
+		return display.files.length > 1 ? `${first} +${display.files.length - 1}` : first;
+	}
+	if (display.kind === "shell" && display.command) return (display.command.split(/\r\n?|\n/, 1)[0] ?? "").trim();
+	if (display.kind === "search") return display.pattern || display.path || "";
+	return display.summary ?? "";
+}
 
 /**
- * What the agent is doing and for how long, in plain words (never raw commands or arguments: the step
- * rows below show those). It only changes its words while the turn runs.
+ * Live activity indicator: sits at the bottom of the transcript while waiting/thinking between steps, or
+ * inside a folded `TurnHeader` when the user chose "Always folded".
  */
-function LiveStatus({ activity, startedAt }: { activity: Activity; startedAt: number | undefined }) {
+function LiveStatus({
+	activity,
+	startedAt,
+	tools,
+}: {
+	activity: Activity;
+	startedAt: number | undefined;
+	tools?: Tools;
+}) {
 	const { t } = useTranslation();
+	const verb = useToolVerb();
 	const now = useTicker(startedAt !== undefined);
-	let label: React.ReactNode;
+	let primary: string;
+	let secondary: string | undefined;
+	let useSpinner = false;
+
 	switch (activity.kind) {
 		case "compacting":
-			label = t("chat.compacting");
+			primary = t("chat.compacting");
+			useSpinner = true;
 			break;
 		case "waiting":
-			label = activity.message ?? t("chat.working");
+			primary = activity.message ?? t("chat.working");
 			break;
 		case "thinking":
-			label = (
-				<>
-					{t("chat.thinkingInProgress")}
-					{activity.title && <span className="text-muted-foreground/70"> · {activity.title}</span>}
-				</>
-			);
+			primary = t("chat.thinkingInProgress");
+			secondary = activity.title;
 			break;
 		case "preparing":
 		case "tool": {
+			useSpinner = true;
+			const state = tools?.[activity.call.toolCallId];
+			const display = displayFor(
+				activity.call.name,
+				state?.args ?? activity.call.args,
+				activity.call.display ?? state?.display,
+				activity.call.argsText,
+			);
 			const kind = callKind(activity.call, activity.kind === "tool");
-			label = kind ? t(`chat.activity.${kind}`) : t("chat.activity.tool", { tool: activity.call.name });
+			// Specific command classifications ("Running tests…", "Building…") take precedence when matched;
+			// otherwise show the state-aware verb + concrete target (e.g. "Editing Transcript.tsx").
+			if (kind && !["shell", "file_read", "file_change", "search", "script"].includes(kind)) {
+				primary = t(`chat.activity.${kind}`);
+			} else {
+				primary = verb(display, activity.call.name, true);
+				secondary = callTargetHint(activity.call, tools) || undefined;
+			}
 			break;
 		}
 	}
 	const elapsed = startedAt !== undefined ? Math.max(0, now - startedAt) : undefined;
 	return (
 		<>
-			<Loader2 className="size-3.5 shrink-0 animate-spin" />
-			<span role="status" className="min-w-0 truncate">
-				{label}
+			{useSpinner ? (
+				<Loader2 className="size-3.5 shrink-0 animate-spin" />
+			) : (
+				<Sparkles className="size-3.5 shrink-0 animate-pulse text-muted-foreground/80" />
+			)}
+			<span role="status" className="flex min-w-0 items-center gap-1.5 truncate">
+				<span className="argon-shimmer shrink-0">{primary}</span>
+				{secondary && <span className="min-w-0 truncate font-mono fs-code text-muted-foreground/75">{secondary}</span>}
 			</span>
-			{elapsed !== undefined && elapsed >= 1000 && (
+			{elapsed !== undefined && elapsed >= 2000 && (
 				<span className="shrink-0 tabular-nums text-muted-foreground/70">{formatElapsed(elapsed)}</span>
 			)}
 		</>
@@ -374,12 +429,8 @@ function Segment({
 }) {
 	switch (segment.type) {
 		case "text":
-			// Commentary between steps reads quieter than the answer.
-			return (
-				<div className="text-muted-foreground">
-					<Markdown text={segment.text} streaming={segment.streaming} />
-				</div>
-			);
+			// Intermediate commentary renders with the exact same typography and contrast as the final answer.
+			return <Markdown text={segment.text} streaming={segment.streaming} />;
 		case "thinking":
 			return <ThinkingBlock text={segment.text} streaming={segment.streaming} />;
 		case "tools":
@@ -608,6 +659,34 @@ const ItemRow = memo(function ItemRow({
 	return null;
 });
 
+function rowSpacingClass(row: TranscriptRow | undefined, previous: TranscriptRow | undefined, index: number): string {
+	if (index === 0) {
+		const notice = row?.kind === "item" && row.item.kind === "notice";
+		return notice ? "pt-9" : "pt-10";
+	}
+	if (!row) {
+		return previous && previous.kind !== "item" ? "pt-2.5" : "pt-4";
+	}
+	const notice = row.kind === "item" && row.item.kind === "notice";
+	if (row.kind === "item" || !previous || previous.kind === "item") {
+		const consecutiveNotice = notice && previous?.kind === "item" && previous.item.kind === "notice";
+		return consecutiveNotice ? "pt-3" : "pt-5";
+	}
+	// Both `previous` and `row` belong to the same assistant turn.
+	if (row.kind === "turnHeader") return previous.kind === "segment" ? "pt-2.5" : "pt-1.5";
+	if (row.kind === "answer") {
+		if (previous.kind === "turnHeader") return "pt-2";
+		if (previous.kind === "segment" && previous.segment.type === "thinking") return "pt-2";
+		return "pt-3";
+	}
+	// `row.kind === "segment"`
+	if (previous.kind === "turnHeader") return "pt-2";
+	if (row.segment.type === "text" || (previous.kind === "segment" && previous.segment.type === "text")) return "pt-3";
+	if (row.segment.type === "thinking" || (previous.kind === "segment" && previous.segment.type === "thinking"))
+		return "pt-1.5";
+	return "pt-1";
+}
+
 // ---------------------------------------------------------------------------
 // Transcript
 // ---------------------------------------------------------------------------
@@ -677,13 +756,15 @@ export function Transcript({ session }: { session: SessionState }) {
 		return transcriptRows(
 			items,
 			running,
-			(turn, group, last) => {
+			(turn, group, last): FoldState => {
 				// A call waiting for approval is never folded away.
-				if (groupCalls(group.segments).some((call) => pendingApprovals.has(call.toolCallId))) return true;
+				if (groupCalls(group.segments).some((call) => pendingApprovals.has(call.toolCallId))) {
+					return openChoices.get(group.id) === true ? "open" : "inline";
+				}
 				const choice = openChoices.get(group.id);
-				if (choice !== undefined) return choice;
+				if (choice !== undefined) return choice ? "open" : "closed";
 				// Split folds: only the last one may open by default (a turn that ended without an answer).
-				return last && defaultOpen(turn, processFold);
+				return last ? defaultFold(turn, processFold) : "closed";
 			},
 			split,
 		);
@@ -729,10 +810,22 @@ export function Transcript({ session }: { session: SessionState }) {
 
 	const activity = liveActivity(session, sendingItem !== undefined);
 	const startedAt = sendingItem ? sendingItem.timestamp : running ? turnStartedAt(session) : undefined;
-	// The running turn's last group header carries the status; the status row stands in until there is one
-	// (and for the retry banner). Both sit where the next row goes, so the indicator never jumps.
-	const liveHeader = rows.some((row) => row.kind === "turnHeader" && row.live);
-	const showStatus = !!session.retry || (activity !== undefined && !liveHeader);
+	const foldedLiveHeader = rows.some((row) => row.kind === "turnHeader" && row.live && !row.open);
+	const hasStreamingThought = rows.some(
+		(row) => row.kind === "segment" && row.segment.type === "thinking" && row.segment.streaming,
+	);
+	// When steps flow inline, each active step (streaming thought, running tool, streaming prose) speaks
+	// for itself; the bottom status row only covers gaps (waiting for the model, before the first thought
+	// token arrives, or during compaction).
+	const bottomActivity =
+		!foldedLiveHeader &&
+		activity !== undefined &&
+		(activity.kind === "waiting" ||
+			activity.kind === "compacting" ||
+			(activity.kind === "thinking" && !hasStreamingThought))
+			? activity
+			: undefined;
+	const showStatus = !!session.retry || bottomActivity !== undefined;
 	const count = rows.length + Number(showStatus);
 	const list = useRef<VirtualizerHandle>(null);
 	// Whether the list follows new output. Only the user unpins it (scrolling up); reaching the bottom again,
@@ -791,7 +884,7 @@ export function Transcript({ session }: { session: SessionState }) {
 						live={row.live}
 						open={row.open}
 						tools={rowTools(groupCalls(row.group))}
-						activity={row.live ? activity : undefined}
+						activity={row.live && !row.open ? activity : undefined}
 						startedAt={startedAt}
 						onToggle={() => toggleGroup(row.groupId, row.open)}
 					/>
@@ -866,25 +959,19 @@ export function Transcript({ session }: { session: SessionState }) {
 				{(_: unknown, index: number) => {
 					const row = rows[index];
 					const previous = rows[index - 1];
-					// Rows of one turn (header, steps, answer) read as one block; messages and notices get room.
-					const inTurn = row && row.kind !== "item" && previous && previous.kind !== "item";
 					const notice = row?.kind === "item" && row.item.kind === "notice";
-					const smallGap = notice && (index === 0 || (previous?.kind === "item" && previous.item.kind === "notice"));
-					const answerAfterSteps = row?.kind === "answer" && previous?.kind !== "item" && previous !== undefined;
 					return (
 						<div
 							key={row ? row.key : "status"}
 							className={cn(
 								"mx-auto flow-root w-full max-w-3xl px-6",
-								inTurn ? (answerAfterSteps ? "pt-2" : "pt-0") : smallGap ? "pt-3" : "pt-4",
-								index === 0 && (smallGap ? "pt-9" : "pt-10"),
+								rowSpacingClass(row, previous, index),
 								index === count - 1 && (notice ? "pb-9" : "pb-10"),
 							)}
 						>
 							{row?.kind === "segment" ? (
 								<div
 									className={cn(
-										"ml-1.5 border-l pl-3.5",
 										row.groupId !== undefined &&
 											row.groupId === justOpened &&
 											"animate-in duration-200 ease-out fade-in slide-in-from-top-1 motion-reduce:animate-none",
@@ -912,9 +999,9 @@ export function Transcript({ session }: { session: SessionState }) {
 										components={{ emphasis: <strong /> }}
 									/>
 								</div>
-							) : activity ? (
+							) : bottomActivity ? (
 								<div className={STATUS_LINE}>
-									<LiveStatus activity={activity} startedAt={startedAt} />
+									<LiveStatus activity={bottomActivity} startedAt={startedAt} tools={session.tools} />
 								</div>
 							) : null}
 						</div>

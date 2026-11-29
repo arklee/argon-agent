@@ -1,6 +1,6 @@
 import { type AssistantBlock, createEmptySessionState, type SessionState, type TranscriptItem } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { partialArgsSummary } from "@/tools/registry";
+import { displayFor, partialArgsSummary } from "@/tools/registry";
 import { callKind, commandKind, liveActivity, thoughtTitle, turnStartedAt } from "./activity";
 
 const user: TranscriptItem = { kind: "user", id: "u", text: "hi", imageCount: 0, timestamp: 500 };
@@ -95,6 +95,41 @@ describe("partialArgsSummary", () => {
 		expect(partialArgsSummary('{"path":"src/a.ts')).toBe("src/a.ts");
 		expect(partialArgsSummary('{"command":"echo \\"hi\\" \\')).toBe('echo "hi"');
 		expect(partialArgsSummary('{"command":"a\\nb"}')).toBe("a b");
+	});
+});
+
+describe("displayFor streaming inference", () => {
+	it("classifies built-in tools while arguments are still streaming", () => {
+		expect(displayFor("edit", undefined, undefined, '{"path":"src/App.tsx","oldText":"a')).toEqual({
+			kind: "file_change",
+			title: "edit",
+			files: [{ path: "src/App.tsx", op: "update" }],
+			summary: "src/App.tsx",
+		});
+		expect(displayFor("bash", undefined, undefined, '{"command":"npm test')).toEqual({
+			kind: "shell",
+			title: "bash",
+			command: "npm test",
+			summary: "npm test",
+		});
+		expect(
+			displayFor("apply_patch", undefined, undefined, "*** Begin Patch\n*** Update File: a.ts\n*** Add File: b.ts\n@@"),
+		).toEqual({
+			kind: "file_change",
+			title: "apply_patch",
+			files: [
+				{ path: "a.ts", op: "update" },
+				{ path: "b.ts", op: "add" },
+			],
+			summary: "a.ts +1",
+		});
+		expect(displayFor("ls", undefined, undefined, '{"path":"packages/web"}')).toEqual({
+			kind: "search",
+			title: "ls",
+			mode: "list",
+			path: "packages/web",
+			summary: "packages/web",
+		});
 	});
 });
 

@@ -7,6 +7,13 @@ export function basename(path: string): string {
 	return index === -1 ? trimmed : trimmed.slice(index + 1) || trimmed;
 }
 
+export function dirname(path: string): string {
+	const trimmed = path.replace(/[/\\]+$/, "");
+	const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+	if (index <= 0) return index === 0 ? "/" : "";
+	return trimmed.slice(0, index);
+}
+
 /** Show a backend path relative to the backend's home directory. Display only; never used for IO. */
 export function displayPath(path: string, homeDir?: string): string {
 	if (homeDir && (path === homeDir || path.startsWith(`${homeDir}/`))) return `~${path.slice(homeDir.length)}`;
