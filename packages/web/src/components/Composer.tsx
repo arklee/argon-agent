@@ -7,6 +7,7 @@ import { AttachmentStrip, useAttachments } from "@/components/Attachments";
 import { ContextMeter } from "@/components/ContextMeter";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
 import { hasMcpPanel, McpPicker } from "@/components/McpPanel";
+import { PasteChips } from "@/components/PasteChips";
 import { ModelPicker, PermissionPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/components/SlashCompletion";
 import { ToolPresetPicker } from "@/components/ToolPresetPicker";
@@ -15,6 +16,7 @@ import { matchBuiltin } from "@/lib/builtin-commands";
 import { onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
+import { rememberSentFold, usePastes } from "@/lib/pastes";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -22,32 +24,8 @@ export function Composer({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const environmentId = useApp((s) => s.environment?.id);
 	const storedDraftKey = draftKey(session);
-	const [text, setText] = useState(() => loadDraft(environmentId, storedDraftKey));
-	// Persist unsent text (debounced; flushed when the composer unmounts or the key changes).
-	const latest = useRef({ environmentId, key: storedDraftKey, text });
-	latest.current = { environmentId, key: storedDraftKey, text };
-	useEffect(() => {
-		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text), 300);
-		return () => clearTimeout(timer);
-	}, [environmentId, storedDraftKey, text]);
-	useEffect(() => {
-		const flush = () => saveDraft(latest.current.environmentId, latest.current.key, latest.current.text);
-		window.addEventListener("pagehide", flush);
-		return () => {
-			window.removeEventListener("pagehide", flush);
-			flush();
-		};
-	}, []);
-	const draft = useApp((s) => s.composerDrafts[session.sessionId]);
-	useEffect(() => {
-		if (draft === undefined) return;
-		setText(draft);
-		useApp.setState((s) => {
-			const composerDrafts = { ...s.composerDrafts };
-			delete composerDrafts[session.sessionId];
-			return { composerDrafts };
-		});
-	}, [session.sessionId, draft]);
+	const [initialDraft] = useState(() => loadDraft(environmentId, storedDraftKey));
+	const [text, setText] = useState(initialDraft.text);
 	const [sending, setSending] = useState(false);
 	// Disconnected, or reconnected but this session is still catching up: no writes yet.
 	const connected = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
@@ -73,6 +51,35 @@ export function Composer({ session }: { session: SessionState }) {
 		});
 	}, []);
 	const attachments = useAttachments(insertText);
+	const pastes = usePastes(text, setText, ref, initialDraft.pastes);
+	// Persist unsent text and its folded pastes (debounced; flushed when the composer unmounts or the key changes).
+	const latest = useRef({ environmentId, key: storedDraftKey, text, pastes: pastes.pastes });
+	latest.current = { environmentId, key: storedDraftKey, text, pastes: pastes.pastes };
+	useEffect(() => {
+		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text, pastes.pastes), 300);
+		return () => clearTimeout(timer);
+	}, [environmentId, storedDraftKey, text, pastes.pastes]);
+	useEffect(() => {
+		const flush = () =>
+			saveDraft(latest.current.environmentId, latest.current.key, latest.current.text, latest.current.pastes);
+		window.addEventListener("pagehide", flush);
+		return () => {
+			window.removeEventListener("pagehide", flush);
+			flush();
+		};
+	}, []);
+	// Text handed over by the store (a fork's message): its large blocks fold like pastes.
+	const draft = useApp((s) => s.composerDrafts[session.sessionId]);
+	const replaceText = pastes.replaceText;
+	useEffect(() => {
+		if (draft === undefined) return;
+		replaceText(() => draft);
+		useApp.setState((s) => {
+			const composerDrafts = { ...s.composerDrafts };
+			delete composerDrafts[session.sessionId];
+			return { composerDrafts };
+		});
+	}, [session.sessionId, draft, replaceText]);
 	useEffect(
 		() =>
 			onComposerInsert((insert) => {
@@ -104,7 +111,8 @@ export function Composer({ session }: { session: SessionState }) {
 	const queued = [...session.queue.steering, ...session.queue.followUp];
 
 	const submit = async (behavior?: "steer" | "followUp") => {
-		const value = text.trim();
+		// Markers of folded pastes become the pasted text again: the model sees the original.
+		const value = pastes.expand(text).trim();
 		const images = attachments.images;
 		if ((!value && images.length === 0) || sending || attachments.uploading || !connected) return;
 		// The GUI has a real MCP manager; pi would only print a text status for a bare /mcp.
@@ -139,6 +147,8 @@ export function Composer({ session }: { session: SessionState }) {
 				images.map(({ mimeType, data }) => ({ mimeType, data })),
 			);
 			attachments.clear();
+			rememberSentFold(value, text.trim(), pastes.pastes);
+			pastes.clear();
 		} catch {
 			// toast shown by the store; put the text back (unless something new was typed) so nothing is lost
 			setText((current) => current || text);
@@ -174,7 +184,7 @@ export function Composer({ session }: { session: SessionState }) {
 						onClick={async () => {
 							const restored = await clearQueue();
 							if (restored.length === 0) return;
-							setText((current) => [...restored, current.trim()].filter(Boolean).join("\n\n"));
+							pastes.replaceText((current) => [...restored, current.trim()].filter(Boolean).join("\n\n"));
 							ref.current?.focus();
 						}}
 					>
@@ -219,6 +229,7 @@ export function Composer({ session }: { session: SessionState }) {
 					void attachments.addFiles([...e.dataTransfer.files]);
 				}}
 			>
+				<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
 				<AttachmentStrip images={attachments.images} uploading={attachments.uploading} onRemove={attachments.remove} />
 				<SlashCompletionMenu
 					suggestions={suggestions}
@@ -240,7 +251,10 @@ export function Composer({ session }: { session: SessionState }) {
 					id="argon-composer"
 					onPaste={(e) => {
 						const files = [...e.clipboardData.files];
-						if (files.length === 0) return;
+						if (files.length === 0) {
+							pastes.onPaste(e);
+							return;
+						}
 						e.preventDefault();
 						void attachments.addFiles(files);
 					}}

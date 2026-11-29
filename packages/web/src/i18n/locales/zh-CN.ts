@@ -130,6 +130,12 @@ export const zhCN = {
 		yes: "是",
 	},
 	composer: {
+		pasteLines: "[粘贴 #{{id, number}} +{{lines, number}} 行]",
+		pasteChars: "[粘贴 #{{id, number}} {{chars, number}} 字符]",
+		pasteCard: "粘贴的文本 #{{id, number}}",
+		pasteSize: "{{lines, number}} 行 · {{chars, number}} 字符",
+		pasteRemove: "删除粘贴的文本 #{{id, number}}",
+		pastePreview: "粘贴的文本 #{{id, number}}",
 		attach: "添加图片或文件",
 		widget: "扩展组件 {{key}}",
 		discardQueue: "丢弃排队的消息",

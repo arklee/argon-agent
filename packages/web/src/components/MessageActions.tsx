@@ -1,10 +1,12 @@
 import type { AssistantBlock } from "@argon/shared";
 import { Check, Copy, Pencil, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { PasteChips } from "@/components/PasteChips";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { foldForEditing, rememberSentFold, usePastes } from "@/lib/pastes";
 import { cn } from "@/lib/utils";
 
 export function assistantText(blocks: AssistantBlock[]): string {
@@ -74,11 +76,16 @@ export function MessageEditor({
 	onSubmit: (text: string) => Promise<void>;
 }) {
 	const { t } = useTranslation();
-	const [text, setText] = useState(initial);
+	// Large blocks of the sent text fold into paste markers again, as when they were pasted.
+	const [folded] = useState(() => foldForEditing(initial));
+	const [text, setText] = useState(folded.text);
+	const textarea = useRef<HTMLTextAreaElement>(null);
+	const pastes = usePastes(text, setText, textarea, folded.pastes);
 	const [sending, setSending] = useState(false);
 	const submit = async () => {
-		const value = text.trim();
+		const value = pastes.expand(text).trim();
 		if (!value || sending) return;
+		rememberSentFold(value, text.trim(), pastes.pastes);
 		setSending(true);
 		try {
 			await onSubmit(value);
@@ -88,7 +95,10 @@ export function MessageEditor({
 	};
 	return (
 		<div className="w-full max-w-[85%] rounded-2xl border bg-background p-2 shadow-sm">
+			<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
 			<Textarea
+				ref={textarea}
+				onPaste={pastes.onPaste}
 				value={text}
 				onChange={(e) => setText(e.target.value)}
 				onKeyDown={(e) => {

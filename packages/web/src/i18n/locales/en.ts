@@ -128,6 +128,12 @@ export const en = {
 		yes: "Yes",
 	},
 	composer: {
+		pasteLines: "[paste #{{id, number}} +{{lines, number}} lines]",
+		pasteChars: "[paste #{{id, number}} {{chars, number}} chars]",
+		pasteCard: "Pasted text #{{id, number}}",
+		pasteSize: "{{lines, number}} lines · {{chars, number}} characters",
+		pasteRemove: "Remove pasted text #{{id, number}}",
+		pastePreview: "Pasted text #{{id, number}}",
 		attach: "Attach images or files",
 		widget: "Extension widget {{key}}",
 		discardQueue: "Discard queued messages",

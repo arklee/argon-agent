@@ -5,11 +5,18 @@
  */
 
 import type { SessionState } from "@argon/shared";
+import type { Paste } from "@/lib/pastes";
 
 const MAX_DRAFTS = 50;
 
 interface Stored {
-	[key: string]: { text: string; at: number };
+	/** `pastes`: folded large pastes whose markers are in `text` (lib/pastes.ts). */
+	[key: string]: { text: string; at: number; pastes?: Paste[] };
+}
+
+export interface Draft {
+	text: string;
+	pastes: Paste[];
 }
 
 const storageKey = (environmentId: string) => `argon.drafts.${environmentId}`;
@@ -27,16 +34,22 @@ function read(environmentId: string): Stored {
 	}
 }
 
-export function loadDraft(environmentId: string | undefined, key: string): string {
-	if (!environmentId) return "";
-	const entry = read(environmentId)[key];
-	return typeof entry?.text === "string" ? entry.text : "";
+function isPaste(value: unknown): value is Paste {
+	const p = value as Paste;
+	return !!p && typeof p.id === "number" && typeof p.text === "string" && typeof p.marker === "string";
 }
 
-export function saveDraft(environmentId: string | undefined, key: string, text: string): void {
+export function loadDraft(environmentId: string | undefined, key: string): Draft {
+	if (!environmentId) return { text: "", pastes: [] };
+	const entry = read(environmentId)[key];
+	if (typeof entry?.text !== "string") return { text: "", pastes: [] };
+	return { text: entry.text, pastes: Array.isArray(entry.pastes) ? entry.pastes.filter(isPaste) : [] };
+}
+
+export function saveDraft(environmentId: string | undefined, key: string, text: string, pastes: Paste[] = []): void {
 	if (!environmentId) return;
 	const drafts = read(environmentId);
-	if (text.trim()) drafts[key] = { text, at: Date.now() };
+	if (text.trim()) drafts[key] = { text, at: Date.now(), ...(pastes.length ? { pastes } : {}) };
 	else if (key in drafts) delete drafts[key];
 	else return;
 	const keys = Object.keys(drafts);
