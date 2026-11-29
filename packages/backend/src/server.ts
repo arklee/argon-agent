@@ -25,11 +25,13 @@ import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
 import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
+import { gitCapabilities, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { log } from "./log.ts";
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
 import { listenUnix, removeSocket } from "./remote/socket.ts";
 import { RequestError } from "./request-error.ts";
+import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
 
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 
@@ -63,17 +65,20 @@ export function isUpgradeAllowed(
 	return { ok: true };
 }
 
-class Connection {
+export class Connection {
 	authenticated = false;
 	supportsAsk = false;
 	alive = true;
 	readonly attached = new Map<string, () => void>();
+	readonly attachedTerminals = new Map<string, () => void>();
+	private unsubscribeTerminals: (() => void) | undefined;
 	private unsubscribeGlobal: (() => void) | undefined;
 
 	constructor(
 		readonly socket: WebSocket,
 		readonly id: number,
 		private readonly registry: SessionRegistry,
+		private readonly terminals: TerminalManager,
 	) {}
 
 	send(frame: ServerFrame): void {
@@ -89,6 +94,7 @@ class Connection {
 
 	onAuthenticated(): void {
 		this.authenticated = true;
+		this.unsubscribeTerminals = this.terminals.onGlobalEvent((event) => this.send({ kind: "global_event", event }));
 		this.unsubscribeGlobal = this.registry.onGlobalEvent((event) => {
 			if (event.type === "session_unloaded") this.detach(event.sessionId);
 			this.send({ kind: "global_event", event });
@@ -108,7 +114,21 @@ class Connection {
 		this.attached.delete(sessionId);
 	}
 
+	attachTerminal(id: string): void {
+		if (!this.attachedTerminals.has(id))
+			this.attachedTerminals.set(
+				id,
+				this.terminals.subscribe(id, (event) => this.send({ kind: "terminal_event", event })),
+			);
+	}
+	detachTerminal(id: string): void {
+		this.attachedTerminals.get(id)?.();
+		this.attachedTerminals.delete(id);
+	}
 	dispose(): void {
+		for (const unsubscribe of this.attachedTerminals.values()) unsubscribe();
+		this.attachedTerminals.clear();
+		this.unsubscribeTerminals?.();
 		for (const unsubscribe of this.attached.values()) unsubscribe();
 		this.attached.clear();
 		this.unsubscribeGlobal?.();
@@ -119,16 +139,51 @@ export function createHandlers(
 	registry: SessionRegistry,
 	config: BackendConfig,
 	uploads: ChunkedUploads,
+	terminals?: TerminalManager,
 ): HandlerTable {
 	const empty = {} as Record<string, never>;
+	const terminal = () => {
+		if (!terminals) throw new RequestError("internal", "Terminal support unavailable");
+		terminals.requireAvailable();
+		return terminals;
+	};
 	return {
+		"terminal.list": async (p) => ({ terminals: terminal().list(p.cwd) }),
+		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows),
+		"terminal.attach": async (p, conn) => {
+			conn.detachTerminal(p.terminalId);
+			const result = terminal().attach(p.terminalId, p.sinceSeq);
+			conn.attachTerminal(p.terminalId);
+			return result;
+		},
+		"terminal.detach": async (p, conn) => {
+			terminal();
+			conn.detachTerminal(p.terminalId);
+			return empty;
+		},
+		"terminal.write": async (p) => {
+			terminal().write(p.terminalId, p.data);
+			return empty;
+		},
+		"terminal.resize": async (p) => {
+			terminal().resize(p.terminalId, p.cols, p.rows);
+			return empty;
+		},
+		"terminal.close": async (p) => {
+			terminal().close(p.terminalId);
+			return empty;
+		},
 		"environment.info": async () => config.environment,
 		"tools.status": async () => ({ status: await registry.searchTools.status() }),
 		"tools.install": async (params) => ({ status: await registry.searchTools.install(params) }),
 		"tools.upload": async (params) => ({
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
-		"fs.listDir": async (params) => listDir(params.path, params.dirsOnly ?? true),
+		"fs.listDir": async (params) => listDir(params.path, params.dirsOnly ?? true, params.tree),
+		"git.repositories": async (params) => gitRepositories(params),
+		"git.status": async (params) => gitStatus(params, registry.gitWatcher),
+		"git.diff": async (params) => gitDiff(params),
+		"git.log": async (params) => gitLog(params),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
 		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),
@@ -388,12 +443,14 @@ export interface RunningServer {
 }
 
 export async function startServer(registry: SessionRegistry, config: BackendConfig): Promise<RunningServer> {
+	const optionalCapabilities = await gitCapabilities();
 	const socketPath = config.socketPath;
 	if (socketPath === "") throw new Error("ARGON_SOCKET must not be empty");
 	const uploads = new ChunkedUploads(config.argonHome);
 	await uploads.start();
 	const instanceId = randomUUID();
-	const handlers = createHandlers(registry, config, uploads);
+	const terminals = new TerminalManager(config.argonHome, await loadTerminalSpawn());
+	const handlers = createHandlers(registry, config, uploads, terminals);
 	const connections = new Set<Connection>();
 	let nextConnectionId = 1;
 
@@ -425,7 +482,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	});
 
 	wss.on("connection", (socket: WebSocket) => {
-		const conn = new Connection(socket, nextConnectionId++, registry);
+		const conn = new Connection(socket, nextConnectionId++, registry, terminals);
 		connections.add(conn);
 		const authTimer = setTimeout(() => {
 			if (!conn.authenticated) socket.close(4401, "authentication timeout");
@@ -476,7 +533,13 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					environment: config.environment,
 					minProtocolVersion: MIN_PROTOCOL_VERSION,
 					instanceId,
-					capabilities: ["heartbeat", "upload.chunked", "interaction.ask"],
+					capabilities: [
+						"heartbeat",
+						"upload.chunked",
+						"interaction.ask",
+						...optionalCapabilities,
+						...(terminals.available ? ["terminal"] : []),
+					],
 				});
 				return;
 			}
@@ -528,6 +591,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 			});
 	} catch (error) {
 		wss.close();
+		await terminals.dispose();
 		await uploads.close();
 		throw error;
 	}
@@ -555,6 +619,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 			clearInterval(heartbeat);
 			for (const conn of connections) conn.socket.terminate();
 			wss.close();
+			await terminals.dispose();
 			await uploads.close();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			if (socketPath) await removeSocket(socketPath);

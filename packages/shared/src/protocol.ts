@@ -25,8 +25,14 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "upload.chunked": files.uploadBegin / uploadChunk / uploadCommit / uploadAbort.
  * - "interaction.ask": structured questions; also announced by clients in hello. Without it the
  *   backend presents asks as editor interactions with a JSON answer template.
+ * - "fs.tree": fs.listDir understands `tree` (decisions D26). Without it, the side panel's file tree
+ *   falls back to plain listings (no dotfiles, no gitignore filtering).
+ * - "git": the read-only git.* methods and `git_changed` (decisions D26, docs/git.md P1). Absent when
+ *   git is not installed on the backend machine.
+ * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
+ *   module cannot load on the backend machine.
  */
-export type Capability = "heartbeat" | "upload.chunked" | "interaction.ask";
+export type Capability = "heartbeat" | "upload.chunked" | "interaction.ask" | "fs.tree" | "git" | "terminal";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -796,7 +802,14 @@ export type GlobalEvent =
 	 * An extension in `fromSessionId` started or switched to another session (pi's newSession / fork /
 	 * switchSession). Clients showing `fromSessionId` should open `sessionPath`.
 	 */
-	| { type: "session_requested"; fromSessionId: string; sessionPath: string };
+	| { type: "session_requested"; fromSessionId: string; sessionPath: string }
+	/**
+	 * Something in this repository may have changed (HEAD, index, refs, or a turn that edited files).
+	 * Clients showing it re-query git.status / git.log. Coalesced; may fire without a real change.
+	 */
+	| { type: "git_changed"; repoRoot: string }
+	/** Terminals were created, exited or closed under `cwd` (re-query terminal.list). */
+	| { type: "terminals_changed"; cwd: string };
 
 // ---------------------------------------------------------------------------
 // Request/response methods
@@ -835,6 +848,106 @@ export interface FileContent {
 	image?: ImageData;
 }
 
+// ---------------------------------------------------------------------------
+// Git (read only, decisions D26 / docs/git.md P1)
+// ---------------------------------------------------------------------------
+
+/** A repository found at or under a cwd (git.repositories). */
+export interface GitRepositoryRef {
+	/** Top-level working directory, absolute on the backend machine; the key for the other git.* calls. */
+	root: string;
+	/** For display: path relative to the scanned cwd ("" when this repository contains the cwd). */
+	label: string;
+	/** The cwd is inside this repository (it was found by walking up, not by scanning down). */
+	containsCwd: boolean;
+}
+
+/** What changed in one side of a status entry. */
+export type GitChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange";
+
+export interface GitFileStatus {
+	/** Relative to the repository root, with `/` separators (as git prints it). */
+	path: string;
+	/** Source path of a rename or copy. */
+	origPath?: string;
+	/** Change between HEAD and the index. */
+	staged?: GitChangeKind;
+	/** Change between the index and the working tree. */
+	unstaged?: GitChangeKind;
+	untracked?: boolean;
+	/** Unmerged path (both sides changed during a merge, rebase, cherry-pick…). */
+	conflicted?: boolean;
+	/** The path is a submodule. */
+	submodule?: boolean;
+}
+
+export interface GitStatus {
+	root: string;
+	/** Current branch; undefined when HEAD is detached. */
+	branch?: string;
+	/** Abbreviated HEAD commit; undefined on an unborn branch (no commits yet). */
+	head?: string;
+	upstream?: string;
+	ahead?: number;
+	behind?: number;
+	/** Set for a linked worktree: the main worktree's root. */
+	worktreeOf?: string;
+	/** An operation in progress. */
+	operation?: "merge" | "rebase" | "cherry-pick" | "revert" | "bisect";
+	/**
+	 * Changed files, sorted by path. An untracked directory that is itself a repository (a nested
+	 * repository, listed on its own by git.repositories) is left out. Ignored files are never listed.
+	 */
+	files: GitFileStatus[];
+	/** More than the backend's limit (2000) changed; `files` holds the first ones. */
+	truncated?: boolean;
+}
+
+export interface GitCommit {
+	hash: string;
+	shortHash: string;
+	subject: string;
+	authorName: string;
+	/** Author date, ms since the epoch. */
+	authoredAt: number;
+	/** Branch / tag names pointing at this commit, as `git log --decorate` shows them ("HEAD -> main", "tag: v1"). */
+	refs?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Terminals (decisions D26)
+// ---------------------------------------------------------------------------
+
+/**
+ * A shell on the backend machine, owned by a cwd (not a session): every session and client with that
+ * cwd sees the same terminals. Survives client disconnects; not the agent's (runs outside the sandbox).
+ */
+export interface TerminalInfo {
+	terminalId: string;
+	cwd: string;
+	/** The shell's title (OSC 0/2) or, without one, the shell's name. */
+	title: string;
+	status: "running" | "exited";
+	exitCode?: number;
+	/**
+	 * Restored from disk after a backend restart: only the output history is left (status "exited").
+	 */
+	restored?: boolean;
+	cols: number;
+	rows: number;
+	/** ms since the epoch. */
+	createdAt: number;
+}
+
+/**
+ * Output and exits of terminals this connection attached to (terminal.attach). `seq` counts UTF-16
+ * code units of output since the terminal started: an output event covers [seq - data.length, seq).
+ */
+export type TerminalEvent =
+	| { type: "output"; terminalId: string; seq: number; data: string }
+	| { type: "exit"; terminalId: string; exitCode?: number; signal?: number }
+	| { type: "title"; terminalId: string; title: string };
+
 export interface Methods {
 	"extensions.list": { params: Record<string, never>; result: ExtensionsStatus };
 	"extensions.setEnabled": { params: { id: string; enabled: boolean }; result: Record<string, never> };
@@ -842,9 +955,14 @@ export interface Methods {
 	"extensions.remove": { params: { id: string }; result: Record<string, never> };
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };
+	/**
+	 * Without `tree` (folder picker): no dotfiles. With `tree` (capability "fs.tree", the side panel's file
+	 * tree): dotfiles are listed, except `.git`; inside a git work tree, entries git ignores are left out,
+	 * and `node_modules` always is. At most 5000 entries, then `truncated`.
+	 */
 	"fs.listDir": {
-		params: { path?: string; dirsOnly?: boolean };
-		result: { path: string; parent?: string; entries: DirEntry[] };
+		params: { path?: string; dirsOnly?: boolean; tree?: boolean };
+		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
 	};
 	/**
 	 * With `cwd`, also the models in that project's `enabledModels` scope (pi's model cycling set), in
@@ -933,6 +1051,60 @@ export interface Methods {
 	 * relative to `cwd`, `~/…` or `file://…`, possibly wrapped in quotes / backticks / brackets, with an
 	 * optional line anchor. not_found when it does not exist; bad_request for a directory or empty target.
 	 */
+	/**
+	 * Repositories for the side panel's Git tab: the one containing `cwd` (if any) and those found below
+	 * it, at most 2 directory levels deep (not descending into `.git`, `node_modules` or ignored
+	 * directories), at most 20. Repositories nested in a found repository are listed separately.
+	 */
+	"git.repositories": {
+		params: { cwd: string };
+		result: { repositories: GitRepositoryRef[]; truncated?: boolean };
+	};
+	/** not_found when `repoRoot` is no longer a repository. */
+	"git.status": { params: { repoRoot: string }; result: GitStatus };
+	/**
+	 * Unified diffs (`git diff` text with headers, not the display format of transcript FileDiffs): of
+	 * the working tree against the index (default) or of the index against HEAD
+	 * (`staged`). Untracked files are diffed against an empty file. `path` limits it to one file
+	 * (relative to the root, as in GitFileStatus). Binary files get a diff saying so; a file whose diff
+	 * is over 1 MiB is replaced by a one-line note and `truncated` is set.
+	 */
+	"git.diff": {
+		params: { repoRoot: string; path?: string; staged?: boolean };
+		result: { diffs: FileDiff[]; truncated?: boolean };
+	};
+	/** Newest first from HEAD. `before`: continue after this commit hash. `limit` defaults to 50, at most 200. */
+	"git.log": {
+		params: { repoRoot: string; limit?: number; before?: string };
+		result: { commits: GitCommit[]; hasMore: boolean };
+	};
+	/** Terminals owned by `cwd`, or all of them. Oldest first. */
+	"terminal.list": { params: { cwd?: string }; result: { terminals: TerminalInfo[] } };
+	/** Start the user's login shell in `cwd`. The caller is not attached; call terminal.attach. */
+	"terminal.create": { params: { cwd: string; cols: number; rows: number }; result: TerminalInfo };
+	/**
+	 * Receive this terminal's `terminal_event`s on this connection. Returns the output after `sinceSeq`
+	 * when it is still kept, else (or without `sinceSeq`) all kept output with `reset: true` (the client
+	 * clears its screen first). The backend keeps the last 200 000 code units per terminal. `seq` is the
+	 * end of `data`; events that follow continue from it.
+	 */
+	"terminal.attach": {
+		params: { terminalId: string; sinceSeq?: number };
+		result: { info: TerminalInfo; data: string; seq: number; reset: boolean };
+	};
+	"terminal.detach": { params: { terminalId: string }; result: Record<string, never> };
+	/**
+	 * Keystrokes / pasted text. Not idempotent: a write whose response was lost is not retried.
+	 * conflict once the terminal exited.
+	 */
+	"terminal.write": { params: { terminalId: string; data: string }; result: Record<string, never> };
+	/** The PTY takes the size of the last resize from any client. */
+	"terminal.resize": {
+		params: { terminalId: string; cols: number; rows: number };
+		result: Record<string, never>;
+	};
+	/** Kill the shell (if running) and forget the terminal and its history. Closing an unknown id is a no-op. */
+	"terminal.close": { params: { terminalId: string }; result: Record<string, never> };
 	"fs.readFile": { params: { target: string; cwd?: string }; result: FileContent };
 	/**
 	 * Re-send a user message with new text: the conversation branches off before that message (the old
@@ -1223,4 +1395,6 @@ export type ServerFrame =
 	| { kind: "response"; id: string; ok: false; error: ProtocolError }
 	| { kind: "session_event"; envelope: SessionEventEnvelope }
 	| { kind: "global_event"; event: GlobalEvent }
+	/** Only for terminals this connection attached to. */
+	| { kind: "terminal_event"; event: TerminalEvent }
 	| { kind: "fatal"; error: ProtocolError };

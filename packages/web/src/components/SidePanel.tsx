@@ -1,10 +1,12 @@
 import type { Capability } from "@argon/shared";
 import type { ParseKeys } from "i18next";
-import { FileText, type LucideIcon, PanelRight, PanelRightClose } from "lucide-react";
+import { FileText, GitBranch, type LucideIcon, PanelRight, PanelRightClose, SquareTerminal } from "lucide-react";
 import { type ComponentType, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { FilesTab } from "@/components/FilePanel";
+import { GitTab } from "@/components/GitTab";
 import { ResizeHandle } from "@/components/ResizeHandle";
+import { TerminalTab } from "@/components/TerminalTab";
 import { Button } from "@/components/ui/button";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,20 @@ interface SidePanelTab {
 
 const sidePanelTabs: readonly SidePanelTab[] = [
 	{ id: "files", icon: FileText, title: "sidePanel.files", available: () => true, component: FilesTab },
+	{
+		id: "git",
+		icon: GitBranch,
+		title: "sidePanel.git",
+		available: (env) => env.hasCapability("git"),
+		component: GitTab,
+	},
+	{
+		id: "terminal",
+		icon: SquareTerminal,
+		title: "sidePanel.terminal",
+		available: (env) => env.hasCapability("terminal"),
+		component: TerminalTab,
+	},
 ];
 
 function useEnv(): SidePanelEnv {
@@ -132,7 +148,7 @@ export function SidePanel({ cwd }: { cwd: string }) {
 					</Button>
 				</div>
 				<div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-					<Content cwd={cwd} />
+					<Content key={cwd} cwd={cwd} />
 				</div>
 			</aside>
 		</>

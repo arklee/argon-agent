@@ -29,6 +29,7 @@ import { AuthFlows } from "./auth-flows.ts";
 import { refreshImagegenExposure } from "./codex-imagegen.ts";
 import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
+import { GitWatcher } from "./git.ts";
 import { log } from "./log.ts";
 import { MagpieHost } from "./magpie-host.ts";
 import { type ExtensionSessionHost, ManagedSession, type SessionTarget } from "./managed-session.ts";
@@ -74,6 +75,7 @@ export class SessionRegistry {
 	private readonly unloading = new Set<ManagedSession>();
 	/** In-flight opens keyed by session path, so concurrent opens share one load. */
 	private readonly opening = new Map<string, Promise<ManagedSession>>();
+	readonly gitWatcher = new GitWatcher((event) => this.broadcast(event));
 	private readonly globalListeners = new Set<(event: GlobalEvent) => void>();
 	private readonly projectTrustStore: ProjectTrustStore;
 	private readonly sessionTrustDecisions = new Map<string, boolean>();
@@ -518,6 +520,7 @@ export class SessionRegistry {
 	}
 
 	async dispose(): Promise<void> {
+		this.gitWatcher.dispose();
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();
 		const sessions = [...this.sessions.values()];
@@ -594,6 +597,7 @@ export class SessionRegistry {
 		// Run state changes affect the session list (running dot, names, message counts).
 		session.subscribe((envelope) => {
 			const type = envelope.event.type;
+			if (type === "run_settled") void this.gitWatcher.turnEnded(session.snapshot().state.cwd);
 			if (type === "run_started" || type === "run_settled" || type === "name_changed") {
 				this.broadcast({ type: "sessions_changed" });
 			}

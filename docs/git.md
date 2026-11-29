@@ -71,7 +71,7 @@
 
 ## 分阶段
 
-- **P1 只读（随右侧面板 R2 做）：** `git.repositories`、`git.status`、`git.diff`、`git.log`、`git_changed`；右侧面板的 Git tab（只看）。
+- **P1 只读（随右侧面板 R2 做，2026-11-29 已完成）：** `git.repositories`、`git.status`、`git.diff`、`git.log`、`git_changed`；右侧面板的 Git tab（只看）。
 - **以下推后。**
 - **P2 提交类：** 暂存、取消暂存、丢弃、提交、切换和新建分支。
 - **P3 worktree：** 创建、在其中开会话、侧栏层级、合并、删除。

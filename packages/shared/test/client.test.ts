@@ -72,3 +72,21 @@ it.each([{ kind: "pong", nonce: "x" }, { kind: "future_frame" }])("any frame res
 	vi.advanceTimersByTime(5000);
 	expect(socket.close).toHaveBeenCalledWith(4000, "heartbeat timeout");
 });
+
+it("delivers terminal frames independently and unsubscribes listeners", () => {
+	const socket = connect(["terminal"]);
+	const terminal = vi.fn();
+	const global = vi.fn();
+	const session = vi.fn();
+	const unsubscribe = client.onTerminalEvent(terminal);
+	client.onGlobalEvent(global);
+	client.onSessionEvent(session);
+	const event = { type: "output", terminalId: "t1", data: "😀", seq: 2 };
+	socket.receive({ kind: "terminal_event", event });
+	expect(terminal).toHaveBeenCalledWith(event);
+	expect(global).not.toHaveBeenCalled();
+	expect(session).not.toHaveBeenCalled();
+	unsubscribe();
+	socket.receive({ kind: "terminal_event", event });
+	expect(terminal).toHaveBeenCalledTimes(1);
+});

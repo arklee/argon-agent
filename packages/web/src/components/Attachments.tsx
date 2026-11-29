@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { IMAGE_TYPES, readFileAsBase64, Thumbnail, toDataUrl } from "@/components/Images";
 import { Button } from "@/components/ui/button";
+import { type DraggedPath, isAttachableImage } from "@/lib/file-drag";
 import { uploadFile } from "@/lib/upload";
 import { getClient } from "@/stores/app";
 
@@ -57,10 +58,34 @@ export function useAttachments(insertText: (text: string) => void) {
 		[insertText, t],
 	);
 
+	/** A file or directory dragged from the side panel's file tree: already on the backend machine. */
+	const addBackendPath = useCallback(
+		async (item: DraggedPath) => {
+			if (item.isDir || !isAttachableImage(item.name)) {
+				insertText(`${fileReference(item.ref)} `);
+				return;
+			}
+			try {
+				const content = await getClient().request("fs.readFile", { target: item.path });
+				if (content.kind !== "image" || !content.image) {
+					throw new Error(t("attachments.tooLarge", { file: item.name, limit: 10 }));
+				}
+				const image = content.image;
+				setImages((list) => [...list, { id: crypto.randomUUID(), name: item.name, ...image }]);
+			} catch (error) {
+				toast.error(
+					t("files.dropRead", { file: item.name, error: error instanceof Error ? error.message : String(error) }),
+				);
+			}
+		},
+		[insertText, t],
+	);
+
 	return {
 		images,
 		uploading: uploading > 0,
 		addFiles,
+		addBackendPath,
 		remove: (id: string) => setImages((list) => list.filter((image) => image.id !== id)),
 		clear: () => setImages([]),
 	};

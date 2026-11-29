@@ -176,6 +176,13 @@ await walk(join(destination, "app"), async (path) => {
 	pruned++;
 });
 console.error(`pruned ${pruned} native modules for other platforms`);
+// Fail the build if npm omitted the optional PTY platform package or pruning removed its binary.
+// Load from the copied runtime tree, so this also verifies the dependency-copy traversal.
+await run(join(destination, "node/bin/node"), [
+	"--input-type=module",
+	"-e",
+	`import { createRequire } from "node:module"; const require = createRequire(${JSON.stringify(join(destination, "app/main.mjs"))}); const pty = require("@lydell/node-pty"); if (typeof pty.spawn !== "function") throw new Error("Missing PTY runtime");`,
+]);
 let glibc = [0, 0];
 await walk(destination, async (path) => {
 	if (!path.endsWith(".node") && path !== join(destination, "node/bin/node")) return;

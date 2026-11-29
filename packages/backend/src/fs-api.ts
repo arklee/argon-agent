@@ -6,27 +6,48 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { DirEntry, FileContent } from "@argon/shared";
 
+import { ignoredEntries } from "./git.ts";
 import { resolveDisplayTarget } from "./path-target.ts";
 import { RequestError } from "./request-error.ts";
 
 export async function listDir(
 	path: string | undefined,
 	dirsOnly: boolean,
-): Promise<{ path: string; parent?: string; entries: DirEntry[] }> {
+	tree = false,
+	limit = 5000,
+): Promise<{ path: string; parent?: string; entries: DirEntry[]; truncated?: boolean }> {
 	const target = resolve(path && path.length > 0 ? path.replace(/^~(?=$|\/)/, homedir()) : homedir());
 	const info = await stat(target);
 	if (!info.isDirectory()) throw new Error(`Not a directory: ${target}`);
 	const dirents = await readdir(target, { withFileTypes: true });
+	const ignored = tree
+		? await ignoredEntries(
+				target,
+				dirents.map((entry) => entry.name + (entry.isDirectory() ? "/" : "")),
+			)
+		: new Set<string>();
 	const entries: DirEntry[] = [];
 	for (const dirent of dirents) {
-		if (dirent.name.startsWith(".")) continue;
+		if (
+			tree
+				? dirent.name === ".git" ||
+					dirent.name === "node_modules" ||
+					ignored.has(dirent.name + (dirent.isDirectory() ? "/" : ""))
+				: dirent.name.startsWith(".")
+		)
+			continue;
 		const isDir = dirent.isDirectory();
 		if (dirsOnly && !isDir) continue;
 		entries.push({ name: dirent.name, path: join(target, dirent.name), isDir });
 	}
 	entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
 	const parent = dirname(target);
-	return { path: target, parent: parent !== target ? parent : undefined, entries };
+	return {
+		path: target,
+		parent: parent !== target ? parent : undefined,
+		entries: tree ? entries.slice(0, limit) : entries,
+		...(tree && entries.length > limit ? { truncated: true } : {}),
+	};
 }
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;

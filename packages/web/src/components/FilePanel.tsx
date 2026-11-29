@@ -1,18 +1,19 @@
 import { AgentClientError, type FileContent } from "@argon/shared";
 import { code, type HighlightResult } from "@streamdown/code";
-import { Copy, FileText, RotateCw, X } from "lucide-react";
+import { Copy, FileText, FolderTree, RotateCw, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { VList, type VListHandle } from "virtua";
 import { DiffStat, DiffView } from "@/components/DiffView";
+import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { formatBytes, isMarkdownPath, languageFor } from "@/lib/file-links";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
-import { type OpenFile, useSidePanel } from "@/stores/side-panel";
+import { cwdPanel, type OpenFile, useSidePanel } from "@/stores/side-panel";
 
 /** Above this many characters the file is shown without highlighting (Shiki runs on the main thread). */
 const MAX_HIGHLIGHT_CHARS = 300_000;
@@ -20,21 +21,84 @@ const MAX_HIGHLIGHT_CHARS = 300_000;
 type Token = HighlightResult["tokens"][number][number];
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
 
-/** The files tab of the side panel (decisions D22, D26): a file read through the backend, beside the chat. */
+/**
+ * The files tab of the side panel (decisions D22, D26): the cwd's file tree and the files opened from
+ * it or from the conversation, switched with a second row of tabs.
+ */
 export function FilesTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
-	const file = useSidePanel((s) => s.byCwd[cwd]?.file);
-	if (!file) return <Message>{t("files.empty")}</Message>;
+	const files = useSidePanel((s) => cwdPanel(s, cwd).files);
+	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
+	const setActiveFile = useSidePanel((s) => s.setActiveFile);
+	const closeFile = useSidePanel((s) => s.closeFile);
+	const file = files.find((x) => x.key === active);
+
 	return (
-		<FilePanelContent
-			key={`${file.target}\0${file.cwd ?? ""}`}
-			file={file}
-			close={() => useSidePanel.getState().closeFile(cwd)}
-		/>
+		<>
+			<div className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b [scrollbar-width:none]" role="tablist">
+				<button
+					type="button"
+					role="tab"
+					aria-selected={!file}
+					aria-label={t("files.tree")}
+					title={t("files.tree")}
+					onClick={() => setActiveFile(cwd, undefined)}
+					className={cn(
+						"flex shrink-0 items-center border-r px-3 text-muted-foreground hover:text-foreground",
+						!file && "bg-muted/60 text-foreground",
+					)}
+				>
+					<FolderTree className="size-4" />
+				</button>
+				{files.map((x) => {
+					const selected = x.key === file?.key;
+					const name = basename(x.target);
+					return (
+						<div
+							key={x.key}
+							className={cn(
+								"group flex max-w-48 shrink-0 items-center border-r text-sm text-muted-foreground hover:text-foreground",
+								selected && "bg-muted/60 text-foreground",
+							)}
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={selected}
+								title={x.target}
+								onClick={() => setActiveFile(cwd, x.key)}
+								onAuxClick={(e) => {
+									if (e.button === 1) closeFile(cwd, x.key);
+								}}
+								className="h-full min-w-0 truncate pr-1 pl-3"
+							>
+								{name}
+							</button>
+							<button
+								type="button"
+								aria-label={t("files.closeTab", { file: name })}
+								title={t("files.close")}
+								onClick={() => closeFile(cwd, x.key)}
+								className={cn(
+									"mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
+									selected && "opacity-100",
+								)}
+							>
+								<X className="size-3.5" />
+							</button>
+						</div>
+					);
+				})}
+			</div>
+			<div className={cn("flex min-h-0 flex-1 flex-col", file && "hidden")}>
+				<FileTree cwd={cwd} />
+			</div>
+			{file && <FilePanelContent key={file.key} file={file} />}
+		</>
 	);
 }
 
-function FilePanelContent({ file, close }: { file: OpenFile; close: () => void }) {
+function FilePanelContent({ file }: { file: OpenFile }) {
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -95,9 +159,6 @@ function FilePanelContent({ file, close }: { file: OpenFile; close: () => void }
 					onClick={copyPath}
 				>
 					<Copy />
-				</Button>
-				<Button variant="ghost" size="icon-xs" aria-label={t("files.close")} title={t("files.close")} onClick={close}>
-					<X />
 				</Button>
 			</div>
 			{(diffs || markdown || content?.truncated) && (

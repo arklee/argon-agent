@@ -17,6 +17,7 @@ import {
 	type ProtocolError,
 	type ServerFrame,
 	type SessionEventEnvelope,
+	type TerminalEvent,
 } from "./protocol.ts";
 
 export type ConnectionState =
@@ -44,6 +45,7 @@ export interface AgentClient {
 		options?: { timeoutMs?: number },
 	): Promise<MethodResult<M>>;
 	onSessionEvent(listener: (envelope: SessionEventEnvelope) => void): () => void;
+	onTerminalEvent(listener: (event: TerminalEvent) => void): () => void;
 	onGlobalEvent(listener: (event: GlobalEvent) => void): () => void;
 	/** Fires on every connection change. A transition to "connected" after a drop means: resync. */
 	onConnectionChange(listener: (state: ConnectionState) => void): () => void;
@@ -72,6 +74,7 @@ export class WebSocketAgentClient implements AgentClient {
 	private state: ConnectionState = { status: "connecting", attempt: 0 };
 	private readonly pending = new Map<string, PendingRequest>();
 	private readonly sessionListeners = new Set<(e: SessionEventEnvelope) => void>();
+	private readonly terminalListeners = new Set<(e: TerminalEvent) => void>();
 	private readonly globalListeners = new Set<(e: GlobalEvent) => void>();
 	private readonly connectionListeners = new Set<(s: ConnectionState) => void>();
 	private readonly queuedWhileConnecting: Array<{ send: () => void; reject: (error: Error) => void }> = [];
@@ -123,6 +126,11 @@ export class WebSocketAgentClient implements AgentClient {
 	onSessionEvent(listener: (envelope: SessionEventEnvelope) => void): () => void {
 		this.sessionListeners.add(listener);
 		return () => this.sessionListeners.delete(listener);
+	}
+
+	onTerminalEvent(listener: (event: TerminalEvent) => void): () => void {
+		this.terminalListeners.add(listener);
+		return () => this.terminalListeners.delete(listener);
 	}
 
 	onGlobalEvent(listener: (event: GlobalEvent) => void): () => void {
@@ -238,6 +246,9 @@ export class WebSocketAgentClient implements AgentClient {
 			}
 			case "session_event":
 				for (const listener of this.sessionListeners) listener(frame.envelope);
+				return;
+			case "terminal_event":
+				for (const listener of this.terminalListeners) listener(frame.event);
 				return;
 			case "global_event":
 				for (const listener of this.globalListeners) listener(frame.event);

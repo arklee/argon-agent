@@ -12,7 +12,9 @@ import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/comp
 import { ToolPresetPicker } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
+import { onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
+import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -71,6 +73,14 @@ export function Composer({ session }: { session: SessionState }) {
 		});
 	}, []);
 	const attachments = useAttachments(insertText);
+	useEffect(
+		() =>
+			onComposerInsert((insert) => {
+				insertText(insert);
+				ref.current?.focus();
+			}),
+		[insertText],
+	);
 	const { suggestions, dismiss, extensionNames } = useSlashCompletion(session.sessionId, text, cursor);
 	const [activeIndex, setActiveIndex] = useState(0);
 	/** Whether the user moved the highlight since the text last changed. */
@@ -186,14 +196,23 @@ export function Composer({ session }: { session: SessionState }) {
 					dragging && "border-primary/50",
 				)}
 				onDragOver={(e) => {
-					if (!e.dataTransfer.types.includes("Files")) return;
+					if (!e.dataTransfer.types.includes("Files") && !hasDraggedPath(e.dataTransfer)) return;
 					e.preventDefault();
+					e.dataTransfer.dropEffect = "copy";
 					setDragging(true);
 				}}
 				onDragLeave={(e) => {
 					if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
 				}}
 				onDrop={(e) => {
+					const dragged = readDraggedPath(e.dataTransfer);
+					if (dragged) {
+						e.preventDefault();
+						setDragging(false);
+						ref.current?.focus();
+						void attachments.addBackendPath(dragged);
+						return;
+					}
 					if (e.dataTransfer.files.length === 0) return;
 					e.preventDefault();
 					setDragging(false);

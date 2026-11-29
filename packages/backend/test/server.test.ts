@@ -79,7 +79,8 @@ it("negotiates ranges after authentication and answers application pings", async
 		expect(first.frame).toMatchObject({
 			kind: "welcome",
 			minProtocolVersion: 2,
-			capabilities: ["heartbeat", "upload.chunked", "interaction.ask"],
+			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
+			capabilities: expect.arrayContaining(["heartbeat", "upload.chunked", "interaction.ask", "fs.tree"]),
 			instanceId: expect.any(String),
 		});
 		const second = await exchange(hello);

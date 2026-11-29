@@ -64,6 +64,9 @@ class FakeAgentClient implements AgentClient {
 		return () => this.connectionListeners.delete(listener);
 	}
 
+	onTerminalEvent(): () => void {
+		return () => {};
+	}
 	onGlobalEvent(listener: (event: GlobalEvent) => void): () => void {
 		this.globalListeners.add(listener);
 		return () => this.globalListeners.delete(listener);

@@ -1,6 +1,6 @@
 # 右侧面板
 
-日期：2026-11-29。状态：**设计已定；R0 已实现（2026-11-29），R1–R4 未开始。** 决策摘要见 [D26](decisions.md#d26-右侧面板文件git终端)；本文保留细节、参考对照和剩余的待定项。标“草案”的协议在实现前还会细化。
+日期：2026-11-29。状态：**设计已定；R0–R3 已实现（2026-11-29），R4 未开始。** 决策摘要见 [D26](decisions.md#d26-右侧面板文件git终端)；本文保留细节、参考对照和剩余的待定项。标“草案”的协议在实现前还会细化。
 
 ## 目标
 
@@ -97,10 +97,10 @@
 
 ## 分阶段
 
-- **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。实现：`components/SidePanel.tsx`（tab 注册表 `sidePanelTabs`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，按 cwd 的内容在 `byCwd`，目前每个 cwd 一个打开的文件，R1 改为多个）。面板内按 Esc 收起面板。
-- **R1 文件（只读）：** 文件树（含 gitignore 过滤）、多个打开的文件用二级 tab 切换、拖进输入框。
-- **R2 Git（只读）：** 对应 git.md 的 P1，含多仓库分组和最近提交。
-- **R3 终端：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。
+- **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。实现：`components/SidePanel.tsx`（tab 注册表 `sidePanelTabs`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，按 cwd 的内容在 `byCwd`：打开的文件、展开的目录、Git 分组折叠、当前终端）。面板内按 Esc 收起面板。
+- **R1 文件（只读，已完成）：** 文件树（含 gitignore 过滤）、多个打开的文件用二级 tab 切换、拖进输入框。实现：`components/FileTree.tsx`、`FilePanel.tsx` 的 `FilesTab`、`lib/file-drag.ts`；backend 为 `fs.listDir` 的 `tree` 参数（能力 `fs.tree`）。
+- **R2 Git（只读，已完成）：** 对应 git.md 的 P1，含多仓库分组和最近提交。实现：`components/GitTab.tsx`、`lib/unified-diff.ts`（统一 diff 转成 DiffView 的格式）；backend `git.ts`。点开提交看 diff 没有做。
+- **R3 终端（已完成）：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。实现：`components/TerminalTab.tsx`、`lib/composer-insert.ts`；backend `terminals.ts`。用 `@lydell/node-pty`，一份 N-API 预编译包同时适用于 Node 和 Electron，不存在两种 ABI 的问题。
 - **R4：** 浏览器、side chat。
 
 R1、R2、R3 之间没有依赖，R0 完成后可以并行。

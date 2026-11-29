@@ -5,10 +5,12 @@ import { create } from "zustand";
  * The right side panel (decisions D26). Whether it is open, the active tab and its width are global and
  * per browser, kept in localStorage like the sidebar; what each tab shows is keyed by the active session's cwd.
  */
-export type SidePanelTabId = "files";
+export type SidePanelTabId = "files" | "git" | "terminal";
 
 /** A file shown in the files tab (decisions D22). `target` is passed to fs.readFile as is. */
 export interface OpenFile {
+	/** Identifies the tab: the same target opened again reuses it. */
+	key: string;
 	target: string;
 	/** The directory `target` resolves against; may differ from the cwd the panel is keyed by. */
 	cwd?: string;
@@ -20,8 +22,19 @@ export interface OpenFile {
 
 /** What the panel shows for one cwd. */
 export interface CwdPanelState {
-	file?: OpenFile;
+	/** Open files, in tab order. */
+	files: OpenFile[];
+	/** Key of the file shown; undefined shows the file tree. */
+	active?: string;
+	/** Expanded directories of the file tree (backend paths). */
+	expanded: string[];
+	/** Repository roots whose section is collapsed in the Git tab. */
+	gitCollapsed: string[];
+	/** The terminal shown in the terminal tab. */
+	terminal?: string;
 }
+
+const emptyCwd: CwdPanelState = { files: [], expanded: [], gitCollapsed: [] };
 
 export const SIDE_PANEL_MIN_WIDTH = 320;
 /** Room the chat keeps beside the panel. */
@@ -38,7 +51,7 @@ interface Stored {
 	width?: number;
 }
 
-const tabs: readonly SidePanelTabId[] = ["files"];
+const tabs: readonly SidePanelTabId[] = ["files", "git", "terminal"];
 
 function read(): Stored {
 	try {
@@ -71,8 +84,18 @@ interface SidePanelState extends Stored {
 	show(tab: SidePanelTabId): void;
 	setWidth(width: number | undefined): void;
 	/** Show a file in the files tab for `cwd` (the session's cwd), opening the panel. */
-	openFile(cwd: string, file: Omit<OpenFile, "nonce">): void;
-	closeFile(cwd: string): void;
+	openFile(cwd: string, file: Omit<OpenFile, "nonce" | "key">): void;
+	closeFile(cwd: string, key: string): void;
+	/** Show an open file, or the file tree (undefined). */
+	setActiveFile(cwd: string, key: string | undefined): void;
+	setExpanded(cwd: string, path: string, expanded: boolean): void;
+	collapseAll(cwd: string): void;
+	setGitCollapsed(cwd: string, repoRoot: string, collapsed: boolean): void;
+	setActiveTerminal(cwd: string, terminalId: string): void;
+}
+
+export function cwdPanel(state: { byCwd: Record<string, CwdPanelState> }, cwd: string): CwdPanelState {
+	return state.byCwd[cwd] ?? emptyCwd;
 }
 
 let nonce = 0;
@@ -82,6 +105,11 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		set(patch);
 		write(get());
 	};
+	const patchCwd = (cwd: string, patch: (current: CwdPanelState) => Partial<CwdPanelState>) =>
+		set((s) => {
+			const current = cwdPanel(s, cwd);
+			return { byCwd: { ...s.byCwd, [cwd]: { ...current, ...patch(current) } } };
+		});
 	return {
 		...read(),
 		byCwd: {},
@@ -90,11 +118,46 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		show: (tab) => update({ open: true, tab }),
 		setWidth: (width) => update({ width }),
 		openFile(cwd, file) {
-			set((s) => ({ byCwd: { ...s.byCwd, [cwd]: { ...s.byCwd[cwd], file: { ...file, nonce: ++nonce } } } }));
+			const key = `${file.cwd ?? ""}\0${file.target}`;
+			const opened: OpenFile = { ...file, key, nonce: ++nonce };
+			patchCwd(cwd, (current) => {
+				const index = current.files.findIndex((x) => x.key === key);
+				const files = index < 0 ? [...current.files, opened] : current.files.map((x, i) => (i === index ? opened : x));
+				return { files, active: key };
+			});
 			update({ open: true, tab: "files" });
 		},
-		closeFile(cwd) {
-			set((s) => ({ byCwd: { ...s.byCwd, [cwd]: { ...s.byCwd[cwd], file: undefined } } }));
+		closeFile(cwd, key) {
+			patchCwd(cwd, (current) => {
+				const index = current.files.findIndex((x) => x.key === key);
+				if (index < 0) return {};
+				const files = current.files.filter((x) => x.key !== key);
+				const active = current.active === key ? (files[index] ?? files[index - 1])?.key : current.active;
+				return { files, active };
+			});
+		},
+		setActiveFile(cwd, key) {
+			patchCwd(cwd, () => ({ active: key }));
+		},
+		setExpanded(cwd, path, expanded) {
+			patchCwd(cwd, (current) => ({
+				expanded: expanded
+					? [...current.expanded.filter((x) => x !== path), path]
+					: current.expanded.filter((x) => x !== path),
+			}));
+		},
+		collapseAll(cwd) {
+			patchCwd(cwd, () => ({ expanded: [] }));
+		},
+		setActiveTerminal(cwd, terminalId) {
+			patchCwd(cwd, () => ({ terminal: terminalId }));
+		},
+		setGitCollapsed(cwd, repoRoot, collapsed) {
+			patchCwd(cwd, (current) => ({
+				gitCollapsed: collapsed
+					? [...current.gitCollapsed.filter((x) => x !== repoRoot), repoRoot]
+					: current.gitCollapsed.filter((x) => x !== repoRoot),
+			}));
 		},
 	};
 });

@@ -258,16 +258,19 @@
 决策见 [D26](decisions.md#d26-右侧面板文件git终端)，细节见 [side-panel.md](side-panel.md)：对话区右侧可展开的面板，顶部 tab 切换文件、Git、终端，以后加浏览器、side chat。
 
 - [x] R0 外壳：开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
-- [ ] R1 文件（只读）：文件树（gitignore 过滤）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`
-- [ ] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1
-- [ ] R3 终端：backend PTY（node-pty，两种 ABI）、`terminal.*` 协议、xterm.js、断线补发；每个 cwd 多个终端（二级 tab）、重启后保留输出记录、选中输出发进对话
+- [x] R1 文件（只读）：文件树（`fs.listDir` 的 `tree` 模式：显示点文件，隐藏 `.git`、`node_modules` 和 gitignore 的条目）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`（图片作为附件）
+- [x] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1。刷新靠 `git_changed`（`.git` 目录 watch + 一轮结束）加前端 10 秒轮询
+- [x] R3 终端：backend PTY（@lydell/node-pty，Node / Electron 共用 N-API 预编译包，已在两者下实测）、`terminal.*` 协议、xterm.js、按 seq 断线补发；每个 cwd 多个终端（二级 tab）、重启后保留输出记录（`$ARGON_HOME/terminals/`）、选中输出发进对话
+  - 待验证：打包后的桌面应用、Linux / Windows 实机终端（远程运行包构建时会做一次加载检查）
+  - 后续改进：输出历史改为异步写盘；POSIX 上 `$SHELL` 不存在时的回退链实际不生效（node-pty 不会同步报错）
 - [ ] R4 浏览器、side chat
 
 ## Git 与 worktree（规划草案，P2 起推后）
 
 方案草案见 [git.md](git.md)。P1 随右侧面板 R2 一起做；P2–P4 推后，文末“待讨论”到时再定稿。
 
-- [ ] P1 只读：`git.repositories`（多仓库目录）/ `git.status` / `git.diff`、`git_changed` 事件（右侧面板 R2）
+- [x] P1 只读：`git.repositories`（多仓库目录）/ `git.status` / `git.diff` / `git.log`、`git_changed` 事件（右侧面板 R2）
+  - 待验证：受限环境下 `fs.watch` 报 EMFILE，测试里跳过了原生通知；实机靠前端轮询兜底
 - [ ] P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
 - [ ] P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
 - [ ] P4 增强：setup 脚本、生成 commit message、创建 PR、diff 评论发给 agent
