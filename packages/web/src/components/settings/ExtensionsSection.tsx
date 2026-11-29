@@ -1,19 +1,20 @@
 import type { ExtensionInfo, ExtensionsStatus } from "@argon/shared";
 import { RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { InstallPackage, PackageGroup, usePackages } from "@/components/settings/PackagesSection";
 import { Choice, Group, Loading, Row, Segmented } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
-/** These extensions share the OpenAI features policy; apply_patch keeps its own GPT model policy. */
-const OPENAI_FEATURE_EXTENSIONS = ["builtin:codex-compact", "builtin:codex-web-run", "builtin:codex-imagegen"];
-const OPENAI_EXTENSIONS = ["builtin:apply-patch", ...OPENAI_FEATURE_EXTENSIONS];
+/**
+ * These extensions call OpenAI endpoints, so `openaiFeatures` picks the models they apply to (decisions D20).
+ * apply_patch is not among them: it follows the model family, whatever the provider (D17).
+ */
+const OPENAI_EXTENSIONS = ["builtin:codex-compact", "builtin:codex-web-run", "builtin:codex-imagegen"];
 
 type Tab = "builtin" | "installed";
 
@@ -82,29 +83,15 @@ export function ExtensionsSection() {
 	const argon = useSettings((s) => s.settings?.argon);
 	const updateArgon = useSettings((s) => s.updateArgon);
 
-	/** Argon's settings for its own built-in extensions, shown under the extension they configure. */
-	const subSetting = (item: ExtensionInfo) =>
-		argon && item.id === "builtin:apply-patch" ? (
-			<SubSetting
-				disabled={!item.enabled}
-				label={t("settings.general.gptApplyPatch")}
-				description={t("settings.general.gptApplyPatchDescription")}
-			>
-				<Switch
-					checked={argon.gptApplyPatch}
-					disabled={!item.enabled}
-					aria-label={t("settings.general.gptApplyPatch")}
-					onCheckedChange={(gptApplyPatch) => void updateArgon({ gptApplyPatch })}
-				/>
-			</SubSetting>
-		) : null;
-
 	/** Inside a package (`root`: where it is installed), show the file relative to it. */
 	const row = (item: ExtensionInfo, root?: string) => (
 		<div key={item.id} className="py-3">
 			<div className="flex items-center gap-3">
 				<div className="min-w-0 flex-1">
 					<div className="text-sm">{item.name}</div>
+					{item.id === "builtin:apply-patch" && (
+						<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.extensions.applyPatchDescription")}</div>
+					)}
 					{!item.builtin && (
 						<div className="truncate font-mono text-xs text-muted-foreground" title={item.path}>
 							{relativeTo(item.path, root)}
@@ -120,14 +107,13 @@ export function ExtensionsSection() {
 					}
 				/>
 			</div>
-			{subSetting(item)}
 		</div>
 	);
 
 	const items = status?.items ?? [];
 	const builtins = items.filter((i) => i.builtin);
 	const openai = builtins.filter((i) => OPENAI_EXTENSIONS.includes(i.id));
-	const openaiFeaturesEnabled = openai.some((i) => i.enabled && OPENAI_FEATURE_EXTENSIONS.includes(i.id));
+	const openaiFeaturesEnabled = openai.some((i) => i.enabled);
 	const packageItems = packages.status?.items ?? [];
 	const packageSources = new Set(packageItems.map((p) => p.source));
 	const users = items.filter((i) => !i.builtin);
@@ -203,9 +189,12 @@ export function ExtensionsSection() {
 										ariaLabel={t("settings.general.openaiFeatures")}
 										disabled={!openaiFeaturesEnabled}
 										options={[
-											{ value: "off", label: t("settings.general.openaiFeaturesOff") },
-											{ value: "on", label: t("settings.general.openaiFeaturesOn") },
 											{ value: "openai", label: t("settings.general.openaiFeaturesAuto") },
+											{ value: "on", label: t("settings.general.openaiFeaturesOn") },
+											// Only an old client or a not yet migrated backend leaves this value.
+											...(argon.openaiFeatures === "off"
+												? [{ value: "off" as const, label: t("settings.general.openaiFeaturesOff") }]
+												: []),
 										]}
 										onChange={(openaiFeatures) => void updateArgon({ openaiFeatures })}
 									/>
@@ -256,30 +245,4 @@ export function ExtensionsSection() {
 function relativeTo(path: string, root: string | undefined): string {
 	if (root && path.startsWith(root)) return path.slice(root.length).replace(/^[\\/]/, "") || path;
 	return path;
-}
-
-/** A setting of the extension above it; dimmed, with a note, while that extension is off. */
-function SubSetting({
-	label,
-	description,
-	disabled,
-	children,
-}: {
-	label: string;
-	description: string;
-	disabled: boolean;
-	children: ReactNode;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className="mt-3 flex items-center justify-between gap-6 rounded-md bg-muted/60 px-3 py-2.5">
-			<div className={cn("min-w-0", disabled && "opacity-60")}>
-				<div className="text-sm">{label}</div>
-				<div className="mt-0.5 text-xs text-muted-foreground">
-					{disabled ? t("settings.extensions.settingDisabled") : description}
-				</div>
-			</div>
-			<div className="flex shrink-0 items-center">{children}</div>
-		</div>
-	);
 }

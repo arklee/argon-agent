@@ -630,9 +630,16 @@ export interface PermissionRule {
 
 /** Argon's own settings, per backend environment ($ARGON_HOME/settings.json). */
 export interface ArgonSettings {
-	/** GPT-5 and later get `apply_patch` instead of edit / write (decisions D17). Default true. */
+	/**
+	 * @deprecated Use the `builtin:apply-patch` extension switch. Still honored for old clients; a backend
+	 * moves `false` to that switch at start (decisions D17). Default true.
+	 */
 	gptApplyPatch: boolean;
-	/** Unified image generation, web search and remote compaction policy. Default openai. */
+	/**
+	 * Which models image generation, web search and remote compaction apply to: `on` all models, `openai`
+	 * only the openai / openai-codex providers. Default openai. `off` is deprecated (use the extension
+	 * switches); a backend moves it to them at start (decisions D20).
+	 */
 	openaiFeatures: "off" | "on" | "openai";
 	permissions: { defaultMode: PermissionMode; rules: PermissionRule[] };
 	/** OS sandbox policy (decisions D15); used in "ask" mode where the sandbox is supported. */

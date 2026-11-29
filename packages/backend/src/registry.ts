@@ -292,7 +292,29 @@ export class SessionRegistry {
 			authPath: join(options.agentDir, "auth.json"),
 			modelsPath: join(options.agentDir, "models.json"),
 		});
-		return new SessionRegistry(options, modelRuntime);
+		const registry = new SessionRegistry(options, modelRuntime);
+		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
+		return registry;
+	}
+
+	/**
+	 * `gptApplyPatch: false` and `openaiFeatures: "off"` duplicate the extension switches (decisions D20).
+	 * The GUI no longer writes them; old clients still may, so they keep working until the next start,
+	 * when they become disabled extensions.
+	 */
+	private async migrateLegacyOpenaiSettings(): Promise<void> {
+		const { gptApplyPatch, openaiFeatures } = this.options.settings.get();
+		const disable = [
+			...(gptApplyPatch ? [] : ["builtin:apply-patch"]),
+			...(openaiFeatures === "off" ? ["builtin:codex-compact", "builtin:codex-web-run", "builtin:codex-imagegen"] : []),
+		];
+		if (!disable.length) return;
+		for (const id of disable) await this.extensionConfig.change(id, { enabled: false });
+		await this.options.settings.update({
+			gptApplyPatch: true,
+			...(openaiFeatures === "off" ? { openaiFeatures: "openai" as const } : {}),
+		});
+		log.info(`Moved legacy OpenAI settings to extension switches: ${disable.join(", ")}`);
 	}
 
 	onGlobalEvent(listener: (event: GlobalEvent) => void): () => void {

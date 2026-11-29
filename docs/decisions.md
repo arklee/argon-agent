@@ -320,6 +320,8 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 4. **协议改成按文件给 diff。** `ToolCallState.diffs`、`tool_diff`、`tool_ended` 和 `tool_approval` 里原来单份的 `diff: string` 都换成 `FileDiff[]`（`{ path, diff }`），`path` 与 `display.files[].path` 对应。`PROTOCOL_VERSION` 升到 2。已保存的会话里旧格式（`details.diff`、`argonNestedDiffs` 的字符串值）仍然能读。
 5. **按模型切换，与工具预设并列。** `isGpt5Family`（规则参考 opencode：id 包含 `gpt-`，排除 gpt-4 和 oss）为真且 `ArgonSettings.gptApplyPatch` 打开（默认打开）时，激活 `apply_patch`，停用 edit / write；其他情况反过来，但只恢复由这一步停用的工具。加载会话、切换预设、切换模型、reload、修改设置之后都会重新核对一次；正在运行时就等这一轮结束，所以从下一轮开始生效。
 
+   **2026-11-29 修订：去掉独立开关。** `gptApplyPatch` 和 `builtin:apply-patch` 的扩展开关效果相同（没注册 `apply_patch` 时本来就不会切换），设置页只保留扩展开关。apply-patch 不归入 OpenAI 专属组，也不受 `openaiFeatures` 控制：它是否适用取决于模型族，与 provider 无关，经 OpenRouter 等使用的 GPT-5 同样适用。backend 仍认 `gptApplyPatch`，兼容旧客户端，启动时把 `false` 迁移成停用该扩展，再写回 `true`。协议不变，不升版本。
+
 **考虑过的方案**：
 
 - 直接用 pi-codex-conversion 的 Rust `apply_patch`：不经过沙箱，也没有审批预览，否决。
@@ -366,6 +368,8 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 **决定**：生图、联网搜索、服务端压缩由单一 `openaiFeatures` 配置控制，值为 `off`（强制关闭）、`on`（强制开启）、`openai`（仅当前模型 provider 精确为 `openai` 或 `openai-codex`）。默认 `openai`，替代此前三个独立布尔字段；旧配置缺少该字段时也采用此默认值，不再读取独立开关。强制开启只控制功能是否允许，仍受登录、额度与上游接口能力限制。
 
 每个扩展实例按自己的会话模型判断；生图/搜索在模型切换及设置修改时更新曝光，并在执行时重新检查。压缩的 settingsRuntime 按会话独立创建并实时读取统一设置。自动压缩本身的 pi 开关、GPT apply_patch 策略不属于这三个专属功能，保持原有配置。
+
+**2026-11-29 修订：只管范围，开关交给扩展。** `off` 与把三个 codex-* 扩展都停用效果相同，设置页因此只提供“仅 OpenAI”（`openai`）和“所有模型”（`on`）两档，各功能的开关由扩展自己负责。backend 仍接受 `off`，兼容旧客户端，启动时把它迁移成停用三个扩展、范围改回 `openai`；只有旧客户端或尚未迁移的旧 backend 留下 `off` 时，界面才显示这一项。协议不变，不升版本。
 
 ## D21. 对话按"轮"折叠，字体分三种
 

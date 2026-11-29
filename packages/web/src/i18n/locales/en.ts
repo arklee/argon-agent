@@ -736,14 +736,11 @@ export const en = {
 			agentEnvironmentShell: "Login shell path",
 			agentEnvironmentShellDescription:
 				"Shell run once at service start to read PATH, nvm, conda and the like. Empty: the account’s shell.",
-			gptApplyPatch: "apply_patch for GPT models",
-			gptApplyPatchDescription:
-				"GPT-5 and later edit files with one patch tool instead of edit and write. Takes effect from the next turn.",
-			openaiFeatures: "OpenAI features",
+			openaiFeatures: "Applies to",
 			openaiFeaturesDescription:
-				"Control image generation, web search and remote compaction together. OpenAI only matches the current model’s openai or openai-codex provider. Enabling still requires supported endpoints and credentials.",
+				"The extensions below call OpenAI endpoints. OpenAI only turns them on when the current model’s provider is openai or openai-codex; All models also turns them on for other providers, which still need supported endpoints and credentials.",
 			openaiFeaturesOff: "Always off",
-			openaiFeaturesOn: "Always on",
+			openaiFeaturesOn: "All models",
 			openaiFeaturesAuto: "OpenAI only",
 			toolPreset: "Default tool preset",
 			add: "Add",
@@ -989,13 +986,14 @@ export const en = {
 			tabInstalledCount: "Installed · {{count}}",
 			openai: "OpenAI-only",
 			openaiAllDisabled: "All three extensions below are off, so this setting has no effect.",
-			settingDisabled: "Has no effect while this extension is off.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
 			standaloneDescription:
 				"Extension files in the backend's extensions folder or listed in its settings. Turn them off here; their files are never deleted.",
 			enable: "Enable {{name}}",
 			empty: "Nothing installed yet. Install a package above.",
+			applyPatchDescription:
+				"GPT-5 and later edit files with one patch tool instead of edit and write; other models are unaffected. Takes effect from the next turn.",
 			reload: "Reload / retry",
 			refresh: "Refresh",
 			pending: "{{count}} conversation(s) awaiting reload. If reloading failed, use Reload / retry.",
