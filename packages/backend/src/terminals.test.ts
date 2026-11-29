@@ -200,6 +200,36 @@ it("escalates close and shutdown to SIGKILL and saves final history", async () =
 		info: { status: "exited" },
 	});
 });
+it.each([0, 7])("preserves exit code %i after a POSIX PTY EIO", (exitCode) => {
+	const { manager, home, ptys } = setup();
+	const { terminalId } = manager.create(home, 80, 24);
+	const events: TerminalEvent[] = [];
+	manager.subscribe(terminalId, (event) => events.push(event));
+	ptys[0]!.data("last output");
+	ptys[0]!.error(Object.assign(new Error("read EIO"), { code: "EIO" }));
+	expect(ptys[0]!.kill).not.toHaveBeenCalled();
+	expect(manager.list()[0]?.status).toBe("running");
+	expect(events).toEqual([]);
+	ptys[0]!.exit({ exitCode });
+	expect(events).toEqual([
+		{ type: "output", terminalId, data: "last output", seq: 11 },
+		{ type: "exit", terminalId, exitCode, signal: undefined },
+	]);
+	expect(manager.attach(terminalId).info).toMatchObject({ status: "exited", exitCode });
+});
+
+it("keeps a POSIX PTY running after transient EAGAIN", () => {
+	const { manager, home, ptys } = setup();
+	const { terminalId } = manager.create(home, 80, 24);
+	ptys[0]!.error(Object.assign(new Error("read EAGAIN"), { code: "EAGAIN" }));
+	manager.write(terminalId, "echo hello\r");
+	expect(ptys[0]!.write).toHaveBeenCalledWith("echo hello\r");
+	expect(ptys[0]!.kill).not.toHaveBeenCalled();
+	ptys[0]!.data("hello");
+	expect(manager.attach(terminalId).data).toBe("hello");
+	ptys[0]!.exit({ exitCode: 0 });
+});
+
 it("contains PTY errors and gives a clear unavailable error", async () => {
 	const { manager, home, ptys } = setup();
 	const info = manager.create(home, 80, 24);
