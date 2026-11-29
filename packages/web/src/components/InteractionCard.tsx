@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
+import { AskCard } from "./AskCard";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
 export function InteractionCard({
@@ -66,6 +67,8 @@ export function InteractionCard({
 	);
 
 	switch (interaction.kind) {
+		case "ask":
+			return <AskCard interaction={interaction} onRespond={onRespond} />;
 		case "tool_approval": {
 			const view: ToolView = {
 				toolCallId: interaction.toolCallId,

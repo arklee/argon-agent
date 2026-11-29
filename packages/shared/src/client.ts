@@ -163,6 +163,7 @@ export class WebSocketAgentClient implements AgentClient {
 				minProtocolVersion: MIN_PROTOCOL_VERSION,
 				token: this.options.token,
 				clientName: this.options.clientName,
+				capabilities: ["interaction.ask"],
 			});
 		};
 		socket.onmessage = (message) => {

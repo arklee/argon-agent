@@ -79,7 +79,7 @@ it("negotiates ranges after authentication and answers application pings", async
 		expect(first.frame).toMatchObject({
 			kind: "welcome",
 			minProtocolVersion: 2,
-			capabilities: ["heartbeat", "upload.chunked"],
+			capabilities: ["heartbeat", "upload.chunked", "interaction.ask"],
 			instanceId: expect.any(String),
 		});
 		const second = await exchange(hello);

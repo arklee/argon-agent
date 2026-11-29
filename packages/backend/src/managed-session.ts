@@ -46,6 +46,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
+import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
 import { createBuiltinExtensions, sessionMcpOptions } from "./builtin-extensions.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
@@ -279,6 +280,10 @@ export class ManagedSession {
 					extensionFilter: deps.extensionConfig?.filter,
 					extensionFactories: [
 						permissionExtension,
+						createAskExtension(() => {
+							if (!self) throw new Error("Session not ready");
+							return self.broker;
+						}),
 						createSandboxExtension({
 							cwd,
 							settings: deps.settings,
@@ -1289,6 +1294,17 @@ export class ManagedSession {
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
 		if (this.state.permissionMode === "auto") return { allow: true, waited: false };
+		// Only the built-in implementation is exempt; a replacement named ask is not trusted by name.
+		if (
+			check.toolName === "ask" &&
+			this.session
+				.getAllTools()
+				.some(
+					(tool) =>
+						tool.name === "ask" && tool.sourceInfo.source === "builtin" && tool.sourceInfo.path === "builtin:ask",
+				)
+		)
+			return { allow: true, waited: false };
 		const unsandboxed = isUnsandboxedBash(check);
 		const policy = new SandboxPolicy(this.state.cwd, this.settings?.argonHome ?? this.agentDir);
 		const path = (check.input as { path?: unknown } | undefined)?.path;

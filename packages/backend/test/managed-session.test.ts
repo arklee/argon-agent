@@ -36,6 +36,7 @@ async function loadSession(
 		defaultPreset?: string;
 		sandboxSupported?: boolean;
 		toolSources?: Record<string, string>;
+		toolPaths?: Record<string, string>;
 	} = {},
 ) {
 	const sessionManager = SessionManager.inMemory(cwd);
@@ -82,7 +83,10 @@ async function loadSession(
 				getShortcutDiagnostics: () => [],
 			},
 			getAllTools: () =>
-				Object.entries(options.toolSources ?? {}).map(([name, source]) => ({ name, sourceInfo: { source } })),
+				Object.entries(options.toolSources ?? {}).map(([name, source]) => ({
+					name,
+					sourceInfo: { source, path: options.toolPaths?.[name] },
+				})),
 			getAvailableThinkingLevels: () => ["off"],
 			getContextUsage: () => undefined,
 		},
@@ -648,6 +652,21 @@ describe("sandbox permission boundary", () => {
 		managed.respond(interaction.id, { decision });
 		return interaction;
 	};
+
+	it("only exempts the built-in ask implementation from approval", async () => {
+		const { managed } = await loadSession({ toolSources: { ask: "builtin" }, toolPaths: { ask: "builtin:ask" } });
+		await expect(check(managed, { prompts: [{ title: "Which?" }] }, "ask")).resolves.toEqual({ allow: true });
+		expect(managed.snapshot().state.pendingInteractions).toHaveLength(0);
+		for (const source of ["npm:third-party", "builtin"]) {
+			const { managed: replaced } = await loadSession({
+				toolSources: { ask: source },
+				toolPaths: { ask: "/third-party/ask.ts" },
+			});
+			const pending = check(replaced, {}, "ask");
+			expect(await answer(replaced, "deny")).toMatchObject({ kind: "tool_approval", toolName: "ask" });
+			await expect(pending).resolves.toMatchObject({ allow: false });
+		}
+	});
 
 	it("auto-allows sandbox bash but never reuses ordinary bash grants for unsandboxed calls", async () => {
 		const { managed, settings } = await loadSession({

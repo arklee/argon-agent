@@ -23,8 +23,10 @@ export const MIN_PROTOCOL_VERSION = 2;
  * lists it and fall back (or say "remote too old") otherwise; never compare argonVersion.
  * - "heartbeat": answers `ping` frames with `pong`.
  * - "upload.chunked": files.uploadBegin / uploadChunk / uploadCommit / uploadAbort.
+ * - "interaction.ask": structured questions; also announced by clients in hello. Without it the
+ *   backend presents asks as editor interactions with a JSON answer template.
  */
-export type Capability = "heartbeat" | "upload.chunked";
+export type Capability = "heartbeat" | "upload.chunked" | "interaction.ask";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -126,7 +128,35 @@ export interface SessionSummary {
 
 export type SessionStatus = "idle" | "running";
 
-export type InteractionKind = "select" | "confirm" | "input" | "editor" | "tool_approval" | "oauth" | "network_access";
+/** A batch of questions. IDs are assigned by the backend, independent of display text. */
+export interface AskPrompt {
+	id: string;
+	title: string;
+	body?: string;
+	multiple: boolean;
+	choices: { id: string; label: string; description?: string }[];
+}
+
+export interface AskAnswer {
+	id: string;
+	selections: string[];
+	/** Legacy combined text; retained for older clients/backends. */
+	text?: string;
+	/** User-authored answer, including free-text questions. Mutually exclusive with single-choice selections. */
+	customAnswer?: string;
+	/** Optional context, never sufficient by itself to answer a question. */
+	notes?: string;
+}
+
+export type InteractionKind =
+	| "select"
+	| "confirm"
+	| "input"
+	| "editor"
+	| "tool_approval"
+	| "oauth"
+	| "network_access"
+	| "ask";
 
 export interface InteractionBase {
 	id: string;
@@ -136,6 +166,7 @@ export interface InteractionBase {
 }
 
 export type Interaction =
+	| (InteractionBase & { kind: "ask"; toolCallId: string; prompts: AskPrompt[] })
 	| (InteractionBase & { kind: "select"; title: string; options: string[] })
 	| (InteractionBase & { kind: "confirm"; title: string; message: string })
 	| (InteractionBase & { kind: "input"; title: string; placeholder?: string })
@@ -165,6 +196,7 @@ export type Interaction =
 	| (InteractionBase & { kind: "network_access"; host: string; port?: number; toolCallId?: string });
 
 export type InteractionResponse =
+	| { answers: AskAnswer[] }
 	| { cancelled: true }
 	| { value: string }
 	| { confirmed: boolean }
@@ -1164,6 +1196,8 @@ export type ClientFrame =
 			minProtocolVersion?: number;
 			token: string;
 			clientName: string;
+			/** Optional client UI features. Absent means legacy select/input/editor only. */
+			capabilities?: string[];
 	  }
 	| { kind: "request"; id: string; method: MethodName; params: unknown }
 	/** Liveness probe; only sent when the backend announced "heartbeat". */

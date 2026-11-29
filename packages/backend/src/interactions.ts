@@ -5,6 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Interaction, InteractionResponse } from "@argon/shared";
+import { validateAskResponse } from "./ask-response.ts";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type InteractionDraft = DistributiveOmit<Interaction, "id" | "createdAt" | "expiresAt">;
@@ -62,7 +63,9 @@ export class InteractionBroker {
 	respond(interactionId: string, response: InteractionResponse): boolean {
 		const pending = this.pending.get(interactionId);
 		if (!pending) return false;
-		pending.resolve(response);
+		pending.resolve(
+			pending.interaction.kind === "ask" ? validateAskResponse(pending.interaction.prompts, response) : response,
+		);
 		return true;
 	}
 

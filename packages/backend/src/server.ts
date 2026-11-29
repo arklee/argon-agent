@@ -21,6 +21,7 @@ import {
 	type ServerFrame,
 } from "@argon/shared";
 import { type WebSocket, WebSocketServer } from "ws";
+import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
 import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
@@ -64,6 +65,7 @@ export function isUpgradeAllowed(
 
 class Connection {
 	authenticated = false;
+	supportsAsk = false;
 	alive = true;
 	readonly attached = new Map<string, () => void>();
 	private unsubscribeGlobal: (() => void) | undefined;
@@ -82,7 +84,7 @@ class Connection {
 			this.socket.close(1013, "client too slow");
 			return;
 		}
-		this.socket.send(JSON.stringify(frame));
+		this.socket.send(JSON.stringify(this.supportsAsk ? frame : legacyAskFrame(frame)));
 	}
 
 	onAuthenticated(): void {
@@ -465,6 +467,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					return;
 				}
 				clearTimeout(authTimer);
+				conn.supportsAsk = Array.isArray(frame.capabilities) && frame.capabilities.includes("interaction.ask");
 				conn.onAuthenticated();
 				log.info(`client connected #${conn.id} (${frame.clientName})`);
 				conn.send({
@@ -473,7 +476,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					environment: config.environment,
 					minProtocolVersion: MIN_PROTOCOL_VERSION,
 					instanceId,
-					capabilities: ["heartbeat", "upload.chunked"],
+					capabilities: ["heartbeat", "upload.chunked", "interaction.ask"],
 				});
 				return;
 			}
