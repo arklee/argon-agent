@@ -1,6 +1,7 @@
 import type { PermissionRule, PiSettings, ProjectPiSettings, ResourceSettings } from "@argon/shared";
 import {
 	Archive,
+	Bot,
 	FolderTree,
 	KeyRound,
 	type LucideIcon,
@@ -25,6 +26,7 @@ import { McpSection } from "@/components/settings/McpSection";
 import { PluginsSection } from "@/components/settings/PluginsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
+import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { presetLabel } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -54,6 +56,7 @@ const SECTIONS: { id: SettingsSection; icon: LucideIcon }[] = [
 	{ id: "permissions", icon: ShieldCheck },
 	{ id: "plugins", icon: Store },
 	{ id: "extensions", icon: Puzzle },
+	{ id: "subagents", icon: Bot },
 	{ id: "resources", icon: FolderTree },
 	{ id: "archived", icon: Archive },
 ];
@@ -105,6 +108,7 @@ export function SettingsDialog() {
 						{section === "permissions" && <PermissionsSection />}
 						{section === "plugins" && <PluginsSection />}
 						{section === "extensions" && <ExtensionsSection />}
+						{section === "subagents" && <SubagentsSection />}
 						{section === "resources" && <ResourcesSection />}
 						{section === "archived" && <ArchivedSection />}
 					</div>

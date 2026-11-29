@@ -19,6 +19,28 @@ export interface UsageInfo {
 	costTotal: number;
 }
 
+export type SubagentRunStatus = "queued" | "running" | "done" | "failed" | "aborted";
+
+/** One subagent run inside a `subagent` tool call, rendered as a live status card. */
+export interface SubagentRunItem {
+	/** 1-based slot index when running multiple tasks in parallel. */
+	index?: number;
+	agent: string;
+	task: string;
+	status: SubagentRunStatus;
+	/** Loaded child session id, when available. */
+	sessionId?: string;
+	/** Opaque backend-side path of the child session file (for `sessions.open`). */
+	sessionPath?: string;
+	model?: string;
+	thinkingLevel?: string;
+	tokens?: number;
+	durationMs?: number;
+	changedFileCount?: number;
+	failedCommandCount?: number;
+	error?: string;
+}
+
 /**
  * How a tool call should be shown (decisions D13). The backend describes each call by meaning, not by
  * tool name, so a new tool that fits an existing kind needs no frontend change. Frontends render by
@@ -35,6 +57,8 @@ export type ToolDisplay = ToolDisplayBase &
 		| { kind: "search"; mode: "content" | "files" | "list"; pattern?: string; path?: string }
 		/** Code that calls other tools (codemode). Its nested calls are shown under it. */
 		| { kind: "script"; language: string; source: string }
+		/** One or more isolated subagent runs launched by the `subagent` tool. */
+		| { kind: "subagent"; mode: "single" | "parallel"; runs: SubagentRunItem[] }
 		| { kind: "generic" }
 	);
 

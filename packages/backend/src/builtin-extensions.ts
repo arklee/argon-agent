@@ -47,6 +47,7 @@ const llamaExtension = await loadLlamaExtension();
 /** Shared by resource discovery and the GUI; omit optional extensions that could not be imported. */
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
+	"subagent",
 	"apply-patch",
 	"codex-compact",
 	"codex-web-run",

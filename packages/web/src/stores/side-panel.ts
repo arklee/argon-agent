@@ -5,7 +5,7 @@ import { create } from "zustand";
  * The right side panel (decisions D26). Whether it is open, the active tab and its width are global and
  * per browser, kept in localStorage like the sidebar; what each tab shows is keyed by the active session's cwd.
  */
-export type SidePanelTabId = "files" | "git" | "terminal";
+export type SidePanelTabId = "files" | "git" | "terminal" | "subagents";
 
 /** A file shown in the files tab (decisions D22). `target` is passed to fs.readFile as is. */
 export interface OpenFile {
@@ -51,7 +51,7 @@ interface Stored {
 	width?: number;
 }
 
-const tabs: readonly SidePanelTabId[] = ["files", "git", "terminal"];
+const tabs: readonly SidePanelTabId[] = ["files", "git", "terminal", "subagents"];
 
 function read(): Stored {
 	try {

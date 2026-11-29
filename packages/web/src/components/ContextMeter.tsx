@@ -98,16 +98,20 @@ export function ContextMeter({ session }: { session: SessionState }) {
 						</div>
 					)}
 				</div>
-				<DropdownMenuSeparator />
-				<DropdownMenuItem disabled={!canCompact} onSelect={() => void compact()}>
-					<Layers />
-					<div>
-						<div>{t("context.compactNow")}</div>
-						<div className="text-xs text-muted-foreground">
-							{session.status === "running" ? t("context.stopFirst") : t("context.compactDescription")}
-						</div>
-					</div>
-				</DropdownMenuItem>
+				{!session.readOnly && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem disabled={!canCompact} onSelect={() => void compact()}>
+							<Layers />
+							<div>
+								<div>{t("context.compactNow")}</div>
+								<div className="text-xs text-muted-foreground">
+									{session.status === "running" ? t("context.stopFirst") : t("context.compactDescription")}
+								</div>
+							</div>
+						</DropdownMenuItem>
+					</>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

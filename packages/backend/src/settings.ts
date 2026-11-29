@@ -13,12 +13,15 @@ import { dirname, join } from "node:path";
 import type {
 	ArgonProjectSettings,
 	ArgonSettings,
+	ModelRef,
 	PermissionMode,
 	PermissionRule,
 	PiSettings,
 	ProjectPiSettings,
 	ProjectSettingsInfo,
 	ResourceSettings,
+	SubagentSettings,
+	ThinkingLevel,
 } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
@@ -283,7 +286,39 @@ const DEFAULT_ARGON: ArgonSettings = {
 	openaiFeatures: "openai",
 	permissions: { defaultMode: "ask", rules: [] },
 	sandbox: { allowedDomains: [] },
+	subagents: { enableExtensions: true, enableMcp: true, enableSkills: true },
 };
+
+function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
+	const base: SubagentSettings = { enableExtensions: true, enableMcp: true, enableSkills: true };
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+	const obj = raw as Record<string, unknown>;
+	if (typeof obj.enableExtensions === "boolean") base.enableExtensions = obj.enableExtensions;
+	if (typeof obj.enableMcp === "boolean") base.enableMcp = obj.enableMcp;
+	if (typeof obj.enableSkills === "boolean") base.enableSkills = obj.enableSkills;
+	if (obj.models && typeof obj.models === "object" && !Array.isArray(obj.models)) {
+		const models: Record<string, ModelRef> = {};
+		for (const [name, ref] of Object.entries(obj.models as Record<string, unknown>)) {
+			if (
+				ref &&
+				typeof ref === "object" &&
+				typeof (ref as { provider?: unknown }).provider === "string" &&
+				typeof (ref as { id?: unknown }).id === "string"
+			) {
+				models[name] = { provider: (ref as ModelRef).provider, id: (ref as ModelRef).id };
+			}
+		}
+		if (Object.keys(models).length > 0) base.models = models;
+	}
+	if (obj.thinking && typeof obj.thinking === "object" && !Array.isArray(obj.thinking)) {
+		const thinking: Record<string, ThinkingLevel> = {};
+		for (const [name, level] of Object.entries(obj.thinking as Record<string, unknown>)) {
+			if (typeof level === "string" && level.trim()) thinking[name] = level.trim();
+		}
+		if (Object.keys(thinking).length > 0) base.thinking = thinking;
+	}
+	return base;
+}
 
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
@@ -340,6 +375,7 @@ export class ArgonSettingsStore {
 						? permissions.rules.filter((r): r is PermissionRule => typeof r?.tool === "string")
 						: [],
 				},
+				subagents: sanitizeSubagentSettings(data.subagents),
 			};
 		} catch {
 			this.current = {
@@ -376,6 +412,10 @@ export class ArgonSettingsStore {
 			shellEnvironment,
 			defaultToolPreset: resolveToolPreset(patch.defaultToolPreset ?? this.current.defaultToolPreset).id,
 			permissions: { ...this.current.permissions, ...patch.permissions },
+			subagents:
+				patch.subagents === undefined
+					? this.current.subagents
+					: sanitizeSubagentSettings({ ...this.current.subagents, ...patch.subagents }),
 		};
 		await this.save();
 	}

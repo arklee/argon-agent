@@ -21,6 +21,7 @@ import type {
 	ResourceSettings,
 	SearchToolName,
 	SearchToolsStatus,
+	SubagentInfo,
 } from "@argon/shared";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -37,6 +38,7 @@ export type SettingsSection =
 	| "plugins"
 	| "resources"
 	| "extensions"
+	| "subagents"
 	| "archived";
 
 interface SettingsData {
@@ -70,6 +72,7 @@ interface SettingsState {
 	plugins: PluginsData | undefined;
 	/** rg / fd on the backend machine; kept current by `tools_status` events once fetched. */
 	tools: SearchToolsStatus | undefined;
+	subagents: SubagentInfo[] | undefined;
 
 	/** `scope` defaults to the last one used (global when there is no `cwd`). */
 	show(section?: SettingsSection, cwd?: string, scope?: "global" | "project"): void;
@@ -82,6 +85,7 @@ interface SettingsState {
 	refreshFlows(): Promise<void>;
 	refreshSettings(): Promise<void>;
 	refreshPlugins(): Promise<void>;
+	refreshSubagents(): Promise<void>;
 	/** The global mcp.json and the project's (with a cwd). */
 	mcp: { global: McpConfigFile; project?: McpConfigFile } | undefined;
 	refreshMcp(): Promise<void>;
@@ -125,6 +129,7 @@ const initial = {
 	plugins: undefined,
 	mcp: undefined,
 	tools: undefined,
+	subagents: undefined,
 };
 
 export const useSettings = create<SettingsState>((set, get) => ({
@@ -141,6 +146,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		void get().refreshPlugins();
 		void get().refreshMcp();
 		void get().refreshTools();
+		void get().refreshSubagents();
 	},
 	setScope(scope) {
 		set({ scope });
@@ -208,6 +214,19 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			set({ mcp: await getClient().request("mcp.config.get", { cwd: get().cwd }) });
 		} catch (e) {
 			toast.error(t("notifications.loadSettings", { error: errorMessage(e) }));
+		}
+	},
+	async refreshSubagents() {
+		const conn = useApp.getState().connection;
+		if (conn?.status !== "connected" || !conn.capabilities.includes("subagents")) {
+			set({ subagents: undefined });
+			return;
+		}
+		try {
+			const { agents } = await getClient().request("subagents.list", { cwd: get().cwd });
+			set({ subagents: agents });
+		} catch {
+			set({ subagents: [] });
 		}
 	},
 	async updateArgonProject(patch, unset) {

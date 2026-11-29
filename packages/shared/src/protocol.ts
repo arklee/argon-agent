@@ -40,6 +40,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   module cannot load on the backend machine.
  * - "interaction.tui": extension TUI components (`ctx.ui.custom()`) shown as `tui` interactions,
  *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
+ * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
  */
 export type Capability =
 	| "packages.manage"
@@ -50,7 +51,8 @@ export type Capability =
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
-	| "interaction.tui";
+	| "interaction.tui"
+	| "subagents";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -748,6 +750,34 @@ export interface PermissionRule {
 	command?: string;
 }
 
+export interface SubagentSettings {
+	/** Whether child sessions load user/project extensions (default true). */
+	enableExtensions?: boolean;
+	/** Whether child sessions load MCP servers (default true). */
+	enableMcp?: boolean;
+	/** Whether child sessions load skills (default true). */
+	enableSkills?: boolean;
+	/** Per-agent model overrides, keyed by agent name. */
+	models?: Record<string, ModelRef>;
+	/** Per-agent thinking level overrides, keyed by agent name. */
+	thinking?: Record<string, ThinkingLevel>;
+}
+
+export interface SubagentInfo {
+	name: string;
+	description: string;
+	source: "builtin" | "user" | "project";
+	/** Opaque backend-side path for user/project definitions. */
+	path?: string;
+	/** Tool allowlist; undefined means all available tools. */
+	tools?: string[];
+	model?: string;
+	thinking?: ThinkingLevel;
+	inheritContext?: boolean;
+	maxTurns?: number;
+	warnings?: string[];
+}
+
 /** Argon's own settings, per backend environment ($ARGON_HOME/settings.json). */
 export interface ArgonSettings {
 	/**
@@ -772,6 +802,8 @@ export interface ArgonSettings {
 	 * backend stores it but does not use it.
 	 */
 	shellEnvironment?: ShellEnvironmentSetting;
+	/** Subagent execution defaults and per-agent overrides. */
+	subagents?: SubagentSettings;
 }
 
 /**
@@ -864,6 +896,12 @@ export interface SessionState {
 	contextUsage?: ContextUsageInfo;
 	/** Undefined until the MCP extension reports (or when it is disabled). */
 	mcp?: McpStatus;
+	/** True for read-only views such as subagent transcripts; mutating RPCs are rejected (abort still allowed). */
+	readOnly?: boolean;
+	/** Parent session id when this session was spawned as a subagent. */
+	parentSessionId?: string;
+	/** Subagent run metadata when this session is a subagent transcript. */
+	subagent?: { agent: string; task: string; batchIndex?: number };
 }
 
 export interface SessionSnapshot {
@@ -906,7 +944,7 @@ export type SessionEvent =
 			display?: ToolDisplay;
 			source?: string;
 	  }
-	| { type: "tool_updated"; toolCallId: string; output: string }
+	| { type: "tool_updated"; toolCallId: string; output: string; display?: ToolDisplay }
 	| {
 			type: "tool_ended";
 			toolCallId: string;
@@ -916,6 +954,8 @@ export type SessionEvent =
 			durationMs?: number;
 			/** The actual change, when the tool reports one; otherwise an earlier preview stays. */
 			diffs?: FileDiff[];
+			/** Updated structured display derived from the final tool result (e.g. subagent runs). */
+			display?: ToolDisplay;
 	  }
 	| { type: "tool_diff"; toolCallId: string; diffs: FileDiff[] }
 	/** The tool's own renderers drew something new. Replaces the whole view; may precede tool_started. */
@@ -1181,6 +1221,7 @@ export interface Methods {
 		};
 	};
 	"sessions.list": { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
+	"subagents.list": { params: { cwd?: string }; result: { agents: SubagentInfo[] } };
 	"sessions.create": { params: { cwd: string }; result: SessionSnapshot };
 	"sessions.open": { params: { sessionPath: string }; result: SessionSnapshot };
 	/**

@@ -1,11 +1,21 @@
 import type { Capability } from "@argon/shared";
 import type { ParseKeys } from "i18next";
-import { FileText, GitBranch, type LucideIcon, PanelRight, PanelRightClose, SquareTerminal } from "lucide-react";
+import {
+	Bot,
+	FileText,
+	GitBranch,
+	Loader2,
+	type LucideIcon,
+	PanelRight,
+	PanelRightClose,
+	SquareTerminal,
+} from "lucide-react";
 import { type ComponentType, type CSSProperties, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
 import { ResizeHandle } from "@/components/ResizeHandle";
+import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
 import { TerminalTab } from "@/components/TerminalTab";
 import { Button } from "@/components/ui/button";
 import { shortcutLabels } from "@/lib/shortcuts";
@@ -49,6 +59,13 @@ const sidePanelTabs: readonly SidePanelTab[] = [
 		available: (env) => env.hasCapability("terminal"),
 		component: TerminalTab,
 	},
+	{
+		id: "subagents",
+		icon: Bot,
+		title: "sidePanel.subagents",
+		available: (env) => env.hasCapability("subagents"),
+		component: SubagentsTab,
+	},
 ];
 
 function useEnv(): SidePanelEnv {
@@ -74,6 +91,7 @@ export function SidePanelToggle() {
 export function SidePanel({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const env = useEnv();
+	const subagentSummary = useSessionSubagentsSummary();
 	const open = useSidePanel((s) => s.open);
 	const active = useSidePanel((s) => s.tab);
 	const width = useSidePanel((s) => s.width);
@@ -151,6 +169,14 @@ export function SidePanel({ cwd }: { cwd: string }) {
 								>
 									<Icon className="size-4" />
 									{t(x.title)}
+									{x.id === "subagents" && subagentSummary.totalCount > 0 && (
+										<span className="ml-0.5 inline-flex items-center gap-1 rounded-full bg-background/80 px-1.5 py-0.25 text-[11px] tabular-nums text-muted-foreground">
+											{subagentSummary.activeCount > 0 && <Loader2 className="size-2.5 animate-spin text-primary" />}
+											{subagentSummary.activeCount > 0
+												? `${subagentSummary.activeCount}/${subagentSummary.totalCount}`
+												: subagentSummary.totalCount}
+										</span>
+									)}
 								</button>
 							);
 						})}

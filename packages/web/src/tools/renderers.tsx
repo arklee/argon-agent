@@ -3,8 +3,8 @@
  * registerToolRenderer (codex_imagegen).
  */
 
-import type { FileDiff, ToolDisplay } from "@argon/shared";
-import { Globe, ImageIcon, Loader2 } from "lucide-react";
+import type { FileDiff, SubagentRunItem, ToolDisplay } from "@argon/shared";
+import { AlertCircle, CheckCircle2, ChevronRight, Clock, Globe, ImageIcon, Loader2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
@@ -12,6 +12,7 @@ import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
 import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
+import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import {
@@ -134,13 +135,30 @@ function DiffOrArgs({ view }: { view: ToolView }) {
 	return view.tool?.diffs?.length ? <Diffs diffs={view.tool.diffs} view={view} /> : <ArgsJson args={view.args} />;
 }
 
+function ShellInline({ view, open }: { view: ToolView; open?: boolean }) {
+	if (open || view.tool?.status !== "running") return null;
+	const raw = view.tool.output?.trimEnd();
+	if (!raw) return null;
+	const lines = raw.split(/\r?\n/).slice(-5).join("\n");
+	return (
+		<pre className="max-h-28 overflow-hidden border-t bg-muted/25 px-3 py-2 font-mono fs-code text-muted-foreground whitespace-pre-wrap break-all">
+			{lines}
+		</pre>
+	);
+}
+
 registerKindRenderer("shell", {
-	Body: ({ view }) => (
-		<>
-			<ShellCommand command={(view.display as DisplayOf<"shell">).command} />
-			<Output view={view} />
-		</>
-	),
+	Inline: ShellInline,
+	Body: ({ view }) => {
+		const command = (view.display as DisplayOf<"shell">).command;
+		const showCommand = command.includes("\n") || command.length > 80 || !view.tool?.output;
+		return (
+			<>
+				{showCommand && command && <ShellCommand command={command} />}
+				<Output view={view} />
+			</>
+		);
+	},
 	Preview: ({ view }) => <ShellCommand command={(view.display as DisplayOf<"shell">).command} />,
 });
 
@@ -298,6 +316,94 @@ registerToolRenderer("web_run", {
 		),
 });
 
+function formatDuration(ms: number): string {
+	if (ms < 1000) return `${ms}ms`;
+	const sec = ms / 1000;
+	if (sec < 60) return `${sec.toFixed(1)}s`;
+	const min = Math.floor(sec / 60);
+	const rem = Math.round(sec % 60);
+	return `${min}m ${rem}s`;
+}
+
+function SubagentStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
+	switch (status) {
+		case "running":
+			return <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />;
+		case "queued":
+			return <Clock className="size-3.5 shrink-0 text-muted-foreground" />;
+		case "done":
+			return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />;
+		case "failed":
+			return <XCircle className="size-3.5 shrink-0 text-destructive" />;
+		case "aborted":
+			return <AlertCircle className="size-3.5 shrink-0 text-amber-500" />;
+	}
+}
+
+function SubagentRunsInline({ view }: { view: ToolView }) {
+	const { t } = useTranslation();
+	const openSubagentSession = useApp((s) => s.openSubagentSession);
+	if (view.display.kind !== "subagent" || view.display.runs.length === 0) return null;
+
+	return (
+		<div className="divide-y border-t">
+			{view.display.runs.map((run, idx) => {
+				const clickable = Boolean(run.sessionPath);
+				const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
+				const badge = run.index === undefined ? run.agent : `${run.agent} #${run.index}`;
+				const statusText = t(`tools.subagent.status.${run.status}`);
+				return (
+					<button
+						key={run.sessionId ?? `${run.agent}-${idx}`}
+						type="button"
+						disabled={!clickable}
+						title={clickable ? t("tools.subagent.openTranscript") : statusText}
+						onClick={() => {
+							if (run.sessionPath) void openSubagentSession(run.sessionPath);
+						}}
+						className={cn(
+							"flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
+							clickable ? "cursor-pointer hover:bg-muted/60" : "cursor-default",
+						)}
+					>
+						<SubagentStatusIcon status={run.status} />
+						<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium">{badge}</span>
+						<span className="min-w-0 flex-1 truncate text-foreground/90">{firstLine || statusText}</span>
+						<span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
+							{run.model && (
+								<span className="hidden max-w-32 truncate font-mono sm:inline" title={run.model}>
+									{run.model.includes("/") ? run.model.slice(run.model.indexOf("/") + 1) : run.model}
+								</span>
+							)}
+							{run.thinkingLevel && run.thinkingLevel !== "off" && (
+								<span className="hidden sm:inline">{thinkingLevelLabel(run.thinkingLevel, t)}</span>
+							)}
+							{run.tokens ? (
+								<span className="tabular-nums">{t("context.tokens", { tokens: formatTokens(run.tokens) })}</span>
+							) : null}
+							{run.changedFileCount ? (
+								<span>{t("tools.subagent.filesChanged", { count: run.changedFileCount })}</span>
+							) : null}
+							{run.durationMs ? <span className="tabular-nums">{formatDuration(run.durationMs)}</span> : null}
+							{run.status === "failed" && run.error ? (
+								<span className="max-w-40 truncate text-destructive" title={run.error}>
+									{run.error}
+								</span>
+							) : null}
+							{clickable && <ChevronRight className="size-3.5 text-muted-foreground" />}
+						</span>
+					</button>
+				);
+			})}
+		</div>
+	);
+}
+
+registerKindRenderer("subagent", {
+	Inline: SubagentRunsInline,
+	Body: ({ view }) => <Output view={view} />,
+});
+
 // Tools that draw themselves (pi's renderCall / renderResult, decisions D27): their own view first,
 // with the regular card body one click away.
 function ExtensionViewBody({ view }: { view: ToolView }) {
@@ -330,9 +436,9 @@ function ExtensionViewBody({ view }: { view: ToolView }) {
 	);
 }
 
-function ExtensionViewInline({ view }: { view: ToolView }) {
+function ExtensionViewInline({ view, open }: { view: ToolView; open?: boolean }) {
 	const Inline = baseRendererFor(view).Inline;
-	return Inline ? <Inline view={view} /> : null;
+	return Inline ? <Inline view={view} open={open} /> : null;
 }
 
 function ExtensionViewPreview({ view, diffs }: { view: ToolView; diffs?: FileDiff[] }) {

@@ -155,7 +155,17 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		case "tool_updated": {
 			const prev = state.tools[event.toolCallId];
 			if (!prev) return state;
-			return { ...state, tools: { ...state.tools, [event.toolCallId]: { ...prev, output: event.output } } };
+			return {
+				...state,
+				tools: {
+					...state.tools,
+					[event.toolCallId]: {
+						...prev,
+						output: event.output,
+						...(event.display === undefined ? {} : { display: event.display }),
+					},
+				},
+			};
 		}
 		case "tool_ended": {
 			const prev = state.tools[event.toolCallId];
@@ -175,6 +185,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 						imageCount: event.imageCount,
 						durationMs: event.durationMs,
 						diffs: event.diffs ?? prev?.diffs,
+						...(event.display === undefined ? {} : { display: event.display }),
 					},
 				},
 			};

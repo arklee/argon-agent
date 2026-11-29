@@ -46,6 +46,8 @@ interface AppState {
 	sessions: SessionSummary[];
 	sessionStates: Record<string, SessionState>;
 	activeSessionId: string | undefined;
+	/** Child subagent session id -> parent session target for the "Back" button. */
+	subagentParents: Record<string, { sessionId: string; sessionPath?: string }>;
 	projects: ProjectPrefs[];
 	search: string;
 	showHidden: boolean;
@@ -76,6 +78,8 @@ interface AppState {
 	refreshModels(): Promise<void>;
 	refreshToolPresets(): Promise<void>;
 	openSession(summary: SessionSummary): Promise<void>;
+	openSubagentSession(sessionPath: string): Promise<void>;
+	returnToParent(childSessionId: string): Promise<void>;
 	createSession(cwd: string): Promise<void>;
 	clearActiveSession(): void;
 	setMcpPanelOpen(open: boolean): void;
@@ -212,6 +216,7 @@ export const useApp = create<AppState>((set, get) => ({
 	composerDrafts: {},
 	sessionStates: {},
 	activeSessionId: undefined,
+	subagentParents: {},
 	models: [],
 	toolPresets: [],
 	openingSession: false,
@@ -312,6 +317,7 @@ export const useApp = create<AppState>((set, get) => ({
 			addProjectOpen: false,
 			sessionStates: {},
 			activeSessionId: undefined,
+			subagentParents: {},
 			sessions: [],
 			projects: [],
 			search: "",
@@ -422,6 +428,58 @@ export const useApp = create<AppState>((set, get) => ({
 			set({ activeSessionId: state.sessionId });
 			const envId = get().environment?.id;
 			if (envId && state.sessionPath) localStorage.setItem(LAST_SESSION_KEY(envId), state.sessionPath);
+		} catch (error) {
+			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
+		} finally {
+			set({ openingSession: false });
+		}
+	},
+
+	async openSubagentSession(sessionPath) {
+		if (!mirror) return;
+		const currentId = get().activeSessionId;
+		const currentState = currentId ? get().sessionStates[currentId] : undefined;
+		// When already inspecting a read-only subagent, keep its parent session rather than pointing child -> child.
+		const parentTarget = currentId
+			? currentState?.readOnly
+				? (get().subagentParents[currentId] ??
+					(currentState.parentSessionId ? { sessionId: currentState.parentSessionId } : undefined))
+				: { sessionId: currentId, sessionPath: currentState?.sessionPath }
+			: undefined;
+		set({ openingSession: true });
+		try {
+			const state = await mirror.open(sessionPath);
+			set((s) => ({
+				activeSessionId: state.sessionId,
+				subagentParents:
+					parentTarget && parentTarget.sessionId !== state.sessionId
+						? { ...s.subagentParents, [state.sessionId]: parentTarget }
+						: s.subagentParents,
+			}));
+		} catch (error) {
+			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
+		} finally {
+			set({ openingSession: false });
+		}
+	},
+
+	async returnToParent(childSessionId) {
+		if (!mirror) return;
+		const remembered = get().subagentParents[childSessionId];
+		const parentId = remembered?.sessionId ?? get().sessionStates[childSessionId]?.parentSessionId;
+		const parentPath = remembered?.sessionPath;
+		if (!parentId && !parentPath) return;
+		set({ openingSession: true });
+		try {
+			let state: SessionState | undefined;
+			if (parentId && get().sessionStates[parentId] && !mirror.isUnloaded(parentId)) {
+				state = await mirror.attach(parentId);
+			} else if (parentPath) {
+				state = await mirror.open(parentPath);
+			} else if (parentId) {
+				state = await mirror.attach(parentId);
+			}
+			if (state) set({ activeSessionId: state.sessionId });
 		} catch (error) {
 			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
 		} finally {

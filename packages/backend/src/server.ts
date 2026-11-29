@@ -47,6 +47,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"fs.listDir": "free",
 	"models.list": "free",
 	"sessions.list": "free",
+	"subagents.list": "free",
 	"sessions.create": "exclusive",
 	"sessions.open": "exclusive",
 	"sessions.attach": "free",
@@ -242,6 +243,11 @@ export function createHandlers(
 		terminals.requireAvailable();
 		return terminals;
 	};
+	const requireWritable = (sessionId: string) => {
+		const session = registry.require(sessionId);
+		if (session.isReadOnly) throw new RequestError("bad_request", "Session is read-only (subagent transcript)");
+		return session;
+	};
 	return {
 		"terminal.list": async (p) => ({ terminals: terminal().list(p.cwd) }),
 		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows),
@@ -291,6 +297,9 @@ export function createHandlers(
 		}),
 		"models.list": async (params) => registry.listModels(typeof params?.cwd === "string" ? params.cwd : undefined),
 		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd) }),
+		"subagents.list": async (params) => ({
+			agents: await registry.listSubagents(typeof params?.cwd === "string" ? params.cwd : undefined),
+		}),
 		"sessions.create": async (params, conn) => {
 			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
 			const session = await registry.create(params.cwd);
@@ -318,7 +327,7 @@ export function createHandlers(
 		},
 		"sessions.prompt": async (params) => {
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
-			const disposition = await registry.require(params.sessionId).prompt(params);
+			const disposition = await requireWritable(params.sessionId).prompt(params);
 			return { disposition };
 		},
 		"sessions.abort": async (params) => {
@@ -326,42 +335,45 @@ export function createHandlers(
 			return empty;
 		},
 		"sessions.setModel": async (params) => {
+			requireWritable(params.sessionId);
 			await registry.setModel(params.sessionId, params.model);
 			return empty;
 		},
 		"sessions.setThinkingLevel": async (params) => {
-			registry.require(params.sessionId).setThinkingLevel(params.level);
+			requireWritable(params.sessionId).setThinkingLevel(params.level);
 			return empty;
 		},
 		"toolPresets.list": async () => ({ presets: listToolPresets() }),
 		"sessions.setToolPreset": async (params) => {
 			const preset = findToolPreset(params.preset);
 			if (!preset) throw new RequestError("bad_request", "Unknown tool preset");
-			registry.require(params.sessionId).setToolPreset(preset);
+			requireWritable(params.sessionId).setToolPreset(preset);
 			return empty;
 		},
 		"sessions.setPermissionMode": async (params) => {
 			if (params.mode === "ask" && !config.environment.sandbox.supported)
 				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
-			registry.require(params.sessionId).setPermissionMode(params.mode);
+			requireWritable(params.sessionId).setPermissionMode(params.mode);
 			return empty;
 		},
 		"sessions.rename": async (params) => {
-			registry.require(params.sessionId).rename(params.name);
+			requireWritable(params.sessionId).rename(params.name);
 			return empty;
 		},
 		"sessions.mcpAction": async (params) => {
-			const error = await registry
-				.require(params.sessionId)
-				.mcpAction({ server: params.server, action: params.action, exposure: params.exposure });
+			const error = await requireWritable(params.sessionId).mcpAction({
+				server: params.server,
+				action: params.action,
+				exposure: params.exposure,
+			});
 			return error ? { error } : {};
 		},
 		"sessions.editMessage": async (params) => ({
-			disposition: await registry.require(params.sessionId).editMessage(params),
+			disposition: await requireWritable(params.sessionId).editMessage(params),
 		}),
-		"sessions.clearQueue": async (params) => registry.require(params.sessionId).clearQueue(),
+		"sessions.clearQueue": async (params) => requireWritable(params.sessionId).clearQueue(),
 		"sessions.compact": async (params) => {
-			registry.require(params.sessionId).compact(params.customInstructions);
+			requireWritable(params.sessionId).compact(params.customInstructions);
 			return empty;
 		},
 		"sessions.commands": async (params) => ({ commands: registry.require(params.sessionId).listCommands() }),
@@ -392,11 +404,17 @@ export function createHandlers(
 			return empty;
 		},
 		"sessions.switchBranch": async (params) => {
-			await registry.require(params.sessionId).switchBranch(params.itemId, params.direction);
+			await requireWritable(params.sessionId).switchBranch(params.itemId, params.direction);
 			return empty;
 		},
-		"sessions.fork": async (params) => registry.fork(params.sessionId, params.itemId),
-		"sessions.clone": async (params) => registry.clone(params.sessionId),
+		"sessions.fork": async (params) => {
+			requireWritable(params.sessionId);
+			return registry.fork(params.sessionId, params.itemId);
+		},
+		"sessions.clone": async (params) => {
+			requireWritable(params.sessionId);
+			return registry.clone(params.sessionId);
+		},
 		"models.config.get": () => registry.modelsConfig.get(),
 		"models.config.set": ({ text, version }) => registry.modelsConfig.set(text, version),
 		"providers.save": async ({ id, config, create }) => {
@@ -639,6 +657,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"upload.chunked",
 						"interaction.ask",
 						"interaction.tui",
+						"subagents",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

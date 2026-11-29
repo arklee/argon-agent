@@ -1,8 +1,10 @@
 import type { SessionState } from "@argon/shared";
+import { ArrowLeft, Square } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
+import { ContextMeter } from "@/components/ContextMeter";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
@@ -10,7 +12,8 @@ import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectT
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { Transcript } from "@/components/Transcript";
-import { displayPath, sessionTitle } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
@@ -22,6 +25,9 @@ export function ChatView({ session }: { session: SessionState }) {
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
 	const respond = useApp((s) => s.respond);
+	const abort = useApp((s) => s.abort);
+	const returnToParent = useApp((s) => s.returnToParent);
+	const hasParent = useApp((s) => Boolean(s.subagentParents[session.sessionId] || session.parentSessionId));
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
 	// A first message on its way (or a run without one) already shows in the transcript.
@@ -38,8 +44,20 @@ export function ChatView({ session }: { session: SessionState }) {
 	return (
 		<>
 			<header className="window-chat-header flex h-12 shrink-0 items-center gap-2 border-b px-4">
+				{session.readOnly && hasParent && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label={t("tools.subagent.back")}
+						title={t("tools.subagent.back")}
+						onClick={() => void returnToParent(session.sessionId)}
+					>
+						<ArrowLeft className="size-4" />
+					</Button>
+				)}
 				<div className="min-w-0 flex-1">
-					{summary && renaming === session.sessionId ? (
+					{!session.readOnly && summary && renaming === session.sessionId ? (
 						<SessionNameInput session={summary} close={() => setRenaming(undefined)} />
 					) : (
 						<div className="truncate text-sm font-medium">{headerTitle || t("common.untitledSession")}</div>
@@ -54,7 +72,9 @@ export function ChatView({ session }: { session: SessionState }) {
 				<DiagnosticsPanel session={session} />
 				<ProjectTrustIndicator session={session} />
 				<McpPanel mcp={session.mcp} />
-				{summary && <SessionMenu header session={summary} onRename={() => setRenaming(session.sessionId)} />}
+				{!session.readOnly && summary && (
+					<SessionMenu header session={summary} onRename={() => setRenaming(session.sessionId)} />
+				)}
 				<SidePanelToggle />
 			</header>
 			<ProjectTrustBanner session={session} />
@@ -99,7 +119,60 @@ export function ChatView({ session }: { session: SessionState }) {
 						</fieldset>
 					)}
 
-					<Composer key={`composer:${session.sessionId}`} session={session} />
+					{session.readOnly ? (
+						<div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 border-t px-6 py-2.5">
+							<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+								{session.subagent?.agent ? (
+									<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+										{session.subagent.agent}
+									</span>
+								) : (
+									<span>{t("tools.subagent.readOnly")}</span>
+								)}
+								{session.model && (
+									<span
+										className="max-w-48 truncate font-mono text-[11px] text-foreground/80"
+										title={`${session.model.provider}/${session.model.id}`}
+									>
+										{session.model.id}
+									</span>
+								)}
+								{session.thinkingLevel && session.thinkingLevel !== "off" && (
+									<span className="rounded bg-muted/70 px-1.5 py-0.5 text-[11px]">
+										{thinkingLevelLabel(session.thinkingLevel, t)}
+									</span>
+								)}
+								{session.contextUsage ? (
+									<ContextMeter session={session} />
+								) : session.lastUsage?.totalTokens ? (
+									<span className="tabular-nums text-[11px]">
+										{t("context.tokens", { tokens: formatTokens(session.lastUsage.totalTokens) })}
+									</span>
+								) : null}
+							</div>
+							<div className="flex shrink-0 items-center gap-2">
+								{session.status === "running" && (
+									<Button type="button" variant="destructive" size="sm" onClick={() => void abort()}>
+										<Square className="mr-1.5 size-3 fill-current" />
+										{t("tools.subagent.stop")}
+									</Button>
+								)}
+								{hasParent && (
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										onClick={() => void returnToParent(session.sessionId)}
+									>
+										<ArrowLeft className="mr-1.5 size-3.5" />
+										{t("tools.subagent.back")}
+									</Button>
+								)}
+							</div>
+						</div>
+					) : (
+						<Composer key={`composer:${session.sessionId}`} session={session} />
+					)}
 				</div>
 				<SidePanel cwd={session.cwd} />
 			</div>

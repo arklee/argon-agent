@@ -3,10 +3,10 @@
  * else that leaves the backend, so a pi upgrade stays contained here and in the session adapter.
  */
 
-import type { AssistantBlock, FileDiff, SessionEvent, TranscriptItem, UsageInfo } from "@argon/shared";
+import type { AssistantBlock, FileDiff, SessionEvent, ToolDisplay, TranscriptItem, UsageInfo } from "@argon/shared";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { resultDiff } from "./diff-preview.ts";
-import { describeToolCall } from "./tool-display.ts";
+import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 
 // pi's AgentMessage is a wide union (with declaration-merged custom roles). We read it
 // structurally so this file does not depend on pi-agent-core's module augmentation.
@@ -190,6 +190,7 @@ export interface HistoryProjection {
 		imageCount: number;
 		durationMs?: number;
 		diffs?: FileDiff[];
+		display?: ToolDisplay;
 	}>;
 }
 
@@ -230,6 +231,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 						imageCount,
 						durationMs: message.durationMs,
 						diffs: resultDiff(message, callArgs.get(message.toolCallId)),
+						display: subagentDisplayFromResult(message),
 					});
 					for (const record of message.nestedCalls?.calls ?? []) {
 						const diff = (message.details as { argonNestedDiffs?: Record<string, unknown> } | undefined)

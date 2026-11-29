@@ -16,6 +16,7 @@ import type {
 	ProjectPiSettings,
 	ProjectPrefs,
 	SessionSummary,
+	SubagentInfo,
 } from "@argon/shared";
 import {
 	type DefaultProjectTrust,
@@ -32,7 +33,12 @@ import { ExtensionConfigStore } from "./extension-config.ts";
 import { GitWatcher } from "./git.ts";
 import { log } from "./log.ts";
 import { MagpieHost } from "./magpie-host.ts";
-import { type ExtensionSessionHost, ManagedSession, type SessionTarget } from "./managed-session.ts";
+import {
+	type ExtensionSessionHost,
+	ManagedSession,
+	type SessionTarget,
+	type SubagentRuntimeOptions,
+} from "./managed-session.ts";
 import { McpConfigStore } from "./mcp-config.ts";
 import { ModelsConfigStore } from "./models-config.ts";
 import { PackageManagement } from "./package-management.ts";
@@ -53,6 +59,7 @@ import {
 	writePiSettings,
 	writeProjectSettings,
 } from "./settings.ts";
+import { discoverAgents, isSubagentSessionPath, toSubagentInfo } from "./subagent/index.ts";
 import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 
 /** pi's session directory (bootstrap.ts points PI_CODING_AGENT_SESSION_DIR at Argon's). */
@@ -75,6 +82,8 @@ export interface RegistryOptions {
 export class SessionRegistry {
 	private readonly sessions = new Map<string, ManagedSession>();
 	private readonly unloading = new Set<ManagedSession>();
+	/** Finished subagent sessions waiting for their last inspecting client to detach before unloading. */
+	private readonly releasableSubagents = new Set<string>();
 	/** In-flight opens keyed by session path, so concurrent opens share one load. */
 	private readonly opening = new Map<string, Promise<ManagedSession>>();
 	readonly gitWatcher = new GitWatcher((event) => this.broadcast(event));
@@ -354,7 +363,10 @@ export class SessionRegistry {
 		if (!existsSync(sessionPath)) throw new NotFoundError(`Session file not found: ${sessionPath}`);
 		const inFlight = this.opening.get(sessionPath);
 		if (inFlight) return inFlight;
-		const loading = this.load({ kind: "open", sessionPath }).finally(() => this.opening.delete(sessionPath));
+		const readOnly = isSubagentSessionPath(sessionPath, this.options.agentDir);
+		const loading = this.load({ kind: "open", sessionPath, ...(readOnly ? { readOnly: true } : {}) }).finally(() =>
+			this.opening.delete(sessionPath),
+		);
 		this.opening.set(sessionPath, loading);
 		return loading;
 	}
@@ -377,6 +389,7 @@ export class SessionRegistry {
 	}
 
 	async unload(sessionId: string): Promise<void> {
+		this.releasableSubagents.delete(sessionId);
 		const session = this.sessions.get(sessionId);
 		if (!session) return;
 		this.sessions.delete(sessionId);
@@ -531,6 +544,7 @@ export class SessionRegistry {
 		// New sessions have no file until their first reply; show them once something happened in them
 		// (a blank, idle session is not a conversation yet and stays out of the list).
 		for (const session of this.sessions.values()) {
+			if (session.isReadOnly) continue;
 			if (byId.has(session.sessionId)) continue;
 			const state = session.snapshot().state;
 			if (cwd && state.cwd !== cwd) continue;
@@ -551,6 +565,13 @@ export class SessionRegistry {
 			});
 		}
 		return [...byId.values()].sort((a, b) => b.modifiedAt - a.modifiedAt);
+	}
+
+	async listSubagents(cwd?: string): Promise<SubagentInfo[]> {
+		const targetCwd = cwd || process.cwd();
+		const projectTrusted = Boolean(cwd && existsSync(cwd) && this.isProjectTrusted(cwd));
+		const agents = await discoverAgents(targetCwd, { agentDir: this.options.agentDir, projectTrusted });
+		return agents.map(toSubagentInfo);
 	}
 
 	async listModels(cwd?: string): Promise<MethodResult<"models.list">> {
@@ -591,7 +612,9 @@ export class SessionRegistry {
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();
 		const sessions = [...this.sessions.values()];
+		await Promise.allSettled(sessions.filter((s) => s.isReadOnly && s.isRunning).map((s) => s.abort()));
 		this.sessions.clear();
+		this.releasableSubagents.clear();
 		await Promise.allSettled(sessions.map((s) => s.dispose()));
 		this.auth.dispose();
 		await this.magpie.dispose().catch(() => undefined);
@@ -660,10 +683,40 @@ export class SessionRegistry {
 			void this.unload(session.sessionId).catch((error) => log.error("shutdown unload failed", error));
 			return true;
 		},
+		spawnSubagent: async (config: SubagentRuntimeOptions) => {
+			if (config.resumeSessionPath) {
+				const existing = [...this.sessions.values()].find((s) => s.sessionPath === config.resumeSessionPath);
+				if (existing) {
+					if (existing.isRunning) {
+						throw new RequestError("conflict", "Cannot resume a subagent session that is currently running");
+					}
+					await this.unload(existing.sessionId);
+				}
+			}
+			const child = await this.loadWithResources({ kind: "subagent", config });
+			child.onClientDetached(() => {
+				if (this.releasableSubagents.has(child.sessionId) && !child.hasClients) {
+					void this.unload(child.sessionId).catch((error) => log.warn("subagent unload failed", error));
+				}
+			});
+			return child.asSubagentHandle();
+		},
+		releaseSubagent: (sessionId: string) => {
+			const child = this.sessions.get(sessionId);
+			if (!child) return;
+			this.releasableSubagents.add(sessionId);
+			if (!child.hasClients) {
+				void this.unload(sessionId).catch((error) => log.warn("subagent unload failed", error));
+			}
+		},
 	};
 
 	private register(session: ManagedSession): void {
 		this.sessions.set(session.sessionId, session);
+		if (session.isReadOnly) {
+			log.info(`subagent session loaded ${session.sessionId} (${session.snapshot().state.cwd})`);
+			return;
+		}
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
 		// Run state changes affect the session list (running dot, names, message counts).

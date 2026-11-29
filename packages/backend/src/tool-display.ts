@@ -1,6 +1,7 @@
-import type { ToolDisplay } from "@argon/shared";
+import type { SubagentRunItem, SubagentRunStatus, ToolDisplay } from "@argon/shared";
 
 import { patchedPaths } from "./apply-patch.ts";
+import { DEFAULT_AGENT } from "./subagent/agents.ts";
 
 function stringArg(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
@@ -109,7 +110,99 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				.find((line) => line && !line.startsWith("// @options:"));
 			return { kind: "script", title, language: "javascript", source, summary: summary ?? "" };
 		}
+		case "subagent": {
+			const tasks = Array.isArray(args.tasks) ? args.tasks : undefined;
+			if (tasks && tasks.length > 0) {
+				const runs: SubagentRunItem[] = tasks
+					.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+					.map((item, idx) => ({
+						index: tasks.length > 1 ? idx + 1 : undefined,
+						agent: stringArg(item.agent) || DEFAULT_AGENT,
+						task: stringArg(item.task) || "",
+						status: "queued" as const,
+					}));
+				if (runs.length > 0) {
+					return {
+						kind: "subagent",
+						title,
+						mode: "parallel",
+						runs,
+						summary: `${runs.length} subagents`,
+					};
+				}
+			}
+			const task = stringArg(args.task);
+			if (task) {
+				const agent = stringArg(args.agent) || DEFAULT_AGENT;
+				const firstLine = (task.trim().split(/\r?\n/, 1)[0] ?? "").slice(0, 120);
+				return {
+					kind: "subagent",
+					title,
+					mode: "single",
+					runs: [{ agent, task, status: "queued" }],
+					summary: `${agent}: ${firstLine}`,
+				};
+			}
+			break;
+		}
 	}
+}
+
+const SUBAGENT_STATUSES = new Set<SubagentRunStatus>(["queued", "running", "done", "failed", "aborted"]);
+
+/** Build a structured `subagent` ToolDisplay from a tool partial/final result's `details`. */
+export function subagentDisplayFromResult(result: unknown): ToolDisplay | undefined {
+	const details = (result as { details?: unknown } | null | undefined)?.details;
+	if (!details || typeof details !== "object") return undefined;
+	const d = details as { mode?: unknown; results?: unknown };
+	if (!Array.isArray(d.results) || d.results.length === 0) return undefined;
+
+	const runs: SubagentRunItem[] = [];
+	for (const raw of d.results) {
+		if (!raw || typeof raw !== "object") continue;
+		const r = raw as Record<string, unknown>;
+		const agent = typeof r.agent === "string" ? r.agent : undefined;
+		if (!agent) continue;
+		const status: SubagentRunStatus =
+			typeof r.status === "string" && SUBAGENT_STATUSES.has(r.status as SubagentRunStatus)
+				? (r.status as SubagentRunStatus)
+				: r.error
+					? "failed"
+					: "done";
+		const summaryObj = r.summary as { changedFiles?: unknown[]; failedCommands?: unknown } | undefined;
+		const artifactPaths = r.artifactPaths as { jsonlPath?: unknown } | undefined;
+		const sessionPath =
+			typeof r.sessionPath === "string"
+				? r.sessionPath
+				: typeof artifactPaths?.jsonlPath === "string"
+					? artifactPaths.jsonlPath
+					: undefined;
+		runs.push({
+			...(typeof r.index === "number" ? { index: r.index } : {}),
+			agent,
+			task: typeof r.task === "string" ? r.task : "",
+			status,
+			...(typeof r.sessionId === "string" ? { sessionId: r.sessionId } : {}),
+			...(sessionPath ? { sessionPath } : {}),
+			...(typeof r.model === "string" ? { model: r.model } : {}),
+			...(typeof r.thinkingLevel === "string" ? { thinkingLevel: r.thinkingLevel } : {}),
+			...(typeof r.tokens === "number" && r.tokens > 0 ? { tokens: r.tokens } : {}),
+			...(typeof r.durationMs === "number" && r.durationMs > 0 ? { durationMs: r.durationMs } : {}),
+			...(Array.isArray(summaryObj?.changedFiles) ? { changedFileCount: summaryObj.changedFiles.length } : {}),
+			...(typeof summaryObj?.failedCommands === "number" && summaryObj.failedCommands > 0
+				? { failedCommandCount: summaryObj.failedCommands }
+				: {}),
+			...(typeof r.error === "string" && r.error ? { error: r.error } : {}),
+		});
+	}
+	if (runs.length === 0) return undefined;
+	const mode = d.mode === "parallel" || runs.length > 1 ? "parallel" : "single";
+	const first = runs[0]!;
+	const summary =
+		mode === "parallel"
+			? `${runs.length} subagents`
+			: `${first.agent}: ${(first.task.trim().split(/\r?\n/, 1)[0] ?? "").slice(0, 120)}`;
+	return { kind: "subagent", title: "subagent", mode, runs, summary };
 }
 
 export function describeToolCall(name: string, args: unknown): ToolDisplay {
