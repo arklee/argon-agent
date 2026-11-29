@@ -435,6 +435,8 @@ export const zhCN = {
 		showEnabled: "仅显示已启用的模型",
 	},
 	notifications: {
+		backendError: "backend 遇到未处理的错误，已继续运行：{{error}}",
+		backendRestarting: "backend 连续出错，正在重启，运行中的任务会中断：{{error}}",
 		answered: "此请求已回复或已过期",
 		connectToSend: "连接后端后才能发送消息",
 		createSession: "无法创建会话：{{error}}",

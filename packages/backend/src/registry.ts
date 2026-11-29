@@ -607,7 +607,7 @@ export class SessionRegistry {
 		session.resumeAfterRegister();
 	}
 
-	private broadcast(event: GlobalEvent): void {
+	broadcast(event: GlobalEvent): void {
 		for (const listener of this.globalListeners) listener(event);
 	}
 }

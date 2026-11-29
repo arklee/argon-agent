@@ -10,7 +10,7 @@ Argon 的 backend 是一个进程，所有会话共享（D2、D3）：
 
 - `SessionRegistry` 持有全部 `ManagedSession`，每个会话一个 `AgentSessionRuntime`。
 - 共用一个 `ModelRuntime`（读写 `$ARGON_HOME/agent/auth.json`）。
-- backend 和 desktop 都没有注册 `uncaughtException` / `unhandledRejection` 处理（2026-11-29 grep 确认）：一个未捕获的异常会结束整个 backend，所有会话同时中断，运行中的任务丢失。
+- ~~backend 没有注册 `uncaughtException` / `unhandledRejection` 处理~~：2026-11-29 已加全局兜底（`backend/src/crash-guard.ts`），见下文“先做的低成本措施”第 1 条。desktop main 进程仍没有。
 - desktop 在本机 backend 意外退出后会自动重启它：间隔 1 秒，最多 3 次，超过后退出应用（`packages/desktop/src/main.ts` 的 `worker.on("exit")`）。计数不会随时间清零。
 
 ## 每个会话一个子进程的好处
@@ -31,14 +31,14 @@ Argon 的 backend 是一个进程，所有会话共享（D2、D3）：
 
 ## 先做的低成本措施
 
-1. **全局兜底：** 注册 `uncaughtException` / `unhandledRejection`，记日志；能归属到某个会话的错误只把那个会话标为失败，backend 继续运行。无法归属时再决定是否退出。
+1. **全局兜底（已做，2026-11-29）：** 注册 `uncaughtException` / `unhandledRejection`，记日志并发 `backend_error` 事件，前端弹提示，backend 继续运行。60 秒内 5 次未捕获异常时视为进程已坏：先关闭 backend（最多等 5 秒），再以退出码 1 退出，由 desktop / systemd / 常驻服务重启。Promise 拒绝不计入，永不导致退出。错误归属到具体会话还没做：Node 在这两个事件里拿不到可靠的异步上下文，需要各会话入口自己 try/catch。
 2. **完善自动重启：** desktop 已有重启（见“现状”），可考虑加退避、在稳定运行一段时间后清零计数，并在界面上提示“backend 已重启，运行中的任务已中断”。mirror 已能处理 backend 重启后 seq 从头计数的情况（边界 5）。远端常驻服务同样需要监督。
 
 真的出现“一个会话拖慢或拖垮其他会话”的实际案例后，再按上面的方式做进程隔离。
 
 ## 待讨论
 
-1. 全局兜底在无法归属会话时的策略：继续运行还是退出后由上层重启。
+1. ~~全局兜底在无法归属会话时的策略~~ 已定（2026-11-29）：继续运行，短时间内连续出错才退出重启。
 2. 本机重启是否加退避、计数何时清零；远端常驻服务由 systemd 重启还是 runtime 自己监督。
 3. 如果将来做隔离，粒度按会话、按项目还是只隔离用户扩展。
 4. 是否先做一次实测：多会话并发时的事件循环延迟和内存占用，作为是否需要隔离的依据。

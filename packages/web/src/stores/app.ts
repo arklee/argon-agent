@@ -247,6 +247,10 @@ export const useApp = create<AppState>((set, get) => ({
 			}),
 			c.onGlobalEvent((event) => {
 				useSettings.getState().onGlobalEvent(event);
+				if (event.type === "backend_error") {
+					const key = event.fatal ? "notifications.backendRestarting" : "notifications.backendError";
+					toast.error(t(key, { error: event.message }), { id: `backend-error:${event.message}` });
+				}
 				if (event.type === "providers_changed") {
 					void get().refreshModels();
 					refreshActiveModelScope();

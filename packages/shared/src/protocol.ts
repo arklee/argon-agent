@@ -809,7 +809,13 @@ export type GlobalEvent =
 	 */
 	| { type: "git_changed"; repoRoot: string }
 	/** Terminals were created, exited or closed under `cwd` (re-query terminal.list). */
-	| { type: "terminals_changed"; cwd: string };
+	| { type: "terminals_changed"; cwd: string }
+	/**
+	 * The backend caught an uncaught exception or unhandled rejection and kept running (repeats of the
+	 * same message are throttled). `fatal`: too many in a short time; it is closing and its supervisor
+	 * restarts it, so running turns end.
+	 */
+	| { type: "backend_error"; message: string; fatal: boolean };
 
 // ---------------------------------------------------------------------------
 // Request/response methods

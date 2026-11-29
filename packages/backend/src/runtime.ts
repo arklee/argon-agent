@@ -1,4 +1,5 @@
 import { loadConfig } from "./config.ts";
+import { installCrashGuard } from "./crash-guard.ts";
 import { configureHttpDispatcher } from "./http-proxy.ts";
 import { SessionRegistry } from "./registry.ts";
 import { sandboxFor } from "./sandbox.ts";
@@ -24,16 +25,21 @@ export async function startBackend() {
 		throw error;
 	});
 
-	return {
-		config,
-		url: server.url,
-		async close(): Promise<void> {
+	let closing: Promise<void> | undefined;
+	const close = () => {
+		closing ??= (async () => {
+			removeCrashGuard();
 			try {
 				await server.close();
 			} finally {
 				await registry.dispose();
 				await sandbox.dispose();
 			}
-		},
+		})();
+		return closing;
 	};
+	// From here on a stray exception no longer ends every session (docs/process-isolation.md).
+	const removeCrashGuard = installCrashGuard({ broadcast: (event) => registry.broadcast(event), close });
+
+	return { config, url: server.url, close };
 }

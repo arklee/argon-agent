@@ -440,6 +440,8 @@ export const en = {
 		showEnabled: "Show enabled models only",
 	},
 	notifications: {
+		backendError: "The backend hit an unexpected error and kept running: {{error}}",
+		backendRestarting: "The backend hit repeated errors and is restarting; running tasks will stop: {{error}}",
 		answered: "This request was already answered or has expired",
 		connectToSend: "Connect to the backend to send a message",
 		createSession: "Could not create session: {{error}}",

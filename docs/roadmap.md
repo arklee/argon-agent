@@ -282,7 +282,7 @@
 
 ## 技术债与已知问题
 
-- [ ] backend 没有 `uncaughtException` / `unhandledRejection` 兜底，一个未捕获异常会中断所有会话（desktop 会重启本机 backend，但运行中的任务都会丢失）。低成本措施和是否做会话进程隔离见 [process-isolation.md](process-isolation.md)（草案，待讨论）
+- [x] backend 全局异常兜底（2026-11-29，`crash-guard.ts`，装在 `startBackend` 里，dev、桌面、远程常驻服务都覆盖）：未捕获异常和未处理的 Promise 拒绝只记日志并发 `backend_error` 事件给前端提示，backend 继续运行；60 秒内 5 次未捕获异常才认为进程已坏，先尝试关闭（最多 5 秒）再以 1 退出，交给上层重启。未做：把错误归属到具体会话（只让那个会话失败）；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md) 待讨论第 2 条）
 - [ ] `apply-patch.test.ts` 的 “replans inside pi's mutation queue” 在整套测试并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；2026-11-29 远程改动期间观察到两次，与远程代码无关，待查是否共用临时文件或依赖时序
 - [x] v0.1.4 的 CI / Release 被 Markdown 格式检查阻断：修正 decisions D21 列表段落缩进；Release 的打包任务此前尚未执行。
 - [ ] 排查 `apply-patch.test.ts` 的 mutation queue 用例偶发失败：扩展管理回归时一次全量运行报 `Failed to find expected lines in a: two`，单独重跑及随后两次全量均通过；尚未确定触发条件。
