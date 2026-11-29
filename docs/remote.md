@@ -81,7 +81,7 @@ main 端把 SSH / wsl.exe 子进程的 stdio 包成 Duplex，用 `ws` 的 `creat
 
 ### SSH
 
-使用系统 OpenSSH 和已有 Host alias，复用密钥/ssh-agent 认证及 ProxyJump 等配置。用 `ssh -G <alias>` 解析实际生效的 hostname/user/port 作为身份绑定依据。Percho 固定 `-oControlMaster=no -oControlPath=none` 以隔离连接；Argon 可以考虑沿用用户自己的 ControlMaster 以加快重连，但需在原型中确认复用连接被关闭时 bridge 的行为，再决定默认值。第一版要求用户事先在终端完成主机指纹确认和非交互认证；不保存 SSH 密码、不跳过主机校验、不默认转发 agent。别名发现只读配置，不为列出候选执行 Match exec 或连接服务器；实际连接使用用户选中的配置。
+使用系统 OpenSSH 和已有 Host alias，复用密钥/ssh-agent 认证及 ProxyJump 等配置。用 `ssh -G <alias>` 解析实际生效的 hostname/user/port 作为身份绑定依据。Percho 固定 `-oControlMaster=no -oControlPath=none` 以隔离连接；Argon 可以考虑沿用用户自己的 ControlMaster 以加快重连，但需在原型中确认复用连接被关闭时 bridge 的行为，再决定默认值。第一版要求用户事先在终端完成主机指纹确认和非交互认证；不保存 SSH 密码、不跳过主机校验、不默认转发 agent（后续 GUI 内新增主机、指纹确认与密码引导免密方案草案见 [ssh-onboarding.md](ssh-onboarding.md)）。别名发现只读配置，不为列出候选执行 Match exec 或连接服务器；实际连接使用用户选中的配置。
 
 探测目标 OS、CPU、libc、私有安装目录和已有服务；安装前再次核验目标身份。由于随包带 Node，探测不能像 Percho 那样用 `node -e`：探测脚本必须是纯 POSIX sh（`uname -s/-m`、`getconf GNU_LIBC_VERSION`、`command -v`、`$HOME` 的 realpath、已安装版本、socket 是否可达、logind linger 状态），且不创建目录、不启动 runtime。设置 SSH 超时/保活，同时做应用握手与心跳，不能把 SSH 进程仍在运行当成 backend 可用。失败区分网络、认证、主机密钥、平台不支持、版本不兼容和服务占用。
 
