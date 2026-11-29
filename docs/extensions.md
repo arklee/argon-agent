@@ -24,7 +24,8 @@
 
 复用 pi SDK 的 `DefaultPackageManager`，支持 npm（`npm:包名`，可带版本）、Git（`git:`、HTTPS、SSH URL）和后端绝对路径（安装时也支持 `~/`）。只管理全局配置，不读取项目包声明，不修改 `.pi` 配置。旧后端未声明 `packages.manage` 能力时不显示安装框和包分组，扩展全部归入“独立扩展”。
 
-- npm 包需要后端可用的 npm，或 pi 全局 `npmCommand` 配置的包管理器；Git 来源还需 git。桌面内嵌 Node/pi SDK 不等于内置 npm/git。本机连接在本机安装这些工具，SSH 在服务器安装，WSL 在对应发行版安装。页面检查后端 PATH；调整 PATH 后可能需要重启后端。PATH 检查只证明命令存在，运行故障会显示在操作详情。
+- **安装 npm 包用什么：** 按顺序选第一个可用的：pi 全局设置 `npmCommand` → 后端 PATH 里的 npm → 后端已有的 Bun（`MAGPIE_PI_BUN` 或已安装的兼容版本）→ Argon 托管的 Bun（与社区插件共用一份）→ 都没有时，第一次安装 npm 包时自动下载托管 Bun（下载源同“社区提供方”的设置或 `ARGON_BUN_MIRROR`，操作卡片显示下载进度）。用户因此不必安装 Node.js / npm。Bun 是 pi 原生支持的包管理器；Argon 只在内存里覆盖 `npmCommand`，不写入 settings.json，也不影响 pi CLI。会话启动时补装缺失的包只用已有的 Bun，不会触发下载。Git 来源仍需后端有 git（依赖由上述包管理器安装）。页面显示当前用哪个，以及 git 是否可用；调整 PATH 后可能需要重启后端。
+- **Bun 与 npm 的差异：** Bun 默认不执行依赖的安装脚本（postinstall 等），只有 Bun 内置白名单里的常见包（如 esbuild、sharp）例外，被拦下时只在输出里提示；需要安装脚本的包请装 npm，或在 pi 设置里配置 `npmCommand`。Bun 没有 `npm view`，pi 查不到新版本时会直接重装 `@latest`，所以“更新”每次都会重新安装。
 - 本地路径只是登记引用，不复制文件、不自动安装本地依赖。修改源目录后使用“重载 / 重试”；“移除”仅删除配置，保留源码。
 - 更新针对选定的全局包，不更新 pi 本身，也不升级 Argon。固定版本/ref 沿用 pi 的语义，不自动改成最新版。
 - 卸载会删除整个 npm/Git 包，包括其中的扩展、技能、提示词、主题。扩展开关记录保留，重新安装后继续生效（停用的仍是停用，可以直接打开）。

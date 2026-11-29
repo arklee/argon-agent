@@ -922,7 +922,7 @@ export const zhCN = {
 			uninstall: "卸载",
 			detach: "移除",
 			requirements:
-				"安装到当前连接的后端，使用其 npm（或已配置的包管理器），Git 来源还需要 git。包可能执行安装脚本和扩展代码。需所有对话空闲。",
+				"安装到当前连接的后端。npm 包使用后端的 npm，没有 npm 时改用 Bun（首次使用时自动下载，下载源同“社区提供方”中的设置）；Git 来源还需要 git。包可能执行安装脚本和扩展代码。需所有对话空闲。",
 			toolReady: "已找到 {{name}}",
 			toolMissing: "未找到 {{name}}",
 			install_running: "正在安装",
@@ -934,6 +934,14 @@ export const zhCN = {
 			uninstall_running: "正在卸载",
 			uninstall_succeeded: "已卸载",
 			uninstall_failed: "卸载失败",
+			preparingBun: "正在下载 Bun 以安装 npm 包",
+			manager: {
+				configured: "npm 包：{{name}}（pi npmCommand）",
+				npm: "npm 包：npm",
+				"bun-system": "npm 包：Bun {{version}}",
+				"bun-managed": "npm 包：Bun {{version}}（Argon 管理）",
+				"bun-download": "未找到 npm；首次安装 npm 包时将自动下载 Bun",
+			},
 			reloading: "正在重载对话…",
 			reloadFailed: "包已变更，但部分对话重载失败，请点击“重载 / 重试”。",
 			details: "详情",
@@ -962,6 +970,8 @@ export const zhCN = {
 			tabInstalled: "已安装",
 			tabInstalledCount: "已安装 · {{count}}",
 			openai: "OpenAI 专属",
+			applyPatchDescription:
+				"GPT-5 及以上模型用一个补丁工具代替 edit 和 write 修改文件，其他模型不受影响。从下一轮开始生效。",
 			openaiAllDisabled: "下面三个扩展都已停用，此设置不起作用。",
 			packages: "包",
 			standalone: "独立扩展",
@@ -969,8 +979,6 @@ export const zhCN = {
 			enable: "启用 {{name}}",
 			empty: "尚未安装任何内容，可在上方安装包。",
 			reload: "重载 / 重试",
-			applyPatchDescription:
-				"GPT-5 及以上模型用一个补丁工具代替 edit 和 write 修改文件，其他模型不受影响。从下一轮开始生效。",
 			refresh: "刷新",
 			pending: "{{count}} 个对话等待重载。若重载失败，请点击“重载 / 重试”。",
 			cancel: "取消",

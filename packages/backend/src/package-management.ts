@@ -1,36 +1,19 @@
 /** Global package operations use pi's installer, without a CLI or terminal UI. */
-import { accessSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { GlobalPackageInfo, MethodParams, PackageOperation, PackagesStatus } from "@argon/shared";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import {
+	applyPackageManager,
+	commandAvailable,
+	type PackageBunHost,
+	selectPackageManager,
+} from "./package-manager-command.ts";
 import { packageKind } from "./package-source.ts";
 import { RequestError } from "./request-error.ts";
 
 export { packageKind } from "./package-source.ts";
-
-/** Probe executables without invoking a shell or running user configuration just to render settings. */
-export function commandAvailable(command: string): boolean {
-	const paths =
-		isAbsolute(command) || /[\\/]/.test(command)
-			? [resolve(command)]
-			: (process.env.PATH ?? "")
-					.split(delimiter)
-					.filter(Boolean)
-					.map((dir) => join(dir, command));
-	const suffixes =
-		process.platform === "win32" ? ["", ...(process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";")] : [""];
-	return paths.some((path) =>
-		suffixes.some((suffix) => {
-			try {
-				accessSync(path + suffix, process.platform === "win32" ? constants.F_OK : constants.X_OK);
-				return statSync(path + suffix).isFile();
-			} catch {
-				return false;
-			}
-		}),
-	);
-}
 
 const defaults = {
 	createManager(agentDir: string) {
@@ -42,10 +25,13 @@ const defaults = {
 		return {
 			settingsManager,
 			manager: new DefaultPackageManager({ cwd: agentDir, agentDir, settingsManager, commandOutput: "capture" }),
-			npmCommand: settingsManager.getNpmCommand()?.[0] || "npm",
 		};
 	},
 	commandAvailable,
+	bunForPackages: async () => undefined as Awaited<ReturnType<PackageBunHost["bunForPackages"]>>,
+	ensureManagedBun: async (_onProgress: (progress: { received: number; total?: number }) => void): Promise<string> => {
+		throw new Error("Managed Bun host is unavailable");
+	},
 };
 
 export class PackageManagement {
@@ -72,7 +58,9 @@ export class PackageManagement {
 	}
 
 	async status(): Promise<PackagesStatus> {
-		const { manager, npmCommand } = this.deps.createManager(this.agentDir);
+		const { manager, settingsManager } = this.deps.createManager(this.agentDir);
+		const packageManager = await selectPackageManager(this.agentDir, this.deps);
+		applyPackageManager(settingsManager, packageManager);
 		const resolved = await manager.resolve(async () => "skip");
 		return {
 			items: manager
@@ -99,7 +87,8 @@ export class PackageManagement {
 							: undefined,
 					};
 				}),
-			tools: [...new Set([npmCommand, "git"])].map((name) => ({ name, available: this.deps.commandAvailable(name) })),
+			packageManager,
+			tools: ["git"].map((name) => ({ name, available: this.deps.commandAvailable(name) })),
 			operation: this.latest ? structuredClone(this.latest) : undefined,
 		};
 	}
@@ -146,7 +135,7 @@ export class PackageManagement {
 		this.running = Promise.resolve().then(async () => {
 			try {
 				mkdirSync(this.agentDir, { recursive: true });
-				const { manager, npmCommand, settingsManager } = this.deps.createManager(this.agentDir);
+				const { manager, settingsManager } = this.deps.createManager(this.agentDir);
 				if (
 					params.action !== "install" &&
 					!manager.listConfiguredPackages().some((p) => p.scope === "user" && p.source === source)
@@ -155,13 +144,29 @@ export class PackageManagement {
 				const kind = packageKind(source);
 				if (params.action === "update" && kind === "local")
 					throw new Error("Local packages are updated in their source directory");
-				const required =
-					kind === "npm" ? [npmCommand] : kind === "git" && params.action !== "uninstall" ? ["git", npmCommand] : [];
-				for (const name of required)
-					if (!this.deps.commandAvailable(name))
-						throw new Error(
-							`Required command not found on the backend: ${name}. Install it in this environment and restart the backend if PATH changed.`,
-						);
+				const needsManager = kind === "npm" || (kind === "git" && params.action !== "uninstall");
+				if (kind === "git" && params.action !== "uninstall" && !this.deps.commandAvailable("git"))
+					throw new Error(
+						"Required command not found on the backend: git. Install it in this environment and restart the backend if PATH changed.",
+					);
+				let choice = await selectPackageManager(this.agentDir, this.deps);
+				if (needsManager && choice.kind === "bun-download") {
+					operation.phase = "prepare";
+					this.callbacks.changed();
+					let last = -Infinity;
+					const command = await this.deps.ensureManagedBun((progress) => {
+						operation.download = { ...progress };
+						const now = performance.now();
+						if (now - last >= 250) {
+							last = now;
+							this.callbacks.changed();
+						}
+					});
+					choice = { kind: "bun-managed", command };
+					operation.phase = "package";
+					this.callbacks.changed();
+				}
+				applyPackageManager(settingsManager, choice);
 				manager.setProgressCallback((event) => {
 					operation.messages.push((event.message || `${event.action}: ${event.type}`).slice(0, 2000));
 					operation.messages = operation.messages.slice(-30);

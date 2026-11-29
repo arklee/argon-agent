@@ -599,15 +599,32 @@ export interface PackageOperation {
 	action: "install" | "update" | "uninstall";
 	source: string;
 	state: "running" | "succeeded" | "failed";
-	phase: "package" | "reload" | "done";
+	/** "prepare": downloading Bun to install npm packages with (see `PackageManagerInfo`). */
+	phase: "prepare" | "package" | "reload" | "done";
+	/** Bun download progress during the "prepare" phase. */
+	download?: { received: number; total?: number };
 	messages: string[];
 	error?: string;
 	/** Package mutation succeeded, but conversations could not all reload. */
 	reloadError?: string;
 }
 
+/**
+ * What installs npm packages (npm sources, and the dependencies of Git sources) on the backend, in order of
+ * preference: pi's `npmCommand` setting, npm on PATH, an installed Bun, Argon's managed Bun (shared with
+ * community plugins), or none yet — then the first npm install downloads the managed Bun.
+ */
+export interface PackageManagerInfo {
+	kind: "configured" | "npm" | "bun-system" | "bun-managed" | "bun-download";
+	/** Command or path, for display. Absent for "bun-download". */
+	command?: string;
+	version?: string;
+}
+
 export interface PackagesStatus {
 	items: GlobalPackageInfo[];
+	packageManager: PackageManagerInfo;
+	/** Other required commands; currently only git (Git sources). */
 	tools: { name: string; available: boolean }[];
 	operation?: PackageOperation;
 }

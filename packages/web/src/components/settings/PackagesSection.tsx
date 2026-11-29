@@ -1,6 +1,13 @@
-import type { GlobalPackageInfo, MethodParams, PackageOperation, PackagesStatus } from "@argon/shared";
+import type {
+	GlobalPackageInfo,
+	MethodParams,
+	PackageManagerInfo,
+	PackageOperation,
+	PackagesStatus,
+} from "@argon/shared";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DownloadProgress } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getClient, useApp } from "@/stores/app";
@@ -136,11 +143,12 @@ export function InstallPackage({ packages }: { packages: Packages }) {
 				{status && (
 					<>
 						{" "}
-						{status.tools
-							.map((tool) =>
+						{[
+							managerLabel(status.packageManager, t),
+							...status.tools.map((tool) =>
 								t(`settings.packages.${tool.available ? "toolReady" : "toolMissing"}`, { name: tool.name }),
-							)
-							.join(" · ")}
+							),
+						].join(" · ")}
 					</>
 				)}
 			</p>
@@ -154,20 +162,31 @@ export function InstallPackage({ packages }: { packages: Packages }) {
 	);
 }
 
+/** What installs npm packages on the backend, e.g. "npm" or "Bun 1.4.2 (managed by Argon)". */
+function managerLabel(manager: PackageManagerInfo, t: (key: string, options?: object) => string): string {
+	const name = manager.version ? `${manager.command ?? ""} ${manager.version}`.trim() : (manager.command ?? "");
+	return t(`settings.packages.manager.${manager.kind}`, { name, version: manager.version ?? "" });
+}
+
 function OperationCard({ operation }: { operation: PackageOperation }) {
 	const { t } = useTranslation();
 	return (
 		<div role="status" className="space-y-1 rounded-md bg-muted/60 p-3 text-xs">
 			<div className="flex gap-1.5">
 				<span className={operation.state === "failed" ? "text-destructive" : undefined}>
-					{operation.phase === "reload"
-						? t("settings.packages.reloading")
-						: t(`settings.packages.${operation.action}_${operation.state}`)}
+					{operation.state === "running" && operation.phase === "prepare"
+						? t("settings.packages.preparingBun")
+						: operation.phase === "reload"
+							? t("settings.packages.reloading")
+							: t(`settings.packages.${operation.action}_${operation.state}`)}
 				</span>
 				<span className="min-w-0 truncate font-mono text-muted-foreground" title={operation.source}>
 					{operation.source}
 				</span>
 			</div>
+			{operation.state === "running" && operation.phase === "prepare" && (
+				<DownloadProgress received={operation.download?.received} total={operation.download?.total} />
+			)}
 			{operation.error && <p className="whitespace-pre-wrap break-words text-destructive">{operation.error}</p>}
 			{operation.reloadError && (
 				<p className="whitespace-pre-wrap break-words text-destructive">

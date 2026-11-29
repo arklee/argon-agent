@@ -106,26 +106,33 @@ export class SessionRegistry {
 		void this.searchTools.start().catch((error) => log.warn("Search tool startup", error));
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
-		this.packages = new PackageManagement(options.agentDir, {
-			reserve: () => {
-				if (
-					this.packageReservation ||
-					this.resourceUsers ||
-					this.unloading.size ||
-					[...this.sessions.values()].some((s) => !s.canChangePackages)
-				)
-					throw new RequestError(
-						"conflict",
-						"Wait for all conversations and configuration changes to finish before managing packages",
-					);
-				this.packageReservation = true;
-				return () => {
-					this.packageReservation = false;
-				};
+		this.packages = new PackageManagement(
+			options.agentDir,
+			{
+				reserve: () => {
+					if (
+						this.packageReservation ||
+						this.resourceUsers ||
+						this.unloading.size ||
+						[...this.sessions.values()].some((s) => !s.canChangePackages)
+					)
+						throw new RequestError(
+							"conflict",
+							"Wait for all conversations and configuration changes to finish before managing packages",
+						);
+					this.packageReservation = true;
+					return () => {
+						this.packageReservation = false;
+					};
+				},
+				reload: () => this.reloadExtensions(),
+				changed: () => this.broadcast({ type: "packages_changed" }),
 			},
-			reload: () => this.reloadExtensions(),
-			changed: () => this.broadcast({ type: "packages_changed" }),
-		});
+			{
+				bunForPackages: () => this.magpie.bunForPackages(),
+				ensureManagedBun: (progress) => this.magpie.ensureManagedBun(progress),
+			},
+		);
 		this.prefs = new SessionPrefs(options.argonHome);
 		const sessions = this.sessions;
 		const unloading = this.unloading;
@@ -599,6 +606,7 @@ export class SessionRegistry {
 		let revision = this.trustRevision;
 		let extensionRevision = this.extensionConfig.revision;
 		const session = await ManagedSession.load(target, {
+			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,

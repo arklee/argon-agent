@@ -944,7 +944,7 @@ export const en = {
 			uninstall: "Uninstall",
 			detach: "Remove",
 			requirements:
-				"Installs on the connected backend with its npm (or configured package manager); Git sources also need git. Packages may run install scripts and extension code. All conversations must be idle.",
+				"Installs on the backend. npm packages use its npm, or Bun when npm is missing (Argon downloads Bun on first use, from the source chosen under Community providers); Git sources also need git. Packages may run install scripts and extension code. All conversations must be idle.",
 			toolReady: "{{name}} found",
 			toolMissing: "{{name}} not found",
 			install_running: "Installing",
@@ -956,6 +956,14 @@ export const en = {
 			uninstall_running: "Uninstalling",
 			uninstall_succeeded: "Uninstalled",
 			uninstall_failed: "Uninstall failed",
+			preparingBun: "Downloading Bun to install npm packages",
+			manager: {
+				configured: "npm packages: {{name}} (pi npmCommand)",
+				npm: "npm packages: npm",
+				"bun-system": "npm packages: Bun {{version}}",
+				"bun-managed": "npm packages: Bun {{version}} (managed by Argon)",
+				"bun-download": "npm not found; Bun will be downloaded on first npm install",
+			},
 			reloading: "Reloading conversations…",
 			reloadFailed: "The package changed, but some conversations could not reload. Use Reload / retry.",
 			details: "Details",
@@ -985,6 +993,8 @@ export const en = {
 			tabInstalled: "Installed",
 			tabInstalledCount: "Installed · {{count}}",
 			openai: "OpenAI-only",
+			applyPatchDescription:
+				"GPT-5 and later edit files with one patch tool instead of edit and write; other models are unaffected. Takes effect from the next turn.",
 			openaiAllDisabled: "All three extensions below are off, so this setting has no effect.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
@@ -992,8 +1002,6 @@ export const en = {
 				"Extension files in the backend's extensions folder or listed in its settings. Turn them off here; their files are never deleted.",
 			enable: "Enable {{name}}",
 			empty: "Nothing installed yet. Install a package above.",
-			applyPatchDescription:
-				"GPT-5 and later edit files with one patch tool instead of edit and write; other models are unaffected. Takes effect from the next turn.",
 			reload: "Reload / retry",
 			refresh: "Refresh",
 			pending: "{{count}} conversation(s) awaiting reload. If reloading failed, use Reload / retry.",

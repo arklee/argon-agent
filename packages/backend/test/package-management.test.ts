@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import {
 	CONFIG_DIR_NAME,
 	DefaultPackageManager,
@@ -117,10 +117,10 @@ it("holds the reservation through installation and reload, deduplicates retries 
 it("reports missing backend commands without starting installation and releases the reservation", async () => {
 	service = new PackageManagement(agentDir, { reserve, reload, changed }, { commandAvailable: () => false });
 	const install = vi.spyOn(DefaultPackageManager.prototype, "installAndPersist");
-	service.start({ requestId: "missing", action: "install", source: "npm:example" });
+	service.start({ requestId: "missing", action: "install", source: "git:github.com/example/package" });
 	expect(await finished()).toMatchObject({
 		state: "failed",
-		error: expect.stringContaining("not found on the backend: npm"),
+		error: expect.stringContaining("not found on the backend: git"),
 	});
 	expect(install).not.toHaveBeenCalled();
 	expect(reload).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ it("does not claim success when SDK settings persistence reports an error", asyn
 		agentDir,
 		{ reserve, reload, changed },
 		{
-			createManager: () => ({ manager, settingsManager, npmCommand: "npm" }),
+			createManager: () => ({ manager, settingsManager }),
 		},
 	);
 	service.start({ requestId: "disk", action: "install", source: root });
@@ -369,3 +369,112 @@ it("preserves the maintenance classification of every existing protocol method",
 		expect(mode, method).toBe(previouslyBlocked ? "exclusive" : "free");
 	}
 });
+
+it("prepares Bun with progress, applies it to the real manager and never persists npmCommand", async () => {
+	const phases: string[] = [];
+	let finishDownload!: (path: string) => void;
+	const ensureManagedBun = vi.fn(async (progress: (p: { received: number; total?: number }) => void) => {
+		progress({ received: 10, total: 20 });
+		return new Promise<string>((resolve) => {
+			finishDownload = resolve;
+		});
+	});
+	service = new PackageManagement(
+		agentDir,
+		{ reserve, reload, changed },
+		{
+			commandAvailable: () => false,
+			ensureManagedBun,
+		},
+	);
+	const install = vi.spyOn(DefaultPackageManager.prototype, "install").mockImplementation(async function (
+		this: DefaultPackageManager,
+		source,
+	) {
+		// Exercise pi's actual argument selection and persistence without launching a process.
+		const manager = this as unknown as {
+			getNpmCommand(): { command: string };
+			getNpmInstallArgs(specs: string[], root: string): string[];
+		};
+		expect(manager.getNpmCommand().command).toBe("/managed/bun");
+		expect(manager.getNpmInstallArgs([source], agentDir)).toContain("--omit=peer");
+	});
+	changed.mockImplementation(() => {
+		void service.status().then((s) => phases.push(s.operation?.phase ?? ""));
+	});
+	service.start({ requestId: "bun", action: "install", source: "npm:fixture" });
+	await vi.waitFor(() => expect(ensureManagedBun).toHaveBeenCalledOnce());
+	expect((await service.status()).operation).toMatchObject({ phase: "prepare", download: { received: 10, total: 20 } });
+	expect(install).not.toHaveBeenCalled();
+	finishDownload("/managed/bun");
+	expect((await finished()).state).toBe("succeeded");
+	expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"))).toEqual({ packages: ["npm:fixture"] });
+	expect(phases).toContain("prepare");
+	expect(release).toHaveBeenCalledOnce();
+});
+
+it("reports failed Bun preparation and does not install or reload", async () => {
+	service = new PackageManagement(
+		agentDir,
+		{ reserve, reload, changed },
+		{
+			commandAvailable: () => false,
+			ensureManagedBun: async () => {
+				throw new Error("Failed to prepare Bun from https://mirror.example/bun: offline");
+			},
+		},
+	);
+	const install = vi.spyOn(DefaultPackageManager.prototype, "installAndPersist");
+	service.start({ requestId: "download-failure", action: "install", source: "npm:fixture" });
+	expect(await finished()).toMatchObject({
+		state: "failed",
+		error: expect.stringContaining("https://mirror.example/bun"),
+	});
+	expect(install).not.toHaveBeenCalled();
+	expect(reload).not.toHaveBeenCalled();
+	expect(release).toHaveBeenCalledOnce();
+});
+
+const realBun = (process.env.PATH ?? "")
+	.split(delimiter)
+	.map((dir) => join(dir, process.platform === "win32" ? "bun.exe" : "bun"))
+	.find((path) => existsSync(path));
+it.skipIf(!realBun)(
+	"installs and uninstalls a local npm-style package using real Bun with npm absent from PATH",
+	async () => {
+		const source = join(root, "bun-fixture");
+		mkdirSync(source);
+		writeFileSync(join(source, "package.json"), JSON.stringify({ name: "argon-bun-fixture", version: "1.0.0" }));
+		const oldPath = process.env.PATH;
+		const oldCache = process.env.BUN_INSTALL_CACHE_DIR;
+		process.env.BUN_INSTALL_CACHE_DIR = join(root, "bun-cache");
+		process.env.PATH = "";
+		try {
+			service = new PackageManagement(
+				agentDir,
+				{ reserve, reload, changed },
+				{
+					bunForPackages: async () => ({ kind: "bun-system", command: realBun! }),
+				},
+			);
+			const spec = `npm:argon-bun-fixture@file:${source}`;
+			service.start({ requestId: "real-bun", action: "install", source: spec });
+			{
+				const result = await finished();
+				expect(result.state, result.error).toBe("succeeded");
+			}
+			expect(existsSync(join(agentDir, "npm", "node_modules", "argon-bun-fixture", "package.json"))).toBe(true);
+			expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")).npmCommand).toBeUndefined();
+			service.start({ requestId: "real-bun-remove", action: "uninstall", source: spec });
+			{
+				const result = await finished();
+				expect(result.state, result.error).toBe("succeeded");
+			}
+		} finally {
+			if (oldCache === undefined) delete process.env.BUN_INSTALL_CACHE_DIR;
+			else process.env.BUN_INSTALL_CACHE_DIR = oldCache;
+			if (oldPath === undefined) delete process.env.PATH;
+			else process.env.PATH = oldPath;
+		}
+	},
+);

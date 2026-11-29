@@ -57,6 +57,7 @@ import { log } from "./log.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames, isGpt5Family } from "./model-family.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
+import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
 import {
 	createPermissionExtension,
 	isUnsandboxedBash,
@@ -95,6 +96,7 @@ const MAX_PENDING_WRITE_DIFFS = 100;
 const MAX_DIAGNOSTICS = 100;
 
 export interface ManagedSessionDeps {
+	packageBunHost?: PackageBunHost;
 	agentDir: string;
 	modelRuntime: ModelRuntime;
 	/** Default permission mode and persisted "always allow" rules. */
@@ -256,6 +258,11 @@ export class ManagedSession {
 			sessionStartEvent,
 		}) => {
 			const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+			await configureSessionPackageManager(
+				settingsManager,
+				agentDir,
+				deps.packageBunHost ?? { bunForPackages: async () => undefined },
+			);
 			const resolveReloadTrust = async ({ extensionsResult }: { extensionsResult: LoadExtensionsResult }) => {
 				trust.extensions = extensionsResult;
 				projectTrust = await deps.resolveProjectTrust(

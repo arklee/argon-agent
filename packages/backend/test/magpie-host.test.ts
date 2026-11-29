@@ -27,6 +27,7 @@ function setup(plugins: string[] = [], env: NodeJS.ProcessEnv = {}, prefs?: obje
 	}));
 	const prepare = vi.fn<typeof prepareBun>(async () => "fixture-bun");
 	const detect = vi.fn<typeof findBun>(async () => undefined);
+	const bunReady = vi.fn(async () => false);
 	const manager = vi.fn(() => ({
 		list: async () => plugins.map((spec) => ({ spec })),
 		mutate: vi.fn(),
@@ -35,7 +36,7 @@ function setup(plugins: string[] = [], env: NodeJS.ProcessEnv = {}, prefs?: obje
 	const host = new MagpieHost(runtime, home, (s) => statuses.push(s), vi.fn(), {
 		state: () => state,
 		env,
-		bunReady: async () => false,
+		bunReady,
 		prepareBun: prepare,
 		startMagpie,
 		manager,
@@ -43,6 +44,7 @@ function setup(plugins: string[] = [], env: NodeJS.ProcessEnv = {}, prefs?: obje
 	});
 	return {
 		detect,
+		bunReady,
 		manager,
 		host,
 		state,
@@ -180,4 +182,61 @@ it("uses the pinned executable independently of source and mirror", async () => 
 	});
 	await vi.waitFor(() => expect(startMagpie).toHaveBeenCalledWith(expect.objectContaining({ bun: "/pinned" })));
 	expect(prepare).not.toHaveBeenCalled();
+});
+
+it("package Bun selection prefers override and compatible system Bun without preparing", async () => {
+	const override = setup([], { MAGPIE_PI_BUN: "/override/bun" });
+	expect(await override.host.bunForPackages()).toEqual({ kind: "bun-system", command: "/override/bun" });
+	const system = setup();
+	await system.host.list();
+	system.detect.mockResolvedValue({ path: "/system/bun", version: "1.4.5", compatible: true });
+	expect(await system.host.bunForPackages()).toMatchObject({
+		kind: "bun-system",
+		command: "/system/bun",
+		version: "1.4.5",
+	});
+	system.detect.mockResolvedValue({ path: "/old/bun", version: "1.0.0", compatible: false });
+	expect(await system.host.bunForPackages()).toBeUndefined();
+	system.bunReady.mockResolvedValue(true);
+	expect(await system.host.bunForPackages()).toMatchObject({
+		kind: "bun-managed",
+		command: expect.stringContaining(system.state),
+		version: expect.any(String),
+	});
+	expect(system.prepare).not.toHaveBeenCalled();
+	expect(override.prepare).not.toHaveBeenCalled();
+});
+
+it("serializes package and plugin preparation and leaves disabled plugin preferences untouched", async () => {
+	const { host, prepare, file, startMagpie } = setup();
+	let finish!: (path: string) => void;
+	prepare.mockImplementation(async (options) => {
+		options?.onProgress?.({ received: 5, total: 10 });
+		return new Promise((resolve) => {
+			finish = resolve;
+		});
+	});
+	const progress = vi.fn();
+	const first = host.ensureManagedBun(progress);
+	await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+	expect(progress).toHaveBeenCalledWith({ received: 5, total: 10 });
+	expect((await host.list()).status.enabled).toBe(false);
+	expect(existsSync(file)).toBe(false);
+	const second = host.ensureManagedBun(vi.fn());
+	await host.enable();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(prepare).toHaveBeenCalledOnce();
+	finish("/managed/bun");
+	expect(await first).toBe("/managed/bun");
+	expect(await second).toBe("/managed/bun");
+	await vi.waitFor(() => expect(startMagpie).toHaveBeenCalledOnce());
+	await host.dispose();
+});
+
+it("names the resolved mirror base when package preparation fails", async () => {
+	const { host, prepare, file } = setup([], { ARGON_BUN_MIRROR: "https://mirror.example/bun" });
+	prepare.mockRejectedValue(new Error("offline"));
+	await expect(host.ensureManagedBun(vi.fn())).rejects.toThrow("https://mirror.example/bun");
+	expect(existsSync(file)).toBe(false);
+	expect((await host.list()).status.enabled).toBe(false);
 });

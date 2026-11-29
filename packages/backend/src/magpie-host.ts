@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { BunSource, PluginRuntimeStatus, PluginsStatus, SystemBunInfo } from "@argon/shared";
+import type { BunSource, PackageManagerInfo, PluginRuntimeStatus, PluginsStatus, SystemBunInfo } from "@argon/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
 	BUN_VERSION,
@@ -53,6 +53,66 @@ export class MagpieHost {
 	private runtimeStatus: PluginRuntimeStatus = { state: "missing" };
 	private restarting: Promise<void> = Promise.resolve();
 	private generation = 0;
+	private preparingBun?: Promise<string>;
+	private readonly bunProgress = new Set<(progress: { received: number; total?: number }) => void>();
+
+	/** Package installs share the runtime, independently of whether plugins are enabled. */
+	async bunForPackages(): Promise<PackageManagerInfo | undefined> {
+		await this.initialized;
+		if (this.override) return { kind: "bun-system", command: this.override };
+		await this.detect();
+		if (this.systemBun?.compatible)
+			return { kind: "bun-system", command: this.systemBun.path, version: this.systemBun.version };
+		if (await this.deps.bunReady({ state: this.state }))
+			return {
+				kind: "bun-managed",
+				// magpie's managed layout; do not call prepareBun from a session, even when ready.
+				command:
+					this.managedPath ?? join(this.state, "bun", BUN_VERSION, process.platform === "win32" ? "bun.exe" : "bun"),
+				version: BUN_VERSION,
+			};
+		return undefined;
+	}
+
+	async ensureManagedBun(onProgress: (progress: { received: number; total?: number }) => void): Promise<string> {
+		await this.initialized;
+		return this.sharedPrepareBun(this.mirror, onProgress);
+	}
+
+	private async sharedPrepareBun(
+		mirror: string,
+		onProgress: (progress: { received: number; total?: number }) => void,
+	): Promise<string> {
+		this.bunProgress.add(onProgress);
+		try {
+			if (!this.preparingBun) {
+				this.preparingBun = Promise.resolve()
+					.then(async () => {
+						let base = mirror;
+						try {
+							base = bunDownloadBase(mirror);
+							const bun = await this.deps.prepareBun({
+								state: this.state,
+								mirror,
+								onProgress: (progress) => {
+									for (const listener of this.bunProgress) listener(progress);
+								},
+							});
+							this.managedPath = bun;
+							return bun;
+						} catch (error) {
+							throw new Error(`Failed to prepare Bun from ${base}: ${String(error)}`);
+						}
+					})
+					.finally(() => {
+						this.preparingBun = undefined;
+					});
+			}
+			return await this.preparingBun;
+		} finally {
+			this.bunProgress.delete(onProgress);
+		}
+	}
 
 	constructor(
 		private readonly runtime: Pick<ModelRuntime, "registerNativeProvider" | "unregisterProvider">,
@@ -221,17 +281,13 @@ export class MagpieHost {
 				log.info(`[magpie] preparing Bun from ${base}`);
 				if (this.runtimeStatus.state !== "preparing") this.update({ state: "preparing" });
 			}
-			const bun = await this.deps.prepareBun({
-				state: this.state,
-				mirror,
-				onProgress: (p) => {
-					progress = p;
-					const now = performance.now();
-					if (now - last >= 250) {
-						last = now;
-						this.update({ state: "preparing", ...p });
-					}
-				},
+			const bun = await this.sharedPrepareBun(mirror, (p) => {
+				progress = p;
+				const now = performance.now();
+				if (now - last >= 250) {
+					last = now;
+					this.update({ state: "preparing", ...p });
+				}
 			});
 			if (progress && this.runtimeStatus.received !== progress.received)
 				this.update({ state: "preparing", ...progress });
