@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { accessSync, constants, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import type { GlobalEvent, MethodResult, TerminalEvent, TerminalInfo } from "@argon/shared";
 import type { IPty, spawn } from "@lydell/node-pty";
 import { log } from "./log.ts";
@@ -38,6 +39,7 @@ interface Terminal {
 	listeners: Set<(event: TerminalEvent) => void>;
 	ended: boolean;
 	ptyExited?: boolean;
+	history?: Promise<void>;
 }
 function dimension(value: number, min: number, max: number): number {
 	if (!Number.isFinite(value)) throw new RequestError("bad_request", "Terminal dimensions must be finite numbers");
@@ -50,6 +52,7 @@ export class TerminalManager {
 	private readonly directory: string;
 	private readonly kills = new Set<Promise<void>>();
 	private disposed = false;
+	private readonly historyWrites = new Set<Promise<void>>();
 	constructor(
 		argonHome: string,
 		private readonly spawnPty?: TerminalSpawn,
@@ -114,8 +117,27 @@ export class TerminalManager {
 				: [this.env.SHELL, "/bin/bash", "/bin/sh"];
 		let pty: ReturnType<TerminalSpawn> | undefined;
 		let shellName = "shell";
-		for (const shell of new Set(shells)) {
-			if (!shell) continue;
+		for (const candidate of new Set(shells)) {
+			if (!candidate) continue;
+			let shell = candidate;
+			// POSIX fork/exec errors can arrive after spawn returns, so check before spawning.
+			if (this.platform !== "win32") {
+				const paths = isAbsolute(shell)
+					? [shell]
+					: shell.includes("/")
+						? [resolve(cwd, shell)]
+						: (env.PATH ?? "/usr/bin:/bin").split(delimiter).map((dir) => resolve(cwd, dir, shell));
+				const executable = paths.find((path) => {
+					try {
+						accessSync(path, constants.X_OK);
+						return statSync(path).isFile();
+					} catch {
+						return false;
+					}
+				});
+				if (!executable) continue;
+				shell = executable;
+			}
 			try {
 				pty = this.spawnPty!(shell, this.platform === "win32" ? [] : ["-l"], {
 					cwd,
@@ -221,11 +243,9 @@ export class TerminalManager {
 		clearTimeout(t.saveTimer);
 		t.listeners.clear();
 		void this.kill(t);
-		try {
-			rmSync(this.path(id), { force: true });
-		} catch {
-			log.warn("Could not delete terminal history");
-		}
+		this.queueHistory(t, async () => {
+			await rm(this.path(id), { force: true });
+		});
 		this.changed(t.info.cwd);
 	}
 	private emit(t: Terminal, event: TerminalEvent): void {
@@ -279,21 +299,30 @@ export class TerminalManager {
 	private path(id: string): string {
 		return join(this.directory, `${id}.json`);
 	}
+	private queueHistory(t: Terminal, operation: () => Promise<void>): void {
+		const pending = (t.history ?? Promise.resolve()).then(operation).catch(() => {
+			log.warn("Could not update terminal history");
+		});
+		t.history = pending;
+		this.historyWrites.add(pending);
+		void pending.then(() => this.historyWrites.delete(pending));
+	}
 	private save(t: Terminal): void {
-		const path = this.path(t.info.terminalId);
-		const tmp = `${path}.tmp`;
-		try {
-			mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-			chmodSync(this.directory, 0o700);
-			writeFileSync(tmp, JSON.stringify({ info: t.info, buffer: t.buffer, seq: t.seq }), { mode: 0o600 });
-			chmodSync(tmp, 0o600);
-			renameSync(tmp, path);
-		} catch {
-			log.warn("Could not persist terminal history");
+		this.queueHistory(t, async () => {
+			if (!this.terminals.has(t.info.terminalId)) return;
+			const path = this.path(t.info.terminalId);
+			const tmp = `${path}.tmp`;
+			const data = JSON.stringify({ info: t.info, buffer: t.buffer, seq: t.seq });
 			try {
-				rmSync(tmp, { force: true });
-			} catch {}
-		}
+				await mkdir(this.directory, { recursive: true, mode: 0o700 });
+				await chmod(this.directory, 0o700);
+				await writeFile(tmp, data, { mode: 0o600 });
+				await chmod(tmp, 0o600);
+				await rename(tmp, path);
+			} finally {
+				await rm(tmp, { force: true });
+			}
+		});
 	}
 	private restore(): void {
 		let files: string[];
@@ -367,6 +396,7 @@ export class TerminalManager {
 			this.save(t);
 			t.listeners.clear();
 		}
+		await Promise.all(this.historyWrites);
 		this.globalListeners.clear();
 	}
 }

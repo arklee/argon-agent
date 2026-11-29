@@ -1,0 +1,63 @@
+import type { SessionEventEnvelope } from "@argon/shared";
+import { afterEach, expect, it, vi } from "vitest";
+import { watchFileTree } from "./file-tree-refresh";
+
+afterEach(() => vi.useRealTimers());
+
+it("refreshes on connect and same-cwd activity, coalesces bursts, and stops on disconnect", () => {
+	vi.useFakeTimers();
+	let listener!: (e: SessionEventEnvelope) => void;
+	const unsubscribe = vi.fn();
+	const visibility = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+	const refresh = vi.fn();
+	const stop = watchFileTree(
+		{
+			onSessionEvent: (fn) => {
+				listener = fn;
+				return unsubscribe;
+			},
+		},
+		"/project",
+		(id) => (id === "same" ? "/project" : "/other"),
+		refresh,
+		visibility,
+	);
+	vi.advanceTimersByTime(200);
+	expect(refresh).toHaveBeenCalledTimes(1);
+	const event = (sessionId: string): SessionEventEnvelope => ({
+		sessionId,
+		seq: 1,
+		event: { type: "run_settled", aborted: false },
+	});
+	listener(event("other"));
+	vi.advanceTimersByTime(200);
+	expect(refresh).toHaveBeenCalledTimes(1);
+	listener(event("same"));
+	listener(event("same"));
+	vi.advanceTimersByTime(200);
+	expect(refresh).toHaveBeenCalledTimes(2);
+	listener(event("same"));
+	stop();
+	vi.advanceTimersByTime(30_000);
+	visibility.dispatchEvent(new Event("visibilitychange"));
+	vi.advanceTimersByTime(200);
+	expect(refresh).toHaveBeenCalledTimes(2);
+	expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("polls external changes only while visible and refreshes on returning to the page", () => {
+	vi.useFakeTimers();
+	const visibility = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+	const refresh = vi.fn();
+	const stop = watchFileTree({ onSessionEvent: () => () => {} }, "/project", () => undefined, refresh, visibility);
+	vi.advanceTimersByTime(10_200);
+	expect(refresh).toHaveBeenCalledTimes(2);
+	visibility.visibilityState = "hidden";
+	vi.advanceTimersByTime(30_000);
+	expect(refresh).toHaveBeenCalledTimes(2);
+	visibility.visibilityState = "visible";
+	visibility.dispatchEvent(new Event("visibilitychange"));
+	vi.advanceTimersByTime(200);
+	expect(refresh).toHaveBeenCalledTimes(3);
+	stop();
+});

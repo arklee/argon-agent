@@ -32,7 +32,14 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
  *   module cannot load on the backend machine.
  */
-export type Capability = "heartbeat" | "upload.chunked" | "interaction.ask" | "fs.tree" | "git" | "terminal";
+export type Capability =
+	| "heartbeat"
+	| "upload.chunked"
+	| "interaction.ask"
+	| "fs.tree"
+	| "git"
+	| "git.commitDiff"
+	| "terminal";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -1078,6 +1085,11 @@ export interface Methods {
 	"git.diff": {
 		params: { repoRoot: string; path?: string; staged?: boolean };
 		result: { diffs: FileDiff[]; truncated?: boolean };
+	};
+	/** Immutable commit diff against its first parent, or the empty tree for a root commit. Requires git.commitDiff. */
+	"git.commitDiff": {
+		params: { repoRoot: string; hash: string };
+		result: { hash: string; parent?: string; diffs: FileDiff[]; truncated?: boolean };
 	};
 	/** Newest first from HEAD. `before`: continue after this commit hash. `limit` defaults to 50, at most 200. */
 	"git.log": {

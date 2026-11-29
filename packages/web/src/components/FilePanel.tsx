@@ -10,6 +10,7 @@ import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { formatBytes, isMarkdownPath, languageFor } from "@/lib/file-links";
+import { watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -93,35 +94,68 @@ export function FilesTab({ cwd }: { cwd: string }) {
 			<div className={cn("flex min-h-0 flex-1 flex-col", file && "hidden")}>
 				<FileTree cwd={cwd} />
 			</div>
-			{file && <FilePanelContent key={file.key} file={file} />}
+			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} />}
 		</>
 	);
 }
 
-function FilePanelContent({ file }: { file: OpenFile }) {
+function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: string }) {
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
 	const [tab, setTab] = useState<"file" | "changes">("file");
 	const [preview, setPreview] = useState(true);
+	const connected = useApp((s) => s.connection?.status === "connected");
+	const request = useRef(0);
+	const pending = useRef(false);
 
 	const fetchFile = useCallback(async () => {
+		if (pending.current) return;
+		pending.current = true;
+		const id = ++request.current;
 		setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
 		try {
 			const content = await getClient().request("fs.readFile", { target: file.target, cwd: file.cwd });
-			setLoad({ status: "ready", content });
+			if (id !== request.current) return;
+			setLoad((current) =>
+				current.status === "ready" &&
+				Object.entries(content).every(([key, value]) =>
+					key === "image"
+						? current.content.image?.data === content.image?.data &&
+							current.content.image?.mimeType === content.image?.mimeType
+						: current.content[key as keyof FileContent] === value,
+				) &&
+				Object.keys(current.content).length === Object.keys(content).length
+					? current
+					: { status: "ready", content },
+			);
 		} catch (error) {
+			if (id !== request.current) return;
 			const message =
 				error instanceof AgentClientError && error.code === "not_found"
 					? t("files.notFound")
 					: t("files.error", { error: error instanceof Error ? error.message : String(error) });
 			setLoad({ status: "error", message });
+		} finally {
+			if (id === request.current) pending.current = false;
 		}
 	}, [file.target, file.cwd, t]);
 
 	useEffect(() => {
+		if (!connected) return;
 		void fetchFile();
-	}, [fetchFile]);
+		const stop = watchFileTree(
+			getClient(),
+			sessionCwd,
+			(id) => useApp.getState().sessionStates[id]?.cwd,
+			() => void fetchFile(),
+		);
+		return () => {
+			stop();
+			request.current++;
+			pending.current = false;
+		};
+	}, [connected, sessionCwd, fetchFile]);
 
 	const content = load.status === "ready" ? load.content : undefined;
 	const path = content?.path ?? file.target;
@@ -306,13 +340,17 @@ const CodeLines = memo(function CodeLines({
 	const list = useRef<VListHandle>(null);
 	const first = content.line;
 	const last = content.endLine ?? content.line;
+	const scrolled = useRef<string | undefined>(undefined);
 	const gutter = `${String(lines.length).length + 1}ch`;
 
 	useEffect(() => {
 		if (!first || nonce < 0) return;
-		const frame = requestAnimationFrame(() =>
-			list.current?.scrollToIndex(Math.min(first, lines.length) - 1, { align: "center" }),
-		);
+		const anchor = `${first}:${nonce}`;
+		if (scrolled.current === anchor) return;
+		const frame = requestAnimationFrame(() => {
+			list.current?.scrollToIndex(Math.min(first, lines.length) - 1, { align: "center" });
+			scrolled.current = anchor;
+		});
 		return () => cancelAnimationFrame(frame);
 	}, [first, lines.length, nonce]);
 

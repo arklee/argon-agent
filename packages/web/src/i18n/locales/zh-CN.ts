@@ -309,6 +309,9 @@ export const zhCN = {
 		noDiff: "没有差异",
 		recentCommits: "最近提交",
 		noCommits: "还没有提交",
+		commitBase: "与第一父提交 {{hash}} 比较",
+		rootCommit: "初始提交 · 与空目录树比较",
+		diffTruncated: "差异过大，部分改动已省略或截断。",
 		loadMore: "加载更多",
 		group: {
 			conflicted: "冲突",

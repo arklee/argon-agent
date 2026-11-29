@@ -90,32 +90,34 @@ export function SidePanel({ cwd }: { cwd: string }) {
 
 	return (
 		<>
-			<ResizeHandle
-				label={t("sidePanel.resize")}
-				width={width ?? 0}
-				min={SIDE_PANEL_MIN_WIDTH}
-				direction={-1}
-				measure={() => panel.current?.getBoundingClientRect().width ?? 0}
-				onReset={() => setWidth(undefined)}
-				onResize={(next) => {
-					const room =
-						(panel.current?.parentElement?.clientWidth ?? Number.POSITIVE_INFINITY) - SIDE_PANEL_CHAT_MIN_WIDTH;
-					setWidth(Math.round(Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(room, next))));
-				}}
-			/>
+			<div className="contents @max-[42.5rem]/panels:hidden">
+				<ResizeHandle
+					label={t("sidePanel.resize")}
+					width={width ?? 0}
+					min={SIDE_PANEL_MIN_WIDTH}
+					direction={-1}
+					measure={() => panel.current?.getBoundingClientRect().width ?? 0}
+					onReset={() => setWidth(undefined)}
+					onResize={(next) => {
+						const room =
+							(panel.current?.parentElement?.clientWidth ?? Number.POSITIVE_INFINITY) - SIDE_PANEL_CHAT_MIN_WIDTH;
+						setWidth(Math.round(Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(room, next))));
+					}}
+				/>
+			</div>
 			<aside
 				ref={panel}
 				aria-label={t("sidePanel.label")}
 				style={width === undefined ? undefined : { width }}
 				className={cn(
-					"flex max-w-[calc(100%-22.5rem)] min-w-80 shrink-0 flex-col border-l bg-background",
+					"flex max-w-[calc(100%-22.5rem)] min-w-80 shrink-0 flex-col border-l bg-background @max-[42.5rem]/panels:absolute @max-[42.5rem]/panels:inset-0 @max-[42.5rem]/panels:z-10 @max-[42.5rem]/panels:w-full! @max-[42.5rem]/panels:max-w-none @max-[42.5rem]/panels:min-w-0",
 					width === undefined && "w-[min(44rem,50%)]",
 				)}
 				onKeyDown={(e) => {
 					if (e.key === "Escape" && !e.nativeEvent.isComposing) setOpen(false);
 				}}
 			>
-				<div className="flex h-10 shrink-0 items-center gap-1 border-b px-1.5" role="tablist">
+				<div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-1.5" role="tablist">
 					{tabs.map((x) => {
 						const Icon = x.icon;
 						const selected = x.id === tab.id;
@@ -127,7 +129,7 @@ export function SidePanel({ cwd }: { cwd: string }) {
 								aria-selected={selected}
 								onClick={() => show(x.id)}
 								className={cn(
-									"flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
+									"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
 									selected && "bg-muted font-medium text-foreground",
 								)}
 							>

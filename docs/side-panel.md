@@ -14,7 +14,7 @@
 
 以后可能增加：浏览器（预览 dev server）、side chat（不打断主对话的旁路提问）等。
 
-## 现状
+## 实现前的状态（历史背景）
 
 - `components/FilePanel.tsx` 加 `stores/file-panel.ts`，即 D22 的文件面板。只能从对话里的文件链接、工具行或改动列表打开；没有入口按钮，也没有文件树。
 - 面板里有“文件 / 更改”两个内部 tab；宽度可拖动，存在 localStorage。
@@ -52,7 +52,7 @@
 - 改动列表：已暂存、未暂存、未跟踪分组显示；点开一个文件看它的 diff，复用 `DiffView`。
 - 所需的 backend 方法只有 git.md P1 的 `git.status`、`git.diff`，以及刷新用的 `git_changed` 事件；`git.branches` 只在切换分支时才用到，这一阶段不需要。
 - 不是 git 仓库，或 backend 上没有 git 时，tab 显示说明或者直接隐藏。
-- **显示最近的提交记录**（2026-11-29 确定）：每个仓库显示最近若干条提交（哈希、标题、作者、时间），只读。点开一条提交看它改了哪些文件和 diff 是否需要，待定。backend 需要增加 `git.log { repoRoot, limit?, before? }`。
+- **显示最近的提交记录**（2026-11-29 已实现）：每个仓库显示最近若干条提交（哈希、标题、作者、时间），只读。点击提交展开改动文件和 diff。backend 使用 `git.log { repoRoot, limit?, before? }` 和 `git.commitDiff { repoRoot, hash }`。
 
 #### 一个目录下有多个仓库
 
@@ -80,7 +80,7 @@
   - `terminal.write { terminalId, data }`、`terminal.resize { terminalId, cols, rows }`、`terminal.close { terminalId }`
   - `terminal.list`、`terminal.attach { terminalId, sinceSeq? }`
   - 事件 `terminal_output { terminalId, seq, data }`、`terminal_exit { terminalId, code }`
-- **原生依赖：** node-pty 是原生模块，需要分别构建两种 ABI：桌面内置 backend 跑在 Electron 的 utilityProcess 里，用的是 Electron 的 Node ABI；远程运行包用的是普通 Node 24。howcode 为此专门有一套脚本（`build-release-service-native-abi-bundles`）。远程运行包已有 `.node` 模块的 glibc 检查（remote.md §16），可以覆盖。Windows 用 ConPTY。
+- **原生依赖：** 实现使用 `@lydell/node-pty` 的 N-API 预编译包，桌面 Electron utilityProcess 和远程 Node 共用，不需要分别构建两种 ABI。远程运行包构建时检查原生模块加载；Windows 用 ConPTY。
 - **权限：** 终端是用户自己在敲命令，不走 agent 的审批和沙箱。shell 用的环境和 agent 一致（`shell-environment.ts`）。
 - **数量**（2026-11-29 确定）：每个 cwd 可以开多个终端，用二级 tab 切换。第一次切到终端 tab 时自动开一个，用“+”新建；backend 设总数上限。终端在用户关闭或 backend 退出之前一直存在，不随会话结束。
 - **backend 重启**（2026-11-29 确定）：PTY 进程会随 backend 结束，无法保留，只保留输出记录。每个终端在 `$ARGON_HOME` 下保存最后一段输出（有上限，参考 howcode 的 20 万字符）。重启后以只读、置灰的方式显示并标注“已结束”，提供按钮在同一个 cwd 新开 shell。
@@ -99,11 +99,20 @@
 
 - **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。实现：`components/SidePanel.tsx`（tab 注册表 `sidePanelTabs`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，按 cwd 的内容在 `byCwd`：打开的文件、展开的目录、Git 分组折叠、当前终端）。面板内按 Esc 收起面板。
 - **R1 文件（只读，已完成）：** 文件树（含 gitignore 过滤）、多个打开的文件用二级 tab 切换、拖进输入框。实现：`components/FileTree.tsx`、`FilePanel.tsx` 的 `FilesTab`、`lib/file-drag.ts`；backend 为 `fs.listDir` 的 `tree` 参数（能力 `fs.tree`）。
-- **R2 Git（只读，已完成）：** 对应 git.md 的 P1，含多仓库分组和最近提交。实现：`components/GitTab.tsx`、`lib/unified-diff.ts`（统一 diff 转成 DiffView 的格式）；backend `git.ts`。点开提交看 diff 没有做。
+- **R2 Git（只读，已完成）：** 对应 git.md 的 P1，含多仓库分组、最近提交及点击提交展开文件列表和 diff。实现：`components/GitTab.tsx`、`lib/unified-diff.ts`（统一 diff 转成 DiffView 的格式）；backend `git.ts`。历史详情用 `git.commitDiff` 能力独立协商。
 - **R3 终端（已完成）：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。实现：`components/TerminalTab.tsx`、`lib/composer-insert.ts`；backend `terminals.ts`。用 `@lydell/node-pty`，一份 N-API 预编译包同时适用于 Node 和 Electron，不存在两种 ABI 的问题。
 - **R4：** 浏览器、side chat。
 
 R1、R2、R3 之间没有依赖，R0 完成后可以并行。
+
+## 收尾（2026-11-29）
+
+- 已打开的代码、Markdown 和图片按同一机制自动刷新：同 cwd 活动、重连和可见轮询；读取去重，组件切换/断线后的过期响应不再更新视图。内容未变时保留原状态；内容变化不重复跳回原行号锚点。文件删除时显示错误，后续刷新可恢复。消息附带的更改快照仍保留原来的 diff。
+- 历史提交详情：新增 `git.commitDiff { repoRoot, hash }` 与同名能力，返回提交 hash、可选第一父提交及统一 diff。只接受十六进制提交 hash；初始提交对空树，合并提交对第一父提交，不读取工作区或暂存区。结果沿用 4 MiB 输出、单文件 1 MiB 上限与截断提示，二进制/纯重命名/模式变更保留说明。前端逐个展开文件，旧 backend 不显示详情入口。HEAD 未变时刷新保留已加载的历史页。
+- 文件树自动刷新：挂载或重连、同 cwd 会话工具结束或整轮结束时，合并触发根目录和已展开目录刷新；可见时每 10 秒轮询，返回页面时安排刷新，覆盖终端与外部编辑。并发请求按目录去重，保留展开状态和刷新期间已有条目；卸载后清理订阅和定时器。不新增协议或 backend watcher。
+- 历史写盘：每终端串行异步原子替换，删除排在已有写入之后，关闭 backend 时等待最终保存；避免阻塞事件循环或关闭后历史被在途写入恢复。
+- POSIX shell：spawn 前检查 shell 是可执行文件，跳过不存在或不可执行的 `$SHELL`，再尝试 `/bin/bash`、`/bin/sh`，不再依赖 node-pty 的异步启动错误触发回退。
+- 验证：全套测试 678 通过、4 跳过；类型检查、Biome 和桌面构建通过。终端测试包含本机真实 PTY 无效 `$SHELL` 回退、退出保存及写盘中关闭；刷新调度测试覆盖事件合并、cwd 隔离、可见轮询和清理；历史提交测试覆盖初始/合并/空提交、重命名、删除、二进制、超大 diff、无效 hash 及工作区隔离。实际点击验收已完成（隔离 backend、浏览器 1280×900 与 531×804）：Markdown/代码/图片自动更新，删除后重建恢复，代码内容变化不回跳锚点，历史第二页和展开状态跨轮询保留，初始提交内容不混入工作区，合并提交仅显示第一父提交之后的改动，二进制与纯重命名说明正确。backend 重启会丢弃未保存空会话；重新在同 cwd 建会话后文件 tab 恢复并读到最新内容。未验收打包后的应用、Linux / Windows 实机终端或真实远程连接。
 
 ## 待讨论（已定项保留作记录）
 
@@ -115,8 +124,8 @@ R1、R2、R3 之间没有依赖，R0 完成后可以并行。
 4. ~~agent 能不能看到终端~~ 已定：先只支持用户手动把选中的输出发进对话（B）；只读工具（C）和在终端执行命令（D）以后再议。文件树同样支持拖进输入框。
 5. ~~文件 tab 是否允许编辑和保存~~ 已定：只读。
 6. ~~打开多个文件时用二级 tab 还是只保留一个~~ 已定：可以同时打开多个，用二级 tab 切换。
-7. 窄屏下的展示方式：覆盖在对话上方，还是改成全屏切换。
+7. ~~窄屏下的展示方式~~ 已实现：剩余对话区域不足 680px 时，面板覆盖对话区，标题栏开关仍可关闭；被覆盖的对话和拖动柄隐藏，tab 栏可横向滚动。
 8. tab 栏是否允许用户调整顺序、隐藏不用的 tab，以及扩展能否注册自己的 tab（pi 扩展 UI 目前只有 widget）。
-9. ~~Git tab 是否显示最近的提交记录~~ 已定：显示。点开提交看 diff 是否在 R2 做，待定。
+9. ~~Git tab 是否显示最近的提交记录~~ 已定：显示，点击提交查看文件列表和 diff 也已实现。
 10. 多仓库目录：仓库数量上限的默认值，以及扫描深度是否允许按项目配置。（已定：默认扫描 2 层；子仓库在父仓库里隐藏。）
 11. ~~从文件树拖入图片时插入 `@path` 还是作为附件~~ 已定：作为图片附件。

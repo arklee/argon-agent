@@ -117,11 +117,12 @@ it("throttles atomic private history, restores exited output and deletes closed 
 	const { manager, home, ptys, spawn } = setup();
 	const { terminalId: id } = manager.create(home, 80, 24);
 	const path = join(home, "terminals", `${id}.json`);
+	await vi.waitFor(() => expect(JSON.parse(readFileSync(path, "utf8")).seq).toBe(0));
 	ptys[0]!.data("persist😀");
 	vi.advanceTimersByTime(1999);
 	expect(JSON.parse(readFileSync(path, "utf8")).seq).toBe(0);
 	vi.advanceTimersByTime(1);
-	expect(JSON.parse(readFileSync(path, "utf8")).seq).toBe(9);
+	await vi.waitFor(() => expect(JSON.parse(readFileSync(path, "utf8")).seq).toBe(9));
 	if (process.platform !== "win32") {
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(statSync(join(home, "terminals")).mode & 0o777).toBe(0o700);
@@ -129,6 +130,8 @@ it("throttles atomic private history, restores exited output and deletes closed 
 	expect(readdirSync(join(home, "terminals"))).toEqual([`${id}.json`]);
 	ptys[0]!.data("tail");
 	ptys[0]!.exit({ exitCode: 0 });
+	await vi.waitFor(() => expect(JSON.parse(readFileSync(path, "utf8")).info.status).toBe("exited"));
+	await manager.dispose();
 	const restored = new TerminalManager(home, spawn);
 	managers.push(restored);
 	expect(restored.attach(id)).toMatchObject({
@@ -139,22 +142,27 @@ it("throttles atomic private history, restores exited output and deletes closed 
 	});
 	expect(() => restored.write(id, "x")).toThrow(expect.objectContaining({ code: "conflict" }));
 	restored.close(id);
-	expect(readdirSync(join(home, "terminals"))).toEqual([]);
+	await vi.waitFor(() => expect(readdirSync(join(home, "terminals"))).toEqual([]));
 });
-it("caps each cwd at 20, evicts oldest restored history and trims excess on startup", () => {
-	const { manager, home, spawn } = setup();
+it("caps each cwd at 20, evicts oldest restored history and trims excess on startup", async () => {
+	const { manager, home, spawn, ptys } = setup();
 	for (let i = 0; i < 20; i++) {
 		manager.create(home, 80, 24);
 		vi.advanceTimersByTime(1);
 	}
 	expect(() => manager.create(home, 80, 24)).toThrow(expect.objectContaining({ code: "conflict" }));
+	await vi.waitFor(() =>
+		expect(readdirSync(join(home, "terminals")).filter((f) => f.endsWith(".json"))).toHaveLength(20),
+	);
 	const oldest = manager.list()[0]!;
+	for (const pty of ptys) pty.exit({ exitCode: 0 });
+	await manager.dispose();
 	const restored = new TerminalManager(home, spawn);
 	managers.push(restored);
 	restored.create(home, 80, 24);
 	expect(restored.list()).toHaveLength(20);
 	expect(restored.list().some((t) => t.terminalId === oldest.terminalId)).toBe(false);
-	expect(readdirSync(join(home, "terminals"))).not.toContain(`${oldest.terminalId}.json`);
+	await vi.waitFor(() => expect(readdirSync(join(home, "terminals"))).not.toContain(`${oldest.terminalId}.json`));
 	const other = mkdtempSync(join(tmpdir(), "argon-cwd-"));
 	homes.push(other);
 	restored.create(other, 80, 24);
@@ -164,6 +172,11 @@ it("caps each cwd at 20, evicts oldest restored history and trims excess on star
 		join(home, "terminals", `${extraId}.json`),
 		JSON.stringify({ info: { ...oldest, terminalId: extraId, createdAt: 0 }, buffer: "", seq: 0 }),
 	);
+	await vi.waitFor(() =>
+		expect(readdirSync(join(home, "terminals")).filter((f) => f.endsWith(".json"))).toHaveLength(22),
+	);
+	for (const pty of ptys) pty.exit({ exitCode: 0 });
+	await restored.dispose();
 	const again = new TerminalManager(home, spawn);
 	managers.push(again);
 	expect(again.list(home)).toHaveLength(20);
@@ -208,7 +221,7 @@ it("runs echo in a real PTY", async (context) => {
 	}
 	const home = mkdtempSync(join(tmpdir(), "argon-real-pty-"));
 	homes.push(home);
-	const manager = new TerminalManager(home, spawn, { ...process.env, SHELL: "/bin/sh" });
+	const manager = new TerminalManager(home, spawn, { ...process.env, SHELL: "/nonexistent-argon-shell" });
 	managers.push(manager);
 	const info = manager.create(home, 80, 24);
 	const exited = new Promise<void>((resolve) =>
@@ -224,16 +237,11 @@ it("runs echo in a real PTY", async (context) => {
 
 it("falls back from an unavailable POSIX shell and from PowerShell to COMSPEC", () => {
 	const { home, spawn } = setup();
-	spawn.mockImplementationOnce(() => {
-		throw new Error("missing shell");
-	});
+
 	const posix = new TerminalManager(home, spawn, { SHELL: "/missing" }, "linux");
 	managers.push(posix);
 	posix.create(home, 80, 24);
-	expect(spawn.mock.calls.slice(0, 2).map((call) => call.slice(0, 2))).toEqual([
-		["/missing", ["-l"]],
-		["/bin/bash", ["-l"]],
-	]);
+	expect(spawn.mock.calls.slice(0, 2).map((call) => call.slice(0, 2))).toEqual([["/bin/bash", ["-l"]]]);
 	spawn.mockClear();
 	spawn.mockImplementationOnce(() => {
 		throw new Error("missing PowerShell");
@@ -245,4 +253,16 @@ it("falls back from an unavailable POSIX shell and from PowerShell to COMSPEC", 
 		["powershell.exe", []],
 		["C:\\Windows\\System32\\cmd.exe", []],
 	]);
+});
+
+it("does not resurrect history when closed during an asynchronous save", async () => {
+	const { manager, home, ptys } = setup();
+	const { terminalId } = manager.create(home, 80, 24);
+	ptys[0]!.data("pending history");
+	await Promise.resolve();
+	manager.close(terminalId);
+	const done = manager.dispose();
+	await vi.runAllTimersAsync();
+	await done;
+	expect(readdirSync(join(home, "terminals"))).toEqual([]);
 });

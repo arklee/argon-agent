@@ -312,6 +312,9 @@ export const en = {
 		noDiff: "No differences",
 		recentCommits: "Recent commits",
 		noCommits: "No commits yet",
+		commitBase: "Compared with first parent {{hash}}",
+		rootCommit: "Initial commit · compared with an empty tree",
+		diffTruncated: "Some changes were omitted or truncated because the diff is too large.",
 		loadMore: "Load more",
 		group: {
 			conflicted: "Conflicts",

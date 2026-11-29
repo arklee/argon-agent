@@ -1,6 +1,14 @@
-import type { FileDiff, GitChangeKind, GitCommit, GitFileStatus, GitRepositoryRef, GitStatus } from "@argon/shared";
+import type {
+	FileDiff,
+	GitChangeKind,
+	GitCommit,
+	GitFileStatus,
+	GitRepositoryRef,
+	GitStatus,
+	MethodResult,
+} from "@argon/shared";
 import { ArrowDown, ArrowUp, ChevronRight, FileSearch, GitBranch, RotateCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffView } from "@/components/DiffView";
 import { Button } from "@/components/ui/button";
@@ -378,25 +386,38 @@ function ChangeRow({
 
 function RecentCommits({ repoRoot, version }: { repoRoot: string; version: number }) {
 	const { t } = useTranslation();
-	const [commits, setCommits] = useState<GitCommit[]>();
-	const [hasMore, setHasMore] = useState(false);
+	const [history, setHistory] = useState<MethodResult<"git.log">>();
+	const commits = history?.commits;
+	const hasMore = history?.hasMore;
 	const [error, setError] = useState<string>();
 	const [loadingMore, setLoadingMore] = useState(false);
+	const generation = useRef(0);
 
 	// Each refresh reloads the first page (a new commit or a checkout changes it).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `version` triggers the reload
 	useEffect(() => {
 		let live = true;
+		const id = ++generation.current;
 		getClient()
 			.request("git.log", { repoRoot, limit: LOG_PAGE })
 			.then(
 				(result) => {
-					if (!live) return;
-					setCommits(result.commits);
-					setHasMore(result.hasMore);
+					if (!live || id !== generation.current) return;
+					setHistory((current) => {
+						if (
+							current &&
+							current.commits[0]?.hash === result.commits[0]?.hash &&
+							current.commits.length > result.commits.length
+						)
+							return {
+								commits: [...result.commits, ...current.commits.slice(result.commits.length)],
+								hasMore: current.hasMore,
+							};
+						return result;
+					});
 					setError(undefined);
 				},
-				(e) => live && setError(errorText(e)),
+				(e) => live && id === generation.current && setError(errorText(e)),
 			);
 		return () => {
 			live = false;
@@ -407,12 +428,13 @@ function RecentCommits({ repoRoot, version }: { repoRoot: string; version: numbe
 		const last = commits?.at(-1);
 		if (!last) return;
 		setLoadingMore(true);
+		const id = ++generation.current;
 		try {
 			const result = await getClient().request("git.log", { repoRoot, limit: LOG_PAGE, before: last.hash });
-			setCommits((current) => [...(current ?? []), ...result.commits]);
-			setHasMore(result.hasMore);
+			if (id !== generation.current) return;
+			setHistory((current) => ({ commits: [...(current?.commits ?? []), ...result.commits], hasMore: result.hasMore }));
 		} catch (e) {
-			setError(errorText(e));
+			if (id === generation.current) setError(errorText(e));
 		} finally {
 			setLoadingMore(false);
 		}
@@ -430,24 +452,7 @@ function RecentCommits({ repoRoot, version }: { repoRoot: string; version: numbe
 			) : (
 				<ol>
 					{commits.map((commit) => (
-						<li
-							key={commit.hash}
-							className="flex items-baseline gap-2 px-3 py-1 text-sm"
-							title={`${commit.hash}\n${commit.authorName}\n${new Date(commit.authoredAt).toLocaleString()}`}
-						>
-							<span className="shrink-0 font-mono text-xs text-muted-foreground">{commit.shortHash}</span>
-							<span className="min-w-0 flex-1 truncate">
-								{commit.refs?.map((ref) => (
-									<span key={ref} className="mr-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">
-										{ref}
-									</span>
-								))}
-								{commit.subject}
-							</span>
-							<span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-								{relativeTime(commit.authoredAt)}
-							</span>
-						</li>
+						<CommitRow key={commit.hash} repoRoot={repoRoot} commit={commit} />
 					))}
 				</ol>
 			)}
@@ -457,6 +462,100 @@ function RecentCommits({ repoRoot, version }: { repoRoot: string; version: numbe
 						{t("git.loadMore")}
 					</Button>
 				</div>
+			)}
+		</div>
+	);
+}
+
+function CommitRow({ repoRoot, commit }: { repoRoot: string; commit: GitCommit }) {
+	const supported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("git.commitDiff"),
+	);
+	const [expanded, setExpanded] = useState(false);
+	return (
+		<li>
+			<button
+				type="button"
+				disabled={!supported}
+				aria-expanded={expanded}
+				onClick={() => setExpanded(!expanded)}
+				className="flex w-full items-baseline gap-2 px-3 py-1 text-left text-sm enabled:hover:bg-muted"
+				title={`${commit.hash}\n${commit.authorName}\n${new Date(commit.authoredAt).toLocaleString()}`}
+			>
+				{supported && <ChevronRight className={cn("size-3 shrink-0 self-center", expanded && "rotate-90")} />}
+				<span className="shrink-0 font-mono text-xs text-muted-foreground">{commit.shortHash}</span>
+				<span className="min-w-0 flex-1 truncate">
+					{commit.refs?.map((ref) => (
+						<span key={ref} className="mr-1.5 rounded bg-muted px-1 text-xs text-muted-foreground">
+							{ref}
+						</span>
+					))}
+					{commit.subject}
+				</span>
+				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(commit.authoredAt)}</span>
+			</button>
+			{expanded && supported && <CommitDetails repoRoot={repoRoot} commit={commit} />}
+		</li>
+	);
+}
+
+function CommitDetails({ repoRoot, commit }: { repoRoot: string; commit: GitCommit }) {
+	const { t } = useTranslation();
+	const [result, setResult] = useState<Load<MethodResult<"git.commitDiff">>>({ status: "loading" });
+	const [attempt, retry] = useState(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the same immutable commit
+	useEffect(() => {
+		let live = true;
+		setResult({ status: "loading" });
+		getClient()
+			.request("git.commitDiff", { repoRoot, hash: commit.hash })
+			.then(
+				(value) => {
+					if (live) setResult({ status: "ready", value });
+				},
+				(error) => {
+					if (live) setResult({ status: "error", message: errorText(error) });
+				},
+			);
+		return () => {
+			live = false;
+		};
+	}, [repoRoot, commit.hash, attempt]);
+	return (
+		<div className="space-y-2 border-y bg-muted/20 px-3 py-2">
+			<div className="break-words text-sm">{commit.subject}</div>
+			<div className="break-all text-xs text-muted-foreground">
+				{commit.hash}
+				<br />
+				{commit.authorName} · {new Date(commit.authoredAt).toLocaleString()}
+			</div>
+			{result.status === "loading" ? (
+				<Note>{t("common.loading")}</Note>
+			) : result.status === "error" ? (
+				<>
+					<Note tone="error">{result.message}</Note>
+					<Button size="xs" variant="ghost" onClick={() => retry((n) => n + 1)}>
+						{t("files.refresh")}
+					</Button>
+				</>
+			) : (
+				result.value && (
+					<>
+						<p className="text-xs text-muted-foreground">
+							{result.value.parent
+								? t("git.commitBase", { hash: result.value.parent.slice(0, 7) })
+								: t("git.rootCommit")}
+						</p>
+						{result.value.truncated && <Note>{t("git.diffTruncated")}</Note>}
+						{result.value.diffs.length === 0 && <Note>{t("git.noDiff")}</Note>}
+						{result.value.diffs.map((diff) => (
+							<details key={diff.path} className="rounded border">
+								<summary className="cursor-pointer break-all px-2 py-1 font-mono text-xs">{diff.path}</summary>
+								<DiffView diff={unifiedToDisplay(diff.diff) || diff.diff} className="max-h-96" />
+							</details>
+						))}
+					</>
+				)
 			)}
 		</div>
 	);

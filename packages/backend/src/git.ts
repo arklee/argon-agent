@@ -75,7 +75,7 @@ export function gitAvailable(): Promise<boolean> {
 	return available;
 }
 export async function gitCapabilities(): Promise<Capability[]> {
-	return (await gitAvailable()) ? ["fs.tree", "git"] : ["fs.tree"];
+	return (await gitAvailable()) ? ["fs.tree", "git", "git.commitDiff"] : ["fs.tree"];
 }
 
 /** One check-ignore call for the entire directory; outside Git (or without Git), no filtering. */
@@ -365,6 +365,48 @@ export async function gitDiff({ repoRoot, path, staged }: MethodParams<"git.diff
 	}
 	return { diffs, ...(truncated ? { truncated: true } : {}) };
 }
+/** Resolve only a hash, never a user-supplied revision expression or option. */
+export async function gitCommitDiff({
+	repoRoot,
+	hash,
+}: MethodParams<"git.commitDiff">): Promise<MethodResult<"git.commitDiff">> {
+	if (typeof hash !== "string" || !/^[0-9a-f]{4,64}$/i.test(hash))
+		throw new RequestError("bad_request", "Invalid commit hash");
+	const root = await validateRoot(repoRoot);
+	let commit: string;
+	try {
+		commit = (await runGit(root, ["rev-parse", "--verify", `${hash}^{commit}`])).stdout.trim();
+	} catch {
+		throw new RequestError("not_found", "Commit not found");
+	}
+	const parents = (await runGit(root, ["rev-list", "--parents", "-n", "1", commit, "--"])).stdout.trim().split(" ");
+	const parent = parents[1];
+	const output = await runGit(
+		root,
+		[
+			...(parent ? ["diff", parent, commit] : ["show", "--format=", "--root", commit]),
+			"--no-color",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--find-renames",
+			"--src-prefix=a/",
+			"--dst-prefix=b/",
+			"--",
+		],
+		{ diff: true },
+	);
+	let truncated = output.truncated;
+	const diffs = output.stdout
+		.split(/(?=^diff --git )/m)
+		.filter((part) => part.startsWith("diff --git "))
+		.map((diff) => {
+			const tooLarge = Buffer.byteLength(diff) > MAX_DIFF;
+			truncated ||= tooLarge;
+			return { path: diffPath(diff), diff: tooLarge ? "Diff exceeds 1 MiB and was omitted.\n" : diff };
+		});
+	return { hash: commit, ...(parent ? { parent } : {}), diffs, ...(truncated ? { truncated: true } : {}) };
+}
+
 export async function gitLog({
 	repoRoot,
 	limit = 50,

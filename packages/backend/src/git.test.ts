@@ -10,6 +10,7 @@ import { listDir } from "./fs-api.ts";
 import {
 	GitWatcher,
 	gitAvailable,
+	gitCommitDiff,
 	gitDiff,
 	gitEnvironment,
 	gitLog,
@@ -321,5 +322,63 @@ it("parses upstream counts and submodules", () => {
 		behind: 3,
 		upstream: "origin/main",
 		files: [{ path: "sub", unstaged: "modified", submodule: true }],
+	});
+});
+
+describe.skipIf(!installed)("historical commit diffs", () => {
+	it("reads root and later commits without including working tree changes", async () => {
+		await init(root);
+		await writeFile(join(root, "first.txt"), "old\n");
+		await commit();
+		const initial = await git(root, "rev-parse", "HEAD");
+		const first = await gitCommitDiff({ repoRoot: root, hash: initial });
+		expect(first.parent).toBeUndefined();
+		expect(first.diffs[0]).toMatchObject({ path: "first.txt", diff: expect.stringContaining("+old") });
+		await rename(join(root, "first.txt"), join(root, "renamed.txt"));
+		await writeFile(join(root, "binary.dat"), Buffer.from([0, 1, 2]));
+		await commit("rename and binary");
+		const hash = await git(root, "rev-parse", "HEAD");
+		await writeFile(join(root, "renamed.txt"), "uncommitted secret\n");
+		const result = await gitCommitDiff({ repoRoot: root, hash });
+		expect(result.parent).toBe(initial);
+		expect(result.diffs.map((d) => d.path).sort()).toEqual(["binary.dat", "renamed.txt"]);
+		expect(result.diffs.find((d) => d.path === "renamed.txt")?.diff).toContain("rename from first.txt");
+		expect(JSON.stringify(result)).not.toContain("uncommitted secret");
+		await rm(join(root, "renamed.txt"));
+		await commit("delete");
+		const deletion = await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") });
+		expect(deletion.diffs[0]?.path).toBe("renamed.txt");
+		expect(deletion.diffs[0]?.diff).toContain("-old");
+	});
+	it("compares merges to the first parent and handles empty commits", async () => {
+		await init(root);
+		await writeFile(join(root, "base"), "base\n");
+		await commit();
+		await git(root, "checkout", "-b", "topic");
+		await writeFile(join(root, "topic"), "topic\n");
+		await commit("topic");
+		await git(root, "checkout", "main");
+		await writeFile(join(root, "main"), "main\n");
+		await commit("main");
+		const parent = await git(root, "rev-parse", "HEAD");
+		await git(root, "merge", "--no-ff", "topic", "-m", "merge");
+		const result = await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") });
+		expect(result.parent).toBe(parent);
+		expect(result.diffs.map((d) => d.path)).toEqual(["topic"]);
+		await git(root, "commit", "--allow-empty", "-m", "empty");
+		expect((await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") })).diffs).toEqual([]);
+	});
+	it("rejects revision expressions and missing hashes, and bounds large patches", async () => {
+		await init(root);
+		await expect(gitCommitDiff({ repoRoot: root, hash: "--output=bad" })).rejects.toMatchObject({
+			code: "bad_request",
+		});
+		await expect(gitCommitDiff({ repoRoot: root, hash: "HEAD~1" })).rejects.toMatchObject({ code: "bad_request" });
+		await expect(gitCommitDiff({ repoRoot: root, hash: "deadbeef" })).rejects.toMatchObject({ code: "not_found" });
+		await writeFile(join(root, "large"), "line\n".repeat(250_000));
+		await commit();
+		const result = await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") });
+		expect(result.truncated).toBe(true);
+		expect(result.diffs[0]?.diff).toContain("omitted");
 	});
 });

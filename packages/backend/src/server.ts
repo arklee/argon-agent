@@ -25,7 +25,7 @@ import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
 import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
-import { gitCapabilities, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
+import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { log } from "./log.ts";
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
@@ -184,6 +184,7 @@ export function createHandlers(
 		"git.status": async (params) => gitStatus(params, registry.gitWatcher),
 		"git.diff": async (params) => gitDiff(params),
 		"git.log": async (params) => gitLog(params),
+		"git.commitDiff": async (params) => gitCommitDiff(params),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
 		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),

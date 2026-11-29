@@ -436,7 +436,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 ## D26. 右侧面板：文件、Git、终端
 
-**日期与状态**：2026-11-29，设计确定，尚未实现。详细方案、howcode 对照、协议草案和待定项见 [右侧面板](side-panel.md)；Git 的后续部分见 [Git 与 worktree](git.md)。本节扩展 D22 第 4 条的文件面板。
+**日期与状态**：2026-11-29，R0–R3 已实现，R4 未开始。详细方案、howcode 对照、协议草案和待定项见 [右侧面板](side-panel.md)；Git 的后续部分见 [Git 与 worktree](git.md)。本节扩展 D22 第 4 条的文件面板。
 
 **背景**：D22 的文件面板只能从对话里的文件链接打开，没有入口，也没有文件树。目标是对标 Codex 和 Claude 桌面版：对话区右侧有一个可展开的面板，顶部用 tab 切换，基础 tab 为文件、Git、终端，以后加浏览器、side chat。
 
@@ -452,9 +452,9 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 **理由与取舍**：
 
-- 终端放 backend 而不是桌面 main：backend 可能在远程（D4），终端必须和 agent 在同一台机器上才有意义。代价是 node-pty 要分别为 Electron 的 Node ABI（桌面内置 backend 跑在 utilityProcess 里）和普通 Node 24（远程运行包）构建。
+- 终端放 backend 而不是桌面 main：backend 可能在远程（D4），终端必须和 agent 在同一台机器上才有意义。实现使用 `@lydell/node-pty` 的 N-API 预编译包，Node 和 Electron 共用，不需要分别构建两种 ABI。
 - 面板状态全局而不是按会话：切换会话时布局不跳动；内容按 cwd 切换，已经能区分不同项目。
 - Git 先只读：查看就能满足“看 agent 改了什么”的主要需求，写操作牵涉合并、hooks、worktree 等一串未定问题（git.md 待讨论 1–8）。
 - 参考了 howcode（提交 `194c132`）的终端与 git 实现，只借鉴机制，未复制代码。与它的不同：howcode 的终端绑定到会话，Argon 按 cwd；howcode 删除 worktree 时用 `branch -D` 并删除会话记录，Argon 不照搬（留待 git.md 讨论）。
 
-**未定**（不影响 R0–R3 开工）：窄屏的展示方式；tab 能否排序、隐藏以及扩展能否注册 tab；仓库数量上限和扫描深度能否按项目配置；点开一条提交看它的 diff 是否放在 R2。
+**后续待定**：tab 能否排序、隐藏以及扩展能否注册 tab；仓库数量上限和扫描深度能否按项目配置。历史提交文件列表与 diff 已在 R2 后续补齐，通过 `git.commitDiff` 能力协商。窄窗口已采用对话区内覆盖式面板（剩余对话宽度不足 680px），关闭后恢复对话。

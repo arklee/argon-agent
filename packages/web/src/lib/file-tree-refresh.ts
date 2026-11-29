@@ -1,0 +1,32 @@
+import type { AgentClient } from "@argon/shared";
+
+/** Subscribe only while the file tree is mounted and connected. No backend filesystem watch needed. */
+export function watchFileTree(
+	client: Pick<AgentClient, "onSessionEvent">,
+	cwd: string,
+	sessionCwd: (id: string) => string | undefined,
+	refresh: () => void,
+	visibility: Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener"> = document,
+): () => void {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const schedule = () => {
+		if (visibility.visibilityState !== "visible") return;
+		timer ??= setTimeout(() => {
+			timer = undefined;
+			if (visibility.visibilityState === "visible") refresh();
+		}, 200);
+	};
+	schedule(); // Mount and reconnect, including restored expanded directories.
+	const unsubscribe = client.onSessionEvent(({ sessionId, event }) => {
+		if (event.type !== "tool_ended" && event.type !== "run_settled") return;
+		if (sessionCwd(sessionId) === cwd) schedule();
+	});
+	const poll = setInterval(schedule, 10_000);
+	visibility.addEventListener("visibilitychange", schedule);
+	return () => {
+		unsubscribe();
+		clearInterval(poll);
+		clearTimeout(timer);
+		visibility.removeEventListener("visibilitychange", schedule);
+	};
+}

@@ -1,10 +1,11 @@
 import type { DirEntry } from "@argon/shared";
 import { ChevronRight, File, Folder, FolderOpen, ListCollapse, RotateCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { VList } from "virtua";
 import { Button } from "@/components/ui/button";
 import { setDraggedPath } from "@/lib/file-drag";
+import { watchFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -37,9 +38,13 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const openFile = useSidePanel((s) => s.openFile);
 	const [dirs, setDirs] = useState<Record<string, Dir>>({});
 	const [root, setRoot] = useState<string>();
+	const connected = useApp((s) => s.connection?.status === "connected");
+	const pending = useRef(new Set<string>());
 
 	const load = useCallback(
 		async (path: string) => {
+			if (pending.current.has(path)) return;
+			pending.current.add(path);
 			setDirs((current) => ({
 				...current,
 				[path]: { status: "loading", entries: current[path]?.status === "ready" ? current[path].entries : undefined },
@@ -57,6 +62,8 @@ export function FileTree({ cwd }: { cwd: string }) {
 					[path]: { status: "error", message: error instanceof Error ? error.message : String(error) },
 				}));
 				return undefined;
+			} finally {
+				pending.current.delete(path);
 			}
 		},
 		[tree],
@@ -74,10 +81,15 @@ export function FileTree({ cwd }: { cwd: string }) {
 		for (const path of expanded) if (!dirs[path]) void load(path);
 	}, [expanded, dirs, load]);
 
-	const refresh = () => {
+	const refresh = useCallback(() => {
 		void load(cwd);
 		for (const path of expanded) void load(path);
-	};
+	}, [cwd, expanded, load]);
+
+	useEffect(() => {
+		if (!connected) return;
+		return watchFileTree(getClient(), cwd, (id) => useApp.getState().sessionStates[id]?.cwd, refresh);
+	}, [connected, cwd, refresh]);
 
 	const rows = useMemo(() => {
 		const out: Row[] = [];

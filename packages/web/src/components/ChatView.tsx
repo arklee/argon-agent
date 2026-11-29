@@ -10,11 +10,14 @@ import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { Transcript } from "@/components/Transcript";
 import { displayPath, sessionTitle } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
+import { useSidePanel } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
 export function ChatView({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
+	const panelOpen = useSidePanel((s) => s.open);
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
 	const respond = useApp((s) => s.respond);
@@ -55,8 +58,8 @@ export function ChatView({ session }: { session: SessionState }) {
 			</header>
 			<ProjectTrustBanner session={session} />
 
-			<div className="flex min-h-0 flex-1">
-				<div className="flex min-w-0 flex-1 flex-col">
+			<div className="@container/panels relative flex min-h-0 flex-1">
+				<div className={cn("flex min-w-0 flex-1 flex-col", panelOpen && "@max-[42.5rem]/panels:invisible")}>
 					{empty ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
 							<p className="text-lg font-medium">{t("chat.welcome")}</p>
