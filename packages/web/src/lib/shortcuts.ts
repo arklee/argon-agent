@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { useApp } from "@/stores/app";
 import { openSettings } from "@/stores/settings";
+import { useSidePanel } from "@/stores/side-panel";
 import { useSidebar } from "@/stores/sidebar";
 
 const platform =
@@ -13,6 +14,7 @@ export const shortcutLabels = {
 	focus: mac ? "⌘⇧L" : "Ctrl+Shift+L",
 	settings: mac ? "⌘," : "Ctrl+,",
 	toggleSidebar: mac ? "⌘B" : "Ctrl+B",
+	toggleSidePanel: mac ? "⌘⌥B" : "Ctrl+Alt+B",
 };
 
 export function useGlobalShortcuts() {
@@ -37,6 +39,10 @@ export function useGlobalShortcuts() {
 			} else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
 				event.preventDefault();
 				useSidebar.getState().toggle();
+			} else if (mod && event.altKey && !event.shiftKey && event.code === "KeyB" && state.activeSessionId) {
+				// event.code: Option+B types "∫" on a Mac keyboard.
+				event.preventDefault();
+				useSidePanel.getState().toggle();
 			} else if (mod && event.shiftKey && !event.altKey) {
 				if (event.key.toLowerCase() === "o" && state.environment) {
 					event.preventDefault();

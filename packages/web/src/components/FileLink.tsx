@@ -5,14 +5,15 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { useFilePanel } from "@/stores/file-panel";
+import { useSidePanel } from "@/stores/side-panel";
 
 /** Open `target` (a path as a tool or model wrote it) in the active session's file panel. */
 export function openFileInPanel(target: string, options?: { cwd?: string; diffs?: FileDiff[] }): void {
 	const { activeSessionId, sessionStates } = useApp.getState();
 	if (!activeSessionId) return;
-	const cwd = options?.cwd ?? sessionStates[activeSessionId]?.cwd;
-	useFilePanel.getState().openFile({ sessionId: activeSessionId, target, cwd, diffs: options?.diffs });
+	const sessionCwd = sessionStates[activeSessionId]?.cwd;
+	if (sessionCwd === undefined) return;
+	useSidePanel.getState().openFile(sessionCwd, { target, cwd: options?.cwd ?? sessionCwd, diffs: options?.diffs });
 }
 
 /** A path that opens in the file panel. */

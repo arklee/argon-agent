@@ -3,11 +3,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Composer } from "@/components/Composer";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
-import { FilePanel } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
+import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { Transcript } from "@/components/Transcript";
 import { displayPath, sessionTitle } from "@/lib/format";
 import { useApp } from "@/stores/app";
@@ -51,6 +51,7 @@ export function ChatView({ session }: { session: SessionState }) {
 				<ProjectTrustIndicator session={session} />
 				<McpPanel mcp={session.mcp} />
 				{summary && <SessionMenu header session={summary} onRename={() => setRenaming(session.sessionId)} />}
+				<SidePanelToggle />
 			</header>
 			<ProjectTrustBanner session={session} />
 
@@ -92,7 +93,7 @@ export function ChatView({ session }: { session: SessionState }) {
 
 					<Composer key={`composer:${session.sessionId}`} session={session} />
 				</div>
-				<FilePanel sessionId={session.sessionId} />
+				<SidePanel cwd={session.cwd} />
 			</div>
 		</>
 	);

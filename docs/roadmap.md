@@ -257,7 +257,7 @@
 
 决策见 [D26](decisions.md#d26-右侧面板文件git终端)，细节见 [side-panel.md](side-panel.md)：对话区右侧可展开的面板，顶部 tab 切换文件、Git、终端，以后加浏览器、side chat。
 
-- [ ] R0 外壳：开关按钮、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
+- [x] R0 外壳：开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
 - [ ] R1 文件（只读）：文件树（gitignore 过滤）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`
 - [ ] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1
 - [ ] R3 终端：backend PTY（node-pty，两种 ABI）、`terminal.*` 协议、xterm.js、断线补发；每个 cwd 多个终端（二级 tab）、重启后保留输出记录、选中输出发进对话
