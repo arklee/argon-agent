@@ -1,0 +1,122 @@
+# 右侧面板
+
+日期：2026-11-29。状态：**设计已定，尚未实现。** 决策摘要见 [D26](decisions.md#d26-右侧面板文件git终端)；本文保留细节、参考对照和剩余的待定项。标“草案”的协议在实现前还会细化。
+
+## 目标
+
+对话区右侧有一个可展开、可调宽度的面板，顶部用 tab 切换，形式上对标 Codex 和 Claude 桌面版。基础 tab：
+
+| tab  | 内容                                                          | 依赖                             |
+| ---- | ------------------------------------------------------------- | -------------------------------- |
+| 文件 | 项目文件树；打开的文件（代码 / Markdown 预览）；该文件的 diff | 已有 `fs.listDir`、`fs.readFile` |
+| Git  | 只读：当前分支、改动列表、diff、最近提交                      | [git.md](git.md) 的 P1           |
+| 终端 | backend 机器上的交互式终端                                    | 新增 PTY（见下）                 |
+
+以后可能增加：浏览器（预览 dev server）、side chat（不打断主对话的旁路提问）等。
+
+## 现状
+
+- `components/FilePanel.tsx` 加 `stores/file-panel.ts`，即 D22 的文件面板。只能从对话里的文件链接、工具行或改动列表打开；没有入口按钮，也没有文件树。
+- 面板里有“文件 / 更改”两个内部 tab；宽度可拖动，存在 localStorage。
+- `useFilePanel` 是全局单个 `file`，按 `sessionId` 判断是否显示，切换会话后就看不到了。
+- backend 已有 `fs.listDir { path?, dirsOnly? }`（返回 `name / path / isDir`，目录在前），不过滤隐藏文件和 gitignore；`fs.readFile` 文本上限 1 MiB、图片 10 MiB。
+
+## 结构草案
+
+### 面板外壳
+
+- 会话标题栏右侧加一个开关按钮和快捷键；面板在标题栏之下（沿用 D22，避开 Windows 的窗口按钮）。
+- 面板顶部是 tab 栏，每个 tab 由一个注册项描述：`{ id, icon, title, available(env), component }`。backend 没有声明对应能力时（例如没有 git、没有 PTY），tab 不显示。
+- 宽度可拖动，沿用现有 `ResizeHandle` 和最小宽度规则。窄屏（以后的手机端，见 [server.md](server.md)）改为覆盖在对话上方。
+- `stores/file-panel.ts` 升级为 `stores/side-panel.ts`。
+- **面板状态全局一份，内容跟着当前会话的 cwd**（2026-11-29 确定）：
+  - 全局：是否展开、当前 tab、宽度。切换会话时面板保持原样，不跟着会话变。
+  - 按 cwd：文件树的展开状态、打开的文件、Git 分组的折叠状态。切到另一个 cwd 的会话时，面板换成那个 cwd 的内容；切回来时恢复。
+  - 没有会话（例如在欢迎页）时，面板不显示内容或整个隐藏。
+  - 现在 `useFilePanel` 记录的 `sessionId` 改为记录 cwd。
+- 对话里点文件链接时，展开面板并切到“文件”tab，现有 D22 行为不变。
+
+### 文件 tab
+
+- 上面是文件树，下面或右边是打开的文件。**可以同时打开多个文件，用二级 tab 切换**（2026-11-29 确定）；打开的文件按 cwd 保存（见“面板外壳”）。
+- 文件树按需逐层加载 `fs.listDir`。要隐藏 `.git`、`node_modules` 和被 gitignore 的文件，需要 backend 支持：给 `fs.listDir` 加可选参数（例如 `respectGitignore`），或者新增方法，用 `git ls-files` / fd（D23 已内置）实现。
+- 打开文件后的查看沿用现有 FilePanelContent：行号、高亮、Markdown 预览、从改动处打开时显示 diff。
+- **把文件交给 agent**（2026-11-29 确定）：文件树里的文件或目录可以直接拖进输入框，在光标处插入 `@path` 引用，格式和现在上传文件后插入的引用一致（`Attachments.tsx`，含空格时加引号）。文件本来就在 backend 机器上，不需要上传。路径相对会话 cwd。拖入图片时作为图片附件（2026-11-29 确定），和从本机上传的图片一样直接发给模型，需要 backend 读出图片内容（`fs.readFile` 已支持 10 MiB 以内的图片）。
+- **只读**（2026-11-29 确定），不提供编辑和保存，也就不存在和 agent 同时改同一文件的冲突。
+
+### Git tab
+
+**本阶段只做查看，不做任何 git 操作**（2026-11-29 确定）。暂存、提交、切换分支和 worktree 都推后，见 [git.md](git.md)。
+
+- 显示当前分支（或 detached 的提交）、upstream 以及领先 / 落后的提交数。
+- 改动列表：已暂存、未暂存、未跟踪分组显示；点开一个文件看它的 diff，复用 `DiffView`。
+- 所需的 backend 方法只有 git.md P1 的 `git.status`、`git.diff`，以及刷新用的 `git_changed` 事件；`git.branches` 只在切换分支时才用到，这一阶段不需要。
+- 不是 git 仓库，或 backend 上没有 git 时，tab 显示说明或者直接隐藏。
+- **显示最近的提交记录**（2026-11-29 确定）：每个仓库显示最近若干条提交（哈希、标题、作者、时间），只读。点开一条提交看它改了哪些文件和 diff 是否需要，待定。backend 需要增加 `git.log { repoRoot, limit?, before? }`。
+
+#### 一个目录下有多个仓库
+
+常见结构：会话的 cwd 是一个普通目录（本身不是仓库，或者是一个很薄的仓库），下面并列放着前端、后端、移动端、小程序等多个独立仓库。agent 只在这个根目录打开。
+
+- **VS Code 的做法（据其文档，未在本机核实）：** 打开文件夹时自动扫描子目录里的仓库，在源代码管理视图里每个仓库单独一节。相关设置有 `git.autoRepositoryDetection`、`git.repositoryScanMaxDepth`（默认 1 层）、`git.repositoryScanIgnoredFolders`（默认忽略 `node_modules`）、`git.detectSubmodules`。
+- **Argon 的处理草案：**
+  1. backend 新增 `git.repositories { cwd }`。返回的列表包括两类仓库：
+     - cwd 所在的仓库：cwd 可能是仓库的子目录，用 `rev-parse --show-toplevel` 找到仓库根；
+     - cwd 下面的仓库：按层扫描含 `.git`（目录或文件）的子目录，默认扫描 2 层（2026-11-29 确定），跳过 `node_modules` 等目录，设数量上限。
+       submodule 也作为单独的仓库列出。
+  2. `git.status`、`git.diff`、`git_changed` 都以仓库根而不是 cwd 为键（见 git.md 协议草案）。
+  3. Git tab：只有一个仓库时直接显示，不加分组标题；有多个时每个仓库一个可折叠的分组，标题是相对 cwd 的路径加分支名，分组里是它自己的改动列表。
+  4. 仓库列表在 backend 缓存，打开面板时和手动刷新时重新扫描。
+  5. **子仓库在父仓库里隐藏**（2026-11-29 确定）：cwd 自己是仓库、下面又有独立子仓库（未登记为 submodule）时，父仓库的改动列表不显示这些子目录（否则会显示成未跟踪），它们的改动只在各自的分组里出现。
+- 以后做 worktree 时，这种结构意味着一个“任务”可能横跨多个仓库，每个仓库各需一个 worktree。git.md 推后的部分要考虑这一点。
+- 沙箱已经用 `/**/.git` 保护所有层级的 `.git`（`sandbox.ts`），子仓库的 `.git` 同样禁止 agent 写入，不需要额外处理。
+
+### 终端 tab
+
+- **PTY 在 backend 运行**，前端用 xterm.js 显示。本机、SSH、WSL、server 模式都是同一套实现。
+- **生命周期独立于客户端**（CLAUDE.md 边界 6）：客户端断开后终端继续运行；backend 为每个终端保留一段输出缓冲，重连时补发。可以复用会话事件的 seq 思路，但终端输出不进会话的 reducer。
+- **协议草案**（全部新增，加能力 `terminal`）：
+  - `terminal.create { cwd, cols, rows } → { terminalId }`
+  - `terminal.write { terminalId, data }`、`terminal.resize { terminalId, cols, rows }`、`terminal.close { terminalId }`
+  - `terminal.list`、`terminal.attach { terminalId, sinceSeq? }`
+  - 事件 `terminal_output { terminalId, seq, data }`、`terminal_exit { terminalId, code }`
+- **原生依赖：** node-pty 是原生模块，需要分别构建两种 ABI：桌面内置 backend 跑在 Electron 的 utilityProcess 里，用的是 Electron 的 Node ABI；远程运行包用的是普通 Node 24。howcode 为此专门有一套脚本（`build-release-service-native-abi-bundles`）。远程运行包已有 `.node` 模块的 glibc 检查（remote.md §16），可以覆盖。Windows 用 ConPTY。
+- **权限：** 终端是用户自己在敲命令，不走 agent 的审批和沙箱。shell 用的环境和 agent 一致（`shell-environment.ts`）。
+- **数量**（2026-11-29 确定）：每个 cwd 可以开多个终端，用二级 tab 切换。第一次切到终端 tab 时自动开一个，用“+”新建；backend 设总数上限。终端在用户关闭或 backend 退出之前一直存在，不随会话结束。
+- **backend 重启**（2026-11-29 确定）：PTY 进程会随 backend 结束，无法保留，只保留输出记录。每个终端在 `$ARGON_HOME` 下保存最后一段输出（有上限，参考 howcode 的 20 万字符）。重启后以只读、置灰的方式显示并标注“已结束”，提供按钮在同一个 cwd 新开 shell。
+- **agent 能否看到终端**（2026-11-29 确定，先做 B）：agent 不能主动读取终端。用户可以选中一段终端输出，拖进输入框或点“发送到对话”，作为附件随消息发出（发送时附上所在 cwd）。以后可能增加的两档：
+  - C：给 agent 一个只读工具，读当前 cwd 下终端的最近输出。要先想清楚输出里有密钥时怎么办。
+  - D：agent 在用户终端里执行命令。终端不在沙箱里，每次都必须审批。
+- **大输出：** 输出按时间或字节合并后再发，避免慢链路上帧数过多；缓冲区有上限，超出后丢弃最旧的部分。
+- **howcode 的做法（`desktop/terminal/`，提交 `194c132`）：** 用 node-pty，每个终端绑定到项目，打开会话后再绑定到该会话。输出记录保留最后 20 万字符并写到磁盘，应用重启后还能看到。另有 `pi-session` 启动模式，在终端里直接运行原版 pi TUI。没有发现让 agent 读取终端的工具。
+
+### 以后的 tab
+
+- **浏览器：** 只在桌面端可用（Electron `WebContentsView`）。backend 在远程时，要能访问远端 dev server，依赖 roadmap“远端 dev server 按需端口转发”。
+- **side chat：** 不打断主对话的旁路提问。可能的做法：从当前会话 fork 一个临时会话，在面板里对话，不写回主会话。需要单独设计。
+
+## 分阶段
+
+- **R0 外壳：** 面板开关按钮、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。
+- **R1 文件（只读）：** 文件树（含 gitignore 过滤）、多个打开的文件用二级 tab 切换、拖进输入框。
+- **R2 Git（只读）：** 对应 git.md 的 P1，含多仓库分组和最近提交。
+- **R3 终端：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。
+- **R4：** 浏览器、side chat。
+
+R1、R2、R3 之间没有依赖，R0 完成后可以并行。
+
+## 待讨论（已定项保留作记录）
+
+1. ~~面板状态按会话保存还是全局一份~~ 已定：全局一份，内容跟着当前会话的 cwd（见“面板外壳”）。
+2. ~~文件树、Git、终端的作用范围~~ 已定：按 cwd（2026-11-29）。以下是当时的分析。
+   - 分析：Argon 的“项目”本来就以 cwd 为键（`ProjectPrefs.cwd`，侧栏按 cwd 分组），没有 worktree 时，同一项目的会话 cwd 都相同，“按 cwd”和“按项目”是一回事。只有把“项目”定义成“同一仓库的所有 worktree”时才会更复杂，因为那需要先通过 git 识别仓库。
+   - 结论：一律按 cwd 作为键。文件树和 Git 的内容、展开状态都按 cwd 保存；终端在 backend 也按 cwd 归属，同一 cwd 的会话看到同一组终端，不绑定到某个会话。以后的 worktree 会话 cwd 不同，自然各有一份。
+3. ~~终端数量、backend 重启后是否恢复~~ 已定：每个 cwd 可以开多个，用二级 tab 切换；重启后只保留输出记录。
+4. ~~agent 能不能看到终端~~ 已定：先只支持用户手动把选中的输出发进对话（B）；只读工具（C）和在终端执行命令（D）以后再议。文件树同样支持拖进输入框。
+5. ~~文件 tab 是否允许编辑和保存~~ 已定：只读。
+6. ~~打开多个文件时用二级 tab 还是只保留一个~~ 已定：可以同时打开多个，用二级 tab 切换。
+7. 窄屏下的展示方式：覆盖在对话上方，还是改成全屏切换。
+8. tab 栏是否允许用户调整顺序、隐藏不用的 tab，以及扩展能否注册自己的 tab（pi 扩展 UI 目前只有 widget）。
+9. ~~Git tab 是否显示最近的提交记录~~ 已定：显示。点开提交看 diff 是否在 R2 做，待定。
+10. 多仓库目录：仓库数量上限的默认值，以及扫描深度是否允许按项目配置。（已定：默认扫描 2 层；子仓库在父仓库里隐藏。）
+11. ~~从文件树拖入图片时插入 `@path` 还是作为附件~~ 已定：作为图片附件。

@@ -37,6 +37,11 @@
 - [x] 长会话的虚拟滚动（列表虚拟化）：virtua 自动测量行高，浏览器页内查找仅覆盖已渲染的行。
 - [x] 错误和自动重试的展示优化；被中止的回合给出明确提示（失败卡片支持重试，自动重试显示次数和原因，中止回合显示标记。）
 - [x] 键盘快捷键：新建会话、切换会话、停止、聚焦输入框（支持按键切换会话、在输入框内停止、直接打字聚焦，以及 ? 帮助。）
+- [ ] 粘贴大段文本时折叠显示：现在 `Composer.tsx` 的 `onPaste` 只拦截文件，文本原样进 textarea。pi 编辑器的做法（`pi-tui` 的 `editor.js`）：超过 10 行或 1000 字符时插入 `[paste #1 +123 lines]` 这样的标记，发送时再展开成原文，模型看到的是完整内容。Argon 只需在前端处理，不改协议。已定方案（2026-11-29，标记加卡片）：
+  - 阈值沿用 pi：超过 10 行或 1000 字符。
+  - 在光标处插入标记 `[粘贴 #1 +123 行]`（文案走 i18n），发送时在原位置展开成原文。
+  - 附件条里同时出现一张卡片，可以预览原文或删除。删掉卡片时去掉标记，删掉标记时卡片也消失。
+  - 草稿保存（`lib/drafts.ts`）要连同粘贴的原文一起存；编辑重发时，长文本重新折叠成标记加卡片。
 
 ### 会话管理
 
@@ -182,6 +187,8 @@
 
 ### 后续扩展
 
+独立 server 模式（backend 常驻在服务器上，桌面、浏览器、手机直连）的规划草案见 [server.md](server.md)，待逐项讨论。
+
 - [ ] 操作回执查询；过期/缺失回执不等于未执行，不自动重放
 - [ ] 多客户端控制租约、接管、只读旁观及旧连接 fencing
 - [ ] 多环境同时在线、混合侧栏与后台通知
@@ -246,6 +253,25 @@
 - [ ] 运行中说明文字先显示在回答位置、模型接着调用工具时又挪进过程区，布局会跳；考虑流式中的尾部文字先留在原位，确认是最终回答再归位
 - [ ] pi-codex-conversion 的 `exec` / `wait`（旧会话里有）目前按通用工具显示；做那个预设时在 presenter 里映射成 `script`
 
+## 右侧面板（设计见 decisions D26；当前优先）
+
+决策见 [D26](decisions.md#d26-右侧面板文件git终端)，细节见 [side-panel.md](side-panel.md)：对话区右侧可展开的面板，顶部 tab 切换文件、Git、终端，以后加浏览器、side chat。
+
+- [ ] R0 外壳：开关按钮、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
+- [ ] R1 文件（只读）：文件树（gitignore 过滤）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`
+- [ ] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1
+- [ ] R3 终端：backend PTY（node-pty，两种 ABI）、`terminal.*` 协议、xterm.js、断线补发；每个 cwd 多个终端（二级 tab）、重启后保留输出记录、选中输出发进对话
+- [ ] R4 浏览器、side chat
+
+## Git 与 worktree（规划草案，P2 起推后）
+
+方案草案见 [git.md](git.md)。P1 随右侧面板 R2 一起做；P2–P4 推后，文末“待讨论”到时再定稿。
+
+- [ ] P1 只读：`git.repositories`（多仓库目录）/ `git.status` / `git.diff`、`git_changed` 事件（右侧面板 R2）
+- [ ] P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
+- [ ] P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
+- [ ] P4 增强：setup 脚本、生成 commit message、创建 PR、diff 评论发给 agent
+
 ## 阶段 4：对 pi 的深度定制（按需）
 
 按 D7 的优先级处理，先确认官方是否已有等价入口。
@@ -257,6 +283,7 @@
 
 ## 技术债与已知问题
 
+- [ ] backend 没有 `uncaughtException` / `unhandledRejection` 兜底，一个未捕获异常会中断所有会话（desktop 会重启本机 backend，但运行中的任务都会丢失）。低成本措施和是否做会话进程隔离见 [process-isolation.md](process-isolation.md)（草案，待讨论）
 - [ ] `apply-patch.test.ts` 的 “replans inside pi's mutation queue” 在整套测试并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；2026-11-29 远程改动期间观察到两次，与远程代码无关，待查是否共用临时文件或依赖时序
 - [x] v0.1.4 的 CI / Release 被 Markdown 格式检查阻断：修正 decisions D21 列表段落缩进；Release 的打包任务此前尚未执行。
 - [ ] 排查 `apply-patch.test.ts` 的 mutation queue 用例偶发失败：扩展管理回归时一次全量运行报 `Failed to find expected lines in a: two`，单独重跑及随后两次全量均通过；尚未确定触发条件。
