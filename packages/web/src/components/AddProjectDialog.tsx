@@ -25,6 +25,7 @@ export function AddProjectDialog() {
 	const open = useApp((s) => s.addProjectOpen);
 	const onOpenChange = useApp((s) => s.setAddProjectOpen);
 	const environment = useApp((s) => s.environment);
+	const connected = useApp((s) => s.connection?.status === "connected");
 	const activeId = useDesktop((s) => s.activeId);
 	const switching = useDesktop((s) => s.switching);
 	const sessions = useApp((s) => s.sessions);
@@ -34,6 +35,7 @@ export function AddProjectDialog() {
 	const [entries, setEntries] = useState<DirEntry[]>([]);
 	const [parent, setParent] = useState<string | undefined>();
 	const [error, setError] = useState<string>();
+	const [pickerError, setPickerError] = useState<string>();
 	const [loading, setLoading] = useState(false);
 	const [creating, setCreating] = useState(false);
 	const [picking, setPicking] = useState(false);
@@ -41,30 +43,34 @@ export function AddProjectDialog() {
 	const browseRevision = useRef(0);
 	const dialogRevision = useRef(0);
 	const nativePicker = typeof window !== "undefined" ? window.argonDesktop?.pickLocalDirectory : undefined;
-	const canPickLocal = !!nativePicker && activeId === "local" && !switching && !!environment;
+	const canPickLocal = !!nativePicker && activeId === "local" && !switching && connected && !!environment;
 
 	// Start next to the most recent project: new projects usually sit beside existing ones.
 	const latestCwd = sessions[0]?.cwd;
 
-	/** `up`: show the folder containing `target` (projects usually sit next to each other). */
-	const browse = async (target?: string, up = false) => {
+	const browse = async (target?: string, mode?: "parent" | "native") => {
 		const revision = ++browseRevision.current;
 		const dialog = dialogRevision.current;
 		setLoading(true);
-		setError(undefined);
+		setPickerError(undefined);
+		if (mode !== "native") setError(undefined);
 		try {
 			let result = await getClient().request("fs.listDir", { path: target, dirsOnly: true });
-			if (up && result.parent)
+			if (mode === "parent" && result.parent)
 				result = await getClient().request("fs.listDir", { path: result.parent, dirsOnly: true });
 			if (revision === browseRevision.current && dialog === dialogRevision.current) {
+				setError(undefined);
 				setPath(result.path);
 				setPathInput(result.path);
 				setEntries(result.entries);
 				setParent(result.parent);
 			}
 		} catch (e) {
-			if (revision === browseRevision.current && dialog === dialogRevision.current)
-				setError(e instanceof Error ? e.message : String(e));
+			if (revision === browseRevision.current && dialog === dialogRevision.current) {
+				const message = e instanceof Error ? e.message : String(e);
+				if (mode === "native") setPickerError(message);
+				else setError(message);
+			}
 		} finally {
 			if (revision === browseRevision.current && dialog === dialogRevision.current) setLoading(false);
 		}
@@ -74,22 +80,26 @@ export function AddProjectDialog() {
 		if (!canPickLocal || !nativePicker || pickingRef.current) return;
 		pickingRef.current = true;
 		setPicking(true);
+		setPickerError(undefined);
 		const revision = dialogRevision.current;
 		const envId = environment?.id;
+		const isCurrent = () => {
+			const app = useApp.getState();
+			const desktop = useDesktop.getState();
+			return (
+				revision === dialogRevision.current &&
+				app.addProjectOpen &&
+				app.connection?.status === "connected" &&
+				app.environment?.id === envId &&
+				desktop.activeId === "local" &&
+				!desktop.switching
+			);
+		};
 		try {
 			const selected = await nativePicker();
-			if (
-				selected &&
-				revision === dialogRevision.current &&
-				useApp.getState().addProjectOpen &&
-				useApp.getState().environment?.id === envId &&
-				useDesktop.getState().activeId === "local" &&
-				!useDesktop.getState().switching
-			)
-				await browse(selected);
+			if (selected && isCurrent()) await browse(selected, "native");
 		} catch (e) {
-			if (revision === dialogRevision.current && useApp.getState().addProjectOpen)
-				setError(e instanceof Error ? e.message : String(e));
+			if (isCurrent()) setPickerError(e instanceof Error ? e.message : String(e));
 		} finally {
 			pickingRef.current = false;
 			setPicking(false);
@@ -99,7 +109,7 @@ export function AddProjectDialog() {
 	// Invalidate pending native selections and backend listings on close or environment change.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only reset on dialog / environment changes
 	useEffect(() => {
-		if (open) void browse(latestCwd, latestCwd !== undefined);
+		if (open) void browse(latestCwd, latestCwd !== undefined ? "parent" : undefined);
 		return () => {
 			dialogRevision.current++;
 			browseRevision.current++;
@@ -171,6 +181,12 @@ export function AddProjectDialog() {
 						</Button>
 					)}
 				</form>
+
+				{pickerError !== undefined && (
+					<p role="status" className="text-sm text-muted-foreground" title={pickerError}>
+						{t("addProject.nativeUnavailable")}
+					</p>
+				)}
 
 				<div className="h-64 overflow-y-auto rounded-lg border">
 					{loading ? (

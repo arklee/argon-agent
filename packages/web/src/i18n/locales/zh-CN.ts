@@ -9,6 +9,7 @@ export const zhCN = {
 		description: "选择文件夹后，它会添加到侧边栏，并在其中新建会话。",
 		descriptionOn: "在 {{environment}} 上选择文件夹。它会添加到侧边栏，并在其中新建会话。",
 		empty: "没有子文件夹",
+		nativeUnavailable: "无法打开系统选择器或读取所选文件夹。请使用下方的目录列表，或直接输入路径。",
 		up: "返回上级",
 	},
 	ask: {

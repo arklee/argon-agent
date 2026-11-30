@@ -30,7 +30,7 @@ main 生成每次启动独有的 token，backend 绑定 `127.0.0.1:0`，将系�
 
 - `setTheme(theme)`：让原生界面（Windows 标题栏按钮、macOS 菜单）跟随 web 的外观设置，只接受 `system` / `light` / `dark`，设置 `nativeTheme.themeSource`。
 - `connections.list / switchTo / onLinkState`：列出环境、切换环境、接收远端链路状态（见下节）。只接受连接 id，不接受命令、路径或 token。
-- `pickLocalDirectory()`：本机环境的添加项目弹窗中，「返回上级」旁的「…」打开系统文件夹选择器。调用不传入路径，选中的目录通过 `fs.listDir` 校验和浏览，不自动添加项目。Web、SSH 和 WSL 继续使用内置目录列表。
+- `pickLocalDirectory()`：本机环境的添加项目弹窗中，「返回上级」旁的「…」通过 Electron 的 `dialog.showOpenDialog({ properties: ["openDirectory"] })` 打开系统文件夹选择器，Windows、macOS 和 Linux 共用这条路径。Linux 依赖桌面系统提供的文件选择器。调用不传入路径，选中的目录通过 `fs.listDir` 校验和浏览，不自动添加项目。Web、SSH 和 WSL 不显示入口；桌面选择失败时也可继续使用内置目录列表或输入路径。
 
 文件读取等项目操作仍应走 backend 协议。外部 HTTP(S) 链接交给系统浏览器，不允许页面导航到外部来源。
 

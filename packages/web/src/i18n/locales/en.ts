@@ -4,6 +4,7 @@ export const en = {
 		description: "Choose a folder. It is added to the sidebar and a new session starts in it.",
 		descriptionOn: "Choose a folder on {{environment}}. It is added to the sidebar and a new session starts in it.",
 		empty: "No subfolders",
+		nativeUnavailable: "Could not open the folder picker or read the selected folder. Browse below or enter a path.",
 		up: "Go to parent folder",
 	},
 	ask: {
