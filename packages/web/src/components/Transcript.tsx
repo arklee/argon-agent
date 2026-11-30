@@ -88,7 +88,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }
 			</button>
 			<Collapse
 				open={open}
-				className="mt-1.5 mb-1 ml-1.5 border-l-2 border-border/75 pl-3.5 text-[0.94em] text-muted-foreground"
+				className="mt-1.5 mb-1 ml-1.5 select-text border-l-2 border-border/75 pl-3.5 text-[0.94em] text-muted-foreground"
 			>
 				<Markdown text={text} streaming={streaming} />
 			</Collapse>
@@ -128,7 +128,7 @@ function Notice({ item }: { item: Extract<TranscriptItem, { kind: "notice" }> })
 				</Collapse>
 			) : (
 				text && (
-					<Collapse open={open} className="pt-2 text-[0.93em] whitespace-pre-wrap">
+					<Collapse open={open} className="select-text pt-2 text-[0.93em] whitespace-pre-wrap">
 						{text}
 					</Collapse>
 				)
@@ -176,7 +176,9 @@ function UserMessage({
 					className="mb-1.5 max-w-[85%] justify-end"
 				/>
 			)}
-			{item.text && <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap">{item.text}</div>}
+			{item.text && (
+				<div className="max-w-[85%] select-text rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap">{item.text}</div>
+			)}
 			<div className="mt-1 flex items-center gap-1">
 				{branch && sessionId && (
 					<div className="flex items-center text-xs tabular-nums text-muted-foreground">
@@ -216,7 +218,7 @@ function RequestFailure({ message, retry }: { message?: string; retry?: () => vo
 	const { t } = useTranslation();
 	const detail = <pre className="mt-1 font-mono fs-code whitespace-pre-wrap break-all">{message}</pre>;
 	return (
-		<div className="mt-2 space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[0.93em]">
+		<div className="mt-2 space-y-2 select-text rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[0.93em]">
 			<div className="flex items-center gap-2 font-medium">
 				<CircleAlert className="size-4 text-destructive" />
 				{t("chat.requestFailed")}

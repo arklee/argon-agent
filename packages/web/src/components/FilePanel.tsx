@@ -362,7 +362,7 @@ const CodeLines = memo(function CodeLines({
 	}, [first, lines.length, nonce]);
 
 	return (
-		<VList ref={list} className="flex-1 py-2 font-mono fs-code leading-5">
+		<VList ref={list} className="flex-1 select-text py-2 font-mono fs-code leading-5">
 			{lines.map((line, i) => {
 				const number = i + 1;
 				const marked = first !== undefined && last !== undefined && number >= first && number <= last;

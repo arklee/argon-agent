@@ -9,6 +9,7 @@ out/
 *.log
 coverage/
 .vite/
+.argon/
 
 # Agent worktrees (Claude Code / Codex)
 .claude/worktrees/

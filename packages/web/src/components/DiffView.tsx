@@ -58,7 +58,7 @@ export function DiffView({ diff, className }: { diff: string; className?: string
 	const lines = useMemo(() => parse(diff), [diff]);
 	return (
 		<div className={cn("overflow-auto rounded-md border bg-background font-mono fs-code leading-5", className)}>
-			<table className="w-full border-collapse">
+			<table className="w-full border-collapse select-text">
 				<tbody>
 					{lines.map((line, i) => (
 						<tr

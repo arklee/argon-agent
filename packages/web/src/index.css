@@ -138,6 +138,13 @@
 }
 body {
 	font-size: var(--ui-font-size);
+	/* App chrome is not selectable, as in native apps; content areas opt back in below or with `select-text`. */
+	user-select: none;
+	-webkit-user-select: none;
+}
+:is(.argon-markdown, pre, code, kbd, samp, input, textarea, [contenteditable="true"], .xterm, .select-text) {
+	user-select: text;
+	-webkit-user-select: text;
 }
 /* Code at the code size, wherever it sits (tool output, diffs, inline code). */
 @utility fs-code {
