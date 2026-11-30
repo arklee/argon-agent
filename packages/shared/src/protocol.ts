@@ -34,6 +34,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   backend presents asks as editor interactions with a JSON answer template.
  * - "fs.tree": fs.listDir understands `tree` (decisions D26). Without it, the side panel's file tree
  *   falls back to plain listings (no dotfiles, no gitignore filtering).
+ * - "fs.listDir.includeHidden": fs.listDir can include dot-prefixed entries in plain listings.
  * - "git": the read-only git.* methods and `git_changed` (decisions D26, docs/git.md P1). Absent when
  *   git is not installed on the backend machine.
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
@@ -50,6 +51,7 @@ export type Capability =
 	| "upload.chunked"
 	| "interaction.ask"
 	| "fs.tree"
+	| "fs.listDir.includeHidden"
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
@@ -1314,7 +1316,8 @@ export interface Methods {
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };
 	/**
-	 * Without `tree` (folder picker): no dotfiles unless `includeHidden` is true. With `tree` (capability
+	 * Without `tree` (folder picker): no dotfiles unless `includeHidden` (capability
+	 * "fs.listDir.includeHidden") is true. With `tree` (capability
 	 * "fs.tree", the side panel's file tree): dotfiles are listed, except `.git`; inside a git work tree,
 	 * entries git ignores are left out, and `node_modules` always is. At most 5000 entries, then `truncated`.
 	 */

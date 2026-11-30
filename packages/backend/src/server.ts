@@ -664,6 +664,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"upload.chunked",
 						"interaction.ask",
 						"interaction.tui",
+						"fs.listDir.includeHidden",
 						"subagents",
 						"providers.account",
 						...optionalCapabilities,

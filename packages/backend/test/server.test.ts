@@ -80,7 +80,13 @@ it("negotiates ranges after authentication and answers application pings", async
 			kind: "welcome",
 			minProtocolVersion: 2,
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
-			capabilities: expect.arrayContaining(["heartbeat", "upload.chunked", "interaction.ask", "fs.tree"]),
+			capabilities: expect.arrayContaining([
+				"heartbeat",
+				"upload.chunked",
+				"interaction.ask",
+				"fs.tree",
+				"fs.listDir.includeHidden",
+			]),
 			instanceId: expect.any(String),
 		});
 		const second = await exchange(hello);

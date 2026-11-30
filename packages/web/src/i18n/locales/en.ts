@@ -8,6 +8,7 @@ export const en = {
 		home: "Home folder",
 		inputPlaceholder: "Type a path or filter folders…",
 		noMatch: "No folders match “{{query}}”",
+		openFolder: "Browse {{name}}",
 		parentFolder: "Parent folder",
 		showDotfiles: "Show hidden folders",
 	},

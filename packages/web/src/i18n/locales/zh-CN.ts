@@ -13,6 +13,7 @@ export const zhCN = {
 		home: "主目录",
 		inputPlaceholder: "输入路径或筛选文件夹…",
 		noMatch: "没有匹配“{{query}}”的文件夹",
+		openFolder: "浏览 {{name}}",
 		parentFolder: "上级目录",
 		showDotfiles: "显示以 . 开头的文件夹",
 	},
