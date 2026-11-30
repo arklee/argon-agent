@@ -26,6 +26,7 @@ import type {
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { canonicalProjectPath } from "./project-trust.ts";
+import { DEFAULT_PROXY_SETTING, parseProxySetting } from "./proxy-setting.ts";
 import { RequestError } from "./request-error.ts";
 import { validateAllowedDomains } from "./sandbox.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
@@ -281,6 +282,7 @@ export function writeProjectSettings(
 
 const DEFAULT_ARGON: ArgonSettings = {
 	shellEnvironment: { mode: "login" },
+	proxy: { ...DEFAULT_PROXY_SETTING },
 	defaultToolPreset: "classic",
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
@@ -363,6 +365,7 @@ export class ArgonSettingsStore {
 			const permissions = (data.permissions ?? {}) as Partial<ArgonSettings["permissions"]>;
 			this.current = {
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
+				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
 				defaultToolPreset: resolveToolPreset(data.defaultToolPreset).id,
 				gptApplyPatch: typeof data.gptApplyPatch === "boolean" ? data.gptApplyPatch : true,
 				openaiFeatures: isOpenaiFeaturesMode(data.openaiFeatures) ? data.openaiFeatures : "openai",
@@ -399,6 +402,9 @@ export class ArgonSettingsStore {
 				? this.current.shellEnvironment
 				: parseShellEnvironmentSetting(patch.shellEnvironment);
 		if (!shellEnvironment) throw new RequestError("bad_request", "Invalid shellEnvironment");
+		const proxy =
+			patch.proxy === undefined ? (this.current.proxy ?? { ...DEFAULT_PROXY_SETTING }) : parseProxySetting(patch.proxy);
+		if (!proxy) throw new RequestError("bad_request", "Invalid proxy setting (must use http:// or https://)");
 		if (patch.openaiFeatures !== undefined && !isOpenaiFeaturesMode(patch.openaiFeatures))
 			throw new Error("Invalid openaiFeatures");
 		if (patch.gptApplyPatch !== undefined && typeof patch.gptApplyPatch !== "boolean")
@@ -410,6 +416,7 @@ export class ArgonSettingsStore {
 			...this.current,
 			...patch,
 			shellEnvironment,
+			proxy,
 			defaultToolPreset: resolveToolPreset(patch.defaultToolPreset ?? this.current.defaultToolPreset).id,
 			permissions: { ...this.current.permissions, ...patch.permissions },
 			subagents:

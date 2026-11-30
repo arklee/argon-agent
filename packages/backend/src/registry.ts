@@ -31,6 +31,7 @@ import { refreshImagegenExposure } from "./codex-imagegen.ts";
 import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
 import { GitWatcher } from "./git.ts";
+import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { log } from "./log.ts";
 import { MagpieHost } from "./magpie-host.ts";
 import {
@@ -49,6 +50,7 @@ import {
 	resolveProjectTrustWithExtensions,
 } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
+import { sandboxFor } from "./sandbox.ts";
 import { SearchTools } from "./search-tools.ts";
 import { SessionIndex } from "./session-index.ts";
 import { SessionPrefs } from "./session-prefs.ts";
@@ -217,6 +219,7 @@ export class SessionRegistry {
 		return {
 			...readPiSettings(this.options.agentDir, cwd),
 			argon: this.options.settings.get(),
+			proxyStatus: getProxyStatus(),
 			...(cwd
 				? {
 						argonProject: this.options.settings.getProject(cwd),
@@ -251,6 +254,10 @@ export class SessionRegistry {
 	async updateSettings(update: { pi?: Partial<PiSettings>; argon?: Partial<ArgonSettings> }): Promise<void> {
 		if (update.pi) await writePiSettings(this.options.agentDir, update.pi);
 		if (update.argon) await this.options.settings.update(update.argon);
+		if (update.argon?.proxy !== undefined) {
+			configureHttpDispatcher(this.options.settings.get().proxy);
+			sandboxFor(this.options.settings).invalidateProxy();
+		}
 		if (update.argon?.openaiFeatures !== undefined) refreshWebSearchExposure(this.options.settings);
 		if (update.argon?.openaiFeatures !== undefined) refreshImagegenExposure(this.options.settings);
 		if (update.argon?.gptApplyPatch !== undefined)

@@ -47,6 +47,9 @@ export class NetworkAttribution {
 		const sessions = new Set(calls.map((call) => call.session.id));
 		return { call: calls.at(-1) ?? this.latest, ambiguous: sessions.size !== 1 };
 	}
+	hasActive(): boolean {
+		return this.active.size > 0;
+	}
 	forget(sessionId: string): void {
 		for (const [key, call] of this.active) if (call.session.id === sessionId) this.active.delete(key);
 		if (this.latest?.session.id === sessionId) this.latest = [...this.active.values()].at(-1);
@@ -79,6 +82,7 @@ export function runtimeConfig(policy: SandboxPolicy): SandboxRuntimeConfig {
 export class ArgonSandbox {
 	readonly attribution = new NetworkAttribution();
 	private initialization: Promise<void> | undefined;
+	private proxyDirty = false;
 	constructor(private readonly settings: ArgonSettingsStore) {}
 
 	async initialize(): Promise<void> {
@@ -137,6 +141,7 @@ export class ArgonSandbox {
 	operations(call: Invocation, shellPath?: string): BashOperations {
 		return {
 			exec: async (command, cwd, options) => {
+				if (this.proxyDirty && !this.attribution.hasActive()) await this.dispose();
 				await this.initialize();
 				if (options.signal?.aborted) throw new Error("aborted");
 				const commandId = randomUUID();
@@ -172,8 +177,18 @@ export class ArgonSandbox {
 		};
 	}
 
+	invalidateProxy(): void {
+		if (!this.initialization) return;
+		this.proxyDirty = true;
+		if (!this.attribution.hasActive()) void this.dispose().catch(() => {});
+	}
+
 	async dispose(): Promise<void> {
-		if (this.initialization) await SandboxManager.reset();
+		if (this.initialization) {
+			this.initialization = undefined;
+			this.proxyDirty = false;
+			await SandboxManager.reset();
+		}
 	}
 }
 

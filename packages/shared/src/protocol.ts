@@ -101,6 +101,36 @@ export interface ShellEnvironmentStatus {
 }
 
 /**
+ * Outbound HTTP/HTTPS proxy policy for a backend environment ($ARGON_HOME/settings.json).
+ * - auto (default): use HTTP(S)_PROXY / NO_PROXY from this environment's shell (on WSL, falls back
+ *   to the Windows host's effective proxy when passed by the desktop).
+ * - direct: bypass all proxies, ignoring environment variables.
+ * - manual: route HTTP and HTTPS requests through `url` (http:// or https://), bypassing `noProxy`.
+ */
+export interface ProxySetting {
+	mode: "auto" | "direct" | "manual";
+	/** HTTP/HTTPS proxy URL for manual mode (e.g. "http://127.0.0.1:7890"). */
+	url?: string;
+	/** Comma-separated bypass list for manual mode (e.g. "localhost,127.0.0.1,.internal"). */
+	noProxy?: string;
+}
+
+export interface ProxyStatus {
+	/** Effective HTTP/HTTPS proxy URL currently in use (password redacted), or undefined when direct. */
+	effectiveUrl?: string;
+	/** Effective NO_PROXY bypass rules currently in use. */
+	effectiveNoProxy?: string;
+	/**
+	 * Where the effective proxy came from:
+	 * - "none": direct connection (mode is "direct", or no HTTP/HTTPS proxy is configured/detected)
+	 * - "manual": from `ArgonSettings.proxy.url`
+	 * - "environment": from this environment's HTTP(S)_PROXY variables
+	 * - "host": inherited from the host system (desktop system proxy, or Windows host proxy in WSL)
+	 */
+	source: "none" | "manual" | "environment" | "host";
+}
+
+/**
  * OS sandbox availability on the backend machine. Only macOS (Seatbelt) is implemented; elsewhere
  * `supported` is false and the "ask" permission mode is unavailable (sessions run in "auto").
  * `supported` true with `reason` set means the platform supports it but initialization failed:
@@ -802,6 +832,11 @@ export interface ArgonSettings {
 	 * backend stores it but does not use it.
 	 */
 	shellEnvironment?: ShellEnvironmentSetting;
+	/**
+	 * Outbound HTTP/HTTPS proxy policy for this backend environment. Absent from older backends;
+	 * current ones always return it (default `{ mode: "auto" }`). Applies live without a restart.
+	 */
+	proxy?: ProxySetting;
 	/** Subagent execution defaults and per-agent overrides. */
 	subagents?: SubagentSettings;
 }
@@ -1505,6 +1540,8 @@ export interface Methods {
 			project?: ProjectSettingsInfo;
 			/** With `cwd`: the project's private Argon settings (only the keys it sets). */
 			argonProject?: ArgonProjectSettings;
+			/** Current effective proxy in this backend environment, for display in Settings. */
+			proxyStatus?: ProxyStatus;
 		};
 	};
 	/** Changes apply to sessions started afterwards (loaded sessions keep their settings until reopened). */

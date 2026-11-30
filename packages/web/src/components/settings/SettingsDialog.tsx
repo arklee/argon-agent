@@ -1,4 +1,11 @@
-import type { PermissionRule, PiSettings, ProjectPiSettings, ResourceSettings } from "@argon/shared";
+import type {
+	PermissionRule,
+	PiSettings,
+	ProjectPiSettings,
+	ProxySetting,
+	ProxyStatus,
+	ResourceSettings,
+} from "@argon/shared";
 import {
 	Archive,
 	Bot,
@@ -629,6 +636,7 @@ function GeneralDefaults() {
 				</ScopedRow>
 				{global && <AgentEnvironmentRows />}
 			</Group>
+			{global && <ProxySettingsGroup />}
 			{global && (
 				<Group title={t("settings.general.projects")}>
 					<Row label={t("settings.general.trustNew")} description={t("settings.general.trustNewDescription")}>
@@ -646,6 +654,77 @@ function GeneralDefaults() {
 			)}
 		</>
 	);
+}
+
+const DEFAULT_PROXY: ProxySetting = { mode: "auto" };
+
+function ProxySettingsGroup() {
+	const { t } = useTranslation();
+	const saved = useSettings((s) => s.settings?.argon.proxy);
+	const status = useSettings((s) => s.settings?.proxyStatus);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	const proxy = saved ?? DEFAULT_PROXY;
+	const save = (next: ProxySetting) => void updateArgon({ proxy: next });
+	return (
+		<Group title={t("settings.general.network")}>
+			<Row label={t("settings.general.proxy")} description={<ProxyStatusDescription proxy={proxy} status={status} />}>
+				<Choice<ProxySetting["mode"]>
+					ariaLabel={t("settings.general.proxy")}
+					value={proxy.mode}
+					options={[
+						{ value: "auto", label: t("settings.general.proxyAuto") },
+						{ value: "manual", label: t("settings.general.proxyManual") },
+						{ value: "direct", label: t("settings.general.proxyDirect") },
+					]}
+					onChange={(mode) => save({ ...proxy, mode })}
+				/>
+			</Row>
+			{proxy.mode === "manual" && (
+				<>
+					<Row label={t("settings.general.proxyUrl")} description={t("settings.general.proxyUrlDescription")}>
+						<TextSetting
+							value={proxy.url}
+							placeholder="http://127.0.0.1:7890"
+							onSave={(url) => {
+								const next: ProxySetting = { mode: "manual" };
+								if (url) next.url = url;
+								if (proxy.noProxy) next.noProxy = proxy.noProxy;
+								save(next);
+							}}
+						/>
+					</Row>
+					<Row label={t("settings.general.proxyNoProxy")} description={t("settings.general.proxyNoProxyDescription")}>
+						<TextSetting
+							value={proxy.noProxy}
+							placeholder="localhost, 127.0.0.1"
+							onSave={(noProxy) => {
+								const next: ProxySetting = { mode: "manual" };
+								if (proxy.url) next.url = proxy.url;
+								if (noProxy) next.noProxy = noProxy;
+								save(next);
+							}}
+						/>
+					</Row>
+				</>
+			)}
+		</Group>
+	);
+}
+
+function ProxyStatusDescription({ proxy, status }: { proxy: ProxySetting; status: ProxyStatus | undefined }) {
+	const { t } = useTranslation();
+	if (proxy.mode === "direct") return t("settings.general.proxyDescriptionDirect");
+	if (proxy.mode === "manual") {
+		const url = status?.effectiveUrl ?? proxy.url;
+		return url ? t("settings.general.proxyStatusManual", { url }) : t("settings.general.proxyStatusManualEmpty");
+	}
+	if (status?.source === "environment" && status.effectiveUrl) {
+		return t("settings.general.proxyStatusEnvironment", { url: status.effectiveUrl });
+	}
+	if (status?.source === "host" && status.effectiveUrl) {
+		return t("settings.general.proxyStatusHost", { url: status.effectiveUrl });
+	}
+	return t("settings.general.proxyStatusDirect");
 }
 
 // ---------------------------------------------------------------------------

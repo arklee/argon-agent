@@ -18,6 +18,7 @@ import type {
 	ProjectPiSettings,
 	ProjectSettingsInfo,
 	ProviderInfo,
+	ProxyStatus,
 	ResourceSettings,
 	SearchToolName,
 	SearchToolsStatus,
@@ -48,6 +49,7 @@ interface SettingsData {
 	pi: PiSettings;
 	resources: ResourceSettings[];
 	argon: ArgonSettings;
+	proxyStatus?: ProxyStatus;
 }
 
 interface PluginsData {

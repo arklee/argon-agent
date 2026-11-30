@@ -12,6 +12,7 @@ export async function startBackend() {
 	const config = loadConfig();
 	const settings = new ArgonSettingsStore(config.argonHome, config.permissionModeOverride, config.environment.sandbox);
 	await settings.load();
+	configureHttpDispatcher(settings.get().proxy);
 	const sandbox = sandboxFor(settings);
 	if (config.environment.sandbox.supported) await sandbox.initialize().catch(() => {});
 	const registry = await SessionRegistry.create({

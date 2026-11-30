@@ -24,6 +24,7 @@ import { en } from "../../web/src/i18n/locales/en.ts";
 import { zhCN } from "../../web/src/i18n/locales/zh-CN.ts";
 import { createConnections } from "./connections.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
+import { syncDesktopProxy } from "./proxy.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
 import { createRuntimeTransport } from "./runtime/transport.ts";
@@ -155,6 +156,7 @@ for (const [channel, action] of [
 	);
 }
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
+let refreshHostProxy: (setting?: unknown) => Promise<unknown> = async () => {};
 // Electron keys the lock on userData; the smoke run uses its own so it can run beside a real instance.
 if (process.env.ARGON_DESKTOP_SMOKE) app.setPath("userData", resolve(process.env.ARGON_DESKTOP_SMOKE, "electron"));
 // A second instance would start a second backend on the same ARGON_HOME (concurrent package installs, auth writes).
@@ -289,6 +291,10 @@ function startBackend(): void {
 	worker.stderr?.on("data", (data) => process.stderr.write(data));
 	const startup = setTimeout(() => worker.kill(), 60_000);
 	worker.on("message", (message) => {
+		if (message?.type === "proxy-changed") {
+			void refreshHostProxy(message.proxy);
+			return;
+		}
 		if (message?.type !== "ready") return;
 		clearTimeout(startup);
 		backendUrl = message.url;
@@ -418,6 +424,19 @@ void app
 			return net.fetch(pathToFileURL(path).toString());
 		});
 		backendEnvironment = await desktopShellEnvironment();
+		const home = resolve(backendEnvironment.ARGON_HOME ?? join(homedir(), ".argon"));
+		// Pin the same absolute home for the worker, whose cwd differs from main's.
+		if (process.platform !== "win32") backendEnvironment.ARGON_HOME = home;
+		const baseEnvironment = { ...backendEnvironment };
+		refreshHostProxy = (setting?: unknown) =>
+			syncDesktopProxy({
+				home,
+				baseEnv: baseEnvironment,
+				targetEnv: backendEnvironment,
+				session: session.defaultSession,
+				setting,
+			});
+		await refreshHostProxy();
 		catalog = await createConnections(
 			join(app.getPath("userData"), "connections.json"),
 			app.isPackaged,
@@ -439,7 +458,10 @@ void app
 									? [backendEnvironment.ARGON_RUNTIME_PUBKEY]
 									: []),
 							],
-							fetch: (url) => net.fetch(url),
+							fetch: async (url) => {
+								await refreshHostProxy();
+								return net.fetch(url);
+							},
 						})
 					: undefined,
 			transport: createRuntimeTransport(app.isPackaged, backendEnvironment),
@@ -470,9 +492,6 @@ void app
 		});
 		void runtime.refresh().catch(() => console.error("Runtime manifest unavailable"));
 		activeId = catalog.activeId;
-		const home = resolve(backendEnvironment.ARGON_HOME ?? join(homedir(), ".argon"));
-		// Pin the same absolute home for the worker, whose cwd differs from main's.
-		if (process.platform !== "win32") backendEnvironment = { ...backendEnvironment, ARGON_HOME: home };
 		const local = createLocalService(home, workerPath("bridge"), backendEnvironment);
 		function applyLocal(decision: LocalDecision) {
 			localMode = decision.mode;

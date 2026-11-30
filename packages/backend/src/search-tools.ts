@@ -29,7 +29,7 @@ const defaults = {
 	env: process.env,
 	platform: `${process.platform}-${process.arch}`,
 	manifest: searchToolsManifest,
-	fetch: globalThis.fetch,
+	fetch: ((input, init) => globalThis.fetch(input, init)) as typeof fetch,
 	resetFdCache,
 	async getToolPath(tool: SearchToolName): Promise<string | null> {
 		const entry = import.meta.resolve("@earendil-works/pi-coding-agent");
