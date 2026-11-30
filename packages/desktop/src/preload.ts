@@ -1,9 +1,23 @@
-import type { ArgonDesktopBridge, DesktopInstallState, DesktopLinkState } from "@argon/shared";
+import type { ArgonDesktopBridge, DesktopInstallState, DesktopLinkState, DesktopUpdateState } from "@argon/shared";
 import { contextBridge, ipcRenderer } from "electron";
 
 // Narrow shell bridge: presentation hints and main-owned environment selection only.
 const bridge: ArgonDesktopBridge = {
 	setTheme: (theme: unknown) => ipcRenderer.send("argon:set-theme", theme),
+	updates: {
+		get: () => ipcRenderer.invoke("argon:updates:get"),
+		setPreferences: (patch) => ipcRenderer.invoke("argon:updates:set-preferences", patch),
+		check: () => ipcRenderer.invoke("argon:updates:check"),
+		download: () => ipcRenderer.invoke("argon:updates:download"),
+		openInstaller: () => ipcRenderer.invoke("argon:updates:open"),
+		revealInstaller: () => ipcRenderer.invoke("argon:updates:reveal"),
+		onState: (listener) => {
+			if (typeof listener !== "function") throw new TypeError("Listener must be a function");
+			const handler = (_event: Electron.IpcRendererEvent, state: DesktopUpdateState) => listener(state);
+			ipcRenderer.on("argon:updates:state", handler);
+			return () => ipcRenderer.removeListener("argon:updates:state", handler);
+		},
+	},
 	connections: {
 		...(process.platform !== "win32"
 			? {

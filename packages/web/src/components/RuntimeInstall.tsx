@@ -1,4 +1,4 @@
-import type { DesktopInstallState } from "@argon/shared";
+import type { DesktopInstallState, DesktopReleaseSource } from "@argon/shared";
 import { Download, LoaderCircle, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatBytes } from "@/lib/format";
 import { useApp } from "@/stores/app";
 import { useActiveConnection, useDesktop } from "@/stores/desktop";
@@ -64,8 +65,11 @@ export function InstallRuntimeAction() {
 	const runtime = useDesktop((s) => s.runtime);
 	const install = useDesktop((s) => s.install);
 	const installRuntime = useDesktop((s) => s.installRuntime);
+	const source = useDesktop((s) => s.update?.source);
+	const setUpdatePreferences = useDesktop((s) => s.setUpdatePreferences);
 	const active = useActiveConnection();
 	if (!runtime?.available) return null;
+	const busy = installBusy(install);
 	return (
 		<div className="space-y-3 rounded-md border p-3">
 			<p className="text-sm">
@@ -76,10 +80,27 @@ export function InstallRuntimeAction() {
 				})}
 			</p>
 			{install && install.phase !== "done" && <InstallProgress install={install} />}
-			<Button size="sm" disabled={installBusy(install)} onClick={() => void installRuntime()}>
-				<Download />
-				{t("runtime.install")}
-			</Button>
+			<div className="flex flex-wrap items-center gap-2">
+				<Button size="sm" disabled={busy} onClick={() => void installRuntime()}>
+					<Download />
+					{t("runtime.install")}
+				</Button>
+				{source && (
+					<Select
+						value={source}
+						disabled={busy}
+						onValueChange={(next) => void setUpdatePreferences({ source: next as DesktopReleaseSource })}
+					>
+						<SelectTrigger size="sm" className="w-40" aria-label={t("settings.general.updates.source")}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent position="popper">
+							<SelectItem value="github">{t("settings.general.updates.sourceGithub")}</SelectItem>
+							<SelectItem value="cnb">{t("settings.general.updates.sourceCnb")}</SelectItem>
+						</SelectContent>
+					</Select>
+				)}
+			</div>
 		</div>
 	);
 }

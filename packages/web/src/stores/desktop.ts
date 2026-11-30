@@ -10,8 +10,10 @@ import type {
 	DesktopIdentityChange,
 	DesktopInstallState,
 	DesktopLinkState,
+	DesktopReleaseSource,
 	DesktopRuntimeInfo,
 	DesktopSshHost,
+	DesktopUpdateState,
 	DesktopWslDistribution,
 	WslTarget,
 } from "@argon/shared";
@@ -24,6 +26,13 @@ interface DesktopState {
 	/** The shell can list and add SSH connections (not on Windows in 3.2). */
 	sshAvailable: boolean;
 	wslAvailable: boolean;
+	updatesAvailable: boolean;
+	update?: DesktopUpdateState;
+	checkUpdates(): Promise<void>;
+	downloadUpdate(): Promise<void>;
+	openUpdateInstaller(): Promise<void>;
+	revealUpdateInstaller(): Promise<void>;
+	setUpdatePreferences(patch: { autoCheck?: boolean; source?: DesktopReleaseSource }): Promise<void>;
 	wslDistributions(): Promise<DesktopWslDistribution[]>;
 	wslUsers(distro: string): Promise<{ users: string[]; defaultUser: string }>;
 	addWsl(target: WslTarget): Promise<void>;
@@ -48,6 +57,7 @@ interface DesktopState {
 }
 
 const bridge = typeof window === "undefined" ? undefined : window.argonDesktop?.connections;
+const updatesBridge = typeof window === "undefined" ? undefined : window.argonDesktop?.updates;
 
 function errorText(error: unknown): string {
 	return error instanceof Error
@@ -59,6 +69,50 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 	available: bridge !== undefined,
 	sshAvailable: bridge?.sshHosts !== undefined && bridge.addSsh !== undefined,
 	wslAvailable: bridge?.wslDistributions !== undefined,
+	updatesAvailable: updatesBridge !== undefined,
+	async checkUpdates() {
+		if (!updatesBridge) return;
+		try {
+			const update = await updatesBridge.check();
+			set({ update });
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
+	async downloadUpdate() {
+		if (!updatesBridge) return;
+		try {
+			const update = await updatesBridge.download();
+			set({ update });
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
+	async openUpdateInstaller() {
+		if (!updatesBridge) return;
+		try {
+			await updatesBridge.openInstaller();
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
+	async revealUpdateInstaller() {
+		if (!updatesBridge) return;
+		try {
+			await updatesBridge.revealInstaller();
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
+	async setUpdatePreferences(patch) {
+		if (!updatesBridge) return;
+		try {
+			const update = await updatesBridge.setPreferences(patch);
+			set({ update });
+		} catch (error) {
+			toast.error(errorText(error));
+		}
+	},
 	wslDistributions: async () => (await bridge?.wslDistributions?.()) ?? [],
 	wslUsers: async (distro) => (await bridge?.wslUsers?.(distro)) ?? { users: [], defaultUser: "" },
 	async addWsl(target) {
@@ -189,4 +243,12 @@ if (bridge) {
 		useDesktop.setState({ install });
 		if (install.phase === "done") void useDesktop.getState().refresh();
 	});
+}
+
+if (updatesBridge) {
+	updatesBridge
+		.get()
+		.then((update) => useDesktop.setState({ update }))
+		.catch((error) => console.error("Could not load desktop update state", error));
+	updatesBridge.onState((update) => useDesktop.setState({ update }));
 }

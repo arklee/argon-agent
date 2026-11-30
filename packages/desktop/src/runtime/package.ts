@@ -4,12 +4,18 @@ import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { DesktopReleaseSource } from "@argon/shared";
 import {
 	MANIFEST_FILE,
 	type RuntimeArtifact,
 	SIGNATURE_FILE,
 	verifyManifest,
 } from "../../../backend/src/remote/install/manifest.ts";
+
+export const RELEASE_DOWNLOAD_BASE: Record<DesktopReleaseSource, (version: string) => string> = {
+	github: (version) => `https://github.com/arklee/argon-agent/releases/download/v${version}/`,
+	cnb: (version) => `https://cnb.cool/ark1ee/argon/-/releases/download/v${version}/`,
+};
 
 export async function verifyArtifact(path: string, artifact: RuntimeArtifact): Promise<void> {
 	try {
@@ -27,10 +33,11 @@ export function createPackageSource(options: {
 	cache: string;
 	dist?: string;
 	keys: string[];
+	source?: () => DesktopReleaseSource;
 	fetch: (url: string) => Promise<Response>;
 }) {
 	const directory = join(options.cache, options.version);
-	const base = `https://github.com/arklee/argon-agent/releases/download/v${options.version}/`;
+	const base = () => RELEASE_DOWNLOAD_BASE[options.source?.() ?? "github"](options.version);
 	async function obtain(file: string, progress?: (done: number) => void, limit = 1024 * 1024): Promise<string> {
 		const path = join(directory, file);
 		await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -45,7 +52,7 @@ export function createPackageSource(options: {
 			const source = options.dist
 				? createReadStream(join(options.dist, file))
 				: await (async () => {
-						const response = await options.fetch(base + file);
+						const response = await options.fetch(base() + file);
 						if (!response.ok || !response.body) throw new Error("Runtime package download failed");
 						return Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
 					})();

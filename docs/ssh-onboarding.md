@@ -91,10 +91,12 @@ ssh 子进程（BatchMode=no, StrictHostKeyChecking=ask, NumberOfPasswordPrompts
 
 1. **打包环境下的可执行包装**：
    OpenSSH 直接对 `SSH_ASKPASS` 调 `execvp`，**不支持带空格的参数**，且用户机器不一定装有全局 `node`。main 启动时在 `$TMPDIR/argon-ssh-<uid>/`（`0700`）生成可执行的 POSIX sh 脚本 `askpass.sh`（`0700`）：
+
    ```sh
    #!/bin/sh
    ELECTRON_RUN_AS_NODE=1 exec "$ARGON_ELECTRON_EXEC" "$ARGON_ASKPASS_ENTRY" "$@"
    ```
+
    每次 spawn `ssh` 时注入环境变量：
    - `SSH_ASKPASS=<dir>/askpass.sh`
    - `SSH_ASKPASS_REQUIRE=force`（OpenSSH 8.4+ 强制走 askpass，不看 TTY / DISPLAY）
@@ -213,6 +215,7 @@ export type DesktopSshPromptReply =
 ```
 
 `DesktopConnectionsBridge` 新增方法：
+
 - `previewSshCommand?(spec: string): Promise<ParsedSshHostPreview>`（前端输入防抖预览与即时错误提示）
 - `createSshHost?(input: CreateSshHostInput): Promise<DesktopConnection>`（写入 `config` + `addSsh`）
 - `respondSshPrompt?(id: string, reply: DesktopSshPromptReply): Promise<void>`
@@ -225,16 +228,19 @@ export type DesktopSshPromptReply =
 建议拆成三个独立可验收的小阶段推进：
 
 ### 阶段 A：单行命令新增主机（无 `askpass`，改动最小）
+
 - 实现 `ssh` 命令安全白名单解析器、`<host>-<port>` 别名推导、`~/.ssh/config` 插入（置于 `Host *` / `Match` 之前）与 `ssh -G` 校验回滚。
 - 更新 `SshConnectionsDialog.tsx`：顶部新增输入框、解析预览、冲突处理与「添加并连接」，同步更新 `en.ts` / `zh-CN.ts`。
 - **验收**：单测覆盖 IPv4/IPv6、端口、`-i`/`-J`、恶意 `-oProxyCommand` 拒绝、`Host *` 顺序保留、软链 `config` 写入；桌面端实测粘贴 `user@host -p ...` 后一键连入已免密测试机。
 
 ### 阶段 B：`ControlMaster` + `SSH_ASKPASS`（GUI 指纹与交互输入）
+
 - 启用 Argon 私有 `ControlPath` 与退出清理。
 - 实现 `askpass.sh` + `askpass.js` + main Unix socket 鉴权通道、子进程超时暂停，以及顶层 `<SshAuthDialog />`。
 - **验收**：清空测试机 `known_hosts` 与免密公钥，在 GUI 内完成“粘贴命令 → 弹窗确认主机指纹 → 输入密码建立 `ControlMaster` → 一键安装 86 MB 运行包（全程不再二次弹密码）→ 进入会话”；验证 `REMOTE HOST IDENTIFICATION HAS CHANGED` 仍走强告警拦截。
 
 ### 阶段 C：自动部署免密密钥 + 钥匙串记住密码
+
 - 实现 `~/.ssh/argon_ed25519` 按需生成、远端 `authorized_keys` 幂等部署与免密验证。
 - 实现 `safeStorage` 密码加密存储、`identity_changed` 喂密拦截，以及单次 `Permission denied` 熔断（防 `fail2ban`）。
 - **验收**：在密码测试机测试勾选「自动配置免密密钥」，断开 `ControlMaster` 后验证无感重连且本机未保存密码；在 `PubkeyAuthentication no` 的测试容器验证自动降级提示、钥匙串存密重连，以及服务端改密后最多失败 1 次即停下弹窗。

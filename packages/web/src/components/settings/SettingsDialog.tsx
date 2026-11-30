@@ -26,6 +26,7 @@ import { ModelCombobox } from "@/components/ModelCombobox";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { AgentEnvironmentRows } from "@/components/settings/AgentEnvironmentRows";
 import { ArchivedSection } from "@/components/settings/ArchivedSection";
+import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
@@ -637,6 +638,7 @@ function GeneralDefaults() {
 				{global && <AgentEnvironmentRows />}
 			</Group>
 			{global && <ProxySettingsGroup />}
+			{global && <DesktopUpdatesGroup />}
 			{global && (
 				<Group title={t("settings.general.projects")}>
 					<Row label={t("settings.general.trustNew")} description={t("settings.general.trustNewDescription")}>

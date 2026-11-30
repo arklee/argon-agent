@@ -105,6 +105,7 @@
 - [x] 跨启动记忆窗口大小、位置和最大化状态；按当前显示器工作区恢复，显示器断开或缩放变化后修正普通窗口位置和大小
 - [ ] 窗口：多窗口；Windows 标题栏覆盖、DPI 缩放和系统贴靠行为实机验证
 - [ ] 自动更新、代码签名和公证（macOS / Windows）
+- [x] 应用内检查更新与下载安装包 + 腾讯 CNB 镜像源（设置 → 通用 → 应用更新：支持启动时自动检查、手动检查、直接下载当前平台安装包到下载目录并打开/定位；桌面更新与 Linux 远程 Runtime 共用 GitHub / 腾讯 CNB 下载源切换，中文环境默认 CNB；`release.yml` 打包发布后经 `scripts/cnb-release.mjs` 自动同步 tag、Release 与全部附件到 `cnb.cool/ark1ee/argon`）
 - [x] GitHub Actions 自动发版：普通推送和 PR 只运行 CI；推送版本 tag 后通过 CI，再打包 Windows x64 / macOS arm64，通过冒烟后发布 Release，预发布 tag 标记为 prerelease（工作流已配置，待 GitHub 实跑验收）
 - [x] 安全：renderer 开启 sandbox + contextIsolation，禁用 Node integration；没有 preload API，外链交给系统浏览器
 - [x] 内置 rg / fd（D23）：打包时按平台取固定版本，backend 启动时校验后放进 `agent/bin`；状态显示在设置 → 资源页底部（desktop 自带，通常只有一行“就绪”）；缺失或下载失败时展开到页首，可换下载源或手动上传

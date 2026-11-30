@@ -172,8 +172,44 @@ export interface DesktopConnectionsBridge {
 	onInstallState?(listener: (state: DesktopInstallState) => void): () => void;
 }
 
+/** Release download source for desktop app updates and Linux remote runtimes. */
+export type DesktopReleaseSource = "github" | "cnb";
+
+export interface DesktopUpdateAsset {
+	name: string;
+	size: number;
+}
+
+export interface DesktopUpdateState {
+	currentVersion: string;
+	autoCheck: boolean;
+	source: DesktopReleaseSource;
+	status: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "failed";
+	latestVersion?: string;
+	releaseNotes?: string;
+	releaseUrl?: string;
+	asset?: DesktopUpdateAsset;
+	done?: number;
+	total?: number;
+	downloadedPath?: string;
+	checkedAt?: number;
+	message?: string;
+}
+
+export interface DesktopUpdatesBridge {
+	get(): Promise<DesktopUpdateState>;
+	setPreferences(patch: { autoCheck?: boolean; source?: DesktopReleaseSource }): Promise<DesktopUpdateState>;
+	check(): Promise<DesktopUpdateState>;
+	download(): Promise<DesktopUpdateState>;
+	openInstaller(): Promise<void>;
+	revealInstaller(): Promise<void>;
+	onState(listener: (state: DesktopUpdateState) => void): () => void;
+}
+
 export interface ArgonDesktopBridge {
 	setTheme(theme: unknown): void;
 	/** Absent in builds without connection management. */
 	connections?: DesktopConnectionsBridge;
+	/** Absent in plain browser builds. */
+	updates?: DesktopUpdatesBridge;
 }

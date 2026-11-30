@@ -123,6 +123,10 @@ git push origin v0.1.1
 
 安装包文件名包含版本、系统与架构，便于区分各平台产物；macOS 仅发布 Apple Silicon（arm64）版本。当前没有配置开发者证书和 Apple 公证，下载后可能遇到系统安全提示；自动发版不等于应用内自动更新。若发布步骤因网络等原因失败且已创建 Release，先检查并删除该次不完整 Release（保留 tag），再重跑失败 job。
 
+配置了 GitHub Actions 密钥 `CNB_TOKEN`（需具备 CNB 仓库的 `repo-code:rw` 与 `repo-release:rw` 权限）后，`release.yml` 会在 GitHub Release 发布成功后执行 `scripts/cnb-release.mjs`，自动将源码 tag 以及桌面安装包（`.exe` / `.dmg`）、Linux Runtime（`.tar.gz`）和签名清单（`argon-runtime-manifest.json` / `.sig`）同步上传到腾讯 CNB 镜像源 `https://cnb.cool/ark1ee/argon`。
+
+桌面应用在“设置 → 通用 → 应用更新”（以及远程环境缺少 Runtime 时的安装卡片）中提供“更新与 Runtime 下载源”切换（GitHub 官方 / 腾讯 CNB 国内镜像，中文环境默认选腾讯 CNB）、“启动时自动检查更新”开关，以及手动检查、直接下载对应系统的安装包到系统“下载”目录、一键打开安装包或在文件夹中显示的能力。配置保存在 `<userData>/updates.json`。
+
 ## 集成窗口按钮
 
 macOS 和 Windows 使用 `titleBarStyle: hidden`，去掉独立系统标题栏。macOS 红黄绿按钮位于侧栏顶行，左侧预留 88px；Windows 用 `titleBarOverlay` 保留系统窗口按钮，颜色跟随系统主题，右侧按 Window Controls Overlay 的安全区留白。窄窗口下工具栏可横向滚动，不进入系统按钮区域。Linux 暂保留标准窗口边框。

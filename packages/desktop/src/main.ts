@@ -29,6 +29,7 @@ import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
 import { createRuntimeTransport } from "./runtime/transport.ts";
 import { RUNTIME_PUBLIC_KEYS } from "./runtime-keys.ts";
+import { createUpdateManager } from "./updater.ts";
 import { displayWorkAreas, fitWindowBounds, readWindowState, trackWindowState } from "./window-state.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -53,6 +54,7 @@ let link: DesktopLinkState | undefined;
 let switching = Promise.resolve();
 let runtime: ReturnType<typeof createRuntimeManager>;
 let catalog: Awaited<ReturnType<typeof createConnections>>;
+let updater: Awaited<ReturnType<typeof createUpdateManager>>;
 function emitLink(state: DesktopLinkState): void {
 	if (state.connectionId !== activeId || quitRequested) return;
 	link = state;
@@ -155,6 +157,39 @@ for (const [channel, action] of [
 		connectionMutation(event, id, (value) => runtime[action](value)),
 	);
 }
+ipcMain.handle("argon:updates:get", (event) => {
+	checkSender(event);
+	return updater.get();
+});
+ipcMain.handle("argon:updates:set-preferences", async (event, patch: unknown) => {
+	checkSender(event);
+	if (!patch || typeof patch !== "object") throw new TypeError("Expected an object");
+	const input = patch as { autoCheck?: unknown; source?: unknown };
+	const result = await updater.setPreferences({
+		...(typeof input.autoCheck === "boolean" ? { autoCheck: input.autoCheck } : {}),
+		...(input.source === "github" || input.source === "cnb" ? { source: input.source } : {}),
+	});
+	if (input.source === "github" || input.source === "cnb") {
+		void runtime.refresh().catch(() => console.error("Runtime manifest unavailable"));
+	}
+	return result;
+});
+ipcMain.handle("argon:updates:check", (event) => {
+	checkSender(event);
+	return updater.check();
+});
+ipcMain.handle("argon:updates:download", (event) => {
+	checkSender(event);
+	return updater.download();
+});
+ipcMain.handle("argon:updates:open", (event) => {
+	checkSender(event);
+	return updater.openInstaller();
+});
+ipcMain.handle("argon:updates:reveal", (event) => {
+	checkSender(event);
+	return updater.revealInstaller();
+});
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
 let refreshHostProxy: (setting?: unknown) => Promise<unknown> = async () => {};
 // Electron keys the lock on userData; the smoke run uses its own so it can run beside a real instance.
@@ -491,6 +526,21 @@ void app
 			backendEnvironment,
 			emitLink,
 		);
+		updater = await createUpdateManager({
+			currentVersion: app.getVersion(),
+			preferencesPath: join(app.getPath("userData"), "updates.json"),
+			downloadsDir: () => app.getPath("downloads"),
+			locale: app.getLocale(),
+			fetch: async (url, init) => {
+				await refreshHostProxy();
+				return net.fetch(url, init);
+			},
+			openPath: (path) => shell.openPath(path),
+			showItemInFolder: (path) => shell.showItemInFolder(path),
+			emit: (state) => {
+				if (window && !window.isDestroyed()) window.webContents.send("argon:updates:state", state);
+			},
+		});
 		const dist = !app.isPackaged ? backendEnvironment.ARGON_RUNTIME_DIST : undefined;
 		runtime = createRuntimeManager({
 			source:
@@ -505,6 +555,7 @@ void app
 									? [backendEnvironment.ARGON_RUNTIME_PUBKEY]
 									: []),
 							],
+							source: () => updater.source(),
 							fetch: async (url) => {
 								await refreshHostProxy();
 								return net.fetch(url);
@@ -587,6 +638,9 @@ void app
 		if (!quitRequested) {
 			if (localMode === "embedded") startBackend();
 			else await loadWindow();
+			if (!process.env.ARGON_DESKTOP_SMOKE && updater.autoCheck()) {
+				void updater.check().catch(() => {});
+			}
 		}
 	})
 	.catch((error) => {

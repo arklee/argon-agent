@@ -113,7 +113,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 						onClick={() => void openSession(session)}
 						title={[title, showProject && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
 						className={cn(
-							"flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-2 text-left text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
+							"flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
 							// Rows under a project line up with its name, past the folder icon.
 							showProject ? "pl-2" : "pl-7.5",
 							session.sessionId === activeSessionId &&
@@ -140,7 +140,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 			{!editing && session.sessionPath && (
 				<Button
 					variant="ghost"
-					size="icon-xs"
+					size="icon"
 					aria-label={`${archiveLabel}: ${title}`}
 					title={archiveLabel}
 					onClick={() => void useApp.getState().setArchived(session, true)}

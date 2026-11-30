@@ -186,3 +186,26 @@ it("uses WSL argument boundaries and reports WSL failures without SSH diagnostic
 		createRuntimeTransport(false, {}, fake).probe({ distro: "Arch Linux", user: "alice" }, "echo test"),
 	).rejects.toThrow("WSL command failed");
 });
+
+it("downloads runtime artifacts from the active release source (GitHub or CNB)", async () => {
+	const cache = await directory();
+	let activeSource: "github" | "cnb" = "cnb";
+	const urls: string[] = [];
+	const source = createPackageSource({
+		version: "1.2.3",
+		cache,
+		keys: [],
+		source: () => activeSource,
+		fetch: async (url) => {
+			urls.push(url);
+			return new Response(payload);
+		},
+	});
+	await source.artifact(artifact, () => {});
+	expect(urls).toEqual([`https://cnb.cool/ark1ee/argon/-/releases/download/v1.2.3/${artifact.file}`]);
+
+	await rm(join(cache, "1.2.3", artifact.file));
+	activeSource = "github";
+	await source.artifact(artifact, () => {});
+	expect(urls[1]).toBe(`https://github.com/arklee/argon-agent/releases/download/v1.2.3/${artifact.file}`);
+});
