@@ -215,7 +215,14 @@ export const en = {
 		window: "Context window",
 	},
 	desktop: {
+		crash: {
+			description:
+				"Something went wrong while rendering the interface. Your sessions and running tasks are unaffected.",
+			reload: "Reload window",
+			title: "The Argon window encountered an error",
+		},
 		tray: {
+			reload: "Reload Window",
 			show: "Show Argon",
 			quit: "Quit Argon",
 		},

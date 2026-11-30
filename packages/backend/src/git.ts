@@ -54,6 +54,7 @@ function runGit(
 				timeout: 10_000,
 				maxBuffer: options.maxBuffer ?? MAX_OUTPUT,
 				encoding: "utf8",
+				windowsHide: true,
 			},
 			(error, stdout) => {
 				const truncated = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";

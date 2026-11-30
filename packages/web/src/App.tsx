@@ -1,14 +1,18 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AddProjectDialog } from "@/components/AddProjectDialog";
 import { ChatView } from "@/components/ChatView";
 import { ConnectionFailed, connectionErrorText } from "@/components/ConnectionFailed";
 import { ConnectScreen } from "@/components/ConnectScreen";
+import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { RenderBoundary } from "@/components/RenderBoundary";
 import { RuntimeUpdateBanner } from "@/components/RuntimeInstall";
 import { Sidebar, SidebarToggle } from "@/components/Sidebar";
 import { SshConnectionsDialog } from "@/components/SshConnectionsDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,12 +26,44 @@ import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
 export function App() {
 	const theme = useResolvedTheme();
+	const activeSessionId = useApp((s) => s.activeSessionId);
 	return (
 		<TooltipProvider delayDuration={300}>
 			<div className="window-drag-strip" aria-hidden="true" />
-			<Shell />
+			<RenderBoundary resetKey={activeSessionId} fallback={(error) => <AppCrashFallback error={error} />}>
+				<Shell />
+			</RenderBoundary>
 			<Toaster position="top-center" theme={theme} />
 		</TooltipProvider>
+	);
+}
+
+function AppCrashFallback({ error }: { error: Error }) {
+	const { t } = useTranslation();
+	const desktopConnections = useDesktop((s) => s.available);
+	return (
+		<div className="flex h-full items-center justify-center p-6">
+			<div className="w-full max-w-md space-y-4">
+				<h1 className="text-xl font-semibold">{t("desktop.crash.title")}</h1>
+				<p className="text-sm text-muted-foreground">{t("desktop.crash.description")}</p>
+				{error.message && (
+					<pre className="max-h-32 overflow-auto rounded-md bg-destructive/10 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-destructive">
+						{error.message}
+					</pre>
+				)}
+				<div className="flex items-center gap-2">
+					<Button variant="outline" onClick={() => window.location.reload()}>
+						<RefreshCw />
+						{t("desktop.crash.reload")}
+					</Button>
+				</div>
+				{desktopConnections && (
+					<div className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs text-muted-foreground">
+						<EnvironmentSwitcher />
+					</div>
+				)}
+			</div>
+		</div>
 	);
 }
 

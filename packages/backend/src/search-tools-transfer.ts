@@ -92,6 +92,7 @@ export async function extractTool(archive: string, name: string, binary: string,
 		const listed = await exec(command, unzip ? ["-Z1", archive] : ["-tf", archive], {
 			timeout: 30_000,
 			maxBuffer: MAX_TOOL_BYTES,
+			windowsHide: true,
 		});
 		const entries = listed.stdout.split(/\r?\n/).filter((entry) => basename(entry) === binary && !entry.endsWith("/"));
 		if (entries.length !== 1) throw new Error(`Expected exactly one ${binary} in ${name}`);
@@ -102,6 +103,7 @@ export async function extractTool(archive: string, name: string, binary: string,
 			encoding: "buffer",
 			timeout: 30_000,
 			maxBuffer: MAX_TOOL_BYTES,
+			windowsHide: true,
 		});
 		if (!result.stdout.length) throw new Error(`Empty binary in ${name}`);
 		await writeFile(destination, result.stdout, { mode: 0o600 });

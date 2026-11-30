@@ -140,10 +140,12 @@ export function createWsl(env: NodeJS.ProcessEnv) {
 		]
 			.map(windowsQuote)
 			.join(" ");
-		const ps = `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command).toString("base64")}'))};if($r.ReturnValue -ne 0){exit 1}`;
+		const ps = `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$s=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0};$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command).toString("base64")}'));ProcessStartupInformation=$s};if($r.ReturnValue -ne 0){exit 1}`;
 		await windows("powershell.exe", [
 			"-NoProfile",
 			"-NonInteractive",
+			"-WindowStyle",
+			"Hidden",
 			"-EncodedCommand",
 			Buffer.from(ps, "utf16le").toString("base64"),
 		]);

@@ -198,11 +198,40 @@ function focusWindow(): void {
 	if (window.isMinimized()) window.restore();
 	window.show();
 	window.focus();
+	const currentUrl = window.webContents.getURL();
+	if (
+		!quitRequested &&
+		(window.webContents.isCrashed() ||
+			(!window.webContents.isLoadingMainFrame() && (!currentUrl || currentUrl === "about:blank")))
+	) {
+		void loadWindow().catch(() => console.error("Could not reload environment window"));
+	}
 }
 
-async function loadWindow(): Promise<void> {
+let loadingWindow = Promise.resolve();
+let loadRetryTimer: NodeJS.Timeout | undefined;
+function scheduleWindowRetry(): void {
+	if (quitRequested || loadRetryTimer) return;
+	loadRetryTimer = setTimeout(() => {
+		loadRetryTimer = undefined;
+		if (!quitRequested) void loadWindow().catch(() => console.error("Could not reload environment window"));
+	}, 1000);
+}
+
+function loadWindow(): Promise<void> {
+	const next = loadingWindow.then(() => loadWindowNow());
+	loadingWindow = next.catch(() => {});
+	return next;
+}
+
+async function loadWindowNow(): Promise<void> {
+	if (quitRequested) return;
 	if (process.platform === "win32" && !backendUrl) return;
 	if (activeId === "local" && localMode === "embedded" ? !backendUrl : !gateway) return;
+	if (loadRetryTimer) {
+		clearTimeout(loadRetryTimer);
+		loadRetryTimer = undefined;
+	}
 	if (!window || window.isDestroyed()) {
 		const statePath = join(app.getPath("userData"), "window-state.json");
 		const saved = readWindowState(statePath);
@@ -255,6 +284,17 @@ async function loadWindow(): Promise<void> {
 				event.preventDefault();
 				external(url);
 			}
+		});
+		window.webContents.on("render-process-gone", (_event, details) => {
+			if (quitRequested || details.reason === "clean-exit") return;
+			console.error(`Renderer process gone (${details.reason}); reloading window`);
+			scheduleWindowRetry();
+		});
+		window.webContents.on("did-fail-load", (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+			// -3 is ERR_ABORTED, emitted when a newer navigation supersedes an in-flight loadURL.
+			if (quitRequested || !isMainFrame || errorCode === -3) return;
+			console.error(`Main frame failed to load (${errorCode}: ${errorDescription}); retrying`);
+			scheduleWindowRetry();
 		});
 	}
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
@@ -381,6 +421,13 @@ void app
 			tray.setContextMenu(
 				Menu.buildFromTemplate([
 					{ label: labels.show, click: focusWindow },
+					{
+						label: labels.reload,
+						click: () => {
+							focusWindow();
+							void loadWindow().catch(() => console.error("Could not reload environment window"));
+						},
+					},
 					{ type: "separator" },
 					{ label: labels.quit, click: () => app.quit() },
 				]),

@@ -213,7 +213,13 @@ export const zhCN = {
 		window: "上下文窗口",
 	},
 	desktop: {
+		crash: {
+			description: "界面渲染时出现异常，会话和正在运行的任务不受影响。",
+			reload: "重新加载窗口",
+			title: "Argon 窗口遇到错误",
+		},
 		tray: {
+			reload: "重新加载窗口",
 			show: "显示 Argon",
 			quit: "退出 Argon",
 		},

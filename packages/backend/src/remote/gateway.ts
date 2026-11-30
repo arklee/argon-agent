@@ -233,6 +233,7 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 					cwd: target.spawn.cwd,
 					stdio: "pipe",
 					shell: false,
+					windowsHide: true,
 				});
 				const completion = new Promise<void>((resolve) => child?.once("close", () => resolve()));
 				children.add(completion);
