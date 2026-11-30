@@ -43,6 +43,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"extensions.setEnabled": "exclusive",
 	"extensions.remove": "exclusive",
 	"extensions.reload": "exclusive",
+	"extensions.call": "exclusive",
+	"extensions.clientModule": "free",
 	"environment.info": "free",
 	"fs.listDir": "free",
 	"models.list": "free",
@@ -503,6 +505,11 @@ export function createHandlers(
 			await registry.changeExtension(params.id, { remove: true });
 			return empty;
 		},
+		"extensions.call": async (params) => ({
+			result: await requireWritable(params.sessionId).callExtension(params.namespace, params.method, params.params),
+		}),
+		"extensions.clientModule": async (params) =>
+			registry.require(params.sessionId).getExtensionClientModule(params.namespace),
 		"extensions.reload": async () => {
 			await registry.reloadExtensions();
 			return empty;
@@ -664,6 +671,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"upload.chunked",
 						"interaction.ask",
 						"interaction.tui",
+						"ui.extensions",
+						"ui.extensions.client",
 						"fs.listDir.includeHidden",
 						"subagents",
 						"providers.account",

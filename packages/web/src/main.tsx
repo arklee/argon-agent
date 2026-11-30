@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { applyFonts } from "./lib/fonts";
 import { initTheme } from "./lib/theme";
+import { registerBuiltinSlots } from "./slots/builtin";
 import "./index.css";
 
 // Presentation-only hint from the desktop shell; grants no native capabilities.
@@ -23,6 +24,7 @@ if (new URLSearchParams(window.location.search).get("windowMaterial") === "1") {
 
 applyFonts();
 initTheme();
+registerBuiltinSlots();
 
 createRoot(document.getElementById("root")!).render(
 	<StrictMode>

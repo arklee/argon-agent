@@ -43,7 +43,7 @@ async function loadSession() {
 			},
 			bindExtensions: vi.fn(),
 			resourceLoader: {
-				getExtensions: () => ({ errors: [] }),
+				getExtensions: () => ({ extensions: [], errors: [] }),
 				getSkills: () => ({ diagnostics: [] }),
 				getPrompts: () => ({ diagnostics: [] }),
 				getThemes: () => ({ diagnostics: [] }),

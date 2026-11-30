@@ -41,6 +41,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   module cannot load on the backend machine.
  * - "interaction.tui": extension TUI components (`ctx.ui.custom()`) shown as `tui` interactions,
  *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
+ * - "ui.extensions": generic per-session extension GUI calls, state, and events (D28).
+ * - "ui.extensions.client": per-session extension client scripts and slot contributions (D28 S5).
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
@@ -56,6 +58,8 @@ export type Capability =
 	| "git.commitDiff"
 	| "terminal"
 	| "interaction.tui"
+	| "ui.extensions"
+	| "ui.extensions.client"
 	| "subagents"
 	| "providers.account";
 
@@ -972,6 +976,15 @@ export interface ExtensionWidget {
 	placement: "aboveEditor" | "belowEditor";
 }
 
+export type ExtensionClientContribution =
+	| { slot: "sidePanel.tab"; id: string; title: string }
+	| { slot: "settings.section"; id: string; title: string; description?: string };
+
+export interface ExtensionClientInfo {
+	hash: string;
+	contributes: ExtensionClientContribution[];
+}
+
 /** Full, self-contained state of one loaded session. Clients rebuild from it after (re)connect. */
 export interface SessionState {
 	sessionId: string;
@@ -1010,8 +1023,14 @@ export interface SessionState {
 	userBranches?: (BranchPoint | null)[];
 	/** How full the model's context window is. Undefined without a model. */
 	contextUsage?: ContextUsageInfo;
+	/** Per-namespace state set by extensions through argon:ui:state (D28). */
+	extensionStates?: Record<string, unknown>;
+	/** Per-namespace client metadata and slot contributions (D28 S5). */
+	extensionClients?: Record<string, ExtensionClientInfo>;
 	/** Undefined until the MCP extension reports (or when it is disabled). */
 	mcp?: McpStatus;
+	/** Ids of the extensions this session loaded (same ids as ExtensionInfo.id, e.g. "builtin:subagent"); undefined until the backend reports (older backends never do). */
+	loadedExtensions?: string[];
 	/** True for read-only views such as subagent transcripts; mutating RPCs are rejected (abort still allowed). */
 	readOnly?: boolean;
 	/** Parent session id when this session was spawned as a subagent. */
@@ -1104,8 +1123,12 @@ export type SessionEvent =
 	| { type: "working_message_changed"; message?: string }
 	/** `lines` undefined: the extension removed its header / footer. */
 	| { type: "extension_chrome_changed"; slot: "header" | "footer"; lines?: string[] }
+	| { type: "extension_client_changed"; namespace: string; client?: ExtensionClientInfo }
+	| { type: "extension_state_changed"; namespace: string; state?: unknown }
+	| { type: "extension_event"; namespace: string; name: string; data?: unknown }
 	| { type: "notification"; level: "info" | "warning" | "error"; message: string }
 	| { type: "mcp_changed"; mcp: McpStatus }
+	| { type: "extensions_loaded"; ids: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
 	| { type: "branches_changed"; userBranches: (BranchPoint | null)[] }
 	/** Replace the whole state (used after operations that rebuild history, e.g. compaction). */
@@ -1313,6 +1336,14 @@ export interface Methods {
 	 * extensions and uninstall whole packages (`packages.change`) instead.
 	 */
 	"extensions.remove": { params: { id: string }; result: Record<string, never> };
+	"extensions.call": {
+		params: { sessionId: string; namespace: string; method: string; params?: unknown };
+		result: { result: unknown };
+	};
+	"extensions.clientModule": {
+		params: { sessionId: string; namespace: string };
+		result: { hash: string; code: string };
+	};
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };
 	/**

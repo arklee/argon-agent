@@ -22,6 +22,8 @@ import { WslConnectionsDialog } from "@/components/WslConnectionsDialog";
 import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } from "@/lib/connection";
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
 import { useResolvedTheme } from "@/lib/theme";
+import { useExtensionClientSlots } from "@/slots/extension-clients";
+import { useGlobalExtensionsSync } from "@/slots/hooks";
 import { useActiveSession, useApp } from "@/stores/app";
 import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
@@ -29,6 +31,8 @@ export function App() {
 	const theme = useResolvedTheme();
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const desktopConnections = useDesktop((s) => s.available);
+	useGlobalExtensionsSync();
+	useExtensionClientSlots();
 	return (
 		<TooltipProvider delayDuration={300}>
 			<div className="window-drag-strip" aria-hidden="true" />

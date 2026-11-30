@@ -1,6 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	truncateSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionEvent } from "@argon/shared";
+import * as piSdk from "@earendil-works/pi-coding-agent";
 import {
 	CONFIG_DIR_NAME,
 	DefaultResourceLoader,
@@ -14,7 +26,14 @@ import { BUILTIN_EXTENSION_NAMES } from "../src/builtin-extensions.ts";
 import { ExtensionConfigStore, extensionId } from "../src/extension-config.ts";
 import { ManagedSession } from "../src/managed-session.ts";
 import { resolveProjectTrustWithExtensions } from "../src/project-trust.ts";
+import type { SessionRegistry } from "../src/registry.ts";
+import { createHandlers } from "../src/server.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
+
+vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => {
+	const actual = await importOriginal();
+	return { ...actual, createAgentSessionServices: vi.fn(actual.createAgentSessionServices) };
+});
 
 let root: string;
 let agentDir: string;
@@ -38,7 +57,201 @@ function addExtension(name: string): string {
 	return path;
 }
 
+describe("extension GUI bridge", () => {
+	it("publishes an inline client's metadata and serves its cached script until reload", async () => {
+		const path = join(root, "client.js");
+		const oversized = join(root, "oversized.js");
+		const code = "window.counter = '计数';\n";
+		const contribution = { slot: "sidePanel.tab", id: "counter", title: "Counter" };
+		const services = vi.mocked(piSdk.createAgentSessionServices);
+		const createServices = piSdk.createAgentSessionServices;
+		services.mockImplementationOnce((options) => {
+			const factories = options?.resourceLoaderOptions?.extensionFactories ?? [];
+			return createServices({
+				...options,
+				resourceLoaderOptions: {
+					...options?.resourceLoaderOptions,
+					extensionFactories: [
+						...factories,
+						{
+							name: "test-client",
+							factory(pi) {
+								pi.events.on("argon:ui:hello", () => {
+									pi.events.emit("argon:ui:serve", {
+										namespace: "test",
+										handle: () => {
+											writeFileSync(path, code);
+											writeFileSync(oversized, "");
+											truncateSync(oversized, 2 * 1024 * 1024 + 1);
+											pi.events.emit("argon:ui:client", {
+												namespace: "test",
+												path,
+												contributes: [{ ...contribution, id: "bad/id" }],
+											});
+											pi.events.emit("argon:ui:client", {
+												namespace: "test",
+												path,
+												contributes: [contribution, { ...contribution, id: "bad/id" }],
+											});
+											pi.events.emit("argon:ui:client", { namespace: "oversized", path: oversized, contributes: [] });
+											pi.events.emit("argon:ui:client", {
+												namespace: "missing",
+												path: join(root, "missing.js"),
+												contributes: [],
+											});
+											unlinkSync(path);
+											return true;
+										},
+									});
+								});
+							},
+						},
+					],
+				},
+			});
+		});
+		const modelRuntime = await ModelRuntime.create({
+			authPath: join(agentDir, "auth.json"),
+			modelsPath: join(agentDir, "models.json"),
+		});
+		const create = vi.spyOn(SessionManager, "create").mockReturnValue(SessionManager.inMemory(cwd));
+		let session: ManagedSession | undefined;
+		try {
+			session = await ManagedSession.load(
+				{ kind: "new", cwd },
+				{
+					agentDir,
+					modelRuntime,
+					settings: new ArgonSettingsStore(root),
+					extensionConfig: store,
+					resolveProjectTrust: async () => ({ trusted: false, info: { status: "untrusted" } }),
+				},
+			);
+			const events: SessionEvent[] = [];
+			session.subscribe(({ event }) => events.push(event));
+			await session.callExtension("test", "register", undefined);
+			const hash = createHash("sha256").update(code).digest("hex");
+			const client = { hash, contributes: [contribution] };
+			expect(events.filter((event) => event.type === "extension_client_changed")).toEqual([
+				{ type: "extension_client_changed", namespace: "test", client: { hash, contributes: [] } },
+				{ type: "extension_client_changed", namespace: "test", client },
+			]);
+			expect(session.snapshot().state.extensionClients).toEqual({ test: client });
+
+			const registry = {
+				require: () => ({
+					isReadOnly: true,
+					getExtensionClientModule: session?.getExtensionClientModule.bind(session),
+				}),
+			} as unknown as SessionRegistry;
+			const handler = createHandlers(registry, {} as never, {} as never)["extensions.clientModule"];
+			const params = { sessionId: session.snapshot().state.sessionId, namespace: "test" };
+			await expect(handler(params, {} as never)).resolves.toEqual({ hash, code });
+			for (const namespace of ["oversized", "missing"])
+				await expect(handler({ ...params, namespace }, {} as never)).rejects.toThrow("No extension UI client");
+			await session.refreshProjectTrust(true);
+			expect(events).toContainEqual({ type: "extension_client_changed", namespace: "test" });
+			expect(session.snapshot().state.extensionClients).toEqual({});
+			await expect(handler(params, {} as never)).rejects.toThrow("No extension UI client");
+		} finally {
+			await session?.dispose();
+			await modelRuntime.settleCredentialWrites();
+			create.mockRestore();
+		}
+	});
+
+	it("forwards state, events, calls and reloads through a real extension", async () => {
+		const path = join(agentDir, "extensions", "ui.js");
+		writeFileSync(
+			path,
+			`export default function(pi) {
+			pi.events.on("argon:ui:hello", () => {
+				pi.events.emit("argon:ui:serve", { namespace: "test", handle: (method, params) => {
+					if (method === "bad") return 1n;
+					pi.events.emit("argon:ui:event", { namespace: "test", name: "called", data: params });
+					return params;
+				} });
+				pi.events.emit("argon:ui:state", { namespace: "test", state: { ready: true } });
+			});
+		}`,
+		);
+		const modelRuntime = await ModelRuntime.create({
+			authPath: join(agentDir, "auth.json"),
+			modelsPath: join(agentDir, "models.json"),
+		});
+		const create = vi.spyOn(SessionManager, "create").mockReturnValue(SessionManager.inMemory(cwd));
+		let session: ManagedSession | undefined;
+		try {
+			session = await ManagedSession.load(
+				{ kind: "new", cwd },
+				{
+					agentDir,
+					modelRuntime,
+					settings: new ArgonSettingsStore(root),
+					extensionConfig: store,
+					resolveProjectTrust: async () => ({ trusted: false, info: { status: "untrusted" } }),
+				},
+			);
+			expect(session.snapshot().state.extensionStates).toEqual({ test: { ready: true } });
+			const events: SessionEvent[] = [];
+			session.subscribe(({ event }) => events.push(event));
+			expect(await session.callExtension("test", "echo", { value: 1 })).toEqual({ value: 1 });
+			expect(events).toContainEqual({ type: "extension_event", namespace: "test", name: "called", data: { value: 1 } });
+			await expect(session.callExtension("missing", "get", undefined)).rejects.toThrow("No extension UI handler");
+			await expect(session.callExtension("test", "bad", undefined)).rejects.toThrow("not JSON serializable");
+			await session.refreshProjectTrust(true);
+			expect(events).toContainEqual({ type: "extension_state_changed", namespace: "test" });
+			expect(session.snapshot().state.extensionStates).toEqual({ test: { ready: true } });
+		} finally {
+			await session?.dispose();
+			await modelRuntime.settleCredentialWrites();
+			create.mockRestore();
+		}
+	});
+});
+
 describe("global extension configuration", () => {
+	it("reports loaded builtins at startup and after policy reloads", async () => {
+		await store.change("builtin:subagent", { enabled: false });
+		const modelRuntime = await ModelRuntime.create({
+			authPath: join(agentDir, "auth.json"),
+			modelsPath: join(agentDir, "models.json"),
+		});
+		const create = vi.spyOn(SessionManager, "create").mockReturnValue(SessionManager.inMemory(cwd));
+		let session: ManagedSession | undefined;
+		try {
+			session = await ManagedSession.load(
+				{ kind: "new", cwd },
+				{
+					agentDir,
+					modelRuntime,
+					settings: new ArgonSettingsStore(root),
+					extensionConfig: store,
+					sessionHost: {
+						spawnSubagent: async () => {
+							throw new Error("unused");
+						},
+					} as never,
+					resolveProjectTrust: async () => ({ trusted: false, info: { status: "untrusted" } }),
+				},
+			);
+			expect(session.snapshot().state.loadedExtensions).not.toContain("builtin:subagent");
+			const events: string[][] = [];
+			session.subscribe(({ event }) => {
+				if (event.type === "extensions_loaded") events.push(event.ids);
+			});
+			await store.change("builtin:subagent", { enabled: true });
+			await session.refreshProjectTrust(true);
+			expect(events.at(-1)).toContain("builtin:subagent");
+			await store.change("builtin:subagent", { enabled: false });
+			await session.refreshProjectTrust(true);
+			expect(events.at(-1)).not.toContain("builtin:subagent");
+		} finally {
+			await session?.dispose();
+			await modelRuntime.settleCredentialWrites();
+			create.mockRestore();
+		}
+	});
 	it("discovers builtins and user files without executing code or installing missing packages", async () => {
 		const path = addExtension("custom");
 		writeFileSync(

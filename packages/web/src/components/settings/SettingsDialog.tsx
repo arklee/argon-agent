@@ -8,14 +8,12 @@ import type {
 } from "@argon/shared";
 import {
 	Archive,
-	Bot,
 	FolderInput,
 	FolderTree,
 	Info,
 	KeyRound,
 	type LucideIcon,
 	Palette,
-	Plug,
 	Puzzle,
 	RotateCcw,
 	ShieldCheck,
@@ -23,7 +21,7 @@ import {
 	Store,
 	Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { ModelCombobox } from "@/components/ModelCombobox";
 import { AccountsSection } from "@/components/settings/AccountsSection";
@@ -33,11 +31,9 @@ import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
-import { McpSection } from "@/components/settings/McpSection";
 import { PluginsSection } from "@/components/settings/PluginsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
-import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { presetLabel } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -57,22 +53,64 @@ import { basename, displayPath, formatNumber, thinkingLevelLabel } from "@/lib/f
 import { type ProcessFold, setProcessFold, useProcessFold } from "@/lib/process-fold";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
-import { type SettingsSection, useSettings } from "@/stores/settings";
+import { useSettings } from "@/stores/settings";
 
-const SECTIONS: { id: SettingsSection; icon: LucideIcon }[] = [
-	{ id: "general", icon: SlidersHorizontal },
-	{ id: "appearance", icon: Palette },
-	{ id: "accounts", icon: KeyRound },
-	{ id: "plugins", icon: Store },
-	{ id: "permissions", icon: ShieldCheck },
-	{ id: "mcp", icon: Plug },
-	{ id: "extensions", icon: Puzzle },
-	{ id: "subagents", icon: Bot },
-	{ id: "resources", icon: FolderTree },
-	{ id: "archived", icon: Archive },
-	{ id: "about", icon: Info },
+/** The dialog's own sections. Slot sections (decisions D28) sort among them by `order` (these use multiples of 10). */
+type FixedSectionId =
+	| "general"
+	| "appearance"
+	| "accounts"
+	| "plugins"
+	| "permissions"
+	| "extensions"
+	| "resources"
+	| "archived"
+	| "about";
+const FIXED_SECTIONS: { id: FixedSectionId; icon: LucideIcon; component: ComponentType }[] = [
+	{ id: "general", icon: SlidersHorizontal, component: GeneralSection },
+	{ id: "appearance", icon: Palette, component: AppearanceSection },
+	{ id: "accounts", icon: KeyRound, component: AccountsSection },
+	{ id: "plugins", icon: Store, component: PluginsSection },
+	{ id: "permissions", icon: ShieldCheck, component: PermissionsSection },
+	{ id: "extensions", icon: Puzzle, component: ExtensionsSection },
+	{ id: "resources", icon: FolderTree, component: ResourcesSection },
+	{ id: "archived", icon: Archive, component: ArchivedSection },
+	{ id: "about", icon: Info, component: AboutSection },
 ];
+
+interface ShownSection {
+	id: string;
+	icon: LucideIcon;
+	title: string;
+	description: string;
+	component: ComponentType;
+}
+
+function useSections(): ShownSection[] {
+	const { t } = useTranslation();
+	const slots = useSlot("settings.section", "global");
+	const fixed = FIXED_SECTIONS.map((x, index) => ({
+		order: (index + 1) * 10,
+		id: x.id,
+		icon: x.icon,
+		title: t(`settings.${x.id}.title`),
+		description: t(`settings.${x.id}.description`),
+		component: x.component,
+	}));
+	const added = slots
+		.filter((x) => !FIXED_SECTIONS.some((f) => f.id === (x.id as FixedSectionId)))
+		.map((x) => ({
+			order: x.order ?? 1000,
+			id: x.id,
+			icon: x.icon,
+			title: x.title(t),
+			description: x.description(t),
+			component: x.component,
+		}));
+	return [...fixed, ...added].sort((a, b) => a.order - b.order);
+}
 
 export function SettingsDialog() {
 	const { t } = useTranslation();
@@ -80,46 +118,37 @@ export function SettingsDialog() {
 	const section = useSettings((s) => s.section);
 	const setSection = useSettings((s) => s.setSection);
 	const close = useSettings((s) => s.close);
+	const sections = useSections();
+	const current = sections.find((x) => x.id === section) ?? sections[0];
+	const Content = current?.component;
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && close()}>
 			<DialogContent className="flex h-[min(720px,88vh)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
 				<nav className="flex w-52 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-3">
 					<DialogTitle className="px-2 pt-1 pb-3 text-base">{t("settings.title")}</DialogTitle>
-					{SECTIONS.map(({ id, icon: Icon }) => (
+					{sections.map(({ id, icon: Icon, title }) => (
 						<button
 							key={id}
 							type="button"
 							onClick={() => setSection(id)}
-							aria-current={id === section ? "page" : undefined}
+							aria-current={id === current?.id ? "page" : undefined}
 							className={cn(
 								"flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-								id === section && "bg-background font-medium text-foreground shadow-xs hover:bg-background",
+								id === current?.id && "bg-background font-medium text-foreground shadow-xs hover:bg-background",
 							)}
 						>
 							<Icon className="size-4" />
-							{t(`settings.${id}.title`)}
+							{title}
 						</button>
 					))}
 				</nav>
 				<div className="flex min-w-0 flex-1 flex-col">
 					<header className="border-b px-6 py-4 pr-12">
-						<h2 className="text-base font-semibold">{t(`settings.${section}.title`)}</h2>
-						<DialogDescription className="text-xs">{t(`settings.${section}.description`)}</DialogDescription>
+						<h2 className="text-base font-semibold">{current?.title}</h2>
+						<DialogDescription className="text-xs">{current?.description}</DialogDescription>
 					</header>
-					<div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-						{section === "general" && <GeneralSection />}
-						{section === "appearance" && <AppearanceSection />}
-						{section === "accounts" && <AccountsSection />}
-						{section === "mcp" && <McpSection />}
-						{section === "permissions" && <PermissionsSection />}
-						{section === "plugins" && <PluginsSection />}
-						{section === "extensions" && <ExtensionsSection />}
-						{section === "subagents" && <SubagentsSection />}
-						{section === "resources" && <ResourcesSection />}
-						{section === "archived" && <ArchivedSection />}
-						{section === "about" && <AboutSection />}
-					</div>
+					<div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{Content && <Content key={current.id} />}</div>
 				</div>
 			</DialogContent>
 		</Dialog>

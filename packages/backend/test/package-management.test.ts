@@ -361,6 +361,7 @@ it("preserves the maintenance classification of every existing protocol method",
 		"sessions.detach",
 		"sessions.abort",
 		"extensions.list",
+		"extensions.clientModule",
 		"settings.get",
 		"projects.list",
 	]);

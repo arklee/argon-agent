@@ -1233,6 +1233,9 @@ export const zhCN = {
 		title: "键盘快捷键",
 		type: "在输入框中输入",
 	},
+	extensionFrame: {
+		loadFailed: "无法加载扩展界面：{{error}}",
+	},
 	sidePanel: {
 		terminal: "终端",
 		git: "Git",

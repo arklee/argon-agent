@@ -7,6 +7,39 @@ function run(events: SessionEvent[], state?: SessionState): SessionState {
 }
 
 describe("applySessionEvent", () => {
+	it("adds, replaces and removes extension clients immutably", () => {
+		const namespace = "__proto__";
+		const original = { hash: "first", contributes: [] };
+		const replacement = { hash: "second", contributes: [] };
+		const before = run([{ type: "extension_client_changed", namespace, client: original }]);
+		Object.freeze(before);
+		Object.freeze(before.extensionClients);
+		const after = run([{ type: "extension_client_changed", namespace, client: replacement }], before);
+		const cleared = run([{ type: "extension_client_changed", namespace }], after);
+		expect(Object.keys(before.extensionClients ?? {})).toEqual([namespace]);
+		expect(before.extensionClients?.[namespace]).toBe(original);
+		expect(after.extensionClients?.[namespace]).toBe(replacement);
+		expect(cleared.extensionClients).toEqual({});
+	});
+	it("updates extension state immutably and ignores transient extension events", () => {
+		const before = run([{ type: "extension_state_changed", namespace: "one", state: { count: 1 } }]);
+		Object.freeze(before.extensionStates);
+		const after = run([{ type: "extension_state_changed", namespace: "one", state: { count: 2 } }], before);
+		const cleared = run([{ type: "extension_state_changed", namespace: "one" }], after);
+		expect(before.extensionStates).toEqual({ one: { count: 1 } });
+		expect(after.extensionStates).toEqual({ one: { count: 2 } });
+		expect(cleared.extensionStates).toEqual({});
+		expect(run([{ type: "extension_event", namespace: "one", name: "changed" }], after)).toBe(after);
+	});
+	it("replaces loaded extensions without mutating previous state", () => {
+		const before = run([{ type: "extensions_loaded", ids: ["builtin:mcp"] }]);
+		Object.freeze(before);
+		Object.freeze(before.loadedExtensions);
+		const after = run([{ type: "extensions_loaded", ids: ["builtin:subagent"] }], before);
+		expect(before.loadedExtensions).toEqual(["builtin:mcp"]);
+		expect(after.loadedExtensions).toEqual(["builtin:subagent"]);
+		expect(after).not.toBe(before);
+	});
 	it("replaces project trust without mutating previous state", () => {
 		const initial = run([]);
 		const undecided: ProjectTrustInfo = { status: "undecided", parentPath: "/parent" };

@@ -5,7 +5,8 @@ import { create } from "zustand";
  * The right side panel (decisions D26). Whether it is open, the active tab and its width are global and
  * per browser, kept in localStorage like the sidebar; what each tab shows is keyed by the active session's cwd.
  */
-export type SidePanelTabId = "files" | "git" | "terminal" | "subagents";
+/** Built-in tab ids; extensions add their own through the sidePanel.tab slot (decisions D28). */
+export type SidePanelTabId = "files" | "git" | "terminal" | "subagents" | (string & {});
 
 /** A file shown in the files tab (decisions D22). `target` is passed to fs.readFile as is. */
 export interface OpenFile {
@@ -51,15 +52,14 @@ interface Stored {
 	width?: number;
 }
 
-const tabs: readonly SidePanelTabId[] = ["files", "git", "terminal", "subagents"];
-
 function read(): Stored {
 	try {
 		const stored = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
 		const width = typeof stored.width === "number" ? stored.width : Number(localStorage.getItem(legacyWidthKey));
 		return {
 			open: stored.open === true,
-			tab: stored.tab && tabs.includes(stored.tab) ? stored.tab : "files",
+			// An unknown or unavailable tab falls back to the first shown one when rendered.
+			tab: typeof stored.tab === "string" && stored.tab ? stored.tab : "files",
 			width: width >= SIDE_PANEL_MIN_WIDTH ? width : undefined,
 		};
 	} catch {

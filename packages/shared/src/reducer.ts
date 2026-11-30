@@ -311,6 +311,28 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 			return { ...state, contextUsage: event.usage };
 		case "mcp_changed":
 			return { ...state, mcp: event.mcp };
+		case "extensions_loaded":
+			return { ...state, loadedExtensions: event.ids };
+		case "extension_client_changed": {
+			if (event.client !== undefined)
+				return { ...state, extensionClients: { ...state.extensionClients, [event.namespace]: event.client } };
+			const extensionClients = { ...state.extensionClients };
+			delete extensionClients[event.namespace];
+			return { ...state, extensionClients };
+		}
+		case "extension_state_changed": {
+			const extensionStates = { ...state.extensionStates };
+			if (event.state === undefined) delete extensionStates[event.namespace];
+			else
+				Object.defineProperty(extensionStates, event.namespace, {
+					value: event.state,
+					enumerable: true,
+					configurable: true,
+					writable: true,
+				});
+			return { ...state, extensionStates };
+		}
+		case "extension_event":
 		case "notification":
 			// Notifications are transient; clients surface them as toasts. Not part of state.
 			return state;

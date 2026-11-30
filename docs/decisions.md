@@ -495,3 +495,45 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - 按 D7 的优先级，这全部可以在 uiContext（SDK 参数）里完成，不需要补丁或 fork。
 - 只针对两个列表组件做语义适配，是因为社区菜单扩展几乎都用它们（pi 自带示例也是）；为任意组件做语义识别没有可靠办法，交给终端视图。
 - 不重写成 Argon 自己的扩展 UI API：那样需要扩展作者适配，而目标是让现有扩展装上就能用。
+
+## D28. 扩展的 GUI 插槽
+
+**日期与状态**：2026-12-01，已定方案，未实现。参考了 DeepSeek Harness（`packages/client/ui-slots`、`packages/client/modules`、`ui-settings-subagent`、`ui-sidebar-terminal`）。
+
+**背景**：两个问题实际是同一件事。一是内置扩展（subagent、MCP 等）被禁用后，GUI 里的对应菜单仍在：前端只看 backend 的 `Capability`，不知道某个会话实际加载了哪些扩展。二是 pi 扩展只能影响 TUI（D27），没法在设置页加分节、在右侧面板加 tab、在输入框旁显示状态。
+
+**DeepSeek Harness 的做法**：一个插件包分前后两半，`package.json` 里用 `dsh.client` 声明浏览器入口。后端的 client-modules 扫描已加载的插件，生成模块依赖图注入页面，并通过 HTTP 提供打包好的 JS。浏览器端有一个带类型的 slot 注册表：`SlotMap` 通过声明合并扩展，slot 分 single / list / keyed / chain / hoc 五种，插件用 `ctx.slots.inject(slot, () => ctx.slots.register(...))` 注册组件。注册包在 `ctx.effect` 里，插件卸载时自动撤销；`configForms.whileServed` 让菜单只在后端提供对应功能时出现。宿主自己的设置页、侧栏 tab 也都是这样的插件。脚本可以选择放进 iframe 隔离运行（目前标为 unstable）。
+
+**决定**：
+
+1. **前端 slot 注册表是唯一的扩展入口。** 放在 `packages/web/src/slots/`，用 zustand 存储，`register()` 返回撤销函数。第一批 slot：`settings.section`、`sidePanel.tab`、`composer.status`、`composer.action`、`chat.header.action`、`tool.renderer`。props 参照 DSH 的 `SlotMap` 加类型。以后新增 slot 只需要加一行定义。
+2. **每个注册项绑定一个归属。** 归属是 `extensionId`（如 `builtin:subagent`）或 `Capability`（如 `terminal`、`git`）。前者要求当前会话实际加载了该扩展（不在会话中的入口看全局策略），后者要求 backend 声明了该能力。不满足时不渲染。会话加载了哪些扩展由 backend 求出：在会话状态里加可选字段，由 `managed-session.ts` 从 resource loader 的结果计算，经 reducer 同步到前端，不在前端另造状态。
+3. **内置功能先迁移。** subagent、MCP、terminal、git、文件面板改为内置 client 模块，随 web 一起打包，启动时注册。这一步不涉及协议的破坏性改动，做完后"禁用扩展 → 菜单消失"自然成立，slot API 也在真实功能上用过一遍。
+4. **扩展和它的前端代码之间走通用通道。** 前端调用 `extensions.call { extensionId, method, params }`，backend 分派给扩展通过 Argon 宿主 API 注册的处理函数（具体形式在实现时定，不得把 pi 类型漏出 backend）。扩展推送用 `extension_event`，需要断线恢复的状态写进会话状态的 `extensions[id].state`，由 reducer 合并。新增能力 `ui.extensions`。这些都是可选新增，不升 `PROTOCOL_VERSION`。
+5. **第三方扩展可以带前端代码，但默认隔离运行。** 扩展在 `package.json` 里写 `argon.client` 指向预先打包好的 ESM。backend 通过 `extensions.clientModule` 方法在已鉴权的连接上返回代码，不另开 HTTP 路由。代码运行在 sandbox iframe 里（不加 `allow-same-origin`），只能通过 `postMessage` 使用受限的宿主 API：注册到 slot、调用自己那个扩展的 `extensions.call`、读主题变量和 i18n 语言。只有内置模块和用户明确信任的扩展运行在主 React 树里，此时 React 和组件库由宿主共享（`window.__ARGON_HOST__` 或 import map），宿主 API 单独标版本。
+
+**理由与取舍**：
+
+- **为什么不用声明式 JSON 组件。** 最初考虑过让扩展只提交 JSON 描述、由前端用固定组件来画，但那套组件表达力有限，内置面板（subagent 检视、MCP 管理）没法用它实现，结果还是会有两套机制。选真实组件加 slot，内置和第三方可以共用一套机制，这也是 DSH 能把宿主 UI 本身做成插件的原因。
+- **为什么比 DSH 多一层隔离。** DSH 的前后端在同一台机器上，Argon 的 backend 可以是远程的（D4、D25）。远程机器上的扩展代码如果直接在桌面 renderer 里运行，就能碰到 preload、本机的其他连接和其他 backend，等于把远程机器的权限扩大到了本机。所以第三方代码默认放进 iframe，代价是不能直接复用宿主组件，靠注入主题 CSS 变量和一个轻量组件包来保持外观一致。
+- **和 D27 的关系。** TUI 兼容让现有扩展不改代码就能用，slot 是给愿意适配 Argon 的扩展提供原生 GUI 的入口，两者并存。一个扩展同时提供了两者时，GUI 里以 slot 为准。
+- **顺序。** 1–3 不依赖协议改动，先做；4 的 backend 部分交给 Codex；5 等宿主 API 稳定后再开放。
+
+**2026-12-01 增补：S1–S4 已实现。** slot 目前只有 `sidePanel.tab` 和 `settings.section`（`web/src/slots/`）。会话通过 `loadedExtensions` / `extensions_loaded` 报告已加载的扩展。扩展通道走会话的 `pi.events` 总线，由 `backend/src/extension-ui-bridge.ts` 转成协议：
+
+- `argon:ui:hello { version: 1 }`：backend 在 session_start 时发出，扩展收到后再注册（不在 Argon 里时就不会注册）。
+- `argon:ui:serve { namespace, handle(method, params) }`：注册处理函数，前端用 `extensions.call` 调用，超时 60 秒，返回值必须能 JSON 化。
+- `argon:ui:state { namespace, state? }`：写入 `SessionState.extensionStates[namespace]`，断线后可以恢复。
+- `argon:ui:event { namespace, name, data? }`：瞬时的 `extension_event`，不进入会话状态。
+
+会话重载前清空处理函数和状态，由扩展重新发布。只读会话拒绝 `extensions.call`。前端辅助函数在 `web/src/slots/extension.ts`，示例扩展见 `docs/examples/argon-ui-counter/`。namespace 由扩展自己取，和 slot 的 `owner.extension` 不是同一个东西，S5 时再把两者关联起来。
+
+**2026-12-01 增补：S5 已实现，扩展的前端代码在 sandbox iframe 里运行。** 原计划用 `package.json` 的 `argon.client` 声明，最后改成通过事件总线声明，这样单文件扩展也能用，扩展禁用后入口也会跟着消失：
+
+- `argon:ui:client { namespace, path, contributes }`：`path` 是 backend 所在机器上的一个自包含浏览器脚本（不能有 import，≤ 2 MiB）。`contributes` 是声明式的 slot 列表，目前只有 `sidePanel.tab` 和 `settings.section`，每项包含 id 和标题。
+- backend 读取脚本、计算哈希，写入 `SessionState.extensionClients`。前端用 `extensions.clientModule` 取回代码，按哈希缓存。能力名是 `ui.extensions.client`。
+- 前端按清单注册 slot，id 加上 `ext:` 前缀，不能覆盖内置入口；标题保留扩展原文。代码只在 slot 显示时才运行。
+- iframe 只给 `sandbox="allow-scripts"`（opaque origin），CSP 禁止一切网络请求。宿主注入主题 CSS 变量和一份基础样式，主题变化时同步更新。`window.argon` 提供 `context`、`call`、`getState` / `onState`、`onEvent`、`onTheme`。宿主只把调用转发给扩展自己的 namespace。设置页里的 iframe 高度跟随内容。
+- 已知限制：扩展的设置分节来自会话，所以只在有会话时出现；可信扩展进入主 React 树（共享组件）留到 S6。
+
+示例见 `docs/examples/argon-ui-counter/`。示例要放成目录（`index.ts` 加 `client.js`），因为 pi 会把扩展目录下的每个 .js / .ts 文件都当作扩展加载。

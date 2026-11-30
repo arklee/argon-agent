@@ -304,6 +304,17 @@
 - [x] T5 用 pi 自带的 12 个示例扩展冒烟（结果见 tui-compat.md“冒烟”）；CLAUDE.md 的 pi 升级检查清单加上 pi-tui 私有字段、keybinding id、主题模块、光标标记和 ToolRenderContext 的核对
 - [ ] 以后：输入框类（`setEditorText` 等）、`registerShortcut` 入口、小游戏与交互式 diff 的专门适配
 
+## 扩展的 GUI 插槽（设计见 decisions D28）
+
+- [x] S1 前端 slot 注册表（`packages/web/src/slots/`）与第一批 slot：`settings.section`、`sidePanel.tab`、`composer.status`、`composer.action`、`chat.header.action`、`tool.renderer`
+- [x] S2 backend 在会话状态里报告已加载的扩展 id（`loadedExtensions` / `extensions_loaded`，经 reducer 同步）
+- [x] S3 内置功能迁移为内置 client 模块并绑定归属：右侧面板四个 tab、设置页 MCP / Subagents 分节（`web/src/slots/builtin.tsx`）；2026-12-01 浏览器实测隐藏与排序。目前只实现了 `sidePanel.tab` / `settings.section` 两个 slot，其余随 S4 按需加
+- [x] S4 扩展通道：`extensions.call`、`extension_event`、`extensionStates`、能力 `ui.extensions`
+- [x] S5 第三方扩展的前端代码：`argon:ui:client` 声明、`extensions.clientModule`、sandbox iframe 宿主 API（`window.argon`），2026-12-01 用 `docs/examples/argon-ui-counter/` 浏览器实测侧栏 tab 与设置页
+- [ ] S6 可信扩展在主 React 树运行（共享 React / 组件库，宿主 API 版本化）
+- [x] 侧栏 tab 栏放不下时切换为紧凑模式（只显示图标，选中的 tab 保留标题，悬停显示名称）
+- [x] 扩展的设置页由任一已加载会话提供（优先当前会话）；完全没有已加载会话时仍不显示，以后考虑全局声明
+
 ## 阶段 4：对 pi 的深度定制（按需）
 
 按 D7 的优先级处理，先确认官方是否已有等价入口。

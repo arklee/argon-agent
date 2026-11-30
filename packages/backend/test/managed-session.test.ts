@@ -73,7 +73,7 @@ async function loadSession(
 			bindExtensions,
 			reload,
 			resourceLoader: {
-				getExtensions: () => ({ errors: [] }),
+				getExtensions: () => ({ extensions: [], errors: [] }),
 				getSkills: () => ({ diagnostics }),
 				getPrompts: () => ({ diagnostics: [] }),
 				getThemes: () => ({ diagnostics: [] }),

@@ -44,7 +44,9 @@ export type SettingsSection =
 	| "extensions"
 	| "subagents"
 	| "archived"
-	| "about";
+	| "about"
+	// Sections registered through the settings.section slot (decisions D28).
+	| (string & {});
 
 interface SettingsData {
 	project?: ProjectSettingsInfo;

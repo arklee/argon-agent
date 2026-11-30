@@ -55,8 +55,9 @@ import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
 import { createBuiltinExtensions, sessionMcpOptions } from "./builtin-extensions.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
-import type { ExtensionConfigStore } from "./extension-config.ts";
+import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
 import { displayHints, ExtensionRenderer } from "./extension-render.ts";
+import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { InteractionBroker } from "./interactions.ts";
 import { log } from "./log.ts";
@@ -234,10 +235,12 @@ export class ManagedSession {
 	private readonly trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust };
 	private readonly subagentConfig?: SubagentRuntimeOptions;
 	private readonly readOnly: boolean;
+	private readonly extensionIds: Map<string, string>;
 
 	private constructor(
 		private readonly runtime: AgentSessionRuntime,
 		private readonly mcp: McpBridge,
+		private readonly extensionUi: ExtensionUiBridge,
 		private readonly agentDir: string,
 		permissionMode: PermissionMode,
 		private appliedToolPreset: ToolPreset,
@@ -247,10 +250,11 @@ export class ManagedSession {
 		private readonly modelRuntime?: ModelRuntime,
 		private readonly settings?: ArgonSettingsStore,
 		trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {},
-		options: { readOnly?: boolean; subagent?: SubagentRuntimeOptions } = {},
+		options: { readOnly?: boolean; subagent?: SubagentRuntimeOptions; extensionIds?: Map<string, string> } = {},
 	) {
 		const session = runtime.session;
 		this.trust = trust;
+		this.extensionIds = options.extensionIds ?? new Map();
 		this.subagentConfig = options.subagent;
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
@@ -289,6 +293,7 @@ export class ManagedSession {
 
 	/** Create a new session in `cwd`, or open an existing session file. */
 	static async load(target: SessionTarget, deps: ManagedSessionDeps): Promise<ManagedSession> {
+		const extensionIds = new Map<string, string>();
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
 		const permissionExtension = createPermissionExtension({
@@ -310,6 +315,7 @@ export class ManagedSession {
 				),
 		});
 		const mcp = createMcpBridge();
+		const extensionUi = createExtensionUiBridge();
 		let projectTrust: ResolvedProjectTrust | undefined;
 		const trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {};
 		const trustErrors: string[] = [];
@@ -455,8 +461,12 @@ export class ManagedSession {
 								appendSystemPromptOverride: (base) => [...subagentConfig.systemPromptAppendices, ...base],
 							}
 						: {}),
-					extensionFilter: subagentExtensionFilter,
+					extensionFilter: (resource) => {
+						extensionIds.set(resource.path, extensionId(resource));
+						return subagentExtensionFilter?.(resource) ?? resource.enabled;
+					},
 					extensionFactories: [
+						extensionUi.extension,
 						permissionExtension,
 						...(!subagentConfig
 							? [
@@ -543,6 +553,7 @@ export class ManagedSession {
 		const managed = new ManagedSession(
 			runtime,
 			mcp,
+			extensionUi,
 			deps.agentDir,
 			subagentConfig
 				? subagentConfig.permissionMode
@@ -555,7 +566,7 @@ export class ManagedSession {
 			deps.modelRuntime,
 			deps.settings,
 			trust,
-			{ readOnly: isReadOnlyTarget, subagent: subagentConfig },
+			{ readOnly: isReadOnlyTarget, subagent: subagentConfig, extensionIds },
 		);
 		self = managed;
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
@@ -1329,10 +1340,19 @@ export class ManagedSession {
 	// Internals
 	// -------------------------------------------------------------------------
 
+	callExtension(namespace: string, method: string, params: unknown): Promise<unknown> {
+		return this.extensionUi.call(namespace, method, params);
+	}
+
+	getExtensionClientModule(namespace: string): { hash: string; code: string } {
+		return this.extensionUi.clientModule(namespace);
+	}
+
 	private async bind(): Promise<void> {
 		const session = this.session;
 		// Subscribe before binding so events from session_start handlers are not lost.
 		this.unsubscribe = session.subscribe((event) => this.handlePiEvent(event));
+		this.extensionUi.onEvent((event) => this.emit(event));
 		this.mcp.onStatus((mcp) => this.emit({ type: "mcp_changed", mcp }));
 		this.resetFromSession();
 		const ui = createUIBridge(this.broker, (event) => this.emit(event));
@@ -1390,6 +1410,20 @@ export class ManagedSession {
 				});
 			},
 		});
+		this.reportLoadedExtensions();
+	}
+
+	private reportLoadedExtensions(): void {
+		const ids = [
+			...new Set(
+				this.session.resourceLoader.getExtensions().extensions.flatMap(({ path }) => {
+					const id = this.extensionIds.get(path) ?? (path.startsWith("builtin:") ? path : undefined);
+					return id ? [id] : [];
+				}),
+			),
+		].sort();
+		if (JSON.stringify(ids) !== JSON.stringify(this.state.loadedExtensions))
+			this.emit({ type: "extensions_loaded", ids });
 	}
 
 	private async reload(): Promise<void> {
@@ -1397,6 +1431,10 @@ export class ManagedSession {
 		this.reloading = true;
 		try {
 			this.disposeWidgets();
+			// Extensions re-register and republish after reload.
+			this.extensionUi.clear();
+			for (const namespace of Object.keys(this.state.extensionStates ?? {}))
+				this.emit({ type: "extension_state_changed", namespace });
 			for (const { key } of this.state.widgets) this.emit({ type: "widget_changed", key });
 			this.clearDisplayCache();
 			await this.session.reload();
@@ -1407,6 +1445,7 @@ export class ManagedSession {
 			if (previousDisplay !== JSON.stringify([this.state.items, this.state.tools]))
 				this.emit({ type: "reset", state: this.state });
 			else this.state = previousState;
+			this.reportLoadedExtensions();
 			if (!this.trustRefresh && this.trust.decision) {
 				this.appliedProjectTrust = this.trust.decision.trusted;
 				this.emit({ type: "project_trust_changed", trust: this.trust.decision.info });

@@ -1265,6 +1265,9 @@ export const en = {
 		title: "Keyboard shortcuts",
 		type: "Type in composer",
 	},
+	extensionFrame: {
+		loadFailed: "Could not load the extension UI: {{error}}",
+	},
 	sidePanel: {
 		terminal: "Terminal",
 		git: "Git",
