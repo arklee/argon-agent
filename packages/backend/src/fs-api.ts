@@ -15,8 +15,9 @@ export async function listDir(
 	dirsOnly: boolean,
 	tree = false,
 	limit = 5000,
+	includeHidden = false,
 ): Promise<{ path: string; parent?: string; entries: DirEntry[]; truncated?: boolean }> {
-	const target = resolve(path && path.length > 0 ? path.replace(/^~(?=$|\/)/, homedir()) : homedir());
+	const target = resolve(path && path.length > 0 ? path.replace(/^~(?=$|[/\\])/, homedir()) : homedir());
 	const info = await stat(target);
 	if (!info.isDirectory()) throw new Error(`Not a directory: ${target}`);
 	const dirents = await readdir(target, { withFileTypes: true });
@@ -33,7 +34,7 @@ export async function listDir(
 				? dirent.name === ".git" ||
 					dirent.name === "node_modules" ||
 					ignored.has(dirent.name + (dirent.isDirectory() ? "/" : ""))
-				: dirent.name.startsWith(".")
+				: !includeHidden && dirent.name.startsWith(".")
 		)
 			continue;
 		const isDir = dirent.isDirectory();

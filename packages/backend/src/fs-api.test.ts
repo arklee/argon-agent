@@ -1,9 +1,9 @@
-import { mkdtemp, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileForDisplay } from "./fs-api.ts";
+import { listDir, readFileForDisplay } from "./fs-api.ts";
 import { parseDisplayTarget, resolveDisplayTarget } from "./path-target.ts";
 
 let dir: string;
@@ -161,5 +161,15 @@ describe("readFileForDisplay", () => {
 		expect(await readFileForDisplay(path, dir, known)).toEqual({ path, ...known, unchanged: true });
 		await writeFile(path, "two!\n");
 		expect(await readFileForDisplay(path, dir, known)).toMatchObject({ kind: "text", text: "two!\n" });
+	});
+});
+
+describe("listDir", () => {
+	it("omits hidden folders by default and includes them when includeHidden is true", async () => {
+		await mkdir(join(dir, "visible"));
+		await mkdir(join(dir, ".hidden"));
+		await writeFile(join(dir, "file.txt"), "hi");
+		expect((await listDir(dir, true)).entries.map((e) => e.name)).toEqual(["visible"]);
+		expect((await listDir(dir, true, false, 5000, true)).entries.map((e) => e.name)).toEqual([".hidden", "visible"]);
 	});
 });

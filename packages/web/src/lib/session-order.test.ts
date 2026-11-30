@@ -45,7 +45,24 @@ describe("pinned sessions", () => {
 	});
 	it("filters pins by the search and ignores archived ones", () => {
 		expect(pinnedSessions(list, "release").map((s) => s.sessionId)).toEqual(["new"]);
+		expect(pinnedSessions(list, "alias", [{ cwd: "/project", name: "My Alias" }]).map((s) => s.sessionId)).toEqual([
+			"new",
+			"old",
+		]);
 		expect(pinnedSessions([pinned("gone", 3, { archived: true })], "")).toEqual([]);
+	});
+});
+
+describe("project aliases", () => {
+	it("preserves project name on groups and matches search by alias", () => {
+		const aliased = [
+			{ cwd: "/project", name: "Frontend App" },
+			{ cwd: "/empty", name: "Sandbox", addedAt: 1 },
+		];
+		const groups = groupByProject(sessions, aliased, "frontend");
+		expect(groups.map((g) => [g.cwd, g.name])).toEqual([["/project", "Frontend App"]]);
+		const emptyMatch = groupByProject(sessions, aliased, "sandbox");
+		expect(emptyMatch.map((g) => [g.cwd, g.name])).toEqual([["/empty", "Sandbox"]]);
 	});
 });
 

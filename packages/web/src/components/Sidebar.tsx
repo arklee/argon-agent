@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { basename, relativeTime, sessionTitle } from "@/lib/format";
+import { basename, projectTitle, relativeTime, sessionTitle } from "@/lib/format";
 import { collapsedSessions, groupByProject, pinnedSessions, visibleProjects } from "@/lib/session-order";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -93,14 +93,51 @@ function SidebarResizeHandle() {
 /** Sessions a project shows before "Show more". */
 const COLLAPSED_SESSIONS = 5;
 
+function ProjectNameInput({ cwd, initialName, close }: { cwd: string; initialName?: string; close: () => void }) {
+	const { t } = useTranslation();
+	const defaultName = basename(cwd) || cwd;
+	const [name, setName] = useState(initialName ?? defaultName);
+	const committed = useRef(false);
+	const commit = () => {
+		if (committed.current) return;
+		committed.current = true;
+		const trimmed = name.trim();
+		const next = trimmed === defaultName ? "" : trimmed;
+		if (next !== (initialName ?? "")) void useApp.getState().updateProject({ cwd, name: next });
+		close();
+	};
+	return (
+		<Input
+			aria-label={t("settings.general.projectName")}
+			placeholder={defaultName}
+			className="h-7 flex-1 text-sm"
+			value={name}
+			autoFocus
+			onFocus={(e) => e.target.select()}
+			onBlur={() => close()}
+			onChange={(e) => setName(e.target.value)}
+			onKeyDown={(e) => {
+				if (e.nativeEvent.isComposing) return;
+				if (e.key === "Escape") {
+					committed.current = true;
+					close();
+				}
+				if (e.key === "Enter") commit();
+			}}
+		/>
+	);
+}
+
 function SessionRow({ session, showProject = false }: { session: SessionSummary; showProject?: boolean }) {
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const openSession = useApp((s) => s.openSession);
+	const projects = useApp((s) => s.projects);
 	const { actions, onCloseAutoFocus, deleteDialog } = useSessionActions(session, () => setEditing(true));
 	const title = sessionTitle(session);
 	const archiveLabel = t("sessionMenu.archive");
+	const projectLabel = showProject ? projectTitle(session.cwd, projects) : undefined;
 
 	return (
 		<li className="group/row relative">
@@ -121,9 +158,9 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 						)}
 					>
 						<span className="min-w-0 flex-1 truncate">{title}</span>
-						{showProject && (
+						{projectLabel && (
 							<span className="max-w-24 shrink-0 truncate text-xs font-normal text-muted-foreground">
-								{basename(session.cwd) || session.cwd}
+								{projectLabel}
 							</span>
 						)}
 						<span
@@ -158,7 +195,7 @@ export function Sidebar() {
 	const { t } = useTranslation();
 	const sessions = useApp((s) => s.sessions);
 	const environment = useApp((s) => s.environment);
-	const setAddProjectOpen = useApp((s) => s.setAddProjectOpen);
+	const promptAddProject = useApp((s) => s.promptAddProject);
 	const newSession = useApp((s) => s.newSession);
 	const projects = useApp((s) => s.projects);
 	const search = useApp((s) => s.search);
@@ -168,9 +205,11 @@ export function Sidebar() {
 	const all = useMemo(() => groupByProject(sessions, projects, search), [sessions, projects, search]);
 	const groups = visibleProjects(all, showHidden);
 	const hidden = all.filter((g) => g.hidden).length;
-	const pinned = useMemo(() => pinnedSessions(sessions, search), [sessions, search]);
+	const pinned = useMemo(() => pinnedSessions(sessions, search, projects), [sessions, search, projects]);
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+	const [renamingCwd, setRenamingCwd] = useState<string>();
+	const pendingRename = useRef<string | undefined>(undefined);
 	const toggleExpanded = (cwd: string) =>
 		setExpanded((current) => {
 			const next = new Set(current);
@@ -202,7 +241,7 @@ export function Sidebar() {
 										variant="ghost"
 										size="icon-sm"
 										aria-label={t("common.addProject")}
-										onClick={() => setAddProjectOpen(true)}
+										onClick={() => void promptAddProject()}
 										disabled={!environment}
 									>
 										<FolderPlus />
@@ -252,7 +291,7 @@ export function Sidebar() {
 											variant="outline"
 											size="sm"
 											className="mt-3"
-											onClick={() => setAddProjectOpen(true)}
+											onClick={() => void promptAddProject()}
 											disabled={!environment}
 										>
 											<FolderPlus />
@@ -286,51 +325,77 @@ export function Sidebar() {
 								collapsible && !open
 									? collapsedSessions(group.sessions, COLLAPSED_SESSIONS, activeSessionId).length
 									: group.sessions.length;
+							const displayName = group.name?.trim() || basename(group.cwd) || group.cwd;
 							return (
 								<section key={group.cwd} className="mb-3">
-									<ContextMenu>
-										<ContextMenuTrigger asChild>
-											<div className="group/project flex items-center justify-between rounded-md py-1 pr-1 pl-2 data-[state=open]:bg-sidebar-accent/60">
-												<span
-													className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-sidebar-foreground/80"
-													title={group.cwd}
-												>
-													<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-													<span className="truncate">{basename(group.cwd) || group.cwd}</span>
-													{group.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
-												</span>
-												<Button
-													variant="ghost"
-													size="icon-xs"
-													aria-label={t("sidebar.newInProject", { path: group.cwd })}
-													className="opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100"
-													onClick={() => void newSession(group.cwd)}
-												>
-													<Plus />
-												</Button>
-											</div>
-										</ContextMenuTrigger>
-										<ContextMenuContent>
-											<ContextMenuItem onSelect={() => void newSession(group.cwd)}>
-												{t("sidebar.newSession")}
-											</ContextMenuItem>
-											<ContextMenuItem onSelect={() => openSettings("general", group.cwd)}>
-												{t("sidebar.projectSettings")}
-											</ContextMenuItem>
-											<ContextMenuSeparator />
-											<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, pinned: !group.pinned })}>
-												{group.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-											</ContextMenuItem>
-											<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}>
-												{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
-											</ContextMenuItem>
-											{group.addedAt !== undefined && group.sessions.length === 0 && !search && (
-												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
-													{t("sidebar.remove")}
+									{renamingCwd === group.cwd ? (
+										<div className="flex items-center gap-1.5 py-0.5 pr-1 pl-2">
+											<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+											<ProjectNameInput
+												cwd={group.cwd}
+												initialName={group.name}
+												close={() => setRenamingCwd(undefined)}
+											/>
+										</div>
+									) : (
+										<ContextMenu>
+											<ContextMenuTrigger asChild>
+												<div className="group/project flex items-center justify-between rounded-md py-1 pr-1 pl-2 data-[state=open]:bg-sidebar-accent/60">
+													<span
+														className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-sidebar-foreground/80"
+														title={group.name ? `${displayName}\n${group.cwd}` : group.cwd}
+													>
+														<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+														<span className="truncate">{displayName}</span>
+														{group.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
+													</span>
+													<Button
+														variant="ghost"
+														size="icon-xs"
+														aria-label={t("sidebar.newInProject", { path: displayName })}
+														className="opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100"
+														onClick={() => void newSession(group.cwd)}
+													>
+														<Plus />
+													</Button>
+												</div>
+											</ContextMenuTrigger>
+											<ContextMenuContent
+												onCloseAutoFocus={(e) => {
+													if (pendingRename.current !== group.cwd) return;
+													e.preventDefault();
+													pendingRename.current = undefined;
+													setRenamingCwd(group.cwd);
+												}}
+											>
+												<ContextMenuItem onSelect={() => void newSession(group.cwd)}>
+													{t("sidebar.newSession")}
 												</ContextMenuItem>
-											)}
-										</ContextMenuContent>
-									</ContextMenu>
+												<ContextMenuItem
+													onSelect={() => {
+														pendingRename.current = group.cwd;
+													}}
+												>
+													{t("sidebar.renameProject")}
+												</ContextMenuItem>
+												<ContextMenuItem onSelect={() => openSettings("general", group.cwd)}>
+													{t("sidebar.projectSettings")}
+												</ContextMenuItem>
+												<ContextMenuSeparator />
+												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, pinned: !group.pinned })}>
+													{group.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+												</ContextMenuItem>
+												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}>
+													{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
+												</ContextMenuItem>
+												{group.addedAt !== undefined && group.sessions.length === 0 && !search && (
+													<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
+														{t("sidebar.remove")}
+													</ContextMenuItem>
+												)}
+											</ContextMenuContent>
+										</ContextMenu>
+									)}
 									{group.sessions.length === 0 && !pinned.some((session) => session.cwd === group.cwd) && (
 										<p className="py-1 pr-2 pl-7.5 text-xs text-muted-foreground/70">{t("sidebar.noSessions")}</p>
 									)}

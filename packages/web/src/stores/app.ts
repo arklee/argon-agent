@@ -32,11 +32,14 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
+import { useDesktop } from "@/stores/desktop";
 import { useSettings } from "@/stores/settings";
 
 interface AppState {
 	addProjectOpen: boolean;
 	setAddProjectOpen(open: boolean): void;
+	/** Pick and add a project folder: native OS dialog on local desktop, else the in-app folder browser. */
+	promptAddProject(): Promise<void>;
 	/** Add a project folder (backend path) and start a session in it. */
 	addProject(cwd: string): Promise<void>;
 	/** New session in `cwd`, else the current project; with no project yet, asks for one. */
@@ -171,6 +174,21 @@ export const useApp = create<AppState>((set, get) => ({
 	sendingPrompt: undefined,
 	addProjectOpen: false,
 	setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
+	async promptAddProject() {
+		const s = get();
+		const defaultPath = s.sessions[0]?.cwd ?? s.projects[0]?.cwd;
+		const picked = await useDesktop.getState().pickLocalDirectory(defaultPath);
+		if (picked === undefined) {
+			set({ addProjectOpen: true });
+			return;
+		}
+		if (picked === null) return;
+		try {
+			await get().addProject(picked);
+		} catch (error) {
+			toast.error(errorMessage(error));
+		}
+	},
 	async addProject(cwd) {
 		await getClient().request("projects.update", { cwd, addedAt: Date.now(), hidden: false });
 		await get().refreshProjects();
@@ -202,7 +220,7 @@ export const useApp = create<AppState>((set, get) => ({
 			}
 		}
 		if (target) await s.createSession(target).catch(() => undefined);
-		else s.setAddProjectOpen(true);
+		else void s.promptAddProject();
 	},
 	connection: undefined,
 	environment: undefined,

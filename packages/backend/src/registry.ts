@@ -479,10 +479,16 @@ export class SessionRegistry {
 	}
 
 	async updateProject(update: ProjectPrefs): Promise<void> {
-		const projects = (await this.listProjects()).filter((p) => p.cwd !== update.cwd);
-		const previous = (await this.listProjects()).find((p) => p.cwd === update.cwd);
+		const all = await this.listProjects();
+		const projects = all.filter((p) => p.cwd !== update.cwd);
+		const previous = all.find((p) => p.cwd === update.cwd);
 		const next: ProjectPrefs = { ...previous, ...update };
-		if (next.pinned || next.hidden || next.addedAt) projects.push(next);
+		if (next.name !== undefined) {
+			const trimmed = next.name.trim();
+			if (trimmed) next.name = trimmed;
+			else delete next.name;
+		}
+		if (next.pinned || next.hidden || next.addedAt || next.name) projects.push(next);
 		await writeFile(this.projectsPath, `${JSON.stringify({ projects }, null, 2)}\n`, { mode: 0o600 });
 		this.broadcast({ type: "projects_changed" });
 	}

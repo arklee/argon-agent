@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir, release } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { DesktopConnections, DesktopLinkState } from "@argon/shared";
 import {
 	app,
 	BrowserWindow,
+	dialog,
 	ipcMain,
 	Menu,
 	nativeImage,
@@ -189,6 +191,26 @@ ipcMain.handle("argon:updates:open", (event) => {
 ipcMain.handle("argon:updates:reveal", (event) => {
 	checkSender(event);
 	return updater.revealInstaller();
+});
+ipcMain.handle("argon:pick-directory", async (event, defaultPath: unknown) => {
+	checkSender(event);
+	if (activeId !== "local") throw new Error("Native folder picker is only available for the local environment");
+	let start: string | undefined;
+	if (typeof defaultPath === "string" && defaultPath) {
+		const parent = dirname(defaultPath);
+		const candidate = parent !== defaultPath && existsSync(parent) ? parent : defaultPath;
+		if (existsSync(candidate)) start = candidate;
+	}
+	const options: Electron.OpenDialogOptions = {
+		properties: ["openDirectory", "createDirectory"],
+		...(start ? { defaultPath: start } : {}),
+	};
+	const result =
+		window && !window.isDestroyed()
+			? await dialog.showOpenDialog(window, options)
+			: await dialog.showOpenDialog(options);
+	if (result.canceled || activeId !== "local") return null;
+	return result.filePaths[0] ?? null;
 });
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
 let refreshHostProxy: (setting?: unknown) => Promise<unknown> = async () => {};

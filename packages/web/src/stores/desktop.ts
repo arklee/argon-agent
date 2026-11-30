@@ -54,10 +54,17 @@ interface DesktopState {
 	confirmIdentity(): Promise<void>;
 	installRuntime(): Promise<boolean>;
 	restartRuntime(): Promise<void>;
+	/**
+	 * Pick a project folder via the host OS dialog when running on desktop in the local environment.
+	 * Returns `undefined` when unavailable (browser or remote environment) so callers fall back to the
+	 * in-app folder browser, or `null` when the user canceled the native dialog.
+	 */
+	pickLocalDirectory(defaultPath?: string): Promise<string | null | undefined>;
 }
 
-const bridge = typeof window === "undefined" ? undefined : window.argonDesktop?.connections;
-const updatesBridge = typeof window === "undefined" ? undefined : window.argonDesktop?.updates;
+const desktopBridge = typeof window === "undefined" ? undefined : window.argonDesktop;
+const bridge = desktopBridge?.connections;
+const updatesBridge = desktopBridge?.updates;
 
 function errorText(error: unknown): string {
 	return error instanceof Error
@@ -206,6 +213,23 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 			await bridge?.confirmIdentity?.(id);
 		} catch (error) {
 			toast.error(errorText(error));
+		}
+	},
+	async pickLocalDirectory(defaultPath) {
+		if (!desktopBridge?.pickDirectory) return undefined;
+		let { activeId } = get();
+		if (!activeId && bridge) {
+			await get()
+				.refresh()
+				.catch(() => undefined);
+			activeId = get().activeId;
+		}
+		if (bridge && activeId !== "local") return undefined;
+		try {
+			return await desktopBridge.pickDirectory(defaultPath);
+		} catch (error) {
+			toast.error(errorText(error));
+			return null;
 		}
 	},
 }));

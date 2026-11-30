@@ -208,6 +208,8 @@ export interface DesktopUpdatesBridge {
 
 export interface ArgonDesktopBridge {
 	setTheme(theme: unknown): void;
+	/** Open the host OS folder picker (only meaningful when the active connection is "local"). */
+	pickDirectory?(defaultPath?: string): Promise<string | null>;
 	/** Absent in builds without connection management. */
 	connections?: DesktopConnectionsBridge;
 	/** Absent in plain browser builds. */

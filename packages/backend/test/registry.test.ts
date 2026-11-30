@@ -165,3 +165,12 @@ it("returns project policy in cwd-specific settings", async () => {
 	expect(registry!.readSettings(home).argonProject).toEqual(set);
 	expect(registry!.readSettings(undefined).argonProject).toBeUndefined();
 });
+
+it("persists and clears custom project display names in projects.json", async () => {
+	await setup();
+	vi.mocked(SessionRegistry.prototype.listProjects).mockRestore();
+	await registry!.updateProject({ cwd: "/repo", name: "  My Repo  " });
+	expect(await registry!.listProjects()).toEqual([{ cwd: "/repo", name: "My Repo" }]);
+	await registry!.updateProject({ cwd: "/repo", name: "   " });
+	expect(await registry!.listProjects()).toEqual([]);
+});

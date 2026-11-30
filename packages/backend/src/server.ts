@@ -282,7 +282,8 @@ export function createHandlers(
 		"tools.upload": async (params) => ({
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
-		"fs.listDir": async (params) => listDir(params.path, params.dirsOnly ?? true, params.tree),
+		"fs.listDir": async (params) =>
+			listDir(params.path, params.dirsOnly ?? true, params.tree, undefined, params.includeHidden),
 		"git.repositories": async (params) => gitRepositories(params),
 		"git.status": async (params) => gitStatus(params, registry.gitWatcher),
 		"git.diff": async (params) => gitDiff(params),
@@ -526,6 +527,8 @@ export function createHandlers(
 		"projects.list": async () => ({ projects: await registry.listProjects() }),
 		"projects.update": async (params) => {
 			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
+			if (params.name !== undefined && typeof params.name !== "string")
+				throw new RequestError("bad_request", "name must be a string");
 			if (params.addedAt !== undefined) {
 				const info = await stat(params.cwd).catch(() => undefined);
 				if (!info?.isDirectory()) throw new RequestError("bad_request", `Not a directory: ${params.cwd}`);

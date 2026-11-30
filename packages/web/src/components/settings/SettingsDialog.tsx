@@ -53,7 +53,7 @@ import {
 	MIN_FONT_SIZE,
 	setFont,
 } from "@/lib/fonts";
-import { displayPath, formatNumber, thinkingLevelLabel } from "@/lib/format";
+import { basename, displayPath, formatNumber, thinkingLevelLabel } from "@/lib/format";
 import { type ProcessFold, setProcessFold, useProcessFold } from "@/lib/process-fold";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -392,11 +392,30 @@ function ProjectScopeNote() {
 	);
 }
 
+function ProjectAliasGroup({ cwd }: { cwd: string }) {
+	const { t } = useTranslation();
+	const alias = useApp((s) => s.projects.find((p) => p.cwd === cwd)?.name);
+	const updateProject = useApp((s) => s.updateProject);
+	return (
+		<Group title={t("settings.general.scopeProject")}>
+			<Row label={t("settings.general.projectName")} description={t("settings.general.projectNameDescription")}>
+				<TextSetting
+					value={alias}
+					placeholder={basename(cwd) || cwd}
+					onSave={(name) => void updateProject({ cwd, name })}
+				/>
+			</Row>
+		</Group>
+	);
+}
+
 function GeneralSection() {
 	const scope = useSettings((s) => s.scope);
+	const cwd = useSettings((s) => s.cwd);
 	return (
 		<>
 			<ScopeSwitch />
+			{scope === "project" && cwd && <ProjectAliasGroup cwd={cwd} />}
 			{scope === "project" && <ProjectScopeNote />}
 			<GeneralDefaults />
 		</>

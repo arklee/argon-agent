@@ -89,7 +89,7 @@ export function ArchivedSection() {
 						title={group.cwd}
 					>
 						<FolderOpen className="size-3.5 shrink-0" />
-						<span className="truncate">{basename(group.cwd) || group.cwd}</span>
+						<span className="truncate">{group.name?.trim() || basename(group.cwd) || group.cwd}</span>
 					</h3>
 					<Group>
 						{group.sessions.map((session) => (

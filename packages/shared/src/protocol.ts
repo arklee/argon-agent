@@ -502,6 +502,8 @@ export interface BranchPoint {
 /** Per-environment project preferences, stored on the backend. */
 export interface ProjectPrefs {
 	cwd: string;
+	/** Custom display name (alias) in the UI; empty string in `projects.update` clears it. */
+	name?: string;
 	pinned?: boolean;
 	/** Hidden from the sidebar; its sessions are kept. */
 	hidden?: boolean;
@@ -1312,12 +1314,12 @@ export interface Methods {
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };
 	/**
-	 * Without `tree` (folder picker): no dotfiles. With `tree` (capability "fs.tree", the side panel's file
-	 * tree): dotfiles are listed, except `.git`; inside a git work tree, entries git ignores are left out,
-	 * and `node_modules` always is. At most 5000 entries, then `truncated`.
+	 * Without `tree` (folder picker): no dotfiles unless `includeHidden` is true. With `tree` (capability
+	 * "fs.tree", the side panel's file tree): dotfiles are listed, except `.git`; inside a git work tree,
+	 * entries git ignores are left out, and `node_modules` always is. At most 5000 entries, then `truncated`.
 	 */
 	"fs.listDir": {
-		params: { path?: string; dirsOnly?: boolean; tree?: boolean };
+		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
 	};
 	/**
