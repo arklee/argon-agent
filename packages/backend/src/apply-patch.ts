@@ -137,25 +137,43 @@ async function loadMutationQueue(): Promise<MutationQueue> {
 }
 
 const withFileMutationQueue = await loadMutationQueue();
+let patchRegistrationQueue = Promise.resolve();
 
 async function withPatchQueues<T>(paths: string[], fn: () => Promise<T>): Promise<T> {
-	// Canonicalize before sorting/deduplicating, avoiding deadlocks through symlink aliases.
-	const keys = [
-		...new Set(
-			await Promise.all(
-				paths.map(async (path) => {
-					try {
-						return await realpath(path);
-					} catch {
-						return path;
-					}
-				}),
+	const previousRegistration = patchRegistrationQueue;
+	let releaseRegistration!: () => void;
+	patchRegistrationQueue = new Promise<void>((resolve) => {
+		releaseRegistration = resolve;
+	});
+	await previousRegistration;
+	try {
+		const { run } = await register();
+		return run;
+	} finally {
+		releaseRegistration();
+	}
+
+	async function register(): Promise<{ run: Promise<T> }> {
+		// Keep async canonicalization in invocation order, just like pi's queue registration.
+		// Release registration after enqueueing, not after the filesystem mutation finishes.
+		// Canonicalize before sorting/deduplicating, avoiding deadlocks through symlink aliases.
+		const keys = [
+			...new Set(
+				await Promise.all(
+					paths.map(async (path) => {
+						try {
+							return await realpath(path);
+						} catch {
+							return path;
+						}
+					}),
+				),
 			),
-		),
-	].sort();
-	const lock = (index: number): Promise<T> =>
-		index === keys.length ? fn() : withFileMutationQueue(keys[index]!, () => lock(index + 1));
-	return lock(0);
+		].sort();
+		const lock = (index: number): Promise<T> =>
+			index === keys.length ? fn() : withFileMutationQueue(keys[index]!, () => lock(index + 1));
+		return { run: lock(0) };
+	}
 }
 
 export const applyPatchExtension: ExtensionFactory = (pi) => {

@@ -107,7 +107,9 @@ export default function activate(host) {
 
 	function TodoTab({ cwd }) {
 		const state = host.useExtensionState();
-		return h("div", { className: "p-4" },
+		return h(
+			"div",
+			{ className: "p-4" },
 			h(ui.Button, { size: "sm", onClick: () => host.call("add", { text: "new" }) }, "Add"),
 		);
 	}
@@ -125,27 +127,27 @@ export default function activate(host) {
 
 ### 宿主 API（`host.version === 1`）
 
-| 成员 | 说明 |
-|---|---|
-| `version` | `1`。以后只做新增，破坏性改动会提升版本号。 |
-| `namespace` | 当前扩展的 namespace。 |
-| `React` | 应用使用的 React。 |
-| `ui` | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
-| `registerSlot(slot, entry)` | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。 |
-| `call(method, params?)` | 调用后端用 `argon:ui:serve` 提供的方法，返回 Promise。 |
-| `useExtensionState()` | Hook，返回后端最近一次用 `argon:ui:state` 发布的状态。 |
-| `useExtensionEvent(name, listener)` | Hook，`name` 为 `undefined` 时监听所有事件。 |
-| `useHostContext()` | Hook，返回 `{ sessionId, cwd, language }`。 |
-| `notify(level, message)` | 显示一条提示，`level` 是 `info` / `success` / `warning` / `error`。 |
+| 成员                                | 说明                                                                                                                                                                                                                             |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`                           | `1`。以后只做新增，破坏性改动会提升版本号。                                                                                                                                                                                      |
+| `namespace`                         | 当前扩展的 namespace。                                                                                                                                                                                                           |
+| `React`                             | 应用使用的 React。                                                                                                                                                                                                               |
+| `ui`                                | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
+| `registerSlot(slot, entry)`         | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。                                                                                                                                                                 |
+| `call(method, params?)`             | 调用后端用 `argon:ui:serve` 提供的方法，返回 Promise。                                                                                                                                                                           |
+| `useExtensionState()`               | Hook，返回后端最近一次用 `argon:ui:state` 发布的状态。                                                                                                                                                                           |
+| `useExtensionEvent(name, listener)` | Hook，`name` 为 `undefined` 时监听所有事件。                                                                                                                                                                                     |
+| `useHostContext()`                  | Hook，返回 `{ sessionId, cwd, language }`。                                                                                                                                                                                      |
+| `notify(level, message)`            | 显示一条提示，`level` 是 `info` / `success` / `warning` / `error`。                                                                                                                                                              |
 
 `call` 和这几个 hook 都作用于"为这个扩展服务的会话"：优先用当前打开的会话；当前会话没有加载这个扩展时，用其他任一已加载的会话。
 
 ### Slot
 
-| slot | entry 字段 | 组件收到的 props |
-|---|---|---|
-| `sidePanel.tab` | `id`、`title`、`component`、`order?` | `{ cwd }`：当前会话的项目路径 |
-| `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无 |
+| slot               | entry 字段                                           | 组件收到的 props              |
+| ------------------ | ---------------------------------------------------- | ----------------------------- |
+| `sidePanel.tab`    | `id`、`title`、`component`、`order?`                 | `{ cwd }`：当前会话的项目路径 |
+| `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无                            |
 
 `id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在最后。
 
@@ -167,20 +169,22 @@ export default function activate(host) {
 	button.textContent = "Add";
 	button.onclick = () => argon.call("add", { text: "new" });
 	document.body.append(button);
-	argon.onState((state) => { /* 重新渲染 */ });
+	argon.onState((state) => {
+		/* 重新渲染 */
+	});
 })();
 ```
 
 `window.argon`：
 
-| 成员 | 说明 |
-|---|---|
-| `version` | `1` |
-| `context` | `{ namespace, slot, id, cwd?, language }` |
-| `call(method, params?)` | 同受信模块。 |
+| 成员                         | 说明                                                          |
+| ---------------------------- | ------------------------------------------------------------- |
+| `version`                    | `1`                                                           |
+| `context`                    | `{ namespace, slot, id, cwd?, language }`                     |
+| `call(method, params?)`      | 同受信模块。                                                  |
 | `getState()` / `onState(cb)` | 读取当前状态 / 订阅变化。`onState` 返回取消订阅的函数，下同。 |
-| `onEvent(name, cb)` | 订阅事件，`name` 为 `undefined` 时订阅全部。 |
-| `onTheme(cb)` | 主题变化时调用。主题变量会自动更新，一般不需要处理。 |
+| `onEvent(name, cb)`          | 订阅事件，`name` 为 `undefined` 时订阅全部。                  |
+| `onTheme(cb)`                | 主题变化时调用。主题变量会自动更新，一般不需要处理。          |
 
 放在设置页里时，iframe 的高度跟随 `body` 的高度。放在侧栏 tab 里时，iframe 填满整个面板。
 
