@@ -54,6 +54,7 @@ async function startInfo(paths: Layout, service: ServiceInfo, reused: boolean) {
 		socket: service.socket,
 		pid: service.pid,
 		version: service.version,
+		installedVersion: ARGON_VERSION,
 		...protocols,
 		mode: service.mode,
 		persistent: service.persistent,
@@ -213,6 +214,7 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 			return print({
 				running: state.running,
 				reachable: state.reachable,
+				installedVersion: ARGON_VERSION,
 				...(info ? { pid: info.pid, version: info.version, mode: info.mode, persistent: info.persistent } : {}),
 			});
 		}

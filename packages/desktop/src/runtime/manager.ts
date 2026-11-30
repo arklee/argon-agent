@@ -1,7 +1,7 @@
 import type { DesktopInstallState, DesktopRuntimeInfo, WslTarget } from "@argon/shared";
 import bootstrapScript from "../../../backend/src/remote/install/bootstrap.sh?raw";
 import probeScript from "../../../backend/src/remote/install/probe.sh?raw";
-import { parseProbe, unsupported, updateAvailable } from "./model.ts";
+import { deriveRuntimeStatus, parseProbe, unsupported, updateAvailable } from "./model.ts";
 import type { createPackageSource } from "./package.ts";
 import type { createRuntimeTransport } from "./transport.ts";
 
@@ -19,6 +19,7 @@ export function createRuntimeManager(options: {
 	const queues = new Map<string, Promise<void>>();
 	const arches = new Map<string, string>();
 	let manifest: Awaited<ReturnType<NonNullable<typeof options.source>["manifest"]>> | undefined;
+	let manifestError = false;
 	let loading: Promise<void> | undefined;
 	function info(id: string): DesktopRuntimeInfo {
 		let value = infos.get(id);
@@ -34,6 +35,8 @@ export function createRuntimeManager(options: {
 				: (manifest?.artifacts.find((a) => a.arch === "x64") ?? manifest?.artifacts[0]);
 		value.available = artifact && manifest ? { version: manifest.version, size: artifact.size } : undefined;
 		value.updateAvailable = updateAvailable(value.available?.version, value.remoteVersion);
+		value.status = deriveRuntimeStatus(value.available?.version, value.remoteVersion, value.installedVersion);
+		value.manifestError = manifestError;
 		return value;
 	}
 	async function refresh() {
@@ -41,10 +44,18 @@ export function createRuntimeManager(options: {
 		if (!loading)
 			loading = options.source
 				.manifest()
-				.then((value) => {
-					manifest = value;
-					options.changed();
-				})
+				.then(
+					(value) => {
+						manifest = value;
+						manifestError = false;
+						options.changed();
+					},
+					(error) => {
+						manifestError = true;
+						options.changed();
+						throw error;
+					},
+				)
 				.finally(() => {
 					loading = undefined;
 				});
@@ -64,50 +75,106 @@ export function createRuntimeManager(options: {
 		});
 		return next;
 	}
+
+	async function performInstall(id: string): Promise<void> {
+		const alias = await options.authorize(id);
+		emit(id, "probing");
+		const probe = parseProbe(await options.transport.probe(alias, probeScript, id));
+		console.error("Remote service capabilities:", {
+			linger: probe.linger === "yes" || probe.linger === "no" ? probe.linger : "",
+			systemd_user: probe.systemd_user === "yes" ? "yes" : "",
+		});
+		if (probe.current) info(id).installedVersion = probe.current;
+		arches.set(id, probe.arch ?? "");
+		await refresh();
+		if (!manifest || !options.source) throw new Error("No runtime package is available");
+		const artifact = manifest.artifacts.find((a) => a.arch === probe.arch);
+		const reason = unsupported(probe, artifact);
+		if (reason || !artifact) throw new Error(reason ?? "No runtime artifact");
+		const version = manifest.version;
+		emit(id, "downloading", { done: 0, total: artifact.size });
+		const path = await options.source.artifact(artifact, (done) =>
+			emit(id, "downloading", { done, total: artifact.size }),
+		);
+		await options.authorize(id);
+		emit(id, "uploading", { done: 0, total: artifact.size });
+		await options.transport.upload(
+			alias,
+			artifact.file,
+			path,
+			artifact.size,
+			(done) => emit(id, "uploading", { done, total: artifact.size }),
+			id,
+		);
+		emit(id, "installing");
+		await options.transport.bootstrap(
+			alias,
+			bootstrapScript,
+			[version, artifact.file, artifact.sha256, String(artifact.size)],
+			id,
+		);
+		info(id).installedVersion = version;
+	}
+
+	async function performRestart(id: string): Promise<void> {
+		const alias = await options.authorize(id);
+		emit(id, "restarting");
+		await options.suspend(id, true);
+		await options.transport.restart(alias, id);
+		await options.suspend(id, false);
+		emit(id, "done");
+		options.reload(id, true);
+	}
+
 	return {
 		info,
 		refresh,
-		remoteVersion(id: string, version: string) {
-			info(id).remoteVersion = version;
+		remoteVersion(id: string, version: string, installedVersion?: string) {
+			const entry = info(id);
+			entry.remoteVersion = version;
+			if (installedVersion) entry.installedVersion = installedVersion;
+			else if (!entry.installedVersion) entry.installedVersion = version;
+			// Clear stale post-install banner once the restarted service matches the installed version.
+			if (entry.install?.phase === "done" && entry.installedVersion === version) {
+				entry.install = undefined;
+			}
+			if (!manifest && options.source) {
+				void refresh().catch(() => {});
+			}
 			options.changed();
+		},
+		installedVersion(id: string, version: string) {
+			info(id).installedVersion = version;
+			options.changed();
+		},
+		clearInstallFailure(id: string) {
+			const entry = infos.get(id);
+			if (entry?.install?.phase === "failed") {
+				entry.install = undefined;
+				options.changed();
+			}
 		},
 		install: (id: string) =>
 			serialize(id, async () => {
 				try {
-					const alias = await options.authorize(id);
-					emit(id, "probing");
-					const probe = parseProbe(await options.transport.probe(alias, probeScript));
-					console.error("Remote service capabilities:", {
-						linger: probe.linger === "yes" || probe.linger === "no" ? probe.linger : "",
-						systemd_user: probe.systemd_user === "yes" ? "yes" : "",
-					});
-					arches.set(id, probe.arch ?? "");
-					await refresh();
-					if (!manifest || !options.source) throw new Error("No runtime package is available");
-					const artifact = manifest.artifacts.find((a) => a.arch === probe.arch);
-					const reason = unsupported(probe, artifact);
-					if (reason || !artifact) throw new Error(reason ?? "No runtime artifact");
-					const version = manifest.version;
-					emit(id, "downloading", { done: 0, total: artifact.size });
-					const path = await options.source.artifact(artifact, (done) =>
-						emit(id, "downloading", { done, total: artifact.size }),
-					);
-					await options.authorize(id);
-					emit(id, "uploading", { done: 0, total: artifact.size });
-					await options.transport.upload(alias, artifact.file, path, artifact.size, (done) =>
-						emit(id, "uploading", { done, total: artifact.size }),
-					);
-					emit(id, "installing");
-					await options.transport.bootstrap(alias, bootstrapScript, [
-						version,
-						artifact.file,
-						artifact.sha256,
-						String(artifact.size),
-					]);
+					await performInstall(id);
 					emit(id, "done");
+					options.changed();
 					options.reload(id, false);
 				} catch (error) {
 					// Only our fixed errors cross IPC; filesystem/network exceptions can contain paths or credentials.
+					const message = safeMessage(error);
+					emit(id, "failed", { message });
+					throw new Error(message);
+				}
+			}),
+		updateAndRestart: (id: string) =>
+			serialize(id, async () => {
+				try {
+					await performInstall(id);
+					options.changed();
+					await performRestart(id);
+				} catch (error) {
 					const message = safeMessage(error);
 					emit(id, "failed", { message });
 					throw new Error(message);
@@ -117,9 +184,9 @@ export function createRuntimeManager(options: {
 			serialize(id, async () => {
 				try {
 					const target = await options.authorize(id);
-					await options.suspend(id, true);
 					emit(id, "stopping");
-					await options.transport.restart(target);
+					await options.suspend(id, true);
+					await options.transport.restart(target, id);
 					emit(id, "done");
 					await options.stopped?.(id);
 				} catch (error) {
@@ -131,13 +198,7 @@ export function createRuntimeManager(options: {
 		restart: (id: string) =>
 			serialize(id, async () => {
 				try {
-					const alias = await options.authorize(id);
-					await options.suspend(id, true);
-					emit(id, "restarting");
-					await options.transport.restart(alias);
-					await options.suspend(id, false);
-					emit(id, "done");
-					options.reload(id, true);
+					await performRestart(id);
 				} catch (error) {
 					// Keep automatic start blocked after an unconfirmed stop; only an explicit retry may resume it.
 					const message = safeMessage(error);

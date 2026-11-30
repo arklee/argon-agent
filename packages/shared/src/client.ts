@@ -49,6 +49,8 @@ export interface AgentClient {
 	onGlobalEvent(listener: (event: GlobalEvent) => void): () => void;
 	/** Fires on every connection change. A transition to "connected" after a drop means: resync. */
 	onConnectionChange(listener: (state: ConnectionState) => void): () => void;
+	/** Immediately trigger the next reconnect attempt when waiting on backoff. */
+	reconnectNow?(): void;
 	close(): void;
 }
 
@@ -68,6 +70,8 @@ interface PendingRequest {
 }
 
 const RECONNECT_DELAYS_MS = [250, 500, 1000, 2000, 4000, 8000];
+/** Only reset backoff after a connection stays alive this long, preventing 250ms flapping loops. */
+const STABLE_CONNECTION_MS = 5000;
 
 export class WebSocketAgentClient implements AgentClient {
 	private socket: WebSocket | undefined;
@@ -82,6 +86,7 @@ export class WebSocketAgentClient implements AgentClient {
 	private attempt = 0;
 	private closed = false;
 	private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+	private stableTimer: ReturnType<typeof setTimeout> | undefined;
 	private lastReceivedAt = 0;
 	private previousTickAt = 0;
 	private nextNonce = 0;
@@ -143,9 +148,17 @@ export class WebSocketAgentClient implements AgentClient {
 		return () => this.connectionListeners.delete(listener);
 	}
 
+	reconnectNow(): void {
+		if (this.closed || this.state.status !== "disconnected") return;
+		clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = undefined;
+		this.connect();
+	}
+
 	close(): void {
 		this.closed = true;
 		clearInterval(this.heartbeatTimer);
+		clearTimeout(this.stableTimer);
 		clearTimeout(this.reconnectTimer);
 		this.socket?.close(1000, "client closed");
 		this.failPending({ code: "disconnected", message: "Client closed" });
@@ -197,7 +210,10 @@ export class WebSocketAgentClient implements AgentClient {
 	private handleFrame(frame: ServerFrame): void {
 		switch (frame.kind) {
 			case "welcome": {
-				this.attempt = 0;
+				clearTimeout(this.stableTimer);
+				this.stableTimer = setTimeout(() => {
+					this.attempt = 0;
+				}, STABLE_CONNECTION_MS);
 				this.setState({
 					status: "connected",
 					environment: frame.environment,
@@ -255,6 +271,7 @@ export class WebSocketAgentClient implements AgentClient {
 				return;
 			case "fatal":
 				clearInterval(this.heartbeatTimer);
+				clearTimeout(this.stableTimer);
 				this.setState({ status: "failed", error: frame.error });
 				for (const queued of this.queuedWhileConnecting.splice(0)) queued.reject(new AgentClientError(frame.error));
 				this.failPending(frame.error);
@@ -266,6 +283,7 @@ export class WebSocketAgentClient implements AgentClient {
 	/** The current socket is gone (closed, or abandoned after a heartbeat timeout): fail requests, schedule a reconnect. */
 	private lost(reason: string): void {
 		clearInterval(this.heartbeatTimer);
+		clearTimeout(this.stableTimer);
 		this.socket = undefined;
 		this.failPending({ code: "disconnected", message: "Connection lost" });
 		if (this.closed || this.state.status === "failed") return;

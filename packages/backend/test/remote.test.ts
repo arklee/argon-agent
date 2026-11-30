@@ -307,6 +307,32 @@ unix("gateway", () => {
 		const echo = message(ws);
 		ws.send(text);
 		expect(await echo).toBe(text);
+		// Burst of many compressible >16 KiB frames exercises async perMessageDeflate pause/resume on bridge stdio.
+		const burst = Array.from({ length: 24 }, (_, index) =>
+			JSON.stringify({
+				kind: "session_event",
+				index,
+				text: `line-${index}-${"compressible-code-diff-content-".repeat(2400)}`,
+			}),
+		);
+		const burstReplies: string[] = [];
+		const allReceived = new Promise<void>((resolve, reject) => {
+			const onMessage = (data: WebSocket.RawData) => {
+				burstReplies.push(data.toString());
+				if (burstReplies.length === burst.length) {
+					ws.off("message", onMessage);
+					ws.off("close", onClose);
+					resolve();
+				}
+			};
+			const onClose = (code: number, reason: Buffer) =>
+				reject(new Error(`unexpected close ${code}: ${reason.toString()}`));
+			ws.on("message", onMessage);
+			ws.once("close", onClose);
+		});
+		for (const item of burst) ws.send(item);
+		await allReceived;
+		expect(burstReplies).toEqual(burst);
 		const pid = await f.pid();
 		ws.close();
 		await once(ws, "close");

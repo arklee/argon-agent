@@ -43,6 +43,7 @@
 			"node_modules/**/*",
 			"out/main/backend.js",
 			"out/main/bridge.js",
+			"out/main/askpass.js",
 			"out/main/chunks/**/*"
 		],
 		"npmRebuild": false,

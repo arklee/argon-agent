@@ -1,3 +1,4 @@
+import type { DesktopRuntimeStatus } from "@argon/shared";
 import { type RuntimeArtifact, versionAtLeast } from "../../../backend/src/remote/install/manifest.ts";
 
 export function parseProbe(text: string): Record<string, string> {
@@ -46,6 +47,26 @@ export function updateAvailable(available?: string, remote?: string): boolean {
 	}
 	return false;
 }
+
+export function deriveRuntimeStatus(available?: string, running?: string, installed?: string): DesktopRuntimeStatus {
+	if (!running && !installed) return "unknown";
+	if (running === "dev" || installed === "dev") return "dev";
+	// If disk `.argon/current` already points to a newer release than the running daemon, only a restart is needed.
+	if (installed && running && installed !== running && updateAvailable(installed, running)) {
+		if (!available || !updateAvailable(available, installed)) return "restart_required";
+	}
+	if (!available) return "unknown";
+	const current = running ?? installed;
+	if (!current) return "unknown";
+	if (updateAvailable(available, current)) {
+		if (installed === available && running && running !== available) return "restart_required";
+		return "update_available";
+	}
+	if (updateAvailable(current, available)) return "ahead";
+	if (current === available) return "up_to_date";
+	return "unknown";
+}
+
 export function resumeOffset(output: string, size: number): number {
 	const value = output.trim();
 	const offset = Number(value);

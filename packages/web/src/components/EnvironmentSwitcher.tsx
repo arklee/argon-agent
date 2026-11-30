@@ -1,8 +1,8 @@
 import type { DesktopConnection } from "@argon/shared";
-import { Check, ChevronsUpDown, Laptop, LoaderCircle, Plus, Server } from "lucide-react";
+import { Check, ChevronsUpDown, Download, Laptop, LoaderCircle, Plus, RefreshCw, RotateCw, Server } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { installBusy, RestartServiceDialog } from "@/components/RuntimeInstall";
+import { installBusy, RestartServiceDialog, UpdateServiceDialog } from "@/components/RuntimeInstall";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -46,14 +46,28 @@ export function ConnectionDot() {
 export function EnvironmentSwitcher() {
 	const { t } = useTranslation();
 	const environment = useApp((s) => s.environment);
-	const { connections, activeId, switching, switchTo, sshAvailable, wslAvailable } = useDesktop();
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+	const {
+		connections,
+		activeId,
+		switching,
+		switchTo,
+		sshAvailable,
+		wslAvailable,
+		runtime,
+		install,
+		updateAndRestartRuntime,
+		refreshRuntime,
+	} = useDesktop();
 	const active = useActiveConnection();
 	const [stopping, setStopping] = useState(false);
 	const [restarting, setRestarting] = useState(false);
-	const { runtime, install, installRuntime } = useDesktop();
+	const [updating, setUpdating] = useState(false);
+
 	const remote = active?.kind === "wsl" || active?.kind === "ssh";
-	const mismatch =
-		remote && !!runtime?.available && !!runtime.remoteVersion && runtime.available.version !== runtime.remoteVersion;
+	const status = remote ? runtime?.status : undefined;
+	const busy = installBusy(install);
+
 	// The backend's own name once connected; until then what the desktop calls the connection.
 	const name =
 		(active?.kind === "wsl" ? active.label : environment?.name) ??
@@ -72,10 +86,34 @@ export function EnvironmentSwitcher() {
 		);
 	}
 
+	const runtimeLabel = (() => {
+		const ver = runtime?.remoteVersion ?? "—";
+		switch (status) {
+			case "up_to_date":
+				return t("runtime.statusUpToDate", { version: ver });
+			case "dev":
+				return t("runtime.statusDev");
+			case "update_available":
+				return t("runtime.statusUpdate", { current: ver, available: runtime?.available?.version ?? "" });
+			case "restart_required":
+				return t("runtime.statusRestart", { current: ver, installed: runtime?.installedVersion ?? "" });
+			case "ahead":
+				return t("runtime.statusAhead", { version: ver });
+			default:
+				return t("runtime.backendVersion", { version: ver });
+		}
+	})();
+
+	const handleUpdateSelect = () => {
+		if (runningCount > 0) setUpdating(true);
+		else void updateAndRestartRuntime();
+	};
+
 	return (
 		<>
 			<RestartServiceDialog open={stopping} onOpenChange={setStopping} stop />
 			<RestartServiceDialog open={restarting} onOpenChange={setRestarting} />
+			<UpdateServiceDialog open={updating} onOpenChange={setUpdating} version={runtime?.available?.version ?? ""} />
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<button
@@ -86,8 +124,11 @@ export function EnvironmentSwitcher() {
 						<ConnectionIcon connection={active} />
 						<span className="min-w-0 flex-1 truncate">{name}</span>
 						<ConnectionDot />
-						{mismatch && (
+						{status === "update_available" && (
 							<span className="shrink-0 text-xs text-amber-600 dark:text-amber-400">{t("runtime.update")}</span>
+						)}
+						{status === "restart_required" && (
+							<span className="shrink-0 text-xs text-amber-600 dark:text-amber-400">{t("runtime.badgeRestart")}</span>
 						)}
 						<ChevronsUpDown className="size-3 shrink-0 opacity-60" />
 					</button>
@@ -130,27 +171,31 @@ export function EnvironmentSwitcher() {
 					{remote && (
 						<>
 							<DropdownMenuSeparator />
-							<DropdownMenuLabel className="text-xs text-muted-foreground">
-								{t("runtime.backendVersion", { version: runtime?.remoteVersion ?? "—" })}
-							</DropdownMenuLabel>
-							<DropdownMenuItem
-								disabled={
-									!runtime?.available ||
-									installBusy(install) ||
-									runtime.available.version === runtime.remoteVersion ||
-									install?.phase === "done"
-								}
-								onSelect={() => void installRuntime()}
-							>
-								{t("runtime.install")} {runtime?.available?.version}
-							</DropdownMenuItem>
-							<DropdownMenuItem disabled={installBusy(install)} onSelect={() => setRestarting(true)}>
-								{t("runtime.restart")}
+							<DropdownMenuLabel className="text-xs text-muted-foreground">{runtimeLabel}</DropdownMenuLabel>
+							{status === "update_available" && runtime?.available && (
+								<DropdownMenuItem disabled={busy} onSelect={handleUpdateSelect}>
+									<Download className="size-3.5" />
+									{t("runtime.updateAndRestartVersion", { version: runtime.available.version })}
+								</DropdownMenuItem>
+							)}
+							{!runtime?.available && runtime?.manifestError && (
+								<DropdownMenuItem disabled={busy} onSelect={() => void refreshRuntime()}>
+									<RefreshCw className="size-3.5" />
+									{t("runtime.checkManifest")}
+								</DropdownMenuItem>
+							)}
+							<DropdownMenuItem disabled={busy} onSelect={() => setRestarting(true)}>
+								<RotateCw className="size-3.5" />
+								{status === "restart_required" && runtime?.installedVersion
+									? t("runtime.restartToActivate", { version: runtime.installedVersion })
+									: t("runtime.restart")}
 							</DropdownMenuItem>
 						</>
 					)}
 					{active?.kind === "wsl" && (
-						<DropdownMenuItem onSelect={() => setStopping(true)}>{t("runtime.stop")}</DropdownMenuItem>
+						<DropdownMenuItem disabled={busy} onSelect={() => setStopping(true)}>
+							{t("runtime.stop")}
+						</DropdownMenuItem>
 					)}
 					{(sshAvailable || wslAvailable) && (
 						<>

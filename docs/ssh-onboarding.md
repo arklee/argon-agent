@@ -1,6 +1,6 @@
-# SSH 新增主机与密码/指纹交互设计（规划草案）
+# SSH 新增主机与密码/指纹交互设计
 
-日期：2026-11-30。状态：**方案草案，暂未实施。** 文末“待确认项”定稿后可写进 [decisions.md](decisions.md) 并进入实现。
+日期：2026-11-30。状态：**已实现（2026-11-30）。**
 
 ## 背景与目标
 
@@ -141,11 +141,11 @@ ssh 子进程（BatchMode=no, StrictHostKeyChecking=ask, NumberOfPasswordPrompts
    - `umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh`
    - 检查 `~/.ssh/authorized_keys` 是否已存在完全相同的公钥行；不存在则确保文件末尾有换行后追加公钥，并 `chmod 600 ~/.ssh/authorized_keys`。
 3. **写配置与免密自检**：在本地 `~/.ssh/config` 对应 `Host` 块补入 `IdentityFile ~/.ssh/argon_ed25519`（若尚未指定），随即用 `-oControlMaster=no -oBatchMode=yes` 跑一次最小空命令验证公钥确实被远端 `sshd` 接受。
-4. **失败平滑降级**：密码在内存中立即销毁。若远端配置了 `PubkeyAuthentication no` 或家目录权限过宽导致 `sshd` 拒认公钥，不打断当前已连上的 `ControlMaster` 会话，仅弹出提示告知“服务器未开启公钥登录”，询问是否改为保存在系统钥匙串。
+4. **失败平滑降级**：若远端配置了 `PubkeyAuthentication no` 或家目录权限过宽导致 `sshd` 拒认公钥，不打断当前已连上的 `ControlMaster` 会话，仅弹出提示告知“服务器未开启公钥登录”，询问是否改为保存在系统钥匙串。用户明确同意后才写入钥匙串，否则丢弃本次密码。运行时安装期间弹出的认证窗口只提供本次输入或记住密码，公钥部署从连接流程发起。
 
 ### 方案 B（兜底）：系统钥匙串加密保存密码
 
-供禁用了公钥认证的内网机器、跳板环境，或主动取消方案 A 的用户使用：
+供禁用了公钥认证的机器，或主动取消方案 A 的用户使用。经过跳板机或自定义代理命令时，凭证只用于当前提示，不自动填充或持久化。
 
 1. **平台安全存储**：通过 Electron `safeStorage.encryptString()`（macOS Keychain / Linux `libsecret`）加密密码，按 `connectionId` 存在 `<userData>/ssh-secrets.json`（`0600`）。若当前 Linux 环境无可用 keyring（`safeStorage.isEncryptionAvailable() === false`），界面置灰该勾选项并说明原因，**严禁退回明文或自制混淆落盘**。
 2. **防封号熔断（防 `fail2ban`）**：
@@ -247,10 +247,8 @@ export type DesktopSshPromptReply =
 
 ---
 
-## 待确认项
+## 定案结论（2026-11-30）
 
-进入开发前只需拍板以下 3 个细节：
-
-1. **写入位置**：新增主机是直接写进用户的 `~/.ssh/config`（好处：用户在系统终端敲 `ssh <别名>` 也能直接用），还是单独写 `~/.ssh/argon_config` 并在 `~/.ssh/config` 顶部确保一行 `Include ~/.ssh/argon_config`（好处：完全不碰用户的原文件排版，清理更干净）？
-2. **私钥 `passphrase` 记忆**：当用户自己的私钥设了口令（`Enter passphrase for key`）时，是否在弹窗提供「添加到系统 `ssh-agent`（`ssh-add`）」勾选项，还是首版仅本次 `ControlMaster` 周期内有效？
-3. **Windows SSH 支持边界**：当前 Windows 桌面仅开放 WSL（[remote.md 已定方案 11](remote.md#11-windows)），本方案是否维持仅 macOS / Linux 桌面启用，Windows SSH 留待后续单独评估（Windows OpenSSH 无 Unix domain socket 版 `ControlMaster`）？
+1. **写入位置**：直接写入 `~/.ssh/config`（开发版设置了 `ARGON_SSH_CONFIG` 时写该文件），插入在首个通配 `Host`（如 `Host *`）或 `Match` 块之前，跟随符号链接原子写入并通过 `ssh -G` 校验失败自动回滚；在 Argon 中移除连接时保留 `~/.ssh/config` 条目。
+2. **`ControlPath` 长度控制**：不使用 OpenSSH 40 字符的 `%C`（在 macOS `/var/folders/...` 下加上 OpenSSH 17 字节临时后缀会超出 `sun_path` 104 字节上限），改为 `<short-runtime-dir>/c-<12hex>`，按有效的用户、主机、端口和代理路由区分，保证连同临时后缀总长 < 100 字节。
+3. **私钥 `passphrase` 与 Windows 边界**：私钥口令在当前 `ControlMaster` 周期内生效；Windows 桌面维持仅开放 WSL，SSH 入口在 macOS / Linux 桌面启用。

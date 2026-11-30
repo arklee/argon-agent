@@ -156,7 +156,16 @@ export function createWsl(env: NodeJS.ProcessEnv) {
 		}
 		throw new TargetError("WSL background keeper did not become ready", "wsl_keepalive", true);
 	}
-	const starts = new Map<string, Promise<{ token: string; persistent: boolean; warning?: string }>>();
+	const starts = new Map<
+		string,
+		Promise<{
+			token: string;
+			persistent: boolean;
+			warning?: string;
+			version?: string;
+			installedVersion?: string;
+		}>
+	>();
 	async function start(target: WslTarget) {
 		await validate(target);
 		const root = await home(target);
@@ -188,7 +197,15 @@ export function createWsl(env: NodeJS.ProcessEnv) {
 		} catch {
 			throw new TargetError("WSL background keeper could not be started", "wsl_keepalive", true);
 		}
-		return { token: report.token as string, persistent: true, warning: undefined as string | undefined };
+		return {
+			token: report.token as string,
+			persistent: true,
+			warning: undefined as string | undefined,
+			...(typeof report.version === "string" && report.version ? { version: report.version } : {}),
+			...(typeof report.installedVersion === "string" && report.installedVersion
+				? { installedVersion: report.installedVersion }
+				: {}),
+		};
 	}
 	return {
 		distributions,

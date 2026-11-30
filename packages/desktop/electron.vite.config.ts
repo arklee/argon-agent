@@ -16,7 +16,12 @@ export default defineConfig({
 			rollupOptions: {
 				// Compile workspace TS, but preserve every third-party package's runtime layout.
 				external: [/^(?!@argon\/|\.{1,2}(?:\/|$)|[A-Za-z]:[\\/])[^/\\\0]/],
-				input: { index: path("./src/main.ts"), backend: path("./src/backend.ts"), bridge: path("./src/bridge.ts") },
+				input: {
+					index: path("./src/main.ts"),
+					backend: path("./src/backend.ts"),
+					bridge: path("./src/bridge.ts"),
+					askpass: path("./src/askpass.ts"),
+				},
 			},
 		},
 	},

@@ -90,3 +90,32 @@ it("delivers terminal frames independently and unsubscribes listeners", () => {
 	socket.receive({ kind: "terminal_event", event });
 	expect(terminal).toHaveBeenCalledTimes(1);
 });
+
+it("keeps increasing backoff across short-lived welcomes, resets once stable, and supports reconnectNow", () => {
+	const first = connect(["heartbeat"]);
+	// Drop within 1s (< 5s stability window): backoff advances instead of flapping at 250ms forever.
+	vi.advanceTimersByTime(1000);
+	first.onclose?.({ code: 4002, reason: "remote ended" });
+	expect(client.connection).toMatchObject({ status: "disconnected", retryInMs: 250 });
+
+	vi.advanceTimersByTime(250);
+	const second = FakeSocket.latest;
+	expect(second).not.toBe(first);
+	second.onopen?.();
+	second.receive({ kind: "welcome", environment: {}, capabilities: ["heartbeat"], instanceId: "instance" });
+	vi.advanceTimersByTime(500);
+	second.onclose?.({ code: 4002, reason: "remote ended" });
+	expect(client.connection).toMatchObject({ status: "disconnected", retryInMs: 500 });
+
+	// Manual reconnectNow skips the remaining backoff timer immediately.
+	client.reconnectNow();
+	const third = FakeSocket.latest;
+	expect(third).not.toBe(second);
+	third.onopen?.();
+	third.receive({ kind: "welcome", environment: {}, capabilities: ["heartbeat"], instanceId: "instance" });
+
+	// Staying connected for >= 5s resets backoff back to 250ms.
+	vi.advanceTimersByTime(5500);
+	third.onclose?.({ code: 4002, reason: "remote ended" });
+	expect(client.connection).toMatchObject({ status: "disconnected", retryInMs: 250 });
+});

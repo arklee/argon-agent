@@ -1,11 +1,67 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { Duplex } from "node:stream";
+import { Duplex, type Readable, type Writable } from "node:stream";
 import type { ServerFrame } from "@argon/shared";
 import WebSocket, { WebSocketServer } from "ws";
 import { log } from "../log.ts";
 import { Throttle } from "./throttle.ts";
+
+/**
+ * Wraps child stdio in a Duplex without putting `readable` into flowing mode prematurely.
+ * Attaching a separate `data` listener alongside `Duplex.from` drops bytes whenever `ws`
+ * pauses the stream during async `perMessageDeflate` decompression.
+ */
+function createBridgeStream(readable: Readable, writable: Writable, onBytes: () => void): Duplex {
+	let reading = false;
+	const pump = () => {
+		if (!reading) return;
+		while (reading) {
+			const chunk = readable.read() as Buffer | null;
+			if (chunk === null) break;
+			onBytes();
+			if (!duplex.push(chunk)) {
+				reading = false;
+				break;
+			}
+		}
+	};
+	const onReadable = () => pump();
+	const onEnd = () => {
+		reading = false;
+		duplex.push(null);
+	};
+	const onError = (error: Error) => {
+		duplex.destroy(error);
+	};
+	const duplex = new Duplex({
+		read() {
+			reading = true;
+			pump();
+		},
+		write(chunk: Buffer, encoding, callback) {
+			writable.write(chunk, encoding, (error) => callback(error ?? null));
+		},
+		final(callback) {
+			writable.end(() => callback());
+		},
+		destroy(error, callback) {
+			reading = false;
+			readable.removeListener("readable", onReadable);
+			readable.removeListener("end", onEnd);
+			readable.removeListener("error", onError);
+			writable.removeListener("error", onError);
+			if (!readable.destroyed) readable.destroy();
+			if (!writable.destroyed) writable.destroy();
+			callback(error);
+		},
+	});
+	readable.on("readable", onReadable);
+	readable.once("end", onEnd);
+	readable.on("error", onError);
+	writable.on("error", onError);
+	return duplex;
+}
 
 export interface BridgeSpawn {
 	command: string;
@@ -145,8 +201,8 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 		}, intervalMs);
 		const pressure = setInterval(() => {
 			if (!remote || ended) return;
-			if (remote.bufferedAmount < 4 * 1024 * 1024) renderer.resume();
-			if (renderer.bufferedAmount < 4 * 1024 * 1024) remote.resume();
+			if (remote.bufferedAmount < 4 * 1024 * 1024 && renderer.isPaused) renderer.resume();
+			if (renderer.bufferedAmount < 4 * 1024 * 1024 && remote.isPaused) remote.resume();
 		}, 25);
 		function finish(code = 4002, reason = "remote ended"): void {
 			reason = reason.replaceAll(token, "[redacted]");
@@ -246,11 +302,8 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 				child.on("close", (code) => finish(4002, bridgeExitReason(code, stderr)));
 				child.stdin.on("error", () => endFromRemote());
 				child.stdout.on("error", () => endFromRemote());
-				child.stdout.on("data", () => {
-					lastBytesAt = Date.now();
-				});
-				let readable = child.stdout;
-				let writable = child.stdin;
+				let readable: Readable = child.stdout;
+				let writable: Writable = child.stdin;
 				if (rate) {
 					const incoming = new Throttle(rate);
 					const outgoing = new Throttle(rate);
@@ -260,11 +313,10 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 					readable = child.stdout.pipe(incoming);
 					outgoing.pipe(child.stdin);
 					writable = outgoing;
-					incoming.on("data", () => {
-						lastBytesAt = Date.now();
-					});
 				}
-				stream = Duplex.from({ readable, writable });
+				stream = createBridgeStream(readable, writable, () => {
+					lastBytesAt = Date.now();
+				});
 				stream.on("error", () => endFromRemote());
 				remote = new WebSocket("ws://argon-remote/", {
 					createConnection: () => stream as import("node:net").Socket,
@@ -272,9 +324,16 @@ export async function startGateway(options: GatewayOptions): Promise<RunningGate
 					maxPayload: 64 * 1024 * 1024,
 				});
 				lastBytesAt = Date.now();
+				remote.on("ping", () => {
+					lastBytesAt = Date.now();
+				});
+				remote.on("pong", () => {
+					lastBytesAt = Date.now();
+				});
 				remote.on("error", () => endFromRemote());
 				remote.on("close", () => endFromRemote());
 				remote.on("message", (data) => {
+					lastBytesAt = Date.now();
 					const text = data.toString();
 					if (ended) return;
 					if (inspecting) {

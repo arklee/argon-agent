@@ -55,24 +55,32 @@ it("parses ssh -G output and validates the complete target", () => {
 it.each([
 	[255, "Permission denied (publickey).", "auth", true],
 	[255, "Host key verification failed.", "host_key", true],
-	[255, "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", "host_key", true],
+	[255, "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", "host_key_changed", true],
 	[255, "No ED25519 host key is known for host", "host_key", true],
 	[255, "Could not resolve hostname x", "network", false],
 	[255, "Connection refused", "network", false],
 	[255, "Connection timed out", "network", false],
 	[255, "No route to host", "network", false],
+	[255, "kex_exchange_identification: read: Connection reset by peer", "network", false],
 	[127, "sh: .argon/current/bin/argon: not found", "runtime_missing", true],
 	[1, ".argon/current/bin/argon: not found", "runtime_missing", true],
 	[4, "", "unsupported", true],
 	[3, "", "unreachable", false],
-	[6, "", "other", false],
-	[5, "", "other", false],
-	[1, "token=secret DO NOT SHOW THIS", "other", false],
+	[6, "", "start_timeout", false],
+	[5, "", "service_failed", false],
+	[1, "token=secret DO NOT SHOW THIS", "service_failed", false],
 ] as const)("classifies %s / %s", (code, stderr, failure, fatal) => {
 	const error = classifySshFailure(code, stderr, { ok: false, code: "unsupported" });
 	expect(error).toMatchObject({ failure, fatal });
 	expect(error.message).not.toMatch(/secret|DO NOT SHOW/);
 	expect(error.message.split("\n")).toHaveLength(1);
+});
+
+it("classifies canceled interactive prompts as auth_canceled", () => {
+	expect(classifySshFailure(255, "Permission denied", undefined, { canceled: true })).toMatchObject({
+		failure: "auth_canceled",
+		fatal: true,
+	});
 });
 
 it("migrates activeId-only files and preserves private atomic writes", async () => {
@@ -198,5 +206,79 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 		failure: "unsupported",
 		fatal: true,
 		message: "Remote protocol 8–9; desktop 2–2",
+	});
+});
+
+it("keeps restarting non-fatal while suspended, surfaces stop_unconfirmed on failure, and clears it on retry", async () => {
+	const dir = await directory();
+	const config = join(dir, "config");
+	const control = join(dir, "control.json");
+	const executable = join(dir, "ssh");
+	await writeFile(config, "Host orb\n");
+	await writeFile(
+		executable,
+		`#!${process.execPath}\nconst fs = require('node:fs'); const c = JSON.parse(fs.readFileSync(process.env.SSH_TEST_CONTROL, 'utf8')); if (process.argv.includes('-G')) process.stdout.write('hostname orb.local\\nuser dev\\nport 22\\n'); else if (c.fail) { process.stderr.write('Connection refused\\n'); process.exit(255); } else process.stdout.write(JSON.stringify(c.report));`,
+		{ mode: 0o700 },
+	);
+	const env = { ...process.env, PATH: dir, ARGON_SSH_CONFIG: config, SSH_TEST_CONTROL: control };
+	const report = {
+		ok: true,
+		token: "orb-token",
+		version: "0.1.10",
+		installedVersion: "0.1.12",
+		protocolVersion: 2,
+		minProtocolVersion: 2,
+		persistent: true,
+	};
+	await writeFile(control, JSON.stringify({ fail: false, report }));
+
+	let phase: "restarting" | "failed" | undefined = "restarting";
+	const emitted: unknown[] = [];
+	const versions: Array<[string, string, string | undefined]> = [];
+	const manager = await createConnections(
+		join(dir, "connections.json"),
+		false,
+		"/bridge",
+		env,
+		(s) => emitted.push(s),
+		"darwin",
+		{
+			maintenancePhase: () => phase,
+			onRemoteVersion: (id, running, installed) => versions.push([id, running, installed]),
+		},
+	);
+	const entry = await manager.addSsh("orb");
+	await manager.switchTo(entry.id);
+
+	// 1. During active restart: suspended reconnects report non-fatal `restarting` (never fatal `Stop not confirmed`).
+	await manager.suspend(entry.id, true);
+	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({
+		failure: "restarting",
+		fatal: false,
+	});
+	expect(emitted.at(-1)).toEqual({ connectionId: entry.id, state: "connecting", step: "restarting" });
+
+	// 2. If wait-stopped actually fails, next attempt becomes fatal `stop_unconfirmed`.
+	phase = "failed";
+	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({
+		failure: "stop_unconfirmed",
+		fatal: true,
+	});
+
+	// 3. Explicit retry() clears suspension so reconnecting succeeds and learns both running & installed versions.
+	await manager.retry(entry.id);
+	await expect(manager.resolveTarget(entry.id)).resolves.toBeDefined();
+	expect(versions).toEqual([[entry.id, "0.1.10", "0.1.12"]]);
+
+	// 4. Preserve lastFailure across reconnect attempts so UI banners never flicker between states.
+	await writeFile(control, JSON.stringify({ fail: true, report }));
+	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({ failure: "network", fatal: false });
+	emitted.length = 0;
+	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({ failure: "network", fatal: false });
+	expect(emitted[0]).toMatchObject({
+		connectionId: entry.id,
+		state: "connecting",
+		step: "starting",
+		lastFailure: { failure: "network", reason: "SSH connection refused" },
 	});
 });

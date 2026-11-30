@@ -52,10 +52,15 @@ it("installs without stopping the old service and retains the update until a new
 	expect(manager.info("ssh:test")).toMatchObject({
 		available: { version: "1.2.3", size: 20 },
 		remoteVersion: "1.2.2",
+		installedVersion: "1.2.3",
+		status: "restart_required",
 		updateAvailable: true,
 	});
 	manager.remoteVersion("ssh:test", "1.2.3");
-	expect(manager.info("ssh:test").updateAvailable).toBe(false);
+	expect(manager.info("ssh:test")).toMatchObject({
+		status: "up_to_date",
+		updateAvailable: false,
+	});
 });
 it("fails unsupported probes before upload and never exposes filesystem errors", async () => {
 	const { options, manager } = fixture();
@@ -104,4 +109,26 @@ it("keeps a stopped environment suspended and switches away only after confirmed
 	expect(options.stopped).toHaveBeenCalledWith("wsl:test");
 	expect(options.reload).not.toHaveBeenCalled();
 	expect(options.suspend.mock.calls.every(([, value]) => value === true)).toBe(true);
+});
+
+it("classifies dev, ahead, restart_required across reconnects, and supports one-step updateAndRestart", async () => {
+	const { options, manager } = fixture();
+	await manager.refresh();
+
+	manager.remoteVersion("ssh:dev", "dev", "dev");
+	expect(manager.info("ssh:dev").status).toBe("dev");
+
+	manager.remoteVersion("ssh:ahead", "2.0.0", "2.0.0");
+	expect(manager.info("ssh:ahead").status).toBe("ahead");
+
+	// Simulates reconnecting to a host where 1.2.3 was already unpacked onto `.argon/current` while 1.2.2 is still running.
+	manager.remoteVersion("ssh:preinstalled", "1.2.2", "1.2.3");
+	expect(manager.info("ssh:preinstalled").status).toBe("restart_required");
+
+	manager.remoteVersion("ssh:old", "1.2.0", "1.2.0");
+	expect(manager.info("ssh:old").status).toBe("update_available");
+	await manager.updateAndRestart("ssh:old");
+	expect(options.transport.bootstrap).toHaveBeenCalledOnce();
+	expect(options.transport.restart).toHaveBeenCalledOnce();
+	expect(options.reload).toHaveBeenCalledWith("ssh:old", true);
 });

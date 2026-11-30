@@ -196,7 +196,7 @@
 
 独立 server 模式（backend 常驻在服务器上，桌面、浏览器、手机直连）的规划草案见 [server.md](server.md)，待逐项讨论。
 
-- [ ] SSH 新增主机、GUI 指纹确认与密码登录（默认引导部署免密密钥 + 钥匙串兜底）：方案草案见 [ssh-onboarding.md](ssh-onboarding.md)
+- [x] SSH 新增主机、GUI 指纹确认与密码登录（2026-11-30）：单行地址/命令解析写入 `~/.ssh/config`（置于通配 `Host` / `Match` 前，`ssh -G` 自检回滚）、私有 `ControlMaster` 复用、`SSH_ASKPASS` 交互弹窗（主机指纹、密码、私钥口令、OTP），默认自动部署 `~/.ssh/argon_ed25519` 免密公钥并提供 `safeStorage` 钥匙串存密兜底（单次失败熔断防 `fail2ban`）。同时修复远程重连横幅交替闪烁、主动重启误报 `Stop not confirmed` 死锁、一站式「更新并重启」与磁盘已装版本识别，以及网关 `perMessageDeflate` 下子进程 stdio 丢字节导致的高频闪断。见 [ssh-onboarding.md](ssh-onboarding.md)
 - [ ] 操作回执查询；过期/缺失回执不等于未执行，不自动重放
 - [ ] 多客户端控制租约、接管、只读旁观及旧连接 fencing
 - [ ] 多环境同时在线、混合侧栏与后台通知

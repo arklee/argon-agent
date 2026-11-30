@@ -1,4 +1,12 @@
-import type { ArgonDesktopBridge, DesktopInstallState, DesktopLinkState, DesktopUpdateState } from "@argon/shared";
+import type {
+	ArgonDesktopBridge,
+	CreateSshHostInput,
+	DesktopInstallState,
+	DesktopLinkState,
+	DesktopSshPrompt,
+	DesktopSshPromptReply,
+	DesktopUpdateState,
+} from "@argon/shared";
 import { contextBridge, ipcRenderer } from "electron";
 
 // Narrow shell bridge: presentation hints and main-owned environment selection only.
@@ -31,6 +39,32 @@ const bridge: ArgonDesktopBridge = {
 						if (typeof alias !== "string") throw new TypeError("SSH alias must be a string");
 						return ipcRenderer.invoke("argon:connections:add-ssh", alias);
 					},
+					previewSshCommand: async (spec: string, alias?: string) => {
+						if (typeof spec !== "string") throw new TypeError("SSH spec must be a string");
+						if (alias !== undefined && typeof alias !== "string") throw new TypeError("SSH alias must be a string");
+						return ipcRenderer.invoke("argon:connections:ssh-preview", spec, alias);
+					},
+					createSshHost: async (input: CreateSshHostInput) => {
+						if (!input || typeof input !== "object" || typeof input.spec !== "string")
+							throw new TypeError("Invalid SSH host input");
+						return ipcRenderer.invoke("argon:connections:ssh-create", {
+							spec: input.spec,
+							...(typeof input.alias === "string" ? { alias: input.alias } : {}),
+							...(typeof input.overwriteExisting === "boolean" ? { overwriteExisting: input.overwriteExisting } : {}),
+						});
+					},
+					respondSshPrompt: async (id: string, reply: DesktopSshPromptReply) => {
+						if (typeof id !== "string" || !reply || typeof reply !== "object" || typeof reply.accept !== "boolean")
+							throw new TypeError("Invalid SSH prompt reply");
+						await ipcRenderer.invoke("argon:connections:ssh-prompt-respond", id, reply);
+					},
+					onSshPrompt: (listener: (prompt: DesktopSshPrompt | undefined) => void) => {
+						if (typeof listener !== "function") throw new TypeError("Listener must be a function");
+						const handler = (_event: Electron.IpcRendererEvent, prompt: DesktopSshPrompt | undefined) =>
+							listener(prompt);
+						ipcRenderer.on("argon:connections:ssh-prompt", handler);
+						return () => ipcRenderer.removeListener("argon:connections:ssh-prompt", handler);
+					},
 				}
 			: {
 					wslDistributions: () => ipcRenderer.invoke("argon:connections:wsl-distributions"),
@@ -46,9 +80,20 @@ const bridge: ArgonDesktopBridge = {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:confirm-identity", id);
 		},
+		retry: async (id) => {
+			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
+			await ipcRenderer.invoke("argon:connections:retry", id);
+		},
+		refreshRuntime: async () => {
+			await ipcRenderer.invoke("argon:connections:refresh-runtime");
+		},
 		installRuntime: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:install", id);
+		},
+		updateAndRestartRuntime: async (id) => {
+			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
+			await ipcRenderer.invoke("argon:connections:update-and-restart", id);
 		},
 		stopRuntime: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");

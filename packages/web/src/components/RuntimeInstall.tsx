@@ -106,36 +106,61 @@ export function InstallRuntimeAction() {
 }
 
 /**
- * Connected to a remote whose service runs an older Argon: offer the update, then the restart that
- * makes it take effect. Never restarts on its own — that would interrupt running tasks.
+ * Connected to a remote whose service runs an older Argon (or has a newly unpacked version waiting
+ * for a service restart). Driven by authoritative `runtime.status` so `dev` or newer remotes never
+ * trigger false update prompts, and pre-installed updates survive reloads.
  */
 export function RuntimeUpdateBanner() {
 	const { t } = useTranslation();
 	const runtime = useDesktop((s) => s.runtime);
 	const install = useDesktop((s) => s.install);
-	const installRuntime = useDesktop((s) => s.installRuntime);
+	const updateAndRestartRuntime = useDesktop((s) => s.updateAndRestartRuntime);
+	const restartRuntime = useDesktop((s) => s.restartRuntime);
 	const active = useActiveConnection();
-	const [installed, setInstalled] = useState(false);
-	const [confirm, setConfirm] = useState(false);
-	if (
-		!runtime?.available ||
-		!runtime.remoteVersion ||
-		runtime.remoteVersion === runtime.available.version ||
-		(active?.kind !== "wsl" && active?.kind !== "ssh")
-	)
-		return null;
-	const name = active?.label ?? "";
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+	const [confirmRestart, setConfirmRestart] = useState(false);
+	const [confirmUpdate, setConfirmUpdate] = useState(false);
+
+	const isRemote = active?.kind === "wsl" || active?.kind === "ssh";
+	const status = runtime?.status;
 	const busy = installBusy(install);
+
+	// Hide while actively restarting/stopping (handled by the unified maintenance banner).
+	if (install?.phase === "restarting" || install?.phase === "stopping") return null;
+	if (!isRemote || (status !== "update_available" && status !== "restart_required" && !busy)) return null;
+
+	const name = active?.label ?? "";
+	const targetVersion =
+		runtime?.installedVersion && status === "restart_required"
+			? runtime.installedVersion
+			: (runtime?.available?.version ?? "");
+
+	const handleUpdateClick = () => {
+		if (runningCount > 0) {
+			setConfirmUpdate(true);
+		} else {
+			void updateAndRestartRuntime();
+		}
+	};
+
+	const handleRestartClick = () => {
+		if (runningCount > 0) {
+			setConfirmRestart(true);
+		} else {
+			void restartRuntime();
+		}
+	};
+
 	return (
 		<div className="window-offline-banner">
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-sm">
 				<span className="min-w-0 flex-1">
-					{installed || install?.phase === "done"
-						? t("runtime.installedRestart", { name, version: runtime.available.version })
+					{status === "restart_required"
+						? t("runtime.installedRestart", { name, version: targetVersion })
 						: t("runtime.updateAvailable", {
 								name,
-								current: runtime.remoteVersion ?? "?",
-								version: runtime.available.version,
+								current: runtime?.remoteVersion ?? "?",
+								version: targetVersion,
 							})}
 				</span>
 				{install && busy && (
@@ -146,25 +171,76 @@ export function RuntimeUpdateBanner() {
 				{install?.phase === "failed" && (
 					<span className="text-destructive">{t("runtime.failed", { message: install.message ?? "" })}</span>
 				)}
-				{installed || install?.phase === "done" ? (
-					<Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>
+				{status === "restart_required" ? (
+					<Button size="xs" variant="outline" disabled={busy} onClick={handleRestartClick}>
 						<RotateCw />
 						{t("runtime.restart")}
 					</Button>
 				) : (
-					<Button
-						size="xs"
-						variant="outline"
-						disabled={busy}
-						onClick={() => void installRuntime().then((ok) => setInstalled(ok))}
-					>
+					<Button size="xs" variant="outline" disabled={busy} onClick={handleUpdateClick}>
 						<Download />
-						{t("runtime.update")}
+						{runningCount > 0 ? t("runtime.update") : t("runtime.updateAndRestart")}
 					</Button>
 				)}
 			</div>
-			<RestartServiceDialog open={confirm} onOpenChange={setConfirm} />
+			<RestartServiceDialog open={confirmRestart} onOpenChange={setConfirmRestart} />
+			<UpdateServiceDialog open={confirmUpdate} onOpenChange={setConfirmUpdate} version={targetVersion} />
 		</div>
+	);
+}
+
+/** Shown when tasks are running and the user clicks Update: lets them pre-install safely or update & restart immediately. */
+export function UpdateServiceDialog({
+	open,
+	onOpenChange,
+	version,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	version: string;
+}) {
+	const { t } = useTranslation();
+	const installRuntime = useDesktop((s) => s.installRuntime);
+	const updateAndRestartRuntime = useDesktop((s) => s.updateAndRestartRuntime);
+	const name = useActiveConnection()?.label ?? "";
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-md">
+				<DialogHeader>
+					<DialogTitle>{t("runtime.updateDialogTitle", { name, version })}</DialogTitle>
+					<DialogDescription>
+						{t("runtime.updateDialogRunning", { count: Math.max(1, runningCount) })}
+					</DialogDescription>
+				</DialogHeader>
+				<DialogFooter className="flex-wrap gap-2">
+					<Button variant="ghost" onClick={() => onOpenChange(false)}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						variant="outline"
+						onClick={() => {
+							onOpenChange(false);
+							void installRuntime();
+						}}
+					>
+						<Download />
+						{t("runtime.installOnly")}
+					</Button>
+					<Button
+						variant="destructive"
+						onClick={() => {
+							onOpenChange(false);
+							void updateAndRestartRuntime();
+						}}
+					>
+						<RotateCw />
+						{t("runtime.updateAndRestart")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -179,7 +255,7 @@ export function RestartServiceDialog({
 	stop?: boolean;
 }) {
 	const { t } = useTranslation();
-	const restartRuntime = useDesktop((s) => (stop ? s.stopRuntime : s.restartRuntime));
+	const action = useDesktop((s) => (stop ? s.stopRuntime : s.restartRuntime));
 	const name = useActiveConnection()?.label ?? "";
 	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
 	return (
@@ -201,7 +277,7 @@ export function RestartServiceDialog({
 						variant={runningCount > 0 ? "destructive" : "default"}
 						onClick={() => {
 							onOpenChange(false);
-							void restartRuntime();
+							void action();
 						}}
 					>
 						{t(stop ? "runtime.stop" : "runtime.restart")}

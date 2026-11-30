@@ -37,8 +37,9 @@ export interface DesktopConnection {
 	 * it over its socket instead (docs/remote.md 已定方案 9). Absent from older desktops: embedded.
 	 */
 	localMode?: "embedded" | "service";
-	/** SSH only. */
+	/** WSL only. */
 	wsl?: WslTarget;
+	/** SSH only. */
 	alias?: string;
 	target?: SshTarget;
 }
@@ -54,15 +55,79 @@ export interface DesktopSshHost {
 	added: boolean;
 }
 
+export interface CreateSshHostInput {
+	/** User-entered shorthand (`[user@]host[:port]`) or `ssh [-p ...] [user@]host` command. */
+	spec: string;
+	/** Optional explicit alias; derived from host/port when omitted. */
+	alias?: string;
+	/** Replace an existing Host block with the same alias when its target differs. */
+	overwriteExisting?: boolean;
+}
+
+export interface ParsedSshHostPreview {
+	alias: string;
+	defaultAlias: string;
+	hostname: string;
+	user?: string;
+	port?: number;
+	identityFile?: string;
+	proxyJump?: string;
+	/** Whether `~/.ssh/config` already defines `alias`. */
+	conflict?: "same_target" | "different_target";
+	/** Suggested free alias when `conflict === "different_target"`. */
+	suggestedAlias?: string;
+	/** True when an Argon connection already exists for `alias`. */
+	alreadyAdded?: boolean;
+}
+
+export type DesktopSshPrompt =
+	| {
+			id: string;
+			connectionId: string;
+			kind: "host_key";
+			alias: string;
+			target?: string;
+			prompt: string;
+			fingerprint?: string;
+			keyType?: string;
+	  }
+	| {
+			id: string;
+			connectionId: string;
+			kind: "password" | "passphrase" | "otp";
+			alias: string;
+			target?: string;
+			prompt: string;
+			/** Available when `kind === "password"`. */
+			canInstallKey?: boolean;
+			/** True when OS secure storage (`safeStorage`) is available and `kind === "password"`. */
+			canSavePassword?: boolean;
+	  };
+
+export type DesktopSshPromptReply =
+	| { accept: false }
+	| {
+			accept: true;
+			/** Omitted for `host_key` confirmation; secret input for password / passphrase / otp. */
+			secret?: string;
+			persistence?: "install_key" | "save_password" | "none";
+	  };
+
 /**
  * Why main could not (re)establish the remote link. `code` is stable for the UI; `message` is a short
- * human-readable detail (never raw ssh output beyond the one relevant line).
- * - auth: key rejected / no usable credentials (the user must fix ssh, e.g. `ssh <alias>` in a terminal)
- * - host_key: unknown or changed host key (confirm it in a terminal first; Argon never accepts keys)
- * - network: DNS, refused, timeout
- * - runtime_missing: no Argon runtime on the remote (`.argon/current/bin/argon` not found)
+ * human-readable detail (never raw ssh output beyond the one relevant sanitized summary).
+ * - auth: key or password rejected
+ * - auth_canceled: the user canceled an interactive SSH prompt (host key / password)
+ * - host_key: unknown host key could not be verified
+ * - host_key_changed: remote host identification has changed (possible MITM; never auto-accepted)
+ * - network: SSH could not reach the host (DNS, refused, timeout, VM stopped, proxy error)
+ * - runtime_missing: SSH succeeded, no Argon runtime on the remote (`.argon/current/bin/argon` not found)
  * - unsupported: remote platform or protocol out of range
  * - unreachable: the remote service holds its lock but does not answer (docs/remote.md 3.2 exit code 3)
+ * - start_timeout: SSH succeeded, remote Argon service startup timed out (exit code 6)
+ * - service_failed: SSH succeeded, remote Argon command exited with an internal error
+ * - stop_unconfirmed: a requested stop/restart did not confirm process exit within timeout
+ * - restarting / stopping: an explicit service restart or stop is currently in progress
  * - identity_changed: the alias now resolves to another target, or the backend reports another environment id
  * - remote_ended / link_timeout / other
  */
@@ -70,23 +135,33 @@ export type DesktopLinkFailure =
 	| "wsl_missing"
 	| "wsl_keepalive"
 	| "auth"
+	| "auth_canceled"
 	| "host_key"
+	| "host_key_changed"
 	| "network"
 	| "runtime_missing"
 	| "unsupported"
 	| "unreachable"
+	| "start_timeout"
+	| "service_failed"
+	| "stop_unconfirmed"
+	| "restarting"
+	| "stopping"
 	| "identity_changed"
 	| "remote_ended"
 	| "link_timeout"
 	| "other";
+
+export type DesktopConnectingStep = "connecting_host" | "starting" | "bridging" | "restarting" | "stopping";
 
 /** State of main's link to a remote backend (ssh start, the bridge process and the WebSocket over it). */
 export type DesktopLinkState =
 	| {
 			connectionId: string;
 			state: "connecting";
-			/** SSH: "starting" while `argon start` runs on the remote, "bridging" while the bridge connects. */
-			step?: "starting" | "bridging";
+			step?: DesktopConnectingStep;
+			/** Preserved while retrying after a drop so the UI shows a stable reason instead of flickering banners. */
+			lastFailure?: { reason: string; failure?: DesktopLinkFailure };
 	  }
 	| { connectionId: string; state: "connected"; persistent?: boolean; warning?: string }
 	| { connectionId: string; state: "lost"; reason: string; failure?: DesktopLinkFailure };
@@ -109,14 +184,22 @@ export interface DesktopInstallState {
 	message?: string;
 }
 
+export type DesktopRuntimeStatus = "unknown" | "dev" | "up_to_date" | "update_available" | "restart_required" | "ahead";
+
 /** What is installed on the active remote and what this desktop could install there. */
 export interface DesktopRuntimeInfo {
 	/** The runtime this desktop ships (its own version); absent when no package is available (e.g. dev without ARGON_RUNTIME_DIST). */
 	available?: { version: string; size: number };
 	/** Version the running remote service reports ("dev" for source deployments); absent before the first connect. */
 	remoteVersion?: string;
+	/** Version linked at `.argon/current` on the remote disk, when known (differs from `remoteVersion` until restart). */
+	installedVersion?: string;
+	/** Authoritative lifecycle state derived from `available`, `remoteVersion`, and `installedVersion`. */
+	status?: DesktopRuntimeStatus;
 	/** True when `available` is newer than the running service and an update makes sense. */
 	updateAvailable: boolean;
+	/** True when fetching the runtime release manifest failed and can be retried. */
+	manifestError?: boolean;
 	install?: DesktopInstallState;
 }
 
@@ -129,6 +212,8 @@ export interface DesktopConnections {
 	identityChange?: DesktopIdentityChange;
 	/** Remote runtime status of the active SSH or WSL connection. */
 	runtime?: DesktopRuntimeInfo;
+	/** Pending interactive SSH prompt (host key / password / passphrase / OTP), if any. */
+	sshPrompt?: DesktopSshPrompt;
 }
 
 export interface DesktopConnectionsBridge {
@@ -138,6 +223,8 @@ export interface DesktopConnectionsBridge {
 	 * state are discarded). Rejects for an unknown id; resolves without reloading when already active.
 	 */
 	switchTo(id: string): Promise<void>;
+	/** Explicitly retry the active connection (clears paused states like `stop_unconfirmed` / `auth_canceled` and reloads). */
+	retry?(id: string): Promise<void>;
 	/** Link changes of the active connection. Returns an unsubscribe function. */
 	onLinkState(listener: (state: DesktopLinkState) => void): () => void;
 	/** WSL discovery and connection management, available on Windows. */
@@ -153,16 +240,28 @@ export interface DesktopConnectionsBridge {
 	 * target. Does not connect or switch. Rejects for unknown aliases or an alias already added.
 	 */
 	addSsh?(alias: string): Promise<DesktopConnection>;
+	/** Parse and validate an SSH target/command string without touching disk or network. */
+	previewSshCommand?(spec: string, alias?: string): Promise<ParsedSshHostPreview>;
+	/** Write a new (or updated) Host block to SSH config, verify with `ssh -G`, and register the connection. */
+	createSshHost?(input: CreateSshHostInput): Promise<DesktopConnection>;
+	/** Answer or cancel a pending interactive SSH authentication / host-key prompt. */
+	respondSshPrompt?(id: string, reply: DesktopSshPromptReply): Promise<void>;
+	/** Subscribe to interactive SSH prompt changes. */
+	onSshPrompt?(listener: (prompt: DesktopSshPrompt | undefined) => void): () => void;
 	/** Forget a non-local connection (never touches remote files or sessions). Rejects for the active one. */
 	remove?(id: string): Promise<void>;
 	/** Accept the new target / environment of the active connection and reconnect (window reloads). */
 	confirmIdentity?(id: string): Promise<void>;
+	/** Re-fetch the runtime release manifest and refresh runtime status. */
+	refreshRuntime?(): Promise<void>;
 	/**
 	 * Install (or update to) this desktop's runtime on the active remote connection: probe, download or reuse
 	 * the verified package, upload (resumable), unpack. Progress arrives through onInstallState. Never
 	 * stops a running service; resolves when installed (the new version is used from the next service start).
 	 */
 	installRuntime?(id: string): Promise<void>;
+	/** Install the available runtime update and immediately restart the remote service to activate it. */
+	updateAndRestartRuntime?(id: string): Promise<void>;
 	/**
 	 * Stop the remote service (interrupting running tasks — the UI confirms first), wait until it has
 	 * really exited, then reload the window so `start` brings up the current version. Rejects when the

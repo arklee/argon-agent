@@ -2,16 +2,20 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import type {
+	CreateSshHostInput,
 	DesktopConnection,
 	DesktopConnectionKind,
 	DesktopIdentityChange,
+	DesktopInstallState,
+	DesktopLinkFailure,
 	DesktopLinkState,
+	ParsedSshHostPreview,
 	ServerFrame,
 	SshTarget,
 	WslTarget,
 } from "@argon/shared";
 import { type RemoteTarget, TargetError } from "../../backend/src/remote/gateway.ts";
-import { createSsh, sameTarget, targetDetail } from "./ssh.ts";
+import { createSsh, type SshClientOptions, sameTarget, targetDetail } from "./ssh.ts";
 import { createWsl, validWslTarget } from "./wsl.ts";
 
 /** Targets are constructed only from main's startup configuration, never renderer input. */
@@ -132,6 +136,13 @@ export async function writeConnections(path: string, value: ConnectionFile): Pro
 	}
 }
 
+export interface CreateConnectionsExtras {
+	sshOptions?: SshClientOptions;
+	sshClient?: ReturnType<typeof createSsh>;
+	maintenancePhase?: (id: string) => DesktopInstallState["phase"] | undefined;
+	onRemoteVersion?: (id: string, runningVersion: string, installedVersion?: string) => void;
+}
+
 /** All mutations, including identity learning, share one queue to avoid lost atomic writes. */
 export async function createConnections(
 	path: string,
@@ -140,6 +151,7 @@ export async function createConnections(
 	env: NodeJS.ProcessEnv,
 	emit: (state: DesktopLinkState) => void,
 	platform = process.platform,
+	extras: CreateConnectionsExtras = {},
 ) {
 	const catalog = connectionCatalog(packaged, bridgePath, env);
 	let saved = await readConnections(path);
@@ -147,12 +159,13 @@ export async function createConnections(
 		...saved.connections.filter((c) => (platform === "win32" ? c.kind === "wsl" : c.kind === "ssh")),
 	);
 	if (!catalog.connections.some((c) => c.id === saved.activeId)) saved.activeId = "local";
-	const ssh = createSsh(packaged, env);
+	const ssh = extras.sshClient ?? createSsh(packaged, env, extras.sshOptions);
 	const wsl = createWsl(env);
 	const pending = new Map<string, DesktopIdentityChange>();
 	const suspended = new Set<string>();
 	const starts = new Map<string, Promise<Awaited<ReturnType<typeof ssh.start>>>>();
 	const versions = new Map<string, string>();
+	const installedVersions = new Map<string, string>();
 	const metadata = new Map<string, { persistent: boolean; warning?: string }>();
 	const failures = new Map<string, DesktopLinkState & { state: "lost" }>();
 	let queue = Promise.resolve();
@@ -179,20 +192,36 @@ export async function createConnections(
 			connectionId: id,
 			state: "lost",
 			reason: failure.message,
-			failure: failure.failure as import("@argon/shared").DesktopLinkFailure,
+			failure: failure.failure as DesktopLinkFailure,
 		};
 		failures.set(id, state);
 		emit(state);
 		return failure;
 	}
+	function lastFailureFor(id: string): { reason: string; failure?: DesktopLinkFailure } | undefined {
+		const prior = failures.get(id);
+		if (!prior) return undefined;
+		return { reason: prior.reason, ...(prior.failure ? { failure: prior.failure } : {}) };
+	}
 	return {
 		remoteVersion: (id: string) => versions.get(id),
+		installedVersion: (id: string) => installedVersions.get(id),
 		suspend: async (id: string, value: boolean) => {
 			if (value) {
 				suspended.add(id);
 				// A reconnect already executing start must finish before stop can be sent.
 				await starts.get(id)?.catch(() => {});
-			} else suspended.delete(id);
+			} else {
+				suspended.delete(id);
+				failures.delete(id);
+			}
+		},
+		retry: async (id: string) => {
+			await mutate(async () => {
+				if (!catalog.connections.some((c) => c.id === id)) throw new Error("Unknown connection id");
+				suspended.delete(id);
+				failures.delete(id);
+			});
 		},
 		async runtimeTarget(id: string) {
 			const connection = catalog.connections.find((c) => c.id === id);
@@ -222,6 +251,7 @@ export async function createConnections(
 				if (!catalog.connections.some((c) => c.id === id)) throw new Error("Unknown connection id");
 				await persist({ ...saved, activeId: id });
 				suspended.delete(id);
+				failures.delete(id);
 			});
 		},
 		wslDistributions: () => wsl.distributions(),
@@ -250,6 +280,62 @@ export async function createConnections(
 			}),
 		sshHosts: async () =>
 			(await ssh.hosts()).map((host) => ({ ...host, added: catalog.connections.some((c) => c.alias === host.alias) })),
+		previewSshCommand: async (spec: string, customAlias?: string): Promise<ParsedSshHostPreview> => {
+			if (platform === "win32") throw new Error("SSH is not available on this platform");
+			const existingAliases = new Set(
+				catalog.connections.filter((c) => c.kind === "ssh" && c.alias).map((c) => c.alias!),
+			);
+			return ssh.previewCommand(spec, customAlias, existingAliases);
+		},
+		createSshHost: (input: CreateSshHostInput) =>
+			mutate(async () => {
+				if (platform === "win32") throw new Error("SSH is not available on this platform");
+				const alias = await ssh.createHost(input);
+				const target = await ssh.target(alias);
+				const existing = catalog.connections.find((c) => c.kind === "ssh" && c.alias === alias);
+				if (existing) {
+					const previousIdentity = saved.identities[existing.id];
+					const targetUnchanged = previousIdentity?.target && sameTarget(previousIdentity.target, target);
+					const nextIdentity = {
+						target,
+						...(targetUnchanged && previousIdentity.environmentId
+							? { environmentId: previousIdentity.environmentId }
+							: {}),
+					};
+					if (!targetUnchanged) {
+						await extras.sshOptions?.secrets?.remove(existing.id);
+						await ssh.closeMaster(alias);
+					}
+					const updatedConnections = saved.connections.map((c) =>
+						c.id === existing.id ? { ...c, target, detail: targetDetail(target) } : c,
+					);
+					await persist({
+						...saved,
+						connections: updatedConnections,
+						identities: { ...saved.identities, [existing.id]: nextIdentity },
+					});
+					existing.target = target;
+					existing.detail = targetDetail(target);
+					pending.delete(existing.id);
+					failures.delete(existing.id);
+					return existing;
+				}
+				const entry: DesktopConnection = {
+					id: `ssh:${randomUUID()}`,
+					kind: "ssh",
+					alias,
+					label: alias,
+					detail: targetDetail(target),
+					target,
+				};
+				await persist({
+					...saved,
+					connections: [...saved.connections, entry],
+					identities: { ...saved.identities, [entry.id]: { target } },
+				});
+				catalog.connections.push(entry);
+				return entry;
+			}),
 		addSsh: (alias: string) =>
 			mutate(async () => {
 				if (platform === "win32" || alias.startsWith("-") || !(await ssh.hosts()).some((h) => h.alias === alias))
@@ -276,6 +362,7 @@ export async function createConnections(
 			mutate(async () => {
 				const index = catalog.connections.findIndex((c) => c.id === id);
 				if (id === "local" || id === saved.activeId || index < 0) throw new Error("Cannot remove this connection");
+				const removed = catalog.connections[index];
 				const identities = { ...saved.identities };
 				delete identities[id];
 				await persist({ ...saved, connections: saved.connections.filter((c) => c.id !== id), identities });
@@ -283,6 +370,12 @@ export async function createConnections(
 				pending.delete(id);
 				metadata.delete(id);
 				failures.delete(id);
+				versions.delete(id);
+				installedVersions.delete(id);
+				await extras.sshOptions?.secrets?.remove(id);
+				if (removed?.kind === "ssh" && removed.alias) {
+					await ssh.closeMaster(removed.alias);
+				}
 			}),
 		confirmIdentity: (id: string) =>
 			mutate(async () => {
@@ -298,8 +391,12 @@ export async function createConnections(
 				const entries = saved.connections.map((c) =>
 					c.id === id ? { ...c, ...(target ? { target, detail: targetDetail(target) } : {}) } : c,
 				);
-				await persist({ ...saved, connections: entries, identities: { ...saved.identities, [id]: nextIdentity } });
 				const entry = catalog.connections.find((c) => c.id === id);
+				if (entry?.alias && change.actual.target) {
+					await extras.sshOptions?.secrets?.remove(id);
+					await ssh.closeMaster(entry.alias);
+				}
+				await persist({ ...saved, connections: entries, identities: { ...saved.identities, [id]: nextIdentity } });
 				if (entry && target) {
 					entry.target = target;
 					entry.detail = targetDetail(target);
@@ -310,28 +407,80 @@ export async function createConnections(
 		async resolveTarget(id: string): Promise<RemoteTarget | undefined> {
 			const connection = catalog.connections.find((c) => c.id === id);
 			if (connection?.kind !== "ssh" && connection?.kind !== "wsl") return catalog.resolveTarget(id);
-			if (suspended.has(id)) throw new TargetError("Stop not confirmed", "other", true);
-			failures.delete(id);
+			if (suspended.has(id)) {
+				const phase = extras.maintenancePhase?.(id);
+				if (phase === "restarting" || phase === "stopping") {
+					emit({ connectionId: id, state: "connecting", step: phase });
+					throw new TargetError(
+						phase === "stopping" ? "Remote service is stopping" : "Remote service is restarting",
+						phase,
+						false,
+					);
+				}
+				throw recordFailure(id, new TargetError("Stop not confirmed", "stop_unconfirmed", true));
+			}
+			const priorFailure = lastFailureFor(id);
 			metadata.delete(id);
 			try {
 				if (pending.has(id)) throw new TargetError("Remote environment identity changed", "identity_changed", true);
-				const target = connection.kind === "ssh" ? await ssh.target(connection.alias!) : undefined;
+				const prepared = connection.kind === "ssh" ? await ssh.prepare(connection.alias!) : undefined;
+				const target = prepared?.target;
 				const identity = saved.identities[id]!;
 				if (target && (!identity.target || !sameTarget(identity.target, target))) throw identityError(id, { target });
-				emit({ connectionId: id, state: "connecting", step: "starting" });
-				if (suspended.has(id)) throw new TargetError("Stop not confirmed", "other", true);
-				const starting = connection.kind === "wsl" ? wsl.start(connection.wsl!) : ssh.start(connection.alias!);
+				emit({
+					connectionId: id,
+					state: "connecting",
+					step: "starting",
+					...(priorFailure ? { lastFailure: priorFailure } : {}),
+				});
+				if (suspended.has(id)) {
+					const phase = extras.maintenancePhase?.(id);
+					if (phase === "restarting" || phase === "stopping") {
+						throw new TargetError(
+							phase === "stopping" ? "Remote service is stopping" : "Remote service is restarting",
+							phase,
+							false,
+						);
+					}
+					throw new TargetError("Stop not confirmed", "stop_unconfirmed", true);
+				}
+				const starting =
+					connection.kind === "wsl"
+						? wsl.start(connection.wsl!)
+						: ssh.start(
+								connection.alias!,
+								{
+									connectionId: id,
+									alias: connection.alias!,
+									target: target ? targetDetail(target) : undefined,
+									allowStoredPassword: !pending.has(id),
+								},
+								prepared,
+							);
 				starts.set(id, starting);
 				const started = await starting.finally(() => {
 					if (starts.get(id) === starting) starts.delete(id);
 				});
+				if (started.installedVersion) installedVersions.set(id, started.installedVersion);
+				if (started.version) {
+					versions.set(id, started.version);
+					extras.onRemoteVersion?.(id, started.version, started.installedVersion);
+				}
 				metadata.set(id, { persistent: started.persistent, ...(started.warning ? { warning: started.warning } : {}) });
-				emit({ connectionId: id, state: "connecting", step: "bridging" });
+				emit({
+					connectionId: id,
+					state: "connecting",
+					step: "bridging",
+					...(priorFailure ? { lastFailure: priorFailure } : {}),
+				});
 				return {
-					spawn: connection.kind === "wsl" ? wsl.bridge(connection.wsl!) : ssh.bridge(connection.alias!),
+					spawn: connection.kind === "wsl" ? wsl.bridge(connection.wsl!) : ssh.bridge(connection.alias!, prepared),
 					token: async () => started.token,
 				};
 			} catch (error) {
+				if (error instanceof TargetError && (error.failure === "restarting" || error.failure === "stopping")) {
+					throw error;
+				}
 				throw recordFailure(id, error);
 			}
 		},
@@ -354,7 +503,10 @@ export async function createConnections(
 							...saved,
 							identities: { ...saved.identities, [id]: { ...identity, environmentId: actual } },
 						});
-					if (typeof welcome.environment?.argonVersion === "string") versions.set(id, welcome.environment.argonVersion);
+					if (typeof welcome.environment?.argonVersion === "string") {
+						versions.set(id, welcome.environment.argonVersion);
+					}
+					failures.delete(id);
 					return undefined;
 				}).then((error) => (error ? recordFailure(id, error) : undefined));
 			} catch (error) {
@@ -362,8 +514,23 @@ export async function createConnections(
 			}
 		},
 		mergeLink(state: DesktopLinkState): DesktopLinkState {
-			if (state.state === "connected") return { ...state, ...metadata.get(state.connectionId) };
-			if (state.state === "lost")
+			if (state.state === "connected") {
+				failures.delete(state.connectionId);
+				return { ...state, ...metadata.get(state.connectionId) };
+			}
+			if (state.state === "connecting") {
+				const priorFailure = lastFailureFor(state.connectionId);
+				const phase = suspended.has(state.connectionId) ? extras.maintenancePhase?.(state.connectionId) : undefined;
+				if (phase === "restarting" || phase === "stopping") {
+					return { connectionId: state.connectionId, state: "connecting", step: phase };
+				}
+				return priorFailure ? { ...state, lastFailure: priorFailure } : state;
+			}
+			if (state.state === "lost") {
+				const phase = suspended.has(state.connectionId) ? extras.maintenancePhase?.(state.connectionId) : undefined;
+				if (phase === "restarting" || phase === "stopping") {
+					return { connectionId: state.connectionId, state: "connecting", step: phase };
+				}
 				return (
 					failures.get(state.connectionId) ?? {
 						...state,
@@ -375,7 +542,16 @@ export async function createConnections(
 									: "remote_ended",
 					}
 				);
+			}
 			return state;
+		},
+		async closeAllMasters(): Promise<void> {
+			if (platform === "win32") return;
+			await Promise.all(
+				catalog.connections
+					.filter((c) => c.kind === "ssh" && c.alias)
+					.map((c) => ssh.closeMaster(c.alias!).catch(() => {})),
+			);
 		},
 	};
 }

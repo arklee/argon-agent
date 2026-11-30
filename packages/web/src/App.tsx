@@ -10,6 +10,7 @@ import { OfflineBanner } from "@/components/OfflineBanner";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { RuntimeUpdateBanner } from "@/components/RuntimeInstall";
 import { Sidebar, SidebarToggle } from "@/components/Sidebar";
+import { SshAuthDialog } from "@/components/SshAuthDialog";
 import { SshConnectionsDialog } from "@/components/SshConnectionsDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
@@ -27,12 +28,14 @@ import { useActiveConnection, useDesktop } from "@/stores/desktop";
 export function App() {
 	const theme = useResolvedTheme();
 	const activeSessionId = useApp((s) => s.activeSessionId);
+	const desktopConnections = useDesktop((s) => s.available);
 	return (
 		<TooltipProvider delayDuration={300}>
 			<div className="window-drag-strip" aria-hidden="true" />
 			<RenderBoundary resetKey={activeSessionId} fallback={(error) => <AppCrashFallback error={error} />}>
 				<Shell />
 			</RenderBoundary>
+			{desktopConnections && <SshAuthDialog />}
 			<Toaster position="top-center" theme={theme} />
 		</TooltipProvider>
 	);
@@ -95,7 +98,15 @@ function Shell() {
 		return () => disconnect();
 	}, [config, connect, disconnect]);
 
-	if (desktopConnections && connection?.status === "failed") return <ConnectionFailed error={connection.error} />;
+	if (desktopConnections && connection?.status === "failed") {
+		return (
+			<>
+				<SshConnectionsDialog />
+				<WslConnectionsDialog />
+				<ConnectionFailed error={connection.error} />
+			</>
+		);
+	}
 	if (!config || connection?.status === "failed") {
 		return (
 			<ConnectScreen
@@ -121,26 +132,9 @@ function Shell() {
 			)}
 			<Sidebar />
 			<main className="window-workspace flex min-w-0 flex-1 flex-col">
-				{(connection?.status === "disconnected" || (connection?.status === "connecting" && connection.attempt > 0)) && (
-					<div className="window-offline-banner">
-						<OfflineBanner
-							key={connection.status}
-							retryInMs={connection.status === "disconnected" ? connection.retryInMs : undefined}
-							linkLost={
-								link?.state === "lost"
-									? { name: environmentName ?? activeConnection?.label ?? "", reason: link.reason }
-									: undefined
-							}
-						/>
-					</div>
-				)}
-				{connection?.status !== "connected" && link?.state === "connecting" && link.step === "starting" && (
-					<div className="window-offline-banner">
-						<div role="status" className="border-b bg-muted/60 px-4 py-1.5 text-sm text-muted-foreground">
-							{t("connection.starting", { name: activeConnection?.label ?? "" })}
-						</div>
-					</div>
-				)}
+				<div className="window-offline-banner">
+					<OfflineBanner />
+				</div>
 				{connection?.status === "connected" && link?.state === "connected" && link.persistent === false && (
 					<div className="window-offline-banner">
 						<div role="status" className="border-b bg-amber-500/10 px-4 py-1.5 text-sm">

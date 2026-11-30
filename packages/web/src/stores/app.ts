@@ -76,6 +76,7 @@ interface AppState {
 	mcpPanelOpen: boolean;
 
 	connect(config: ConnectionConfig): void;
+	reconnectNow(): void;
 	disconnect(): void;
 	refreshSessions(): Promise<void>;
 	refreshModels(): Promise<void>;
@@ -319,6 +320,10 @@ export const useApp = create<AppState>((set, get) => ({
 				localStorage.removeItem(LAST_SESSION_KEY(envId));
 			}
 		};
+	},
+
+	reconnectNow() {
+		client?.reconnectNow?.();
 	},
 
 	disconnect() {
