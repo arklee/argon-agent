@@ -117,7 +117,13 @@ export function RuntimeUpdateBanner() {
 	const active = useActiveConnection();
 	const [installed, setInstalled] = useState(false);
 	const [confirm, setConfirm] = useState(false);
-	if (!runtime?.updateAvailable || !runtime.available) return null;
+	if (
+		!runtime?.available ||
+		!runtime.remoteVersion ||
+		runtime.remoteVersion === runtime.available.version ||
+		(active?.kind !== "wsl" && active?.kind !== "ssh")
+	)
+		return null;
 	const name = active?.label ?? "";
 	const busy = installBusy(install);
 	return (

@@ -2,7 +2,7 @@ import type { DesktopConnection } from "@argon/shared";
 import { Check, ChevronsUpDown, Laptop, LoaderCircle, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RestartServiceDialog } from "@/components/RuntimeInstall";
+import { installBusy, RestartServiceDialog } from "@/components/RuntimeInstall";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -49,6 +49,11 @@ export function EnvironmentSwitcher() {
 	const { connections, activeId, switching, switchTo, sshAvailable, wslAvailable } = useDesktop();
 	const active = useActiveConnection();
 	const [stopping, setStopping] = useState(false);
+	const [restarting, setRestarting] = useState(false);
+	const { runtime, install, installRuntime } = useDesktop();
+	const remote = active?.kind === "wsl" || active?.kind === "ssh";
+	const mismatch =
+		remote && !!runtime?.available && !!runtime.remoteVersion && runtime.available.version !== runtime.remoteVersion;
 	// The backend's own name once connected; until then what the desktop calls the connection.
 	const name =
 		(active?.kind === "wsl" ? active.label : environment?.name) ??
@@ -70,6 +75,7 @@ export function EnvironmentSwitcher() {
 	return (
 		<>
 			<RestartServiceDialog open={stopping} onOpenChange={setStopping} stop />
+			<RestartServiceDialog open={restarting} onOpenChange={setRestarting} />
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<button
@@ -80,6 +86,9 @@ export function EnvironmentSwitcher() {
 						<ConnectionIcon connection={active} />
 						<span className="min-w-0 flex-1 truncate">{name}</span>
 						<ConnectionDot />
+						{mismatch && (
+							<span className="shrink-0 text-xs text-amber-600 dark:text-amber-400">{t("runtime.update")}</span>
+						)}
 						<ChevronsUpDown className="size-3 shrink-0 opacity-60" />
 					</button>
 				</DropdownMenuTrigger>
@@ -118,6 +127,28 @@ export function EnvironmentSwitcher() {
 							</DropdownMenuItem>
 						);
 					})}
+					{remote && (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuLabel className="text-xs text-muted-foreground">
+								{t("runtime.backendVersion", { version: runtime?.remoteVersion ?? "—" })}
+							</DropdownMenuLabel>
+							<DropdownMenuItem
+								disabled={
+									!runtime?.available ||
+									installBusy(install) ||
+									runtime.available.version === runtime.remoteVersion ||
+									install?.phase === "done"
+								}
+								onSelect={() => void installRuntime()}
+							>
+								{t("runtime.install")} {runtime?.available?.version}
+							</DropdownMenuItem>
+							<DropdownMenuItem disabled={installBusy(install)} onSelect={() => setRestarting(true)}>
+								{t("runtime.restart")}
+							</DropdownMenuItem>
+						</>
+					)}
 					{active?.kind === "wsl" && (
 						<DropdownMenuItem onSelect={() => setStopping(true)}>{t("runtime.stop")}</DropdownMenuItem>
 					)}

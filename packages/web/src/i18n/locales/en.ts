@@ -491,6 +491,7 @@ export const en = {
 		title: "Tool preset",
 	},
 	runtime: {
+		backendVersion: "Remote backend: {{version}}",
 		stop: "Stop service",
 		stopTitle: "Stop Argon on {{name}}?",
 		stopIdle: "Stop the background service and return to this computer. WSL can then shut down when idle.",

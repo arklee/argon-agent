@@ -485,6 +485,7 @@ export const zhCN = {
 		title: "工具预设",
 	},
 	runtime: {
+		backendVersion: "远端 backend：{{version}}",
 		stop: "停止服务",
 		stopTitle: "停止 {{name}} 上的 Argon？",
 		stopIdle: "停止后台服务并返回本机。WSL 随后可以在空闲时关闭。",
