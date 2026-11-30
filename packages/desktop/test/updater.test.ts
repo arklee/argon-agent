@@ -18,7 +18,7 @@ it("uses the official CNB API origin with Bearer authentication", async () => {
 	expect(fetch).toHaveBeenCalledWith(
 		"https://api.cnb.cool/ark1ee/argon/-/releases",
 		expect.objectContaining({
-			headers: expect.objectContaining({ Authorization: "Bearer test-token" }),
+			headers: expect.objectContaining({ Authorization: "Bearer test-token", Accept: "application/json" }),
 		}),
 	);
 });

@@ -17,7 +17,7 @@ export async function cnbApiRequest(path, options) {
 		method: options.method ?? "GET",
 		headers: {
 			Authorization: `Bearer ${options.token}`,
-			Accept: "application/vnd.cnb.api+json, application/json",
+			Accept: "application/json",
 			...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
 		},
 		...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
