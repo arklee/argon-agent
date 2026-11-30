@@ -42,6 +42,10 @@ export async function smoke(
 			"typeof process === 'undefined' && typeof require === 'undefined'",
 		);
 		assert(isolated, "Renderer has no Node access");
+		const pickerAvailable = await getWindow()!.webContents.executeJavaScript(
+			"typeof window.argonDesktop?.pickLocalDirectory === 'function'",
+		);
+		assert(pickerAvailable, "Desktop local folder picker bridge is available without opening a dialog");
 		focusWindow();
 		await delay(200);
 		const clipboardItems = await Promise.all(

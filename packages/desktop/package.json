@@ -6,6 +6,7 @@
 	"description": "Argon desktop application",
 	"main": "out/main/index.js",
 	"scripts": {
+		"predev": "node -e \"if (!process.env.ELECTRON_EXEC_PATH) require('electron')\"",
 		"dev": "electron-vite dev",
 		"build": "electron-vite build",
 		"pack": "npm run build && node scripts/fetch-search-tools.mjs && electron-builder --dir",

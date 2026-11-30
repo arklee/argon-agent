@@ -14,9 +14,18 @@ import {
 	ContextMenuSeparator,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { basename, relativeTime, sessionTitle } from "@/lib/format";
+import { projectName, relativeTime, sessionTitle } from "@/lib/format";
 import { collapsedSessions, groupByProject, pinnedSessions, visibleProjects } from "@/lib/session-order";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -93,7 +102,7 @@ function SidebarResizeHandle() {
 /** Sessions a project shows before "Show more". */
 const COLLAPSED_SESSIONS = 5;
 
-function SessionRow({ session, showProject = false }: { session: SessionSummary; showProject?: boolean }) {
+function SessionRow({ session, project }: { session: SessionSummary; project?: string }) {
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
 	const activeSessionId = useApp((s) => s.activeSessionId);
@@ -111,20 +120,18 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 					<button
 						type="button"
 						onClick={() => void openSession(session)}
-						title={[title, showProject && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
+						title={[title, project && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
 						className={cn(
 							"flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
 							// Rows under a project line up with its name, past the folder icon.
-							showProject ? "pl-2" : "pl-7.5",
+							project ? "pl-2" : "pl-7.5",
 							session.sessionId === activeSessionId &&
 								"bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-accent",
 						)}
 					>
 						<span className="min-w-0 flex-1 truncate">{title}</span>
-						{showProject && (
-							<span className="max-w-24 shrink-0 truncate text-xs font-normal text-muted-foreground">
-								{basename(session.cwd) || session.cwd}
-							</span>
+						{project && (
+							<span className="max-w-24 shrink-0 truncate text-xs font-normal text-muted-foreground">{project}</span>
 						)}
 						<span
 							className={cn(
@@ -164,11 +171,17 @@ export function Sidebar() {
 	const search = useApp((s) => s.search);
 	const showHidden = useApp((s) => s.showHidden);
 	const updateProject = useApp((s) => s.updateProject);
+	const connection = useApp((s) => s.connection);
+	const canAlias = connection?.status === "connected" && connection.capabilities.includes("projects.alias");
+	const [editingCwd, setEditingCwd] = useState<string | null>(null);
+	const [aliasInput, setAliasInput] = useState("");
+	const pendingRename = useRef<string | null>(null);
 	// Archived sessions are not listed here; they live in Settings → Archived sessions.
 	const all = useMemo(() => groupByProject(sessions, projects, search), [sessions, projects, search]);
 	const groups = visibleProjects(all, showHidden);
 	const hidden = all.filter((g) => g.hidden).length;
-	const pinned = useMemo(() => pinnedSessions(sessions, search), [sessions, search]);
+	const aliases = useMemo(() => new Map(projects.map(({ cwd, alias }) => [cwd, alias])), [projects]);
+	const pinned = useMemo(() => pinnedSessions(sessions, search, aliases), [sessions, search, aliases]);
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 	const toggleExpanded = (cwd: string) =>
@@ -267,7 +280,11 @@ export function Sidebar() {
 								<h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("sidebar.pinnedTitle")}</h3>
 								<ul>
 									{pinned.map((session) => (
-										<SessionRow key={session.sessionId} session={session} showProject />
+										<SessionRow
+											key={session.sessionId}
+											session={session}
+											project={projectName(session.cwd, aliases.get(session.cwd))}
+										/>
 									))}
 								</ul>
 							</section>
@@ -276,6 +293,7 @@ export function Sidebar() {
 							<h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("sidebar.projectsTitle")}</h3>
 						)}
 						{groups.map((group) => {
+							const displayName = projectName(group.cwd, group.alias);
 							const collapsible = !search && group.sessions.length > COLLAPSED_SESSIONS;
 							const open = expanded.has(group.cwd);
 							// Past the limit, the rest folds; the active session stays visible below the fold while it is shut.
@@ -296,7 +314,7 @@ export function Sidebar() {
 													title={group.cwd}
 												>
 													<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-													<span className="truncate">{basename(group.cwd) || group.cwd}</span>
+													<span className="truncate">{displayName}</span>
 													{group.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
 												</span>
 												<Button
@@ -310,10 +328,27 @@ export function Sidebar() {
 												</Button>
 											</div>
 										</ContextMenuTrigger>
-										<ContextMenuContent>
+										<ContextMenuContent
+											onCloseAutoFocus={(e) => {
+												if (pendingRename.current !== group.cwd) return;
+												e.preventDefault();
+												pendingRename.current = null;
+												setAliasInput(group.alias ?? "");
+												setEditingCwd(group.cwd);
+											}}
+										>
 											<ContextMenuItem onSelect={() => void newSession(group.cwd)}>
 												{t("sidebar.newSession")}
 											</ContextMenuItem>
+											{canAlias && (
+												<ContextMenuItem
+													onSelect={() => {
+														pendingRename.current = group.cwd;
+													}}
+												>
+													{t("sidebar.renameProject")}
+												</ContextMenuItem>
+											)}
 											<ContextMenuItem onSelect={() => openSettings("general", group.cwd)}>
 												{t("sidebar.projectSettings")}
 											</ContextMenuItem>
@@ -398,6 +433,44 @@ export function Sidebar() {
 				</div>
 			</aside>
 			<SidebarResizeHandle />
+			<Dialog open={editingCwd !== null} onOpenChange={(open) => !open && setEditingCwd(null)}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>{t("sidebar.renameProject")}</DialogTitle>
+						<DialogDescription>{t("sidebar.projectAliasHint")}</DialogDescription>
+					</DialogHeader>
+					<form
+						className="grid gap-4"
+						onSubmit={(e) => {
+							e.preventDefault();
+							if (!editingCwd || !canAlias) return;
+							void updateProject({ cwd: editingCwd, alias: aliasInput.trim() || null });
+							setEditingCwd(null);
+						}}
+					>
+						<Input
+							aria-label={t("sidebar.projectAlias")}
+							placeholder={editingCwd ? projectName(editingCwd) : undefined}
+							value={aliasInput}
+							onFocus={(e) => e.target.select()}
+							onChange={(e) => setAliasInput(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+							}}
+						/>
+						<DialogFooter>
+							<DialogClose asChild>
+								<Button type="button" variant="outline">
+									{t("common.cancel")}
+								</Button>
+							</DialogClose>
+							<Button type="submit" disabled={!canAlias}>
+								{t("common.save")}
+							</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
 		</>
 	);
 }

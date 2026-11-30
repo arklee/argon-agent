@@ -47,6 +47,7 @@
 - [x] 自动生成会话标题（首轮结束后由后端生成标题。）
 - [x] 自动标题失败恢复：后续正常结束的轮次允许重试，每次加载最多尝试 3 次；防止并发请求，失败记录 warn 日志，保留已有名称。
 - [x] 项目列表管理：固定、移除、"最近项目"（侧栏支持固定、隐藏和恢复项目，新建会话对话框已有最近项目。）
+- [x] 项目别名：侧栏右键「重命名项目」，仅更改显示名称，留空恢复目录名；别名按环境保存并可搜索，旧后端不显示入口。
 - [x] 先添加项目再建会话：侧栏“Add project”选目录（`ProjectPrefs.addedAt`，没有会话的项目也列出），项目旁的 + 直接新建会话；“New session”/⌘⇧O 在当前项目新建，当前已是空会话时只聚焦输入框；还没发过消息的空会话不出现在侧栏，再次新建时复用它
 - [x] 侧栏交互（D16）：会话行悬停时右侧显示归档按钮，原 `...` 菜单改为在鼠标位置弹出的右键菜单；项目标题的菜单也改为右键，增加“项目设置…”；每个项目默认显示 5 条会话，其余收进“显示更多”
 - [x] 会话置顶（D16）：右键置顶/取消置顶，侧栏顶部独立的 Pinned 分区（`sessions.setPinned`，记在 `session-prefs.json`）
@@ -96,10 +97,12 @@
 - [x] **打包冒烟**：`packages/desktop`（electron-vite + electron-builder），main 拉起 utilityProcess backend，renderer 复用 web；已产出 macOS arm64 `.app` / DMG。`npm run smoke:desktop` 覆盖 ESM、Codemode / 图像 worker、QuickJS / Photon WASM、jiti 用户 TS 扩展、MCP 子进程及退出清理。backend 和依赖显式 asarUnpack，见 [桌面开发与打包](desktop.md) 和 D14
 - [x] 确认 Electron 自带的 Node 版本 ≥ 22.19：Electron 45.5.0 的实际 utilityProcess 为 Node 24.22.3
 - [x] backend 基础生命周期：崩溃最多重启三次，复用原端口/token，由前端既有离线提示和 SessionMirror 重连；退出等待 dispose，十秒超时 kill，加应用退出同步兜底。冒烟验证 session_shutdown 和 MCP 清理
+- [x] Windows 开发版与安装版隔离：开发默认使用独立的 `ARGON_HOME` 和 Chromium 配置目录，避免缓存访问被拒绝和单实例锁冲突；已验证安装版运行时开发版仍能启动并连接后端。
 - [ ] 桌面异常恢复验证：真实运行中 backend 崩溃、连续启动失败、退出超时；启动失败后的原生错误提示与重试入口
 - [x] 传输选型（D6）：本地 WebSocket，系统分配随机端口，main 注入 token；`argon://app` 独立 Origin，保留 Host/Origin/token 校验
 - [x] 托盘：macOS / Windows 关闭窗口时隐藏，保留 renderer 和后端任务；提供显示 / 退出菜单（打包冒烟覆盖隐藏与恢复，实机验证待完成）
-- [ ] 原生能力：文件夹选择、系统通知（任务完成、等待审批）、全局快捷键、在 Finder / 编辑器中打开
+- [x] 原生文件夹选择：桌面本机环境的添加项目弹窗在「返回上级」旁提供系统选择器；取消不改变目录，选中后由 backend 校验并浏览。Web、SSH、WSL 保持应用内目录浏览。系统对话框的实际交互待实机验证。
+- [ ] 其他原生能力：系统通知（任务完成、等待审批）、全局快捷键、在 Finder / 编辑器中打开
 - [x] 窗口标题栏：macOS 隐藏系统标题栏，红绿灯融入侧栏顶行；Windows 使用原生 Window Controls Overlay，按钮融入应用右上角并跟随系统主题；应用顶栏可拖拽，交互控件排除拖拽，Windows 控件区留白
 - [x] 右侧面板展开/收起使用与左侧一致的 200ms 滑动动画，内容宽度保持稳定；拖动调宽时停用动画，并尊重减少动态效果设置
 - [x] 跨启动记忆窗口大小、位置和最大化状态；按当前显示器工作区恢复，显示器断开或缩放变化后修正普通窗口位置和大小
@@ -108,7 +111,7 @@
 - [x] 应用内检查更新与下载安装包 + 腾讯 CNB 镜像源（设置 → 通用 → 应用更新：支持启动时自动检查、手动检查、直接下载当前平台安装包到下载目录并打开/定位；桌面更新与 Linux 远程 Runtime 共用 GitHub / 腾讯 CNB 下载源切换，中文环境默认 CNB；`release.yml` 打包发布后经 `scripts/cnb-release.mjs` 自动同步 tag、Release 与全部附件到 `cnb.cool/ark1ee/argon`）
 - [x] GitHub Actions 自动发版：普通推送和 PR 只运行 CI；推送版本 tag 后通过 CI，再打包 Windows x64 / macOS arm64，通过冒烟后发布 Release，预发布 tag 标记为 prerelease（工作流已配置，待 GitHub 实跑验收）
 - [x] CNB Release 同步请求使用单一 `Accept: application/json`，修复组合媒体类型导致的 HTTP 406；补充请求头回归断言，待重新发版验证。
-- [x] 安全：renderer 开启 sandbox + contextIsolation，禁用 Node integration；没有 preload API，外链交给系统浏览器
+- [x] 安全：renderer 开启 sandbox + contextIsolation，禁用 Node integration；preload 仅暴露受限接口，外链交给系统浏览器
 - [x] 内置 rg / fd（D23）：打包时按平台取固定版本，backend 启动时校验后放进 `agent/bin`；状态显示在设置 → 资源页底部（desktop 自带，通常只有一行“就绪”）；缺失或下载失败时展开到页首，可换下载源或手动上传
 
 ## 沙箱（权限控制的主要手段）

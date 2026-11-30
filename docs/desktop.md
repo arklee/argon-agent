@@ -13,18 +13,26 @@ node scripts/desktop-smoke.mjs /absolute/path/to/Argon
 ARGON_SMOKE_MODEL=openai-codex/gpt-6-luna npm run smoke:desktop
 ```
 
-首次安装需下载 Electron 二进制；如果 npm 的脚本策略跳过了下载，可运行 `node node_modules/electron/install.js`。
+Electron 45 的 npm 包不再通过 `postinstall` 下载二进制。`npm run dev:desktop` 会在启动 electron-vite 前检查本机二进制，缺失时使用 Electron 自带的安装器下载。如果默认下载源较慢，可在 PowerShell 中指定镜像后重试：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+npm run dev:desktop
+```
+
+也可在仓库根目录运行 `node node_modules/electron/install.js` 单独安装。
 
 ## 运行与安全
 
 main 生成每次启动独有的 token，backend 绑定 `127.0.0.1:0`，将系统分配的端口通过父子进程消息回报 main。main 将连接信息放入页面 fragment，web 既有逻辑会将其移入 sessionStorage 并清除地址栏中的值。连接与会话恢复仍全部经过 AgentClient / SessionMirror。
 
-生产页面来自 `argon://app`，这是唯一允许的 WebSocket Origin；开发模式只允许 electron-vite 的 renderer 地址。不允许 `null` Origin，也不放宽 Host 和 token 校验。renderer 开启 sandbox、contextIsolation，禁用 Node integration。preload 暴露两组接口（类型见 `packages/shared/src/desktop-bridge.ts`），main 只接受来自本窗口主 frame 的调用：
+生产页面来自 `argon://app`，这是唯一允许的 WebSocket Origin；开发模式只允许 electron-vite 的 renderer 地址。不允许 `null` Origin，也不放宽 Host 和 token 校验。renderer 开启 sandbox、contextIsolation，禁用 Node integration。preload 暴露受限接口（类型见 `packages/shared/src/desktop-bridge.ts`），main 只接受来自本窗口主 frame 的调用：
 
 - `setTheme(theme)`：让原生界面（Windows 标题栏按钮、macOS 菜单）跟随 web 的外观设置，只接受 `system` / `light` / `dark`，设置 `nativeTheme.themeSource`。
 - `connections.list / switchTo / onLinkState`：列出环境、切换环境、接收远端链路状态（见下节）。只接受连接 id，不接受命令、路径或 token。
+- `pickLocalDirectory()`：本机环境的添加项目弹窗中，「返回上级」旁的「…」打开系统文件夹选择器。调用不传入路径，选中的目录通过 `fs.listDir` 校验和浏览，不自动添加项目。Web、SSH 和 WSL 继续使用内置目录列表。
 
-不提供其他原生能力；新增桥接前先确认它只是展示提示或环境选择，否则应走 backend 协议。外部 HTTP(S) 链接交给系统浏览器，不允许页面导航到外部来源。
+文件读取等项目操作仍应走 backend 协议。外部 HTTP(S) 链接交给系统浏览器，不允许页面导航到外部来源。
 
 ## 环境切换与远端链路
 
@@ -88,7 +96,7 @@ x64 的安装程序位于 `packages/desktop/dist/*.exe`，未安装的应用位�
 
 Magpie 社区插件不需要用户安装 Node.js、npm 或 Bun：magpie-pi（0.3.0 起）首次安装或启动插件时会下载钉住版本的 Bun（一次性约 25–40 MB，校验 SHA-256），既用来 `bun add` 安装插件，也用来运行插件。backend 启动时按 `HTTP(S)_PROXY` / `NO_PROXY` 设置全局 fetch 代理（与 pi CLI 相同），所以这次下载和模型请求都会走代理。
 
-默认配置目录是 `%USERPROFILE%\.argon`，与 macOS 一样和 pi CLI 隔离。需要自定义位置时在启动前设置环境变量：
+Windows 安装版默认配置目录是 `%USERPROFILE%\.argon`，与 pi CLI 隔离。`npm run dev:desktop` 默认使用 `%USERPROFILE%\.argon-dev`；Chromium 的开发版配置和缓存放在该目录下的 `desktop-dev`，避免和安装版争抢缓存与单实例锁。开发版不会自动读取安装版的登录和会话。如要在开发版里使用安装版的 `ARGON_HOME`，请先从托盘退出安装版，避免两个后端同时写入。也可为开发版指定其他目录：
 
 ```powershell
 $env:ARGON_HOME = "D:\Argon Data"

@@ -13,6 +13,7 @@ import {
 	type InteractionResponse,
 	type McpAction,
 	type McpExposure,
+	type MethodParams,
 	type ModelInfo,
 	type ModelRef,
 	type PermissionMode,
@@ -62,7 +63,7 @@ interface AppState {
 	clearDiagnostics(): Promise<void>;
 	composerDrafts: Record<string, string>;
 	refreshProjects(): Promise<void>;
-	updateProject(prefs: ProjectPrefs): Promise<void>;
+	updateProject(prefs: MethodParams<"projects.update">): Promise<void>;
 	duplicateSession(summary: SessionSummary): Promise<void>;
 	deleteSession(summary: SessionSummary): Promise<void>;
 	forkMessage(sessionId: string, itemId: string): Promise<void>;

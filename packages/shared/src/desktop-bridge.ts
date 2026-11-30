@@ -2,7 +2,8 @@
  * The desktop shell's preload bridge (`window.argonDesktop`), shared by packages/desktop (implements
  * it) and packages/web (uses it when present). Not part of the Argon protocol: it never carries
  * session data, only which environment the window shows (docs/remote.md "main 本地入口"). Plain
- * JSON values and callbacks only; no shell commands, paths for IO, or tokens cross it.
+ * JSON values and callbacks only; no shell commands or tokens cross it. The optional local
+ * folder picker returns a path for backend validation, never for renderer IO.
  */
 
 /** "dev-socket" exists only when main was started with ARGON_DEV_REMOTE_SOCKET. */
@@ -208,6 +209,10 @@ export interface DesktopUpdatesBridge {
 
 export interface ArgonDesktopBridge {
 	setTheme(theme: unknown): void;
+	/** Opens the OS folder picker only for the active local desktop environment; cancellation returns undefined.
+	 * The returned path is display/browse input, not a filesystem operation in the renderer.
+	 */
+	pickLocalDirectory?(): Promise<string | undefined>;
 	/** Absent in builds without connection management. */
 	connections?: DesktopConnectionsBridge;
 	/** Absent in plain browser builds. */

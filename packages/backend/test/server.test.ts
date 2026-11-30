@@ -56,7 +56,10 @@ describe("desktop WebSocket transport", () => {
 it("negotiates ranges after authentication and answers application pings", async () => {
 	const home = await mkdtemp(join(tmpdir(), "argon-negotiation-"));
 	const config = loadConfig({ ARGON_HOME: home, ARGON_PORT: "0", ARGON_TOKEN: "secret" });
-	const registry = { onGlobalEvent: () => () => {} } as unknown as SessionRegistry;
+	const registry = {
+		onGlobalEvent: () => () => {},
+		withPackageResources: (action: () => Promise<unknown>) => action(),
+	} as unknown as SessionRegistry;
 	const server = await startServer(registry, config);
 	const sockets: WebSocket[] = [];
 	async function exchange(frame: unknown) {
@@ -80,7 +83,13 @@ it("negotiates ranges after authentication and answers application pings", async
 			kind: "welcome",
 			minProtocolVersion: 2,
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
-			capabilities: expect.arrayContaining(["heartbeat", "upload.chunked", "interaction.ask", "fs.tree"]),
+			capabilities: expect.arrayContaining([
+				"heartbeat",
+				"upload.chunked",
+				"interaction.ask",
+				"fs.tree",
+				"projects.alias",
+			]),
 			instanceId: expect.any(String),
 		});
 		const second = await exchange(hello);
@@ -88,6 +97,21 @@ it("negotiates ranges after authentication and answers application pings", async
 		const pong = nextFrame(first.socket);
 		first.socket.send(JSON.stringify({ kind: "ping", nonce: "probe" }));
 		expect(await pong).toEqual({ kind: "pong", nonce: "probe" });
+		const invalidAlias = nextFrame(first.socket);
+		first.socket.send(
+			JSON.stringify({
+				kind: "request",
+				id: "invalid-alias",
+				method: "projects.update",
+				params: { cwd: home, alias: 123 },
+			}),
+		);
+		expect(await invalidAlias).toMatchObject({
+			kind: "response",
+			id: "invalid-alias",
+			ok: false,
+			error: { code: "bad_request" },
+		});
 		for (const [version, upgrade] of [
 			[1, "client"],
 			[3, "backend"],

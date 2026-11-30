@@ -478,11 +478,18 @@ export class SessionRegistry {
 		}
 	}
 
-	async updateProject(update: ProjectPrefs): Promise<void> {
-		const projects = (await this.listProjects()).filter((p) => p.cwd !== update.cwd);
-		const previous = (await this.listProjects()).find((p) => p.cwd === update.cwd);
-		const next: ProjectPrefs = { ...previous, ...update };
-		if (next.pinned || next.hidden || next.addedAt) projects.push(next);
+	async updateProject(update: MethodParams<"projects.update">): Promise<void> {
+		const current = await this.listProjects();
+		const projects = current.filter((p) => p.cwd !== update.cwd);
+		const previous = current.find((p) => p.cwd === update.cwd);
+		const { alias: incomingAlias, ...patch } = update;
+		const next: ProjectPrefs = { ...previous, ...patch };
+		if (incomingAlias !== undefined) {
+			const alias = typeof incomingAlias === "string" ? incomingAlias.trim() : "";
+			if (alias) next.alias = alias;
+			else delete next.alias;
+		}
+		if (next.pinned || next.hidden || next.addedAt || next.alias) projects.push(next);
 		await writeFile(this.projectsPath, `${JSON.stringify({ projects }, null, 2)}\n`, { mode: 0o600 });
 		this.broadcast({ type: "projects_changed" });
 	}

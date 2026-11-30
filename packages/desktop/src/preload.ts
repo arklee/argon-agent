@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer } from "electron";
 // Narrow shell bridge: presentation hints and main-owned environment selection only.
 const bridge: ArgonDesktopBridge = {
 	setTheme: (theme: unknown) => ipcRenderer.send("argon:set-theme", theme),
+	pickLocalDirectory: () => ipcRenderer.invoke("argon:pick-local-directory"),
 	updates: {
 		get: () => ipcRenderer.invoke("argon:updates:get"),
 		setPreferences: (patch) => ipcRenderer.invoke("argon:updates:set-preferences", patch),

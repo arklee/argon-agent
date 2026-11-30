@@ -31,6 +31,21 @@ describe("groupByProject archives", () => {
 	});
 });
 
+it("finds aliased projects with and without sessions while preserving cwd grouping", () => {
+	const groups = groupByProject(
+		sessions,
+		[
+			{ cwd: "/project", alias: "Work" },
+			{ cwd: "/empty", addedAt: 1, alias: "Other" },
+		],
+		"other",
+	);
+	expect(groups.map((group) => [group.cwd, group.alias])).toEqual([["/empty", "Other"]]);
+	expect(groupByProject(sessions, [{ cwd: "/project", alias: "Work" }], "work")[0]?.sessions).toEqual([
+		session("active"),
+	]);
+});
+
 describe("pinned sessions", () => {
 	const pinned = (sessionId: string, pinnedAt: number, extra?: Partial<SessionSummary>) => ({
 		...session(sessionId),
@@ -46,6 +61,10 @@ describe("pinned sessions", () => {
 	it("filters pins by the search and ignores archived ones", () => {
 		expect(pinnedSessions(list, "release").map((s) => s.sessionId)).toEqual(["new"]);
 		expect(pinnedSessions([pinned("gone", 3, { archived: true })], "")).toEqual([]);
+		expect(pinnedSessions(list, "work", new Map([["/project", "Work"]])).map((s) => s.sessionId)).toEqual([
+			"new",
+			"old",
+		]);
 	});
 });
 

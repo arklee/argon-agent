@@ -525,7 +525,9 @@ export function createHandlers(
 		},
 		"projects.list": async () => ({ projects: await registry.listProjects() }),
 		"projects.update": async (params) => {
-			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
+			if (typeof params.cwd !== "string" || !params.cwd) throw new RequestError("bad_request", "cwd is required");
+			if (params.alias !== undefined && params.alias !== null && typeof params.alias !== "string")
+				throw new RequestError("bad_request", "Invalid project alias");
 			if (params.addedAt !== undefined) {
 				const info = await stat(params.cwd).catch(() => undefined);
 				if (!info?.isDirectory()) throw new RequestError("bad_request", `Not a directory: ${params.cwd}`);
@@ -663,6 +665,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"interaction.tui",
 						"subagents",
 						"providers.account",
+						"projects.alias",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

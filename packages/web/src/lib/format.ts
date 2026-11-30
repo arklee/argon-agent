@@ -7,6 +7,10 @@ export function basename(path: string): string {
 	return index === -1 ? trimmed : trimmed.slice(index + 1) || trimmed;
 }
 
+export function projectName(cwd: string, alias?: string): string {
+	return alias || basename(cwd) || cwd;
+}
+
 export function dirname(path: string): string {
 	const trimmed = path.replace(/[/\\]+$/, "");
 	const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));

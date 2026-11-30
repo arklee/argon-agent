@@ -1,8 +1,10 @@
 export const en = {
 	addProject: {
+		browseLocal: "Choose folder…",
 		description: "Choose a folder. It is added to the sidebar and a new session starts in it.",
 		descriptionOn: "Choose a folder on {{environment}}. It is added to the sidebar and a new session starts in it.",
 		empty: "No subfolders",
+		up: "Go to parent folder",
 	},
 	ask: {
 		title: "Waiting for your answer",
@@ -1195,6 +1197,9 @@ export const en = {
 		pinnedTitle: "Pinned",
 		projectSettings: "Project settings…",
 		projectsTitle: "Projects",
+		renameProject: "Rename project",
+		projectAlias: "Project alias",
+		projectAliasHint: "This only changes the display name. Leave it blank to use the folder name.",
 		showLess: "Show less",
 		showMore_one: "Show {{count, number}} more",
 		showMore_other: "Show {{count, number}} more",

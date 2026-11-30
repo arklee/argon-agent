@@ -5,9 +5,11 @@ type TranslationShape<T> = { [K in keyof T]: T[K] extends string ? string : Tran
 // Chinese uses only the _other plural form. The _one entries mirror the source catalog.
 export const zhCN = {
 	addProject: {
+		browseLocal: "选择文件夹…",
 		description: "选择文件夹后，它会添加到侧边栏，并在其中新建会话。",
 		descriptionOn: "在 {{environment}} 上选择文件夹。它会添加到侧边栏，并在其中新建会话。",
 		empty: "没有子文件夹",
+		up: "返回上级",
 	},
 	ask: {
 		title: "等待你的回答",
@@ -1167,6 +1169,9 @@ export const zhCN = {
 		pinnedTitle: "置顶",
 		projectSettings: "项目设置…",
 		projectsTitle: "项目",
+		renameProject: "重命名项目",
+		projectAlias: "项目别名",
+		projectAliasHint: "只更改显示名称，不改变项目路径。留空则恢复为文件夹名称。",
 		showLess: "收起",
 		showMore_one: "再显示 {{count, number}} 个",
 		showMore_other: "再显示 {{count, number}} 个",

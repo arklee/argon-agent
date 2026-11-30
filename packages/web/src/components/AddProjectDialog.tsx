@@ -1,6 +1,6 @@
 import type { DirEntry } from "@argon/shared";
-import { ChevronUp, Folder, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronUp, Ellipsis, Folder, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { displayPath } from "@/lib/format";
 import { getClient, useApp } from "@/stores/app";
+import { useDesktop } from "@/stores/desktop";
 
 /**
  * Add a project: pick a folder on the backend machine, then start a session in it. Browsing goes
@@ -24,6 +25,8 @@ export function AddProjectDialog() {
 	const open = useApp((s) => s.addProjectOpen);
 	const onOpenChange = useApp((s) => s.setAddProjectOpen);
 	const environment = useApp((s) => s.environment);
+	const activeId = useDesktop((s) => s.activeId);
+	const switching = useDesktop((s) => s.switching);
 	const sessions = useApp((s) => s.sessions);
 	const addProject = useApp((s) => s.addProject);
 	const [path, setPath] = useState("");
@@ -33,33 +36,75 @@ export function AddProjectDialog() {
 	const [error, setError] = useState<string>();
 	const [loading, setLoading] = useState(false);
 	const [creating, setCreating] = useState(false);
+	const [picking, setPicking] = useState(false);
+	const pickingRef = useRef(false);
+	const browseRevision = useRef(0);
+	const dialogRevision = useRef(0);
+	const nativePicker = typeof window !== "undefined" ? window.argonDesktop?.pickLocalDirectory : undefined;
+	const canPickLocal = !!nativePicker && activeId === "local" && !switching && !!environment;
 
 	// Start next to the most recent project: new projects usually sit beside existing ones.
 	const latestCwd = sessions[0]?.cwd;
 
 	/** `up`: show the folder containing `target` (projects usually sit next to each other). */
 	const browse = async (target?: string, up = false) => {
+		const revision = ++browseRevision.current;
+		const dialog = dialogRevision.current;
 		setLoading(true);
 		setError(undefined);
 		try {
 			let result = await getClient().request("fs.listDir", { path: target, dirsOnly: true });
 			if (up && result.parent)
 				result = await getClient().request("fs.listDir", { path: result.parent, dirsOnly: true });
-			setPath(result.path);
-			setPathInput(result.path);
-			setEntries(result.entries);
-			setParent(result.parent);
+			if (revision === browseRevision.current && dialog === dialogRevision.current) {
+				setPath(result.path);
+				setPathInput(result.path);
+				setEntries(result.entries);
+				setParent(result.parent);
+			}
 		} catch (e) {
-			setError(e instanceof Error ? e.message : String(e));
+			if (revision === browseRevision.current && dialog === dialogRevision.current)
+				setError(e instanceof Error ? e.message : String(e));
 		} finally {
-			setLoading(false);
+			if (revision === browseRevision.current && dialog === dialogRevision.current) setLoading(false);
 		}
 	};
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: browse when the dialog opens
+	const pickLocal = async () => {
+		if (!canPickLocal || !nativePicker || pickingRef.current) return;
+		pickingRef.current = true;
+		setPicking(true);
+		const revision = dialogRevision.current;
+		const envId = environment?.id;
+		try {
+			const selected = await nativePicker();
+			if (
+				selected &&
+				revision === dialogRevision.current &&
+				useApp.getState().addProjectOpen &&
+				useApp.getState().environment?.id === envId &&
+				useDesktop.getState().activeId === "local" &&
+				!useDesktop.getState().switching
+			)
+				await browse(selected);
+		} catch (e) {
+			if (revision === dialogRevision.current && useApp.getState().addProjectOpen)
+				setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			pickingRef.current = false;
+			setPicking(false);
+		}
+	};
+
+	// Invalidate pending native selections and backend listings on close or environment change.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only reset on dialog / environment changes
 	useEffect(() => {
 		if (open) void browse(latestCwd, latestCwd !== undefined);
-	}, [open]);
+		return () => {
+			dialogRevision.current++;
+			browseRevision.current++;
+		};
+	}, [open, environment?.id, activeId]);
 
 	const create = async (cwd: string) => {
 		setCreating(true);
@@ -89,20 +134,42 @@ export function AddProjectDialog() {
 					className="flex gap-2"
 					onSubmit={(e) => {
 						e.preventDefault();
-						void browse(pathInput);
+						if (!picking) void browse(pathInput);
 					}}
 				>
 					<Input
 						value={pathInput}
+						disabled={picking}
 						onChange={(e) => setPathInput(e.target.value)}
 						onKeyDown={(e) => {
 							if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
 						}}
 						className="font-mono text-xs"
 					/>
-					<Button type="button" variant="outline" size="icon" disabled={!parent} onClick={() => void browse(parent)}>
+					<Button
+						type="button"
+						variant="outline"
+						size="icon"
+						disabled={!parent || picking}
+						aria-label={t("addProject.up")}
+						title={t("addProject.up")}
+						onClick={() => void browse(parent)}
+					>
 						<ChevronUp />
 					</Button>
+					{canPickLocal && (
+						<Button
+							type="button"
+							variant="outline"
+							size="icon"
+							disabled={picking || creating}
+							aria-label={t("addProject.browseLocal")}
+							title={t("addProject.browseLocal")}
+							onClick={() => void pickLocal()}
+						>
+							{picking ? <Loader2 className="animate-spin" /> : <Ellipsis />}
+						</Button>
+					)}
 				</form>
 
 				<div className="h-64 overflow-y-auto rounded-lg border">
@@ -121,6 +188,7 @@ export function AddProjectDialog() {
 									<button
 										type="button"
 										className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+										disabled={picking}
 										onClick={() => void browse(entry.path)}
 									>
 										<Folder className="size-4 shrink-0 text-muted-foreground" />
@@ -136,7 +204,11 @@ export function AddProjectDialog() {
 					<span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={path}>
 						{displayPath(path, environment?.homeDir)}
 					</span>
-					<Button className="shrink-0" onClick={() => void create(path)} disabled={!path || creating}>
+					<Button
+						className="shrink-0"
+						onClick={() => void create(path)}
+						disabled={!path || creating || picking || loading}
+					>
 						{creating && <Loader2 className="animate-spin" />}
 						{t("common.addProject")}
 					</Button>

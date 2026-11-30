@@ -43,6 +43,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
+ * - "projects.alias": project display aliases in `projects.list` and `projects.update`.
  */
 export type Capability =
 	| "packages.manage"
@@ -55,7 +56,8 @@ export type Capability =
 	| "terminal"
 	| "interaction.tui"
 	| "subagents"
-	| "providers.account";
+	| "providers.account"
+	| "projects.alias";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -502,6 +504,8 @@ export interface BranchPoint {
 /** Per-environment project preferences, stored on the backend. */
 export interface ProjectPrefs {
 	cwd: string;
+	/** Display-only name; absent means use the folder basename. */
+	alias?: string;
 	pinned?: boolean;
 	/** Hidden from the sidebar; its sessions are kept. */
 	hidden?: boolean;
@@ -1684,7 +1688,8 @@ export interface Methods {
 	};
 	"projects.list": { params: Record<string, never>; result: { projects: ProjectPrefs[] } };
 	"projects.update": {
-		params: ProjectPrefs;
+		/** Partial patch; alias: null removes the display alias without changing other preferences. */
+		params: Omit<ProjectPrefs, "alias"> & { alias?: string | null };
 		result: Record<string, never>;
 	};
 	"projects.setTrust": {

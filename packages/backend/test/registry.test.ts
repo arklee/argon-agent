@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionRegistry } from "../src/registry.ts";
+import { SearchTools } from "../src/search-tools.ts";
 import { SessionIndex } from "../src/session-index.ts";
 import { SessionPrefs } from "../src/session-prefs.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
@@ -51,6 +52,24 @@ async function setup() {
 	registry = await SessionRegistry.create({ agentDir: home, argonHome: home, settings: new ArgonSettingsStore(home) });
 	return { scan: scan!, settings };
 }
+
+it("persists trimmed project aliases as display-only patches and clears them without losing other preferences", async () => {
+	vi.spyOn(SearchTools.prototype, "start").mockResolvedValue();
+	await setup();
+	vi.mocked(registry!.listProjects).mockRestore();
+	const cwd = join(home, "workspace");
+	await registry!.updateProject({ cwd, pinned: true, addedAt: 42 });
+	await registry!.updateProject({ cwd, alias: "  My workspace  " });
+	expect(await registry!.listProjects()).toEqual([{ cwd, pinned: true, addedAt: 42, alias: "My workspace" }]);
+	await registry!.updateProject({ cwd, alias: null });
+	expect(await registry!.listProjects()).toEqual([{ cwd, pinned: true, addedAt: 42 }]);
+	await registry!.updateProject({ cwd, alias: "  " });
+	expect(JSON.parse(readFileSync(join(home, "projects.json"), "utf8")).projects).toEqual([
+		{ cwd, pinned: true, addedAt: 42 },
+	]);
+	await registry!.updateProject({ cwd: join(home, "alias-only"), alias: "Standalone" });
+	expect((await registry!.listProjects()).find((p) => p.alias === "Standalone")?.cwd).toBe(join(home, "alias-only"));
+});
 
 it("aborts GC reference collection on an extra session directory scan error", async () => {
 	const { scan } = await setup();

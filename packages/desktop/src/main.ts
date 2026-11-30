@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -6,6 +7,7 @@ import type { DesktopConnections, DesktopLinkState } from "@argon/shared";
 import {
 	app,
 	BrowserWindow,
+	dialog,
 	ipcMain,
 	Menu,
 	nativeImage,
@@ -52,6 +54,8 @@ let gatewayClosed = false;
 let activeId = "local";
 let link: DesktopLinkState | undefined;
 let switching = Promise.resolve();
+let connectionRevision = 0;
+let pickingDirectory = false;
 let runtime: ReturnType<typeof createRuntimeManager>;
 let catalog: Awaited<ReturnType<typeof createConnections>>;
 let updater: Awaited<ReturnType<typeof createUpdateManager>>;
@@ -65,10 +69,46 @@ function workerPath(name: "backend" | "bridge"): string {
 		? resolve(`${app.getAppPath()}.unpacked`, `out/main/${name}.js`)
 		: resolve(directory, `${name}.js`);
 }
-function checkSender(event: Electron.IpcMainInvokeEvent): void {
+function checkSender(event: Electron.IpcMainInvokeEvent): BrowserWindow {
 	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)
 		throw new Error("Unauthorized connection request");
+	return window;
 }
+ipcMain.handle("argon:pick-local-directory", async (event): Promise<string | undefined> => {
+	const owner = checkSender(event);
+	// Never open the host machine's picker for a remote backend, or before the connection
+	// catalog has been initialized. No renderer-provided path is used.
+	const pageUrl = owner.webContents.getURL();
+	if (
+		quitRequested ||
+		activeId !== "local" ||
+		!catalog?.connections.some((entry) => entry.id === activeId && entry.kind === "local") ||
+		!pageUrl ||
+		new URL(pageUrl).searchParams.has("connection") ||
+		owner.webContents.isLoadingMainFrame() ||
+		pickingDirectory
+	)
+		return undefined;
+	const revision = connectionRevision;
+	pickingDirectory = true;
+	try {
+		const result = await dialog.showOpenDialog(owner, { properties: ["openDirectory"] });
+		if (
+			result.canceled ||
+			connectionRevision !== revision ||
+			activeId !== "local" ||
+			quitRequested ||
+			owner.isDestroyed() ||
+			owner.webContents.isLoadingMainFrame() ||
+			owner.webContents.getURL() !== pageUrl ||
+			event.senderFrame !== owner.webContents.mainFrame
+		)
+			return undefined;
+		return result.filePaths[0];
+	} finally {
+		pickingDirectory = false;
+	}
+});
 ipcMain.handle("argon:connections:list", (event): DesktopConnections => {
 	checkSender(event);
 	return {
@@ -85,6 +125,7 @@ ipcMain.handle("argon:connections:switch", (event, id: unknown) => {
 	checkSender(event);
 	if (typeof id !== "string" || !catalog.connections.some((entry) => entry.id === id))
 		throw new Error("Unknown connection id");
+	if (id !== activeId) connectionRevision++;
 	const change = switching.then(async () => {
 		if (quitRequested) throw new Error("Application is quitting");
 		if (id === activeId) return;
@@ -104,6 +145,7 @@ function connectionMutation(
 ) {
 	checkSender(event);
 	if (typeof value !== "string") throw new TypeError("Expected a string");
+	connectionRevision++;
 	const change = switching.then(() => {
 		if (quitRequested) throw new Error("Application is quitting");
 		return action(value);
@@ -192,11 +234,25 @@ ipcMain.handle("argon:updates:reveal", (event) => {
 });
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
 let refreshHostProxy: (setting?: unknown) => Promise<unknown> = async () => {};
-// Electron keys the lock on userData; the smoke run uses its own so it can run beside a real instance.
-if (process.env.ARGON_DESKTOP_SMOKE) app.setPath("userData", resolve(process.env.ARGON_DESKTOP_SMOKE, "electron"));
+// Electron keys the lock on userData. On Windows, the development and installed apps default
+// to the same profile, causing the dev instance to quit and Chromium to contend for the cache.
+if (process.env.ARGON_DESKTOP_SMOKE) {
+	app.setPath("userData", resolve(process.env.ARGON_DESKTOP_SMOKE, "electron"));
+} else if (!app.isPackaged && process.platform === "win32") {
+	const home = resolve(process.env.ARGON_HOME ?? join(homedir(), ".argon-dev"));
+	const profile = join(home, "desktop-dev");
+	mkdirSync(profile, { recursive: true });
+	app.setPath("userData", profile);
+	app.setPath("sessionData", profile);
+	// Isolate the backend too; parallel Windows backends must not write the same Argon data.
+	process.env.ARGON_HOME = home;
+}
 // A second instance would start a second backend on the same ARGON_HOME (concurrent package installs, auth writes).
 const primary = app.requestSingleInstanceLock();
-if (!primary) app.quit();
+if (!primary) {
+	if (!app.isPackaged) console.error("An Argon desktop development instance is already running for this profile.");
+	app.quit();
+}
 app.on("second-instance", () => focusWindow());
 const integratedChrome = process.platform === "darwin" || process.platform === "win32";
 // Translucent sidebar: macOS vibrancy, Windows 11 22H2+ (build 22621) Mica. The renderer keeps the chat pane opaque.
