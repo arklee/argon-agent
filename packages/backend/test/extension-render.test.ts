@@ -235,6 +235,9 @@ export default function(pi) {
 		);
 	} finally {
 		await registry.dispose();
+		// Registry startup installs bundled search tools asynchronously.
+		await registry.searchTools.start();
+		await registry.searchTools.whenIdle();
 		await rm(home, { recursive: true, force: true });
 	}
 }, 30_000);

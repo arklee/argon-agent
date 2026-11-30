@@ -36,6 +36,7 @@ export class AuthFlows {
 		private readonly onProvidersChanged: () => void,
 		private readonly isPluginProvider: (providerId: string) => boolean,
 		private readonly modelsConfig: ModelsConfigStore,
+		private readonly pluginAccountFeatures?: (providerId: string) => ProviderInfo["accountFeatures"],
 	) {}
 
 	async listProviders(): Promise<ProviderInfo[]> {
@@ -70,6 +71,7 @@ export class AuthFlows {
 						status.source === "stored" ? (this.runtime.isUsingOAuth(provider.id) ? "oauth" : "api_key") : undefined,
 					methods,
 					modelCount: available.filter((model) => model.provider === provider.id).length,
+					accountFeatures: this.pluginAccountFeatures?.(provider.id),
 				};
 			})
 			.sort((a, b) => Number(b.auth.configured) - Number(a.auth.configured) || a.name.localeCompare(b.name));

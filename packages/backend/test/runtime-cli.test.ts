@@ -26,11 +26,15 @@ async function fixture() {
 	const home = await mkdtemp(join(tmpdir(), "ar-cli-"));
 	cleanups.push(() => rm(home, { recursive: true, force: true }));
 	const env: NodeJS.ProcessEnv = {
-		...process.env,
+		// Runtime configuration must not leak in from the hosting Argon session.
+		...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("ARGON_"))),
 		ARGON_HOME: home,
 		ARGON_LOG_LEVEL: "warn",
 		ARGON_SOCKET: join(home, "run", "s"),
 		MAGPIE_PI_STATE: join(home, "magpie"),
+		// Exercise detached startup, without creating services in the developer's user manager.
+		DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(home, "no-session-bus")}`,
+		XDG_RUNTIME_DIR: home,
 		// Keep login initialization deterministic and avoid importing the developer's credentials.
 		SHELL: "/bin/sh",
 		ARGON_RUNTIME_MODE: undefined,
@@ -110,7 +114,7 @@ describe.skipIf(process.platform === "win32")("remote runtime CLI", () => {
 	it("starts, reuses the token, authenticates, rejects a second owner, and stops completely", async () => {
 		const { cli, home } = await fixture();
 		const first = await cli("start");
-		expect(first).toMatchObject({
+		expect(first, JSON.stringify(first)).toMatchObject({
 			code: 0,
 			value: { ok: true, reused: false, version: "dev", persistent: expect.any(Boolean) },
 		});

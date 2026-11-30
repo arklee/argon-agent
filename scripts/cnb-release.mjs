@@ -2,7 +2,8 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 
-const API_BASE = process.env.CNB_API_BASE ?? "https://api.cnb.build";
+// Official API explorer and authentication schema: https://api.cnb.cool/swagger.json
+const API_BASE = process.env.CNB_API_BASE ?? "https://api.cnb.cool";
 const REPO = process.env.CNB_REPO ?? "ark1ee/argon";
 const TOKEN = process.env.CNB_TOKEN;
 const USERNAME = process.env.CNB_USERNAME ?? "cnb";

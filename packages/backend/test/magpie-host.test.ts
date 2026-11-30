@@ -16,12 +16,32 @@ function setup(plugins: string[] = [], env: NodeJS.ProcessEnv = {}, prefs?: obje
 	if (prefs) writeFileSync(join(home, "plugins.json"), JSON.stringify(prefs));
 	const state = join(home, "magpie");
 	const statuses: PluginsStatus[] = [];
-	const runtime = { registerNativeProvider: vi.fn(), unregisterProvider: vi.fn() };
+	const runtime = {
+		registerNativeProvider: vi.fn(),
+		unregisterProvider: vi.fn(),
+		getProviderAuthStatus: vi.fn(() => ({ configured: true })),
+	};
 	const close = vi.fn(async () => {});
+	const usage = vi.fn(async () => ({
+		plan: "Pro",
+		until: "",
+		renew: "" as const,
+		balance: "380 credits",
+		error: "",
+		user: "alice",
+		signIn: "" as const,
+		resets: null,
+		windows: [],
+	}));
+	const checkin = vi.fn(async () => ({ outcome: "claimed" as const, credit: 50, streak: 3, message: "", until: "" }));
+	const accounts = vi.fn(() => [{ providerId: "fixture", name: "Fixture", usage: true, checkin: true }]);
 	const startMagpie = vi.fn(async () => ({
 		state,
 		configPath: "",
 		providers: [{ id: "fixture", name: "Fixture" }],
+		accounts,
+		usage,
+		checkin,
 		errors: [],
 		close,
 	}));
@@ -54,6 +74,9 @@ function setup(plugins: string[] = [], env: NodeJS.ProcessEnv = {}, prefs?: obje
 		prepare,
 		close,
 		runtime,
+		accounts,
+		usage,
+		checkin,
 	};
 }
 
@@ -239,4 +262,32 @@ it("names the resolved mirror base when package preparation fails", async () => 
 	await expect(host.ensureManagedBun(vi.fn())).rejects.toThrow("https://mirror.example/bun");
 	expect(existsSync(file)).toBe(false);
 	expect((await host.list()).status.enabled).toBe(false);
+});
+
+it("exposes plugin account usage and check-in only while signed in", async () => {
+	const { host, runtime, accounts, usage, checkin } = setup([], { MAGPIE_PI_BUN: "/pinned" });
+	await expect(host.accountUsage("fixture")).rejects.toMatchObject({ code: "bad_request" });
+	await host.enable({ bunSource: "system" });
+	await vi.waitFor(() => expect(runtime.registerNativeProvider).toHaveBeenCalledOnce());
+	expect(host.accountFeatures("fixture")).toEqual({ usage: true, checkin: true });
+	expect(host.accountFeatures("other")).toBeUndefined();
+	expect(await host.accountUsage("fixture")).toMatchObject({ plan: "Pro", balance: "380 credits" });
+	expect(await host.checkin("fixture")).toMatchObject({ outcome: "claimed", credit: 50, streak: 3 });
+	expect(usage).toHaveBeenCalledWith("fixture");
+	expect(checkin).toHaveBeenCalledWith("fixture");
+
+	runtime.getProviderAuthStatus.mockReturnValue({ configured: false });
+	await expect(host.accountUsage("fixture")).rejects.toMatchObject({
+		code: "bad_request",
+		message: expect.stringContaining("not signed in"),
+	});
+	await expect(host.checkin("fixture")).rejects.toMatchObject({ code: "bad_request" });
+
+	runtime.getProviderAuthStatus.mockReturnValue({ configured: true });
+	accounts.mockReturnValue([{ providerId: "fixture", name: "Fixture", usage: false, checkin: false }]);
+	expect(host.accountFeatures("fixture")).toBeUndefined();
+	await expect(host.checkin("fixture")).rejects.toMatchObject({
+		code: "bad_request",
+		message: expect.stringContaining("doesn't check in"),
+	});
 });

@@ -198,6 +198,7 @@ export class SessionRegistry {
 			() => this.broadcast({ type: "providers_changed" }),
 			(providerId) => this.magpie.isPluginProvider(providerId),
 			this.modelsConfig,
+			(providerId) => this.magpie.accountFeatures(providerId),
 		);
 		// Plugin hosts can take a few seconds; sessions do not wait for them.
 		void this.magpie.start().catch((error) => log.warn(String(error)));

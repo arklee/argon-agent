@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { ensureCnbRelease, uploadCnbReleaseAsset } from "../../../scripts/cnb-release.mjs";
+import { cnbApiRequest, ensureCnbRelease, uploadCnbReleaseAsset } from "../../../scripts/cnb-release.mjs";
 import {
 	createUpdateManager,
 	defaultReleaseSource,
@@ -12,6 +12,17 @@ import {
 } from "../src/updater.ts";
 
 const dirs: string[] = [];
+it("uses the official CNB API origin with Bearer authentication", async () => {
+	const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+	await cnbApiRequest("/ark1ee/argon/-/releases", { token: "test-token", fetch });
+	expect(fetch).toHaveBeenCalledWith(
+		"https://api.cnb.cool/ark1ee/argon/-/releases",
+		expect.objectContaining({
+			headers: expect.objectContaining({ Authorization: "Bearer test-token" }),
+		}),
+	);
+});
+
 afterEach(async () => {
 	await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -178,7 +189,7 @@ it("creates CNB release and performs 3-step asset upload", async () => {
 			return new Response(
 				JSON.stringify({
 					upload_url: "https://cos.cnb.cool/upload/123",
-					verify_url: "https://api.cnb.build/ark1ee/argon/-/releases/rel-123/asset-upload-confirmation/tok/path",
+					verify_url: "https://api.cnb.cool/ark1ee/argon/-/releases/rel-123/asset-upload-confirmation/tok/path",
 				}),
 				{ status: 201 },
 			);
@@ -212,10 +223,10 @@ it("creates CNB release and performs 3-step asset upload", async () => {
 	});
 
 	expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-		"GET https://api.cnb.build/ark1ee/argon/-/releases/tags/v0.1.9",
-		"POST https://api.cnb.build/ark1ee/argon/-/releases",
-		"POST https://api.cnb.build/ark1ee/argon/-/releases/rel-123/asset-upload-url",
+		"GET https://api.cnb.cool/ark1ee/argon/-/releases/tags/v0.1.9",
+		"POST https://api.cnb.cool/ark1ee/argon/-/releases",
+		"POST https://api.cnb.cool/ark1ee/argon/-/releases/rel-123/asset-upload-url",
 		"PUT https://cos.cnb.cool/upload/123",
-		"POST https://api.cnb.build/ark1ee/argon/-/releases/rel-123/asset-upload-confirmation/tok/path?ttl=0",
+		"POST https://api.cnb.cool/ark1ee/argon/-/releases/rel-123/asset-upload-confirmation/tok/path?ttl=0",
 	]);
 });

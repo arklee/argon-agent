@@ -1,6 +1,20 @@
-import type { AuthFlow, AuthPromptInfo, ProviderInfo } from "@argon/shared";
-import { Braces, Check, Copy, ExternalLink, Loader2, MoreHorizontal, Plus, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import type { AuthFlow, AuthPromptInfo, ProviderCheckinResult, ProviderInfo, ProviderUsageWindow } from "@argon/shared";
+import {
+	Braces,
+	CalendarCheck,
+	Check,
+	ChevronDown,
+	ChevronUp,
+	Copy,
+	ExternalLink,
+	Loader2,
+	MoreHorizontal,
+	Plus,
+	RefreshCw,
+	Search,
+	X,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { ProviderEditor } from "@/components/settings/ProviderEditor";
@@ -17,7 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { getClient } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { latestFlow, useSettings } from "@/stores/settings";
 
@@ -199,10 +213,20 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 	const flows = useSettings((s) => s.flows);
 	const login = useSettings((s) => s.login);
 	const logout = useSettings((s) => s.logout);
+	const checkinProvider = useSettings((s) => s.checkinProvider);
+	const accountState = useSettings((s) => s.providerAccounts[provider.id]);
+	const supportsAccount = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.account"),
+	);
 	const [busy, setBusy] = useState(false);
+	const [detailsOpen, setDetailsOpen] = useState(false);
 	const flow = latestFlow(flows, provider.id);
 	const showFlow = flow && (flow.status === "running" || flow.status === "failed");
 	const running = flow?.status === "running";
+	const features = supportsAccount && provider.auth.configured ? provider.accountFeatures : undefined;
+	const hasUsage = features?.usage === true;
+	const hasCheckin = features?.checkin === true;
+	const showAccountPanel = Boolean(features && (detailsOpen || accountState?.checkin || accountState?.checkinError));
 
 	return (
 		<div className="py-3">
@@ -235,6 +259,26 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 					</div>
 				</div>
 				<div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+					{!running && hasUsage && (
+						<Button variant="ghost" size="xs" onClick={() => setDetailsOpen((open) => !open)}>
+							{detailsOpen ? <ChevronUp /> : <ChevronDown />}
+							{t("settings.accounts.account.details")}
+						</Button>
+					)}
+					{!running && hasCheckin && (
+						<Button
+							variant="outline"
+							size="xs"
+							disabled={accountState?.checkingIn}
+							onClick={() => {
+								if (hasUsage) setDetailsOpen(true);
+								void checkinProvider(provider.id);
+							}}
+						>
+							{accountState?.checkingIn ? <Loader2 className="animate-spin" /> : <CalendarCheck />}
+							{t("settings.accounts.account.checkin")}
+						</Button>
+					)}
 					{!running &&
 						provider.methods.map((method) => (
 							<Button
@@ -259,6 +303,7 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 							disabled={busy}
 							onClick={async () => {
 								setBusy(true);
+								setDetailsOpen(false);
 								await logout(provider.id);
 								setBusy(false);
 							}}
@@ -273,7 +318,178 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 					<ProviderMenu provider={provider} actions={actions} />
 				</div>
 			</div>
+			{showAccountPanel && !showFlow && (
+				<AccountDetailsPanel providerId={provider.id} loadUsage={hasUsage && detailsOpen} />
+			)}
 			{showFlow && <FlowPanel flow={flow} />}
+		</div>
+	);
+}
+
+function resetCountdown(iso: string, secs: number): string {
+	const target = iso ? Date.parse(iso) : secs > 0 ? Date.now() + secs * 1000 : Number.NaN;
+	if (!Number.isFinite(target) || target <= Date.now()) return "";
+	const totalMinutes = Math.max(1, Math.round((target - Date.now()) / 60_000));
+	const days = Math.floor(totalMinutes / 1440);
+	const hours = Math.floor((totalMinutes % 1440) / 60);
+	const minutes = totalMinutes % 60;
+	if (days > 0) {
+		return hours > 0
+			? t("settings.accounts.account.resetsInDays", { days, hours })
+			: t("settings.accounts.account.resetsInDaysOnly", { count: days });
+	}
+	if (hours > 0) return t("settings.accounts.account.resetsInHours", { hours, minutes });
+	return t("settings.accounts.account.resetsInMinutes", { count: minutes });
+}
+
+function windowAmountText(w: ProviderUsageWindow): string {
+	if (w.display) return w.display;
+	if (w.used !== null) return t("settings.accounts.account.usedPercent", { percent: Math.round(w.used) });
+	if (w.balance !== null) return t("settings.accounts.account.walletLeft", { balance: w.balance, unit: w.unit });
+	return "";
+}
+
+function checkinText(result: ProviderCheckinResult): string {
+	const status = {
+		claimed: t("settings.accounts.account.checkinClaimed"),
+		done: t("settings.accounts.account.checkinDone"),
+		ineligible: t("settings.accounts.account.checkinIneligible"),
+		inactive: t("settings.accounts.account.checkinInactive"),
+		captcha: t("settings.accounts.account.checkinCaptcha"),
+		failed: t("settings.accounts.account.checkinFailed"),
+	}[result.outcome];
+	const bonus = [
+		result.credit > 0 ? t("settings.accounts.account.creditBonus", { credit: result.credit }) : "",
+		result.streak > 0 ? t("settings.accounts.account.streak", { count: result.streak }) : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
+	return [status, bonus && `(${bonus})`, result.message && `— ${result.message}`].filter(Boolean).join(" ");
+}
+
+function AccountDetailsPanel({ providerId, loadUsage }: { providerId: string; loadUsage: boolean }) {
+	const { t } = useTranslation();
+	const state = useSettings((s) => s.providerAccounts[providerId]);
+	const loadAccountUsage = useSettings((s) => s.loadAccountUsage);
+
+	useEffect(() => {
+		if (loadUsage && !state?.usage && !state?.loading && !state?.error) {
+			void loadAccountUsage(providerId);
+		}
+	}, [loadUsage, providerId, state?.usage, state?.loading, state?.error, loadAccountUsage]);
+
+	const usage = state?.usage;
+	const meta = usage
+		? [
+				usage.plan && t("settings.accounts.account.plan", { plan: usage.plan }),
+				usage.user && t("settings.accounts.account.account", { user: usage.user }),
+				usage.until &&
+					(usage.renew === "auto"
+						? t("settings.accounts.account.renewsOn", { date: usage.until.slice(0, 10) })
+						: t("settings.accounts.account.endsOn", { date: usage.until.slice(0, 10) })),
+				usage.balance && t("settings.accounts.account.balance", { balance: usage.balance }),
+				usage.resets && usage.resets.count > 0
+					? t("settings.accounts.account.resetsCount", { count: usage.resets.count })
+					: "",
+			].filter(Boolean)
+		: [];
+	const hasBody =
+		usage && (meta.length > 0 || usage.windows.length > 0 || Boolean(usage.error) || usage.signIn === "expired");
+
+	return (
+		<div className="mt-3 ml-5 space-y-2.5 rounded-lg bg-muted/50 p-3 text-xs">
+			{state?.checkin && (
+				<p
+					className={cn(
+						"whitespace-pre-wrap",
+						state.checkin.outcome === "failed" || state.checkin.outcome === "captcha"
+							? "text-destructive"
+							: "text-foreground",
+					)}
+				>
+					{checkinText(state.checkin)}
+				</p>
+			)}
+			{state?.checkinError && !state.checkin && (
+				<p className="whitespace-pre-wrap text-destructive">{state.checkinError}</p>
+			)}
+
+			{loadUsage && (
+				<>
+					{state?.loading && !usage && (
+						<p className="flex items-center gap-2 text-muted-foreground">
+							<Loader2 className="size-3.5 animate-spin" />
+							{t("settings.accounts.account.loading")}
+						</p>
+					)}
+
+					{state?.error && <p className="whitespace-pre-wrap text-destructive">{state.error}</p>}
+
+					{usage && (
+						<div className="space-y-2.5">
+							<div className="flex items-start justify-between gap-2">
+								<div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+									{meta.map((item) => (
+										<span key={item}>{item}</span>
+									))}
+									{!hasBody && <span>{t("settings.accounts.account.empty")}</span>}
+								</div>
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									disabled={state?.loading}
+									title={t("settings.accounts.account.refresh")}
+									aria-label={t("settings.accounts.account.refresh")}
+									onClick={() => void loadAccountUsage(providerId)}
+								>
+									<RefreshCw className={cn("size-3.5", state?.loading && "animate-spin")} />
+								</Button>
+							</div>
+
+							{usage.signIn === "expired" && (
+								<p className="text-destructive">{t("settings.accounts.account.sessionExpired")}</p>
+							)}
+							{usage.error && <p className="whitespace-pre-wrap text-destructive">{usage.error}</p>}
+
+							{usage.windows.length > 0 && (
+								<div className="space-y-2">
+									{usage.windows.map((w, index) => {
+										const amount = windowAmountText(w);
+										const reset = resetCountdown(w.resetsAt, w.resetSecs);
+										const pct = w.used === null ? null : Math.min(100, Math.max(0, w.used));
+										return (
+											// biome-ignore lint/suspicious/noArrayIndexKey: plugin windows have no unique id
+											<div key={`${w.name}-${index}`} className="space-y-1">
+												<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+													<span className="font-medium text-foreground">
+														{w.name || t("settings.accounts.account.windowFallback")}
+													</span>
+													<span className="text-muted-foreground">{[amount, reset].filter(Boolean).join(" · ")}</span>
+												</div>
+												{pct !== null && (
+													<div className="h-1.5 overflow-hidden rounded-full bg-muted">
+														<div
+															className={cn(
+																"h-full rounded-full transition-all",
+																w.used !== null && w.used >= 95
+																	? "bg-destructive"
+																	: w.used !== null && w.used >= 80
+																		? "bg-amber-500"
+																		: "bg-primary",
+															)}
+															style={{ width: `${pct}%` }}
+														/>
+													</div>
+												)}
+											</div>
+										);
+									})}
+								</div>
+							)}
+						</div>
+					)}
+				</>
+			)}
 		</div>
 	);
 }

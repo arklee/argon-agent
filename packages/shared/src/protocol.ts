@@ -41,6 +41,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "interaction.tui": extension TUI components (`ctx.ui.custom()`) shown as `tui` interactions,
  *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
+ * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
+ *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  */
 export type Capability =
 	| "packages.manage"
@@ -52,7 +54,8 @@ export type Capability =
 	| "git.commitDiff"
 	| "terminal"
 	| "interaction.tui"
-	| "subagents";
+	| "subagents"
+	| "providers.account";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -551,6 +554,70 @@ export interface ProviderInfo {
 	/** Interactive login methods. Empty: configured through the environment only. */
 	methods: { type: AuthType; name: string; label?: string; subscription?: boolean }[];
 	modelCount: number;
+	/** Optional account hooks a community plugin provider exposes (`auth.usage`, `auth.checkin`). */
+	accountFeatures?: { usage: boolean; checkin: boolean };
+}
+
+/** One quota/allowance window reported by a plugin provider's `auth.usage` hook. */
+export interface ProviderUsageWindow {
+	name: string;
+	/** Percent used (0–100, or >100 when overspent); `null` when the plugin did not report a share. */
+	used: number | null;
+	/** ISO-8601 reset timestamp, or `""` when unknown. */
+	resetsAt: string;
+	/** Seconds until reset when reported as a duration (`0` when absent). */
+	resetSecs: number;
+	/** Vendor-formatted summary such as `"120 / 500 credits"`. */
+	display: string;
+	amount: number;
+	limit: number;
+	unit: string;
+	span: number;
+	model: string;
+	models: string[];
+	notModels: string[];
+	family: string;
+	pool: string;
+	aside: boolean;
+	runsOutAt: string;
+	runsOut: number;
+	outlasts: number;
+	credits: boolean;
+	/** Remaining balance of a prepaid wallet with no limit, or `null` when absent. */
+	balance: number | null;
+}
+
+export interface ProviderUsageResets {
+	count: number;
+	until: string;
+	byWindow: boolean;
+	fiveHour: number;
+	weekly: number;
+	team: boolean;
+	each: { until: string; window: "" | "fiveHour" | "weekly" }[];
+}
+
+export interface ProviderAccountUsage {
+	plan: string;
+	until: string;
+	renew: "" | "auto" | "off";
+	balance: string;
+	error: string;
+	user: string;
+	signIn: "" | "expired" | "kept" | "renewed";
+	resets: ProviderUsageResets | null;
+	windows: ProviderUsageWindow[];
+}
+
+export type ProviderCheckinOutcome = "claimed" | "done" | "ineligible" | "inactive" | "captcha" | "failed";
+
+export interface ProviderCheckinResult {
+	outcome: ProviderCheckinOutcome;
+	credit: number;
+	streak: number;
+	message: string;
+	/** ISO-8601 timestamp when the vendor's check-in day turns, or `""` when unknown. */
+	until: string;
 }
 
 /** A question a login flow waits on. `select` answers with an option id. */
@@ -1465,6 +1532,10 @@ export interface Methods {
 	/** New session with a copy of the current branch (pi's /clone). */
 	"sessions.clone": { params: { sessionId: string }; result: { sessionPath: string } };
 	"providers.list": { params: Record<string, never>; result: { providers: ProviderInfo[] } };
+	/** Read plan, quota windows, resets and credits of a signed-in plugin provider (`providers.account`). */
+	"providers.accountUsage": { params: { providerId: string }; result: { usage: ProviderAccountUsage } };
+	/** Claim daily check-in for a signed-in plugin provider (`providers.account`). */
+	"providers.checkin": { params: { providerId: string }; result: { result: ProviderCheckinResult } };
 	/** Start a login; progress and prompts arrive as `auth_flow` events. */
 	"auth.login": { params: { providerId: string; type: AuthType }; result: { flowId: string } };
 	/** Running and recently finished flows (for clients that (re)connect mid-login). */

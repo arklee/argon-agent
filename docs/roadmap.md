@@ -370,6 +370,7 @@
 - [ ] Windows 验收：运行新增 CI，并实机验证中文/空格路径、Git Bash 工具审批、OAuth 回调、MCP 子进程退出、安装/卸载、托盘点击切换及关机/注销时不阻塞（`session-end`）；Windows CI 尚未在本轮运行
 
 - [x] 社区插件开关：设置 → 插件 里启用/停用，首次启用时下载 Bun（进度、失败 URL、换源重试）；下载源可选 GitHub / npmmirror / npmmirror CDN / 自定义 HTTPS 地址，`ARGON_BUN_MIRROR` 可在 backend 固定；保留 SHA-256 校验。可选用 backend 机器上已安装的兼容 Bun（≥ 1.3.14）而不下载。依赖 magpie-pi 0.3.2（`prepareBun` / `bunReady` / `findBun`）。
+- [x] 社区插件账号详情与签到：magpie-pi 0.3.4 暴露插件的 `auth.usage` / `auth.checkin`（嵌入接口 + `/magpie-account` 命令，无需本地补丁）；Argon 增加 `providers.account` 能力与 `providers.accountUsage` / `providers.checkin`，设置 → 提供方 对已登录插件提供方展示套餐、额度窗口/进度、重置倒计时、积分余额及每日签到按钮（退出登录后即拒绝访问，不绕过 pi 登录态）。
 
 - [x] 升级 pi 到 1.7.0：补丁原样可用；`magpie-pi` 的 peer 依赖钉在 `~1.6.0`，会让 npm 再装一份 1.6.1 并把补丁打在旧的那份上，根 `package.json` 用 `overrides` 统一到 1.7.0
 - [x] `npm run smoke` 的 "Write diff" 步骤还在读 D17 之前的 `ToolCallState.diff`，GPT 模型下也不会用 write：改为检查 `diffs`，并接受 write 或 apply_patch

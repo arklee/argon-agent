@@ -10,7 +10,15 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { BunSource, PackageManagerInfo, PluginRuntimeStatus, PluginsStatus, SystemBunInfo } from "@argon/shared";
+import type {
+	BunSource,
+	PackageManagerInfo,
+	PluginRuntimeStatus,
+	PluginsStatus,
+	ProviderAccountUsage,
+	ProviderCheckinResult,
+	SystemBunInfo,
+} from "@argon/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
 	BUN_VERSION,
@@ -115,7 +123,10 @@ export class MagpieHost {
 	}
 
 	constructor(
-		private readonly runtime: Pick<ModelRuntime, "registerNativeProvider" | "unregisterProvider">,
+		private readonly runtime: Pick<
+			ModelRuntime,
+			"registerNativeProvider" | "unregisterProvider" | "getProviderAuthStatus"
+		>,
 		home: string,
 		private readonly onStatus: (status: PluginsStatus) => void,
 		private readonly providersChanged: () => void,
@@ -268,6 +279,44 @@ export class MagpieHost {
 
 	isPluginProvider(providerId: string): boolean {
 		return this.providerIds.has(providerId);
+	}
+
+	accountFeatures(providerId: string): { usage: boolean; checkin: boolean } | undefined {
+		if (!this.providerIds.has(providerId)) return undefined;
+		const found = this.host?.accounts().find((a) => a.providerId === providerId);
+		return found && (found.usage || found.checkin) ? { usage: found.usage, checkin: found.checkin } : undefined;
+	}
+
+	private requireAccountHost(providerId: string, feature: "usage" | "checkin"): Host {
+		if (!this.host || !this.providerIds.has(providerId))
+			throw new RequestError("bad_request", `Plugin provider is not active: ${providerId}`);
+		if (!this.runtime.getProviderAuthStatus(providerId).configured)
+			throw new RequestError("bad_request", `Provider is not signed in: ${providerId}`);
+		const found = this.host.accounts().find((a) => a.providerId === providerId);
+		if (!found?.[feature])
+			throw new RequestError(
+				"bad_request",
+				`${found?.name ?? providerId}'s plugin doesn't ${feature === "usage" ? "report its usage" : "check in"}`,
+			);
+		return this.host;
+	}
+
+	async accountUsage(providerId: string): Promise<ProviderAccountUsage> {
+		const host = this.requireAccountHost(providerId, "usage");
+		try {
+			return await host.usage(providerId);
+		} catch (error) {
+			throw new RequestError("bad_request", error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	async checkin(providerId: string): Promise<ProviderCheckinResult> {
+		const host = this.requireAccountHost(providerId, "checkin");
+		try {
+			return await host.checkin(providerId);
+		} catch (error) {
+			throw new RequestError("bad_request", error instanceof Error ? error.message : String(error));
+		}
 	}
 
 	private async prepare(mirror: string) {

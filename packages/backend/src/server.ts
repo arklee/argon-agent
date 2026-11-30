@@ -97,6 +97,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
 	"providers.list": "free",
+	"providers.accountUsage": "free",
+	"providers.checkin": "free",
 	"auth.login": "free",
 	"auth.flows": "free",
 	"auth.respond": "free",
@@ -435,6 +437,8 @@ export function createHandlers(
 			}
 		},
 		"providers.list": async () => ({ providers: await registry.auth.listProviders() }),
+		"providers.accountUsage": async (params) => ({ usage: await registry.magpie.accountUsage(params.providerId) }),
+		"providers.checkin": async (params) => ({ result: await registry.magpie.checkin(params.providerId) }),
 		"auth.login": async (params) => ({ flowId: registry.auth.start(params.providerId, params.type) }),
 		"auth.flows": async () => ({ flows: registry.auth.list() }),
 		"auth.respond": async (params) => ({
@@ -658,6 +662,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"interaction.ask",
 						"interaction.tui",
 						"subagents",
+						"providers.account",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

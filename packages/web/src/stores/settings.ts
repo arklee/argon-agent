@@ -17,6 +17,8 @@ import type {
 	PluginsStatus,
 	ProjectPiSettings,
 	ProjectSettingsInfo,
+	ProviderAccountUsage,
+	ProviderCheckinResult,
 	ProviderInfo,
 	ProxyStatus,
 	ResourceSettings,
@@ -60,6 +62,15 @@ interface PluginsData {
 	status?: PluginsStatus;
 }
 
+export interface ProviderAccountState {
+	usage?: ProviderAccountUsage;
+	loading?: boolean;
+	error?: string;
+	checkingIn?: boolean;
+	checkin?: ProviderCheckinResult;
+	checkinError?: string;
+}
+
 interface SettingsState {
 	open: boolean;
 	scope: "global" | "project";
@@ -69,6 +80,7 @@ interface SettingsState {
 	/** Project whose settings files are shown under Resources (the active session's cwd). */
 	cwd: string | undefined;
 	providers: ProviderInfo[] | undefined;
+	providerAccounts: Record<string, ProviderAccountState>;
 	flows: Record<string, AuthFlow>;
 	settings: SettingsData | undefined;
 	plugins: PluginsData | undefined;
@@ -101,6 +113,8 @@ interface SettingsState {
 	cancelFlow(flowId: string): Promise<void>;
 	dismissFlow(flowId: string): void;
 	logout(providerId: string): Promise<void>;
+	loadAccountUsage(providerId: string): Promise<void>;
+	checkinProvider(providerId: string): Promise<ProviderCheckinResult | undefined>;
 
 	searchPlugins(query: string): Promise<{ name: string; version: string; description?: string }[]>;
 	changePlugin(action: "install" | "remove", spec: string): Promise<boolean>;
@@ -126,6 +140,7 @@ function errorMessage(error: unknown): string {
 const initial = {
 	scope: "global" as const,
 	providers: undefined,
+	providerAccounts: {},
 	flows: {},
 	settings: undefined,
 	plugins: undefined,
@@ -190,7 +205,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
 	async refreshProviders() {
 		try {
 			const { providers } = await getClient().request("providers.list", {});
-			set({ providers });
+			const signedIn = new Set(providers.filter((p) => p.auth.configured).map((p) => p.id));
+			set((s) => ({
+				providers,
+				providerAccounts: Object.fromEntries(Object.entries(s.providerAccounts).filter(([id]) => signedIn.has(id))),
+			}));
 		} catch (e) {
 			toast.error(t("notifications.loadProviders", { error: errorMessage(e) }));
 		}
@@ -326,8 +345,71 @@ export const useSettings = create<SettingsState>((set, get) => ({
 	async logout(providerId) {
 		try {
 			await getClient().request("auth.logout", { providerId });
+			set((s) => {
+				const providerAccounts = { ...s.providerAccounts };
+				delete providerAccounts[providerId];
+				return { providerAccounts };
+			});
 		} catch (e) {
 			toast.error(errorMessage(e));
+		}
+	},
+	async loadAccountUsage(providerId) {
+		if (!getClient().hasCapability("providers.account")) return;
+		set((s) => ({
+			providerAccounts: {
+				...s.providerAccounts,
+				[providerId]: { ...s.providerAccounts[providerId], loading: true, error: undefined },
+			},
+		}));
+		try {
+			const { usage } = await getClient().request("providers.accountUsage", { providerId });
+			set((s) => ({
+				providerAccounts: {
+					...s.providerAccounts,
+					[providerId]: { ...s.providerAccounts[providerId], usage, loading: false, error: undefined },
+				},
+			}));
+		} catch (e) {
+			set((s) => ({
+				providerAccounts: {
+					...s.providerAccounts,
+					[providerId]: { ...s.providerAccounts[providerId], loading: false, error: errorMessage(e) },
+				},
+			}));
+		}
+	},
+	async checkinProvider(providerId) {
+		if (!getClient().hasCapability("providers.account")) return undefined;
+		set((s) => ({
+			providerAccounts: {
+				...s.providerAccounts,
+				[providerId]: { ...s.providerAccounts[providerId], checkingIn: true, checkinError: undefined },
+			},
+		}));
+		try {
+			const { result } = await getClient().request("providers.checkin", { providerId });
+			set((s) => ({
+				providerAccounts: {
+					...s.providerAccounts,
+					[providerId]: { ...s.providerAccounts[providerId], checkingIn: false, checkin: result },
+				},
+			}));
+			const provider = get().providers?.find((p) => p.id === providerId);
+			if (result.outcome === "claimed" && provider?.accountFeatures?.usage) {
+				void get().loadAccountUsage(providerId);
+			}
+			return result;
+		} catch (e) {
+			const message = errorMessage(e);
+			toast.error(message);
+			set((s) => ({
+				providerAccounts: {
+					...s.providerAccounts,
+					[providerId]: { ...s.providerAccounts[providerId], checkingIn: false, checkinError: message },
+				},
+			}));
+			return undefined;
 		}
 	},
 
