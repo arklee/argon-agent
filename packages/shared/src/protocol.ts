@@ -453,6 +453,16 @@ export interface ArgonProjectSettings {
 	toolPreset?: ToolPresetId;
 	/** New sessions: server name → on/off, over the mcp.json `enabled` default. */
 	mcpServers?: Record<string, boolean>;
+	/**
+	 * Always-allowed tool rules for this project only, added to `ArgonSettings.permissions.rules`
+	 * (never replacing them). `set.permissionRules` replaces the whole list.
+	 */
+	permissionRules?: PermissionRule[];
+	/**
+	 * Hosts sandboxed commands may reach in this project, added to `ArgonSettings.sandbox.allowedDomains`.
+	 * `set.allowedDomains` replaces the whole list.
+	 */
+	allowedDomains?: string[];
 }
 
 /** A `/command` the session accepts: an extension command, a prompt template, or a skill (`skill:<name>`). */

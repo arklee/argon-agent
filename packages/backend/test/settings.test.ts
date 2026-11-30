@@ -141,3 +141,77 @@ it("persists the unified policy and defaults old or invalid settings to OpenAI o
 		rmSync(settings.argonHome, { recursive: true, force: true });
 	}
 });
+
+it("round-trips project policy by canonical path and replaces and unsets both lists", async () => {
+	const settings = await store();
+	const cwd = settings.argonHome;
+	try {
+		const alias = join(cwd, "alias");
+		symlinkSync(cwd, alias, "dir");
+		await settings.addRule({ tool: "global_tool" });
+		await settings.addAllowedDomain("global.example");
+		const initial = {
+			permissionRules: [{ tool: "project_tool" }],
+			allowedDomains: ["project.example"],
+		};
+		await settings.updateProject(alias, initial);
+		const reloaded = new ArgonSettingsStore(cwd);
+		await reloaded.load();
+		expect(reloaded.getProject(cwd)).toEqual(initial);
+		expect(reloaded.allows("global_tool", {}, alias)).toBe(true);
+		expect(reloaded.allows("project_tool", {}, alias)).toBe(true);
+		expect(reloaded.allows("project_tool", {}, join(cwd, "other"))).toBe(false);
+		expect(reloaded.allowedDomainsFor(alias)).toEqual(["global.example", "project.example"]);
+
+		const replacement = {
+			permissionRules: [{ tool: "bash", command: "npm test" }],
+			allowedDomains: ["replacement.example"],
+		};
+		await reloaded.updateProject(cwd, replacement);
+		await reloaded.load();
+		expect(reloaded.getProject(alias)).toEqual(replacement);
+		expect(reloaded.allows("project_tool", {}, alias)).toBe(false);
+		expect(reloaded.allows("bash", { command: "npm test --watch" }, alias)).toBe(true);
+		expect(reloaded.allows("bash", { command: "npm test && echo chained" }, alias)).toBe(false);
+		expect(reloaded.allowedDomainsFor(alias)).toEqual(["global.example", "replacement.example"]);
+
+		await reloaded.updateProject(cwd, {}, ["permissionRules", "allowedDomains"]);
+		await reloaded.load();
+		expect(reloaded.getProject(alias)).toEqual({});
+		expect(reloaded.allows("global_tool", {}, alias)).toBe(true);
+		expect(reloaded.allows("bash", { command: "npm test" }, alias)).toBe(false);
+		expect(reloaded.allowedDomainsFor(alias)).toEqual(["global.example"]);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+it("rejects malformed project policy and ignores invalid lists on load", async () => {
+	const settings = await store();
+	const cwd = settings.argonHome;
+	try {
+		const valid = { permissionRules: [{ tool: "edit" }], allowedDomains: ["example.com"] };
+		await settings.updateProject(cwd, valid);
+		const path = join(cwd, "settings.json");
+		const before = readFileSync(path, "utf8");
+		for (const invalid of [
+			{ permissionRules: null },
+			{ permissionRules: [{ tool: 42 }] },
+			{ permissionRules: [{ tool: "bash", command: 42 }] },
+			{ allowedDomains: "example.com" },
+			{ allowedDomains: ["*"] },
+		]) {
+			await expect(settings.updateProject(cwd, invalid as unknown as typeof valid)).rejects.toThrow("Invalid");
+		}
+		expect(settings.getProject(cwd)).toEqual(valid);
+		expect(readFileSync(path, "utf8")).toBe(before);
+		writeFileSync(
+			path,
+			JSON.stringify({ projects: { [cwd]: { permissionRules: [{ tool: null }], allowedDomains: ["*"] } } }),
+		);
+		await settings.load();
+		expect(settings.getProject(cwd)).toEqual({});
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});

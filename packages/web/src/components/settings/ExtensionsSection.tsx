@@ -10,11 +10,13 @@ import { Switch } from "@/components/ui/switch";
 import { getClient, useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
-/**
- * These extensions call OpenAI endpoints, so `openaiFeatures` picks the models they apply to (decisions D20).
- * apply_patch is not among them: it follows the model family, whatever the provider (D17).
- */
-const OPENAI_EXTENSIONS = ["builtin:codex-compact", "builtin:codex-web-run", "builtin:codex-imagegen"];
+/** OpenAI-only extensions: `openaiFeatures` picks the providers they apply to (decisions D17, D20). */
+const OPENAI_EXTENSIONS = [
+	"builtin:apply-patch",
+	"builtin:codex-compact",
+	"builtin:codex-web-run",
+	"builtin:codex-imagegen",
+];
 
 type Tab = "builtin" | "installed";
 

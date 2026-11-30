@@ -322,6 +322,15 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 	return base;
 }
 
+function isPermissionRule(value: unknown): value is PermissionRule {
+	const rule = value as Partial<PermissionRule> | null | undefined;
+	return typeof rule?.tool === "string" && (rule.command === undefined || typeof rule.command === "string");
+}
+
+function validatePermissionRules(value: unknown): value is PermissionRule[] {
+	return Array.isArray(value) && value.every(isPermissionRule);
+}
+
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
 	if (value?.permissionMode === "auto" || value?.permissionMode === "ask") result.permissionMode = value.permissionMode;
@@ -330,6 +339,8 @@ function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings
 		const entries = Object.entries(value.mcpServers).filter(([, enabled]) => typeof enabled === "boolean");
 		if (entries.length) result.mcpServers = Object.fromEntries(entries);
 	}
+	if (validatePermissionRules(value?.permissionRules)) result.permissionRules = value.permissionRules;
+	if (validateAllowedDomains(value?.allowedDomains)) result.allowedDomains = value.allowedDomains;
 	return result;
 }
 export class ArgonSettingsStore {
@@ -374,9 +385,7 @@ export class ArgonSettingsStore {
 				},
 				permissions: {
 					defaultMode: effectiveMode(permissions.defaultMode === "auto" ? "auto" : "ask", this.support),
-					rules: Array.isArray(permissions.rules)
-						? permissions.rules.filter((r): r is PermissionRule => typeof r?.tool === "string")
-						: [],
+					rules: Array.isArray(permissions.rules) ? permissions.rules.filter(isPermissionRule) : [],
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
 			};
@@ -410,6 +419,8 @@ export class ArgonSettingsStore {
 		if (patch.gptApplyPatch !== undefined && typeof patch.gptApplyPatch !== "boolean")
 			throw new Error("Invalid gptApplyPatch");
 		if (patch.permissions?.defaultMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
+		if (patch.permissions?.rules !== undefined && !validatePermissionRules(patch.permissions.rules))
+			throw new Error("Invalid permissions rules");
 		if (patch.sandbox && !validateAllowedDomains(patch.sandbox.allowedDomains))
 			throw new Error("Invalid sandbox allowedDomains");
 		this.current = {
@@ -442,6 +453,12 @@ export class ArgonSettingsStore {
 		return this.getProject(cwd).toolPreset ?? this.get().defaultToolPreset;
 	}
 
+	allowedDomainsFor(cwd?: string): string[] {
+		const global = this.current.sandbox.allowedDomains;
+		const project = cwd === undefined ? undefined : this.projects.get(canonicalProjectPath(cwd))?.allowedDomains;
+		return project ? [...global, ...project] : global;
+	}
+
 	async updateProject(cwd: string, set: ArgonProjectSettings = {}, unset: (keyof ArgonProjectSettings)[] = []) {
 		if (!cwd?.trim()) throw new Error("cwd is required");
 		if (set.permissionMode !== undefined && set.permissionMode !== "auto" && set.permissionMode !== "ask")
@@ -454,12 +471,16 @@ export class ArgonSettingsStore {
 				Object.values(set.mcpServers).some((enabled) => typeof enabled !== "boolean"))
 		)
 			throw new Error("mcpServers must map names to booleans");
+		if (set.permissionRules !== undefined && !validatePermissionRules(set.permissionRules))
+			throw new Error("Invalid permissionRules");
+		if (set.allowedDomains !== undefined && !validateAllowedDomains(set.allowedDomains))
+			throw new Error("Invalid sandbox allowedDomains");
 		if (set.permissionMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
 		const key = canonicalProjectPath(cwd);
 		const existing = this.getProject(key);
 		for (const field of unset) delete existing[field];
 		const next = projectValues({ ...existing, ...set });
-		if (Object.keys(next).length) this.projects.set(key, next);
+		if (Object.keys(next).length) this.projects.set(key, structuredClone(next));
 		else this.projects.delete(key);
 		await this.save();
 	}
@@ -488,15 +509,19 @@ export class ArgonSettingsStore {
 		await this.update({ permissions: { ...this.current.permissions, rules: [...rules, rule] } });
 	}
 
-	allows(toolName: string, input: unknown): boolean {
+	allows(toolName: string, input: unknown, cwd?: string): boolean {
 		const command = toolName === "bash" ? commandOf(input) : undefined;
 		// "npm test && rm -rf ~" starts with "npm test ": never let a prefix rule cover a compound command.
 		if (command !== undefined && SHELL_META.test(command)) return false;
-		return this.current.permissions.rules.some((rule) => {
+		const matches = (rule: PermissionRule) => {
 			if (rule.tool !== toolName) return false;
 			if (rule.command === undefined) return toolName !== "bash";
 			return command !== undefined && (command === rule.command || command.startsWith(`${rule.command} `));
-		});
+		};
+		return (
+			this.current.permissions.rules.some(matches) ||
+			(cwd !== undefined && this.projects.get(canonicalProjectPath(cwd))?.permissionRules?.some(matches) === true)
+		);
 	}
 }
 

@@ -535,6 +535,19 @@ export const en = {
 		unpin: "Unpin",
 	},
 	settings: {
+		appearance: {
+			title: "Appearance",
+			description: "Language, theme, fonts and process folding. Saved on this device only.",
+		},
+		about: {
+			title: "About",
+			description: "Version information, app updates and the connected backend.",
+			backend: "Backend",
+			environment: "Environment",
+			host: "Host",
+			argonVersion: "Argon backend version",
+			piVersion: "pi version",
+		},
 		subagents: {
 			title: "Subagents",
 			description: "Configure default capabilities and per-agent model or thinking overrides for subagents.",
@@ -782,7 +795,6 @@ export const en = {
 			template: "Start from",
 			templateCustom: "Custom endpoint",
 		},
-		backend: "Backend: {{name}}",
 		general: {
 			agentEnvironment: "Agent environment",
 			agentEnvironmentFailed:
@@ -805,7 +817,7 @@ export const en = {
 				"Shell run once at service start to read PATH, nvm, conda and the like. Empty: the account’s shell.",
 			openaiFeatures: "Applies to",
 			openaiFeaturesDescription:
-				"The extensions below call OpenAI endpoints. OpenAI only turns them on when the current model’s provider is openai or openai-codex; All models also turns them on for other providers, which still need supported endpoints and credentials.",
+				"The extensions below are built for OpenAI models and endpoints. OpenAI only turns them on when the current model’s provider is openai or openai-codex; All models also turns them on for other providers, which still need supported endpoints and credentials.",
 			openaiFeaturesOff: "Always off",
 			openaiFeaturesOn: "All models",
 			openaiFeaturesAuto: "OpenAI only",
@@ -942,6 +954,14 @@ export const en = {
 			},
 		},
 		permissions: {
+			moveToProject: "Allow in this project only",
+			noProjectRules: "None yet. Use the button next to a global rule to limit it to this project.",
+			noProjectHosts: "None yet. Use the button next to a global host to limit it to this project.",
+			defaults: "Defaults",
+			projectRules: "Always allowed in this project",
+			globalRulesInherited: "Global rules (also apply here)",
+			projectHosts: "Hosts allowed in this project",
+			globalHostsInherited: "Global hosts (also apply here)",
 			allowedHosts: "Allowed network hosts",
 			allowedHostsDescription: "Sandboxed commands may connect to these hosts without asking.",
 			alwaysAllowed: "Always allowed",
@@ -953,7 +973,8 @@ export const en = {
 			defaultMode: "Default sandbox mode",
 			defaultModeDescription:
 				"Saved for new sessions. Ask runs commands in a sandbox and asks when access outside it is needed. Run everything disables the sandbox.",
-			description: "When Argon asks before the agent runs a tool.",
+			description:
+				"Tool preset and approval mode for new sessions, and always-allowed rules. Set globally or per project.",
 			everyCall: "Every call",
 			noHosts: "Nothing yet. Choose “Always allow” on a network request to add a host.",
 			noRules: "Nothing yet. Choose “Always allow” on an approval request to add a rule.",
@@ -1100,8 +1121,8 @@ export const en = {
 			tabInstalledCount: "Installed · {{count}}",
 			openai: "OpenAI-only",
 			applyPatchDescription:
-				"GPT-5 and later edit files with one patch tool instead of edit and write; other models are unaffected. Takes effect from the next turn.",
-			openaiAllDisabled: "All three extensions below are off, so this setting has no effect.",
+				"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
+			openaiAllDisabled: "All extensions below are off, so this setting has no effect.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
 			standaloneDescription:
@@ -1116,8 +1137,7 @@ export const en = {
 				"Permissions, sandboxing, diff persistence and the GUI bridge are managed by Argon, not by these switches. Loading errors appear in each conversation's diagnostics.",
 		},
 		resources: {
-			description:
-				"Packages, extensions, skills and prompt templates loaded into sessions, and the search tools on the backend machine.",
+			description: "Packages, extensions, skills and prompt templates sessions load (read-only).",
 			extensions: "Extensions",
 			global: "Global",
 			packages: "Packages",
@@ -1127,7 +1147,7 @@ export const en = {
 			readOnlyAndOpenSession:
 				"The lists above are read-only for now: edit the settings files on the backend machine. Open a session to see a project's resources.",
 			skills: "Skills",
-			title: "Resources",
+			title: "Loaded resources",
 		},
 		title: "Settings",
 	},

@@ -306,6 +306,8 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - 对话里的开关直接改 mcp.json（现状）：一个对话的选择影响所有对话。
 - 扩展补丁导出 `loadMcpConfig`：按文件 URL 引入即可，不必扩大补丁。
 
+**2026-11-30 补充：项目级权限。** `ArgonProjectSettings` 新增可选的 `permissionRules` 和 `allowedDomains`，与全局的规则、域名取并集（只增不减）。审批卡片的“始终允许”仍写全局；设置页在项目范围下可以把某条全局规则或域名改为只在本项目生效。沙箱代理无法区分并发命令属于哪个会话时，只用全局域名。新增可选字段，不升协议版本。
+
 ## D17. GPT 用 apply_patch 修改文件
 
 **状态**：设计于 2026-11-28。调研见 [tool-modes-comparison.md](tool-modes-comparison.md)。
@@ -321,6 +323,8 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 5. **按模型切换，与工具预设并列。** `isGpt5Family`（规则参考 opencode：id 包含 `gpt-`，排除 gpt-4 和 oss）为真且 `ArgonSettings.gptApplyPatch` 打开（默认打开）时，激活 `apply_patch`，停用 edit / write；其他情况反过来，但只恢复由这一步停用的工具。加载会话、切换预设、切换模型、reload、修改设置之后都会重新核对一次；正在运行时就等这一轮结束，所以从下一轮开始生效。
 
    **2026-11-29 修订：去掉独立开关。** `gptApplyPatch` 和 `builtin:apply-patch` 的扩展开关效果相同（没注册 `apply_patch` 时本来就不会切换），设置页只保留扩展开关。apply-patch 不归入 OpenAI 专属组，也不受 `openaiFeatures` 控制：它是否适用取决于模型族，与 provider 无关，经 OpenRouter 等使用的 GPT-5 同样适用。backend 仍认 `gptApplyPatch`，兼容旧客户端，启动时把 `false` 迁移成停用该扩展，再写回 `true`。协议不变，不升版本。
+
+   **2026-11-30 修订：改为按 provider 切换，归入 OpenAI 专属组。** 不再用 `isGpt5Family` 按模型族判断，改为和 D20 的其他 OpenAI 专属扩展一样由 `openaiFeatures` 决定：`openai` 时仅当前模型 provider 为 `openai` / `openai-codex` 才激活 `apply_patch`，`on` 时对所有模型激活。代价是经 OpenRouter 等第三方 provider 使用的 GPT-5 默认不再用补丁工具，需要时改成“所有模型”。好处是设置页只有一套规则，用户不必理解“按模型族”和“按 provider”的区别。切换时机（下一轮生效）和只恢复由这一步停用的工具的规则不变。
 
 **考虑过的方案**：
 

@@ -61,8 +61,9 @@ import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { InteractionBroker } from "./interactions.ts";
 import { log } from "./log.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
-import { activeToolNames, isGpt5Family } from "./model-family.ts";
+import { activeToolNames } from "./model-family.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
+import { openaiFeaturesEnabled } from "./openai-features.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
 import {
 	createPermissionExtension,
@@ -476,6 +477,7 @@ export class ManagedSession {
 								if (!self) throw new Error("Session not ready");
 								return {
 									id: self.state.sessionId,
+									cwd: self.state.cwd,
 									broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
 									allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
 								};
@@ -1155,9 +1157,10 @@ export class ManagedSession {
 	private applyToolSet(preset = this.appliedToolPreset): void {
 		const active = this.session.getActiveToolNames();
 		const registered = this.session.getAllTools().map(({ name }) => name);
+		const settings = this.settings?.get();
 		const patchMode =
-			(this.settings?.get().gptApplyPatch ?? true) &&
-			isGpt5Family(this.session.model?.id ?? "") &&
+			(settings?.gptApplyPatch ?? true) &&
+			openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider) &&
 			registered.includes("apply_patch");
 		if (patchMode) for (const name of ["edit", "write"]) if (active.includes(name)) this.patchRemovedTools.add(name);
 		const next = activeToolNames(active, {
@@ -1908,7 +1911,8 @@ export class ManagedSession {
 		if (safeBuiltin || (unsandboxed ? this.unsandboxedBashAllowed : this.sessionAllowedTools.has(check.toolName))) {
 			return { allow: true, waited: false };
 		}
-		if (!unsandboxed && this.settings?.allows(check.toolName, check.input)) return { allow: true, waited: false };
+		if (!unsandboxed && this.settings?.allows(check.toolName, check.input, this.state.cwd))
+			return { allow: true, waited: false };
 		const suggestedRule = unsandboxed ? undefined : suggestRule(check.toolName, check.input);
 		const approvalBroker = this.subagentConfig ? this.subagentConfig.parentBroker : this.broker;
 		const subagentTag = this.subagentConfig

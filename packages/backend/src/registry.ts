@@ -261,7 +261,7 @@ export class SessionRegistry {
 		}
 		if (update.argon?.openaiFeatures !== undefined) refreshWebSearchExposure(this.options.settings);
 		if (update.argon?.openaiFeatures !== undefined) refreshImagegenExposure(this.options.settings);
-		if (update.argon?.gptApplyPatch !== undefined)
+		if (update.argon?.gptApplyPatch !== undefined || update.argon?.openaiFeatures !== undefined)
 			for (const session of this.sessions.values()) session.refreshToolSet();
 	}
 

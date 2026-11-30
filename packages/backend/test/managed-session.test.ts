@@ -32,7 +32,7 @@ async function loadSession(
 		diagnostics?: AgentSessionRuntimeDiagnostic[];
 		setup?: (sessionManager: SessionManager) => void;
 		activeTools?: string[];
-		modelId?: string;
+		model?: { id: string; provider: string };
 		defaultPreset?: string;
 		sandboxSupported?: boolean;
 		toolSources?: Record<string, string>;
@@ -62,7 +62,7 @@ async function loadSession(
 		services: { settingsManager },
 		session: {
 			sessionId: sessionManager.getSessionId(),
-			model: options.modelId ? { id: options.modelId } : undefined,
+			model: options.model,
 			getActiveToolNames: () => activeTools,
 			setActiveToolsByName,
 			sessionManager,
@@ -765,7 +765,7 @@ it("loads stored ask as auto on unsupported platforms and rejects switching back
 it("reconciles model/settings changes only when idle and remembers disabled edits", async () => {
 	const { managed, emit, settings, setActiveToolsByName } = await loadSession({
 		activeTools: ["read", "edit"],
-		modelId: "gpt-6-astra",
+		model: { provider: "openai", id: "gpt-4o" },
 		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
 	});
 	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
@@ -781,19 +781,35 @@ it("reconciles model/settings changes only when idle and remembers disabled edit
 it("defers model-driven switching until agent_settled", async () => {
 	const { managed, session, emit, setActiveToolsByName } = await loadSession({
 		activeTools: ["read", "edit", "write"],
-		modelId: "claude-opus",
+		model: { provider: "openrouter", id: "gpt-6-astra" },
 		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
 	});
 	session.setModel = async (model: unknown) => {
 		session.model = model;
 	};
-	const runtime = { getModel: (_provider: string, id: string) => ({ id }) } as unknown as ModelRuntime;
+	const runtime = { getModel: (provider: string, id: string) => ({ provider, id }) } as unknown as ModelRuntime;
 	emit({ type: "agent_start" });
-	await managed.setModel({ provider: "openai", id: "gpt-6-astra" }, runtime);
+	await managed.setModel({ provider: "openai-codex", id: "gpt-6-astra" }, runtime);
 	expect(setActiveToolsByName).not.toHaveBeenCalled();
 	emit({ type: "agent_settled", aborted: false });
 	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
-	await managed.setModel({ provider: "anthropic", id: "claude-opus" }, runtime);
+	await managed.setModel({ provider: "openrouter", id: "gpt-6-astra" }, runtime);
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
+});
+
+it("reconciles patch tools when the OpenAI feature policy changes", async () => {
+	const { managed, settings, setActiveToolsByName } = await loadSession({
+		activeTools: ["read", "edit", "write"],
+		model: { provider: "anthropic", id: "claude-opus" },
+		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
+	});
+	expect(setActiveToolsByName).not.toHaveBeenCalled();
+	const initialSettings = settings.get();
+	const getSettings = vi.spyOn(settings, "get").mockReturnValue({ ...initialSettings, openaiFeatures: "on" });
+	managed.refreshToolSet();
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
+	getSettings.mockReturnValue(initialSettings);
+	managed.refreshToolSet();
 	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
 });
 

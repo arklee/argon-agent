@@ -21,6 +21,7 @@ import type { ArgonSettingsStore } from "./settings.ts";
 
 export interface SandboxSession {
 	id: string;
+	cwd: string;
 	broker: InteractionBroker;
 	allowedDomains: Set<string>;
 }
@@ -114,10 +115,12 @@ export class ArgonSandbox {
 				`Sandbox network request for ${host}: ambiguous session attribution; using most recently started command`,
 			);
 		if (!call) return false;
-		// Keep global and session grants out of the global srt allowlist: settings changes apply live,
-		// and a session-only grant cannot accidentally become a global grant.
+		// Resolve grants at request time. Project grants require a single active session
+		// because the shared proxy cannot identify which command sent the request.
 		if (
-			this.settings.get().sandbox.allowedDomains.some((pattern) => domainMatches(host, pattern, port)) ||
+			this.settings
+				.allowedDomainsFor(ambiguous ? undefined : call.session.cwd)
+				.some((pattern) => domainMatches(host, pattern, port)) ||
 			call.session.allowedDomains.has(host)
 		)
 			return true;

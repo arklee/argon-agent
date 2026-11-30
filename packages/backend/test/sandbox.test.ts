@@ -113,7 +113,7 @@ function session(id: string, answer: "allow" | "allow_session" | "allow_always" 
 		},
 		onResolved() {},
 	});
-	return { id, broker, allowedDomains: new Set<string>(), requested };
+	return { id, cwd: process.cwd(), broker, allowedDomains: new Set<string>(), requested };
 }
 
 it("attributes concurrent commands by session, with latest-start fallback", () => {
@@ -220,4 +220,33 @@ it("rejects unsupported ask updates as protocol bad_request before touching a se
 	await expect(
 		handlers["settings.update"]({ argon: { permissions: { defaultMode: "ask", rules: [] } } }, {} as never),
 	).rejects.toMatchObject({ code: "bad_request" });
+});
+
+it("adds live project domain grants to global grants for the attributed session", async () => {
+	const { argon, cwd, temp } = fixture();
+	const settings = new ArgonSettingsStore(argon);
+	const sandbox = new ArgonSandbox(settings);
+	await settings.addAllowedDomain("global.example");
+	const project = { ...session("project"), cwd };
+	const endProject = sandbox.attribution.start({ session: project, toolCallId: "project" });
+	await settings.updateProject(cwd, { allowedDomains: ["*.project.example:8443"] });
+	expect(await sandbox.askNetwork("global.example")).toBe(true);
+	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(true);
+	expect(project.requested).not.toHaveBeenCalled();
+	expect(await sandbox.askNetwork("api.project.example", 443)).toBe(false);
+
+	const other = { ...session("other"), cwd: temp };
+	const endOther = sandbox.attribution.start({ session: other, toolCallId: "other" });
+	const endLatest = sandbox.attribution.start({ session: project, toolCallId: "latest" });
+	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
+	expect(await sandbox.askNetwork("global.example")).toBe(true);
+	endLatest();
+	endProject();
+	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
+	endOther();
+
+	sandbox.attribution.start({ session: project, toolCallId: "after-unset" });
+	await settings.updateProject(cwd, {}, ["allowedDomains"]);
+	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
+	expect(await sandbox.askNetwork("global.example")).toBe(true);
 });

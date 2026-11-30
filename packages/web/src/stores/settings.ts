@@ -35,6 +35,7 @@ const PLUGIN_CHANGE_TIMEOUT_MS = 10 * 60_000;
 
 export type SettingsSection =
 	| "general"
+	| "appearance"
 	| "accounts"
 	| "mcp"
 	| "permissions"
@@ -42,7 +43,8 @@ export type SettingsSection =
 	| "resources"
 	| "extensions"
 	| "subagents"
-	| "archived";
+	| "archived"
+	| "about";
 
 interface SettingsData {
 	project?: ProjectSettingsInfo;
@@ -506,7 +508,7 @@ function notifyToolFailures(status: SearchToolsStatus): void {
 		id: "search-tools-failed",
 		description: t("settings.tools.failedToastDescription"),
 		duration: 15_000,
-		action: { label: t("settings.tools.openSettings"), onClick: () => openSettings("resources") },
+		action: { label: t("settings.tools.openSettings"), onClick: () => openSettings("general") },
 	});
 }
 

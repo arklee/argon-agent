@@ -9,9 +9,12 @@ import type {
 import {
 	Archive,
 	Bot,
+	FolderInput,
 	FolderTree,
+	Info,
 	KeyRound,
 	type LucideIcon,
+	Palette,
 	Plug,
 	Puzzle,
 	RotateCcw,
@@ -59,14 +62,16 @@ import { type SettingsSection, useSettings } from "@/stores/settings";
 
 const SECTIONS: { id: SettingsSection; icon: LucideIcon }[] = [
 	{ id: "general", icon: SlidersHorizontal },
+	{ id: "appearance", icon: Palette },
 	{ id: "accounts", icon: KeyRound },
-	{ id: "mcp", icon: Plug },
-	{ id: "permissions", icon: ShieldCheck },
 	{ id: "plugins", icon: Store },
+	{ id: "permissions", icon: ShieldCheck },
+	{ id: "mcp", icon: Plug },
 	{ id: "extensions", icon: Puzzle },
 	{ id: "subagents", icon: Bot },
 	{ id: "resources", icon: FolderTree },
 	{ id: "archived", icon: Archive },
+	{ id: "about", icon: Info },
 ];
 
 export function SettingsDialog() {
@@ -75,7 +80,6 @@ export function SettingsDialog() {
 	const section = useSettings((s) => s.section);
 	const setSection = useSettings((s) => s.setSection);
 	const close = useSettings((s) => s.close);
-	const environment = useApp((s) => s.environment);
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && close()}>
@@ -97,12 +101,6 @@ export function SettingsDialog() {
 							{t(`settings.${id}.title`)}
 						</button>
 					))}
-					<div className="flex-1" />
-					{environment && (
-						<p className="truncate px-2 text-xs text-muted-foreground" title={environment.homeDir}>
-							{t("settings.backend", { name: environment.name })}
-						</p>
-					)}
 				</nav>
 				<div className="flex min-w-0 flex-1 flex-col">
 					<header className="border-b px-6 py-4 pr-12">
@@ -111,6 +109,7 @@ export function SettingsDialog() {
 					</header>
 					<div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
 						{section === "general" && <GeneralSection />}
+						{section === "appearance" && <AppearanceSection />}
 						{section === "accounts" && <AccountsSection />}
 						{section === "mcp" && <McpSection />}
 						{section === "permissions" && <PermissionsSection />}
@@ -119,6 +118,7 @@ export function SettingsDialog() {
 						{section === "subagents" && <SubagentsSection />}
 						{section === "resources" && <ResourcesSection />}
 						{section === "archived" && <ArchivedSection />}
+						{section === "about" && <AboutSection />}
 					</div>
 				</div>
 			</DialogContent>
@@ -393,89 +393,83 @@ function ProjectScopeNote() {
 }
 
 function GeneralSection() {
-	const { t } = useTranslation();
-	const [preference, setPreference] = useState(getLanguagePreference);
-	const theme = useThemePreference();
-	const processFold = useProcessFold();
 	const scope = useSettings((s) => s.scope);
 	return (
 		<>
 			<ScopeSwitch />
-			{scope === "project" ? (
-				<ProjectScopeNote />
-			) : (
-				<Group title={t("settings.general.appearance")}>
-					<Row label={t("settings.general.language")}>
-						<Choice<LanguagePreference>
-							ariaLabel={t("settings.general.language")}
-							value={preference}
-							options={[
-								{ value: "system", label: t("settings.general.systemLanguage") },
-								{ value: "en", label: t("settings.general.english") },
-								{ value: "zh-CN", label: t("settings.general.simplifiedChinese") },
-							]}
-							onChange={(value) => {
-								setPreference(value);
-								void setLanguagePreference(value);
-							}}
-						/>
-					</Row>
-					<Row label={t("settings.general.theme")}>
-						<Choice<ThemePreference>
-							ariaLabel={t("settings.general.theme")}
-							value={theme}
-							options={[
-								{ value: "system", label: t("settings.general.themeSystem") },
-								{ value: "light", label: t("settings.general.themeLight") },
-								{ value: "dark", label: t("settings.general.themeDark") },
-							]}
-							onChange={setThemePreference}
-						/>
-					</Row>
-					<Row
-						label={t("settings.general.processFold")}
-						description={t(`settings.general.processFoldDescription.${processFold}`)}
-					>
-						<Choice<ProcessFold>
-							ariaLabel={t("settings.general.processFold")}
-							value={processFold}
-							options={[
-								{ value: "auto", label: t("settings.general.processFoldAuto") },
-								{ value: "expanded", label: t("settings.general.processFoldExpanded") },
-								{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
-							]}
-							onChange={setProcessFold}
-						/>
-					</Row>
-					{(["ui", "content", "code"] as const).map((role) => (
-						<Row
-							key={role}
-							label={t(`settings.general.font.${role}`)}
-							description={t(`settings.general.fontDescription.${role}`)}
-						>
-							<FontInput role={role} />
-						</Row>
-					))}
-				</Group>
-			)}
+			{scope === "project" && <ProjectScopeNote />}
 			<GeneralDefaults />
 		</>
+	);
+}
+
+function AppearanceSection() {
+	const { t } = useTranslation();
+	const [preference, setPreference] = useState(getLanguagePreference);
+	const theme = useThemePreference();
+	const processFold = useProcessFold();
+	return (
+		<Group title={t("settings.general.appearance")}>
+			<Row label={t("settings.general.language")}>
+				<Choice<LanguagePreference>
+					ariaLabel={t("settings.general.language")}
+					value={preference}
+					options={[
+						{ value: "system", label: t("settings.general.systemLanguage") },
+						{ value: "en", label: t("settings.general.english") },
+						{ value: "zh-CN", label: t("settings.general.simplifiedChinese") },
+					]}
+					onChange={(value) => {
+						setPreference(value);
+						void setLanguagePreference(value);
+					}}
+				/>
+			</Row>
+			<Row label={t("settings.general.theme")}>
+				<Choice<ThemePreference>
+					ariaLabel={t("settings.general.theme")}
+					value={theme}
+					options={[
+						{ value: "system", label: t("settings.general.themeSystem") },
+						{ value: "light", label: t("settings.general.themeLight") },
+						{ value: "dark", label: t("settings.general.themeDark") },
+					]}
+					onChange={setThemePreference}
+				/>
+			</Row>
+			<Row
+				label={t("settings.general.processFold")}
+				description={t(`settings.general.processFoldDescription.${processFold}`)}
+			>
+				<Choice<ProcessFold>
+					ariaLabel={t("settings.general.processFold")}
+					value={processFold}
+					options={[
+						{ value: "auto", label: t("settings.general.processFoldAuto") },
+						{ value: "expanded", label: t("settings.general.processFoldExpanded") },
+						{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
+					]}
+					onChange={setProcessFold}
+				/>
+			</Row>
+			{(["ui", "content", "code"] as const).map((role) => (
+				<Row
+					key={role}
+					label={t(`settings.general.font.${role}`)}
+					description={t(`settings.general.fontDescription.${role}`)}
+				>
+					<FontInput role={role} />
+				</Row>
+			))}
+		</Group>
 	);
 }
 
 function GeneralDefaults() {
 	const { t } = useTranslation();
 	const { project, values: pi, update } = useScopedPi();
-	const argon = useSettings((s) => s.settings?.argon);
 	const updatePi = useSettings((s) => s.updatePi);
-	const updateArgon = useSettings((s) => s.updateArgon);
-	const argonProject = useSettings((s) => s.settings?.argonProject);
-	const updateArgonProject = useSettings((s) => s.updateArgonProject);
-	const presets = useApp((s) => s.toolPresets);
-	const sandbox = useApp((s) => s.environment?.sandbox);
-	const sandboxSupported = sandbox?.supported !== false;
 	if (!pi) return <Loading />;
-	// In project scope, tool preset and permission mode are the project's private Argon settings (D16).
 	const global = project === undefined;
 	const queueModes = [
 		{ value: "one-at-a-time", label: t("settings.general.oneAtATime") },
@@ -511,46 +505,6 @@ function GeneralDefaults() {
 					<EnabledModels />
 				</ScopedRow>
 			</Group>
-			{argon && (
-				<Group title={t("settings.general.toolsAndPermissions")}>
-					<OverrideRow
-						label={t("settings.general.toolPreset")}
-						description={t("settings.general.toolPresetDescription")}
-						isSet={!global && argonProject?.toolPreset !== undefined}
-						onReset={() => void updateArgonProject({}, ["toolPreset"])}
-					>
-						<Choice
-							value={(global ? undefined : argonProject?.toolPreset) ?? argon.defaultToolPreset}
-							options={presets.map((preset) => ({ value: preset.id, label: presetLabel(preset.id, presets, t) }))}
-							onChange={(toolPreset) =>
-								void (global ? updateArgon({ defaultToolPreset: toolPreset }) : updateArgonProject({ toolPreset }))
-							}
-						/>
-					</OverrideRow>
-					<OverrideRow
-						label={t("settings.permissions.defaultMode")}
-						description={
-							sandboxSupported ? t("settings.permissions.defaultModeDescription") : t("chat.sandboxUnavailable")
-						}
-						isSet={!global && argonProject?.permissionMode !== undefined}
-						onReset={() => void updateArgonProject({}, ["permissionMode"])}
-					>
-						<Choice
-							ariaLabel={t("settings.permissions.defaultMode")}
-							value={(global ? undefined : argonProject?.permissionMode) ?? argon.permissions.defaultMode}
-							options={[
-								{ value: "ask", label: t("chat.askChanges"), disabled: !sandboxSupported },
-								{ value: "auto", label: t("chat.runEverything") },
-							]}
-							onChange={(defaultMode) =>
-								void (global
-									? updateArgon({ permissions: { ...argon.permissions, defaultMode } })
-									: updateArgonProject({ permissionMode: defaultMode }))
-							}
-						/>
-					</OverrideRow>
-				</Group>
-			)}
 			<Group title={t("settings.general.conversation")}>
 				<ScopedRow
 					settingKey="steeringMode"
@@ -637,8 +591,8 @@ function GeneralDefaults() {
 				</ScopedRow>
 				{global && <AgentEnvironmentRows />}
 			</Group>
+			{global && <SearchToolsSection />}
 			{global && <ProxySettingsGroup />}
-			{global && <DesktopUpdatesGroup />}
 			{global && (
 				<Group title={t("settings.general.projects")}>
 					<Row label={t("settings.general.trustNew")} description={t("settings.general.trustNewDescription")}>
@@ -738,79 +692,221 @@ export function describeRule(rule: PermissionRule): string {
 	return rule.tool === "bash" ? t("settings.permissions.anyBash") : rule.tool;
 }
 
+function RuleList({
+	rules,
+	empty,
+	onRemove,
+	onMove,
+}: {
+	rules: PermissionRule[];
+	empty?: string;
+	onRemove?: (rule: PermissionRule) => void;
+	onMove?: (rule: PermissionRule) => void;
+}) {
+	const { t } = useTranslation();
+	if (rules.length === 0)
+		return <p className="py-4 text-sm text-muted-foreground">{empty ?? t("settings.permissions.noRules")}</p>;
+	return rules.map((rule) => (
+		<div key={`${rule.tool}\0${rule.command ?? ""}`} className="flex items-center gap-3 py-2.5">
+			<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{rule.tool}</span>
+			<span className="min-w-0 flex-1 truncate font-mono text-sm" title={describeRule(rule)}>
+				{rule.command !== undefined ? (
+					<>
+						{rule.command}
+						<span className="text-muted-foreground"> …</span>
+					</>
+				) : (
+					<span className="font-sans text-muted-foreground">{t("settings.permissions.everyCall")}</span>
+				)}
+			</span>
+			{onMove && (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("settings.permissions.moveToProject")}
+					title={t("settings.permissions.moveToProject")}
+					onClick={() => onMove(rule)}
+				>
+					<FolderInput />
+				</Button>
+			)}
+			{onRemove && (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("settings.permissions.remove", { rule: describeRule(rule) })}
+					onClick={() => onRemove(rule)}
+				>
+					<Trash2 />
+				</Button>
+			)}
+		</div>
+	));
+}
+
+function HostList({
+	hosts,
+	empty,
+	onRemove,
+	onMove,
+}: {
+	hosts: string[];
+	empty?: string;
+	onRemove?: (host: string) => void;
+	onMove?: (host: string) => void;
+}) {
+	const { t } = useTranslation();
+	if (hosts.length === 0)
+		return <p className="py-4 text-sm text-muted-foreground">{empty ?? t("settings.permissions.noHosts")}</p>;
+	return hosts.map((host) => (
+		<div key={host} className="flex items-center gap-3 py-2.5">
+			<span className="min-w-0 flex-1 truncate font-mono text-sm" title={host}>
+				{host}
+			</span>
+			{onMove && (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("settings.permissions.moveToProject")}
+					title={t("settings.permissions.moveToProject")}
+					onClick={() => onMove(host)}
+				>
+					<FolderInput />
+				</Button>
+			)}
+			{onRemove && (
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("settings.permissions.removeHost", { host })}
+					onClick={() => onRemove(host)}
+				>
+					<Trash2 />
+				</Button>
+			)}
+		</div>
+	));
+}
+
+const sameRule = (a: PermissionRule, b: PermissionRule) => a.tool === b.tool && a.command === b.command;
+
 function PermissionsSection() {
 	const { t } = useTranslation();
 	const argon = useSettings((s) => s.settings?.argon);
 	const updateArgon = useSettings((s) => s.updateArgon);
+	const scope = useSettings((s) => s.scope);
+	const argonProject = useSettings((s) => s.settings?.argonProject);
+	const updateArgonProject = useSettings((s) => s.updateArgonProject);
+	const presets = useApp((s) => s.toolPresets);
 	const sandbox = useApp((s) => s.environment?.sandbox);
 	if (!argon) return <Loading />;
+	const project = scope === "project";
 	const { permissions } = argon;
 	// Older backends do not report sandbox support (or the policy); assume support as before.
 	const sandboxSupported = sandbox?.supported !== false;
-	const allowedDomains = argon.sandbox?.allowedDomains ?? [];
-	const removeHost = (host: string) =>
-		void updateArgon({ sandbox: { ...argon.sandbox, allowedDomains: allowedDomains.filter((h) => h !== host) } });
-	const remove = (rule: PermissionRule) =>
-		void updateArgon({
-			permissions: {
-				...permissions,
-				rules: permissions.rules.filter((r) => r.tool !== rule.tool || r.command !== rule.command),
-			},
-		});
+	const globalHosts = argon.sandbox?.allowedDomains ?? [];
+	const projectRules = argonProject?.permissionRules ?? [];
+	const projectHosts = argonProject?.allowedDomains ?? [];
+	const removeGlobalRule = (rule: PermissionRule) =>
+		void updateArgon({ permissions: { ...permissions, rules: permissions.rules.filter((r) => !sameRule(r, rule)) } });
+	const removeGlobalHost = (host: string) =>
+		void updateArgon({ sandbox: { ...argon.sandbox, allowedDomains: globalHosts.filter((h) => h !== host) } });
+	const removeProjectRule = (rule: PermissionRule) => {
+		const next = projectRules.filter((r) => !sameRule(r, rule));
+		void (next.length > 0
+			? updateArgonProject({ permissionRules: next })
+			: updateArgonProject({}, ["permissionRules"]));
+	};
+	const removeProjectHost = (host: string) => {
+		const next = projectHosts.filter((h) => h !== host);
+		void (next.length > 0 ? updateArgonProject({ allowedDomains: next }) : updateArgonProject({}, ["allowedDomains"]));
+	};
+	// "Always allow" saves globally; in project scope a global grant can be narrowed to this project.
+	const moveRule = async (rule: PermissionRule) => {
+		await updateArgonProject({ permissionRules: [...projectRules.filter((r) => !sameRule(r, rule)), rule] });
+		removeGlobalRule(rule);
+	};
+	const moveHost = async (host: string) => {
+		await updateArgonProject({ allowedDomains: [...projectHosts.filter((h) => h !== host), host] });
+		removeGlobalHost(host);
+	};
 	return (
 		<>
-			<Group title={t("settings.permissions.alwaysAllowed")}>
-				{permissions.rules.length === 0 ? (
-					<p className="py-4 text-sm text-muted-foreground">{t("settings.permissions.noRules")}</p>
-				) : (
-					permissions.rules.map((rule) => (
-						<div key={`${rule.tool}\0${rule.command ?? ""}`} className="flex items-center gap-3 py-2.5">
-							<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{rule.tool}</span>
-							<span className="min-w-0 flex-1 truncate font-mono text-sm" title={describeRule(rule)}>
-								{rule.command !== undefined ? (
-									<>
-										{rule.command}
-										<span className="text-muted-foreground"> …</span>
-									</>
-								) : (
-									<span className="font-sans text-muted-foreground">{t("settings.permissions.everyCall")}</span>
-								)}
-							</span>
-							<Button
-								variant="ghost"
-								size="icon-xs"
-								aria-label={t("settings.permissions.remove", { rule: describeRule(rule) })}
-								onClick={() => remove(rule)}
-							>
-								<Trash2 />
-							</Button>
-						</div>
-					))
-				)}
+			<ScopeSwitch />
+			<Group title={t("settings.permissions.defaults")}>
+				<OverrideRow
+					label={t("settings.general.toolPreset")}
+					description={t("settings.general.toolPresetDescription")}
+					isSet={project && argonProject?.toolPreset !== undefined}
+					onReset={() => void updateArgonProject({}, ["toolPreset"])}
+				>
+					<Choice
+						value={(project ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset}
+						options={presets.map((preset) => ({ value: preset.id, label: presetLabel(preset.id, presets, t) }))}
+						onChange={(toolPreset) =>
+							void (project ? updateArgonProject({ toolPreset }) : updateArgon({ defaultToolPreset: toolPreset }))
+						}
+					/>
+				</OverrideRow>
+				<OverrideRow
+					label={t("settings.permissions.defaultMode")}
+					description={
+						sandboxSupported ? t("settings.permissions.defaultModeDescription") : t("chat.sandboxUnavailable")
+					}
+					isSet={project && argonProject?.permissionMode !== undefined}
+					onReset={() => void updateArgonProject({}, ["permissionMode"])}
+				>
+					<Choice
+						ariaLabel={t("settings.permissions.defaultMode")}
+						value={(project ? argonProject?.permissionMode : undefined) ?? permissions.defaultMode}
+						options={[
+							{ value: "ask", label: t("chat.askChanges"), disabled: !sandboxSupported },
+							{ value: "auto", label: t("chat.runEverything") },
+						]}
+						onChange={(defaultMode) =>
+							void (project
+								? updateArgonProject({ permissionMode: defaultMode })
+								: updateArgon({ permissions: { ...permissions, defaultMode } }))
+						}
+					/>
+				</OverrideRow>
 			</Group>
-			<p className="text-xs text-muted-foreground">{t("settings.permissions.commandMatching")}</p>
+			{project ? (
+				<>
+					<Group title={t("settings.permissions.projectRules")}>
+						<RuleList
+							rules={projectRules}
+							empty={t("settings.permissions.noProjectRules")}
+							onRemove={removeProjectRule}
+						/>
+					</Group>
+					<Group title={t("settings.permissions.globalRulesInherited")}>
+						<RuleList rules={permissions.rules} onMove={(rule) => void moveRule(rule)} onRemove={removeGlobalRule} />
+					</Group>
+				</>
+			) : (
+				<Group title={t("settings.permissions.alwaysAllowed")}>
+					<RuleList rules={permissions.rules} onRemove={removeGlobalRule} />
+				</Group>
+			)}
+			<p className="mb-6 text-xs text-muted-foreground">{t("settings.permissions.commandMatching")}</p>
 			{sandboxSupported && (
-				<Group title={t("settings.permissions.allowedHosts")}>
+				<Group title={project ? t("settings.permissions.projectHosts") : t("settings.permissions.allowedHosts")}>
 					<p className="pt-2 text-xs text-muted-foreground">{t("settings.permissions.allowedHostsDescription")}</p>
-					{allowedDomains.length === 0 ? (
-						<p className="py-4 text-sm text-muted-foreground">{t("settings.permissions.noHosts")}</p>
+					{project ? (
+						<HostList
+							hosts={projectHosts}
+							empty={t("settings.permissions.noProjectHosts")}
+							onRemove={removeProjectHost}
+						/>
 					) : (
-						allowedDomains.map((host) => (
-							<div key={host} className="flex items-center gap-3 py-2.5">
-								<span className="min-w-0 flex-1 truncate font-mono text-sm" title={host}>
-									{host}
-								</span>
-								<Button
-									variant="ghost"
-									size="icon-xs"
-									aria-label={t("settings.permissions.removeHost", { host })}
-									onClick={() => removeHost(host)}
-								>
-									<Trash2 />
-								</Button>
-							</div>
-						))
+						<HostList hosts={globalHosts} onRemove={removeGlobalHost} />
 					)}
+				</Group>
+			)}
+			{sandboxSupported && project && (
+				<Group title={t("settings.permissions.globalHostsInherited")}>
+					<HostList hosts={globalHosts} onMove={(host) => void moveHost(host)} onRemove={removeGlobalHost} />
 				</Group>
 			)}
 		</>
@@ -859,24 +955,47 @@ function ResourcesSection() {
 	const { t } = useTranslation();
 	const resources = useSettings((s) => s.settings?.resources);
 	const cwd = useSettings((s) => s.cwd);
-	// Search tools that need fixing come first (the failure toast opens this page); ready ones are one line at the end.
-	const toolsPending = useSettings((s) => s.tools?.tools.some((tool) => tool.state !== "ready") ?? false);
+	if (!resources) return <Loading />;
 	return (
 		<>
-			{toolsPending && <SearchToolsSection />}
-			{resources ? (
-				<>
-					{resources.map((scope) => (
-						<ResourceScope key={scope.scope} scope={scope} />
-					))}
-					<p className="mb-6 text-xs text-muted-foreground">
-						{cwd ? t("settings.resources.readOnly") : t("settings.resources.readOnlyAndOpenSession")}
-					</p>
-				</>
-			) : (
-				<Loading />
+			{resources.map((scope) => (
+				<ResourceScope key={scope.scope} scope={scope} />
+			))}
+			<p className="mb-6 text-xs text-muted-foreground">
+				{cwd ? t("settings.resources.readOnly") : t("settings.resources.readOnlyAndOpenSession")}
+			</p>
+		</>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// About
+// ---------------------------------------------------------------------------
+
+function AboutSection() {
+	const { t } = useTranslation();
+	const environment = useApp((s) => s.environment);
+	return (
+		<>
+			<DesktopUpdatesGroup />
+			{environment && (
+				<Group title={t("settings.about.backend")}>
+					<Row label={t("settings.about.environment")}>
+						<span className="text-sm text-muted-foreground">{environment.name}</span>
+					</Row>
+					<Row label={t("settings.about.host")}>
+						<span className="font-mono text-xs text-muted-foreground">
+							{environment.hostname} · {environment.platform}
+						</span>
+					</Row>
+					<Row label={t("settings.about.argonVersion")}>
+						<span className="font-mono text-xs text-muted-foreground">{environment.argonVersion}</span>
+					</Row>
+					<Row label={t("settings.about.piVersion")}>
+						<span className="font-mono text-xs text-muted-foreground">{environment.piVersion}</span>
+					</Row>
+				</Group>
 			)}
-			{!toolsPending && <SearchToolsSection />}
 		</>
 	);
 }

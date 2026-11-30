@@ -92,6 +92,21 @@ it("broadcasts global extension changes and attempts every session even if one r
 	}
 });
 
+it("refreshes existing session tool sets after updating OpenAI features", async () => {
+	await setup();
+	const refreshToolSet = vi.fn(() => {
+		expect(registry!.readSettings(undefined).argon.openaiFeatures).toBe("on");
+	});
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	sessions.set("session", { refreshToolSet });
+	try {
+		await registry!.updateSettings({ argon: { openaiFeatures: "on" } });
+		expect(refreshToolSet).toHaveBeenCalledOnce();
+	} finally {
+		sessions.clear();
+	}
+});
+
 it("only tolerates settings creation errors, not errors inspecting settings", async () => {
 	const { scan, settings } = await setup();
 	vi.mocked(listSessionFiles).mockResolvedValue([]);
@@ -141,4 +156,12 @@ it("leaves blank new sessions out of the list until something happens in them", 
 	expect(listed.map((s) => s.sessionId).sort()).toEqual(["asked", "starting"]);
 	expect(listed.find((s) => s.sessionId === "asked")?.firstMessage).toBe("hi");
 	sessions.clear();
+});
+
+it("returns project policy in cwd-specific settings", async () => {
+	await setup();
+	const set = { permissionRules: [{ tool: "edit" }], allowedDomains: ["project.example"] };
+	await registry!.updateArgonProject({ cwd: home, set });
+	expect(registry!.readSettings(home).argonProject).toEqual(set);
+	expect(registry!.readSettings(undefined).argonProject).toBeUndefined();
 });

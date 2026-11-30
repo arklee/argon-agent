@@ -16,6 +16,7 @@ afterEach(() => {
 });
 const owner = {
 	id: "owner",
+	cwd: process.cwd(),
 	allowedDomains: new Set<string>(),
 	broker: new InteractionBroker({ onRequested() {}, onResolved() {} }),
 };
