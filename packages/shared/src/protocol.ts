@@ -981,7 +981,10 @@ export type ExtensionClientContribution =
 	| { slot: "settings.section"; id: string; title: string; description?: string };
 
 export interface ExtensionClientInfo {
-	hash: string;
+	/** SHA-256 hex digest of the browser script, present when `path` was loaded. */
+	hash?: string;
+	/** SHA-256 hex digest of the ES module, present when `module` was loaded. */
+	moduleHash?: string;
 	contributes: ExtensionClientContribution[];
 }
 
@@ -1341,7 +1344,8 @@ export interface Methods {
 		result: { result: unknown };
 	};
 	"extensions.clientModule": {
-		params: { sessionId: string; namespace: string };
+		/** Omit kind to request the browser script. */
+		params: { sessionId: string; namespace: string; kind?: "script" | "module" };
 		result: { hash: string; code: string };
 	};
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };

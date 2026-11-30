@@ -22,6 +22,8 @@ export default function counter(pi: ExtensionAPI) {
 		pi.events.emit("argon:ui:client", {
 			namespace,
 			path: fileURLToPath(new URL("./client.js", import.meta.url)),
+			// Trusted UI (D28 S6): preferred when the connection runs extension UI in the app.
+			module: fileURLToPath(new URL("./ui.mjs", import.meta.url)),
 			contributes: [
 				{ slot: "sidePanel.tab", id: "counter", title: "Counter" },
 				{ slot: "settings.section", id: "counter", title: "Counter", description: "Example extension settings page" },

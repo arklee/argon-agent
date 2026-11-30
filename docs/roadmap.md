@@ -311,7 +311,9 @@
 - [x] S3 内置功能迁移为内置 client 模块并绑定归属：右侧面板四个 tab、设置页 MCP / Subagents 分节（`web/src/slots/builtin.tsx`）；2026-12-01 浏览器实测隐藏与排序。目前只实现了 `sidePanel.tab` / `settings.section` 两个 slot，其余随 S4 按需加
 - [x] S4 扩展通道：`extensions.call`、`extension_event`、`extensionStates`、能力 `ui.extensions`
 - [x] S5 第三方扩展的前端代码：`argon:ui:client` 声明、`extensions.clientModule`、sandbox iframe 宿主 API（`window.argon`），2026-12-01 用 `docs/examples/argon-ui-counter/` 浏览器实测侧栏 tab 与设置页
-- [ ] S6 可信扩展在主 React 树运行（共享 React / 组件库，宿主 API 版本化）
+- [x] S6 受信扩展在主 React 树运行：按连接的开关（默认开），`argon:ui:client.module` + `activate(host)`，宿主 API v1（`web/src/slots/host.tsx`）；2026-12-01 浏览器实测受信 / iframe 切换
+- [ ] 受信模块的侧栏 tab 不随当前会话切换（模块只要任一会话加载了就注册），以后让 `registerSlot` 支持按会话归属
+- [ ] 扩展只能使用应用已用到的 Tailwind 类；以后考虑给宿主 API 提供样式原语或允许扩展注入 CSS
 - [x] 侧栏 tab 栏放不下时切换为紧凑模式（只显示图标，选中的 tab 保留标题，悬停显示名称）
 - [x] 扩展的设置页由任一已加载会话提供（优先当前会话）；完全没有已加载会话时仍不显示，以后考虑全局声明
 

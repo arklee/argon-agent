@@ -509,7 +509,7 @@ export function createHandlers(
 			result: await requireWritable(params.sessionId).callExtension(params.namespace, params.method, params.params),
 		}),
 		"extensions.clientModule": async (params) =>
-			registry.require(params.sessionId).getExtensionClientModule(params.namespace),
+			registry.require(params.sessionId).getExtensionClientModule(params.namespace, params.kind),
 		"extensions.reload": async () => {
 			await registry.reloadExtensions();
 			return empty;

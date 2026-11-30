@@ -1194,6 +1194,9 @@ export const zhCN = {
 			tabBuiltin: "内置",
 			tabInstalled: "已安装",
 			tabInstalledCount: "已安装 · {{count}}",
+			uiTrust: "在应用内运行扩展界面",
+			uiTrustDescription:
+				"开启：此连接上的扩展直接用应用自身的组件绘制界面。关闭：扩展界面在隔离的框架中运行。连接到不完全信任的远程机器时建议关闭。",
 			openai: "OpenAI 专属",
 			applyPatchDescription: "用 Codex 的补丁工具代替 edit 和 write 修改文件。从下一轮开始生效。",
 			openaiAllDisabled: "下面的扩展都已停用，此设置不起作用。",
@@ -1234,6 +1237,7 @@ export const zhCN = {
 		type: "在输入框中输入",
 	},
 	extensionFrame: {
+		activateFailed: "扩展 {{namespace}} 的界面加载失败：{{error}}",
 		loadFailed: "无法加载扩展界面：{{error}}",
 	},
 	sidePanel: {

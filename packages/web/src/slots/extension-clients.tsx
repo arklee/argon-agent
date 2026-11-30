@@ -1,9 +1,13 @@
 import type { ExtensionClientContribution, ExtensionClientInfo } from "@argon/shared";
 import { Puzzle } from "lucide-react";
-import { useEffect } from "react";
-import { useApp } from "@/stores/app";
+import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { t } from "@/i18n";
+import { getClient, useApp } from "@/stores/app";
 import { ExtensionFrame } from "./ExtensionFrame";
+import { createExtensionHost } from "./host";
 import { registerSlot, type SidePanelTabProps } from "./registry";
+import { useExtensionUiTrusted } from "./trust";
 
 /**
  * Slot entries declared by extension clients (decisions D28 S5). The session in view lists its clients in
@@ -21,6 +25,7 @@ function register(
 	item: ExtensionClientContribution,
 	index: number,
 ): () => void {
+	if (!client.hash) return () => {};
 	const common = { sessionId, namespace, hash: client.hash, slot: item.slot, id: item.id };
 	if (item.slot === "sidePanel.tab") {
 		// biome-ignore lint/correctness/noComponentHookFactories: Built once per registration, not per render.
@@ -73,18 +78,93 @@ function selectHosts(s: ReturnType<typeof useApp.getState>): string {
 	return JSON.stringify({ tabs, settings: [...settings.values()] });
 }
 
+/** Runs while a trusted module is active: its slot registrations, then its own dispose. */
+interface Activation {
+	key: string;
+	dispose(): void;
+}
+
+/** Loads and activates a trusted module (decisions D28 S6). Errors are reported, never thrown at the app. */
+async function activateModule(sessionId: string, namespace: string, moduleHash: string): Promise<Activation> {
+	const key = `${namespace}\0${moduleHash}`;
+	const disposers: (() => void)[] = [];
+	const dispose = () => {
+		for (const fn of disposers.splice(0).reverse()) {
+			try {
+				fn();
+			} catch (error) {
+				console.warn(`[extension ${namespace}] dispose failed`, error);
+			}
+		}
+	};
+	try {
+		const { code } = await getClient().request("extensions.clientModule", { sessionId, namespace, kind: "module" });
+		const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+		let module: { default?: unknown };
+		try {
+			module = await import(/* @vite-ignore */ url);
+		} finally {
+			URL.revokeObjectURL(url);
+		}
+		if (typeof module.default !== "function") throw new Error("The module has no default export activate(host)");
+		const host = createExtensionHost(namespace, (fn) => disposers.push(fn));
+		const result = await (module.default as (host: unknown) => unknown)(host);
+		if (typeof result === "function") disposers.push(result as () => void);
+	} catch (error) {
+		dispose();
+		console.warn(`[extension ${namespace}] could not activate its UI module`, error);
+		toast.error(t("extensionFrame.activateFailed", { namespace, error: String(error) }));
+	}
+	return { key, dispose };
+}
+
 /** Keeps the extension slot entries in step with the loaded sessions. Mount once. */
 export function useExtensionClientSlots(): void {
 	const enabled = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.client"),
 	);
+	const trusted = useExtensionUiTrusted();
 	const hosts = useApp(selectHosts);
+
+	// Trusted modules, one per namespace; kept across effect runs while their code is unchanged.
+	const active = useRef(new Map<string, Promise<Activation>>());
+	useEffect(() => {
+		const { settings } = JSON.parse(hosts) as { settings: Host[] };
+		const wanted = new Map<string, Host>();
+		if (enabled && trusted) for (const host of settings) if (host.client.moduleHash) wanted.set(host.namespace, host);
+		for (const [namespace, activation] of active.current) {
+			const host = wanted.get(namespace);
+			void activation.then((a) => {
+				if (!host || a.key !== `${namespace}\0${host.client.moduleHash}`) a.dispose();
+			});
+			if (!host) active.current.delete(namespace);
+		}
+		for (const [namespace, host] of wanted) {
+			const key = `${namespace}\0${host.client.moduleHash}`;
+			const current = active.current.get(namespace);
+			const next = (current ?? Promise.resolve(undefined)).then((a) =>
+				a?.key === key ? a : activateModule(host.sessionId, namespace, host.client.moduleHash as string),
+			);
+			active.current.set(namespace, next);
+		}
+	}, [enabled, trusted, hosts]);
+	useEffect(() => {
+		const map = active.current;
+		return () => {
+			for (const activation of map.values()) void activation.then((a) => a.dispose());
+			map.clear();
+		};
+	}, []);
+
+	// Declared contributions run in iframes, except for namespaces whose trusted module is active instead.
 	useEffect(() => {
 		if (!enabled) return;
 		const { tabs, settings } = JSON.parse(hosts) as { tabs: Host[]; settings: Host[] };
+		const viaModule = (host: Host) => trusted && Boolean(host.client.moduleHash);
 		const disposers: (() => void)[] = [];
 		let index = 0;
 		const add = (host: Host, slot: ExtensionClientContribution["slot"]) => {
+			if (viaModule(host)) return;
 			for (const item of host.client.contributes)
 				if (item.slot === slot) disposers.push(register(host.sessionId, host.namespace, host.client, item, index++));
 		};
@@ -93,5 +173,5 @@ export function useExtensionClientSlots(): void {
 		return () => {
 			for (const dispose of disposers) dispose();
 		};
-	}, [enabled, hosts]);
+	}, [enabled, trusted, hosts]);
 }

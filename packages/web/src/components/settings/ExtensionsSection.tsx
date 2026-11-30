@@ -7,6 +7,7 @@ import { InstallPackage, PackageGroup, usePackages } from "@/components/settings
 import { Choice, Group, Loading, Row, Segmented } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { useExtensionUiTrusted, useSetExtensionUiTrusted } from "@/slots/trust";
 import { getClient, useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
@@ -211,6 +212,7 @@ export function ExtensionsSection() {
 			{status && tab === "installed" && (
 				<>
 					{packages.supported && <InstallPackage packages={packages} />}
+					<ExtensionUiTrust />
 					{status.warnings.map((warning) => (
 						<p key={warning} className="mb-2 text-xs text-destructive">
 							{warning}
@@ -247,4 +249,22 @@ export function ExtensionsSection() {
 function relativeTo(path: string, root: string | undefined): string {
 	if (root && path.startsWith(root)) return path.slice(root.length).replace(/^[\\/]/, "") || path;
 	return path;
+}
+
+/** Whether extension UI runs in the app for this connection (decisions D28 S6). */
+function ExtensionUiTrust() {
+	const { t } = useTranslation();
+	const supported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.client"),
+	);
+	const trusted = useExtensionUiTrusted();
+	const setTrusted = useSetExtensionUiTrusted();
+	if (!supported) return null;
+	return (
+		<Group>
+			<Row label={t("settings.extensions.uiTrust")} description={t("settings.extensions.uiTrustDescription")}>
+				<Switch checked={trusted} onCheckedChange={setTrusted} aria-label={t("settings.extensions.uiTrust")} />
+			</Row>
+		</Group>
+	);
 }

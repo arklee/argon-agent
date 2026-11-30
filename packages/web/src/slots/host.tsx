@@ -1,0 +1,149 @@
+import { Puzzle } from "lucide-react";
+import * as React from "react";
+import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectSeparator,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { getLanguage } from "@/i18n";
+import { getClient, useApp } from "@/stores/app";
+import { registerSlot, type SidePanelTabProps } from "./registry";
+
+/**
+ * Host API v1 handed to trusted extension modules (decisions D28 S6): `export default function activate(host)`.
+ * Additive changes only; anything breaking bumps `version`. Everything is scoped to the extension's namespace.
+ */
+
+const ui = Object.freeze({
+	Badge,
+	Button,
+	Input,
+	Textarea,
+	Switch,
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectSeparator,
+	SelectTrigger,
+	SelectValue,
+});
+
+type AppState = ReturnType<typeof useApp.getState>;
+
+/** The session serving `namespace`: the one in view when it has the extension, else any loaded one. */
+export function hostSessionId(s: AppState, namespace: string): string | undefined {
+	const active = s.activeSessionId;
+	if (active && s.sessionStates[active]?.extensionClients?.[namespace]) return active;
+	return Object.values(s.sessionStates).find((x) => x.extensionClients?.[namespace])?.sessionId;
+}
+
+interface TabEntry {
+	id: string;
+	title: string;
+	component: React.ComponentType<SidePanelTabProps>;
+	order?: number;
+}
+interface SectionEntry {
+	id: string;
+	title: string;
+	description?: string;
+	component: React.ComponentType;
+	order?: number;
+}
+
+export interface ExtensionHost {
+	version: 1;
+	namespace: string;
+	React: typeof React;
+	ui: typeof ui;
+	registerSlot(slot: "sidePanel.tab", entry: TabEntry): () => void;
+	registerSlot(slot: "settings.section", entry: SectionEntry): () => void;
+	call<T = unknown>(method: string, params?: unknown): Promise<T>;
+	useExtensionState<T = unknown>(): T | undefined;
+	useExtensionEvent(name: string | undefined, listener: (data: unknown, name: string) => void): void;
+	useHostContext(): { sessionId?: string; cwd?: string; language: string };
+	notify(level: "info" | "success" | "warning" | "error", message: string): void;
+}
+
+const validId = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+export function createExtensionHost(namespace: string, track: (dispose: () => void) => void): ExtensionHost {
+	const prefixed = (id: string) => {
+		if (!validId.test(id)) throw new Error(`Invalid slot entry id: ${id}`);
+		return `ext:${namespace}:${id}`;
+	};
+	const register = (slot: "sidePanel.tab" | "settings.section", entry: TabEntry | SectionEntry) => {
+		const dispose =
+			slot === "sidePanel.tab"
+				? registerSlot("sidePanel.tab", {
+						id: prefixed(entry.id),
+						order: entry.order ?? 100,
+						icon: Puzzle,
+						title: () => entry.title,
+						component: (entry as TabEntry).component,
+					})
+				: registerSlot("settings.section", {
+						id: prefixed(entry.id),
+						order: entry.order ?? 1000,
+						icon: Puzzle,
+						title: () => entry.title,
+						description: () => (entry as SectionEntry).description ?? "",
+						component: (entry as SectionEntry).component,
+					});
+		track(dispose);
+		return dispose;
+	};
+	return Object.freeze({
+		version: 1 as const,
+		namespace,
+		React,
+		ui,
+		registerSlot: register as ExtensionHost["registerSlot"],
+		async call<T>(method: string, params?: unknown) {
+			const sessionId = hostSessionId(useApp.getState(), namespace);
+			if (!sessionId) throw new Error("No session serves this extension");
+			const { result } = await getClient().request("extensions.call", { sessionId, namespace, method, params });
+			return result as T;
+		},
+		useExtensionState<T>() {
+			return useApp((s) => {
+				const id = hostSessionId(s, namespace);
+				return id ? s.sessionStates[id]?.extensionStates?.[namespace] : undefined;
+			}) as T | undefined;
+		},
+		useExtensionEvent(name: string | undefined, listener: (data: unknown, name: string) => void) {
+			const sessionId = useApp((s) => hostSessionId(s, namespace));
+			const latest = useRef(listener);
+			latest.current = listener;
+			useEffect(() => {
+				if (!sessionId) return;
+				return getClient().onSessionEvent(({ sessionId: id, event }) => {
+					if (id !== sessionId || event.type !== "extension_event" || event.namespace !== namespace) return;
+					if (name === undefined || event.name === name) latest.current(event.data, event.name);
+				});
+			}, [sessionId, name, namespace]);
+		},
+		useHostContext() {
+			const sessionId = useApp((s) => hostSessionId(s, namespace));
+			const cwd = useApp((s) => (sessionId ? s.sessionStates[sessionId]?.cwd : undefined));
+			return { sessionId, cwd, language: getLanguage() };
+		},
+		notify(level: "info" | "success" | "warning" | "error", message: string) {
+			toast[level](String(message));
+		},
+	});
+}

@@ -537,3 +537,20 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - 已知限制：扩展的设置分节来自会话，所以只在有会话时出现；可信扩展进入主 React 树（共享组件）留到 S6。
 
 示例见 `docs/examples/argon-ui-counter/`。示例要放成目录（`index.ts` 加 `client.js`），因为 pi 会把扩展目录下的每个 .js / .ts 文件都当作扩展加载。
+
+**2026-12-01 增补：S6 受信扩展界面，按连接决定是否信任，默认信任。** 扩展本来就在 backend 进程里运行，可以执行 shell、读写文件。本机和 WSL 的 backend 就在用户自己的电脑上，前端再隔离一层也挡不住什么。实际使用中，SSH 连的大多也是用户自己的算力服务器。因此改为：
+
+- **受信判断按连接，存在本机偏好里。** 每个连接一个开关（`localStorage`，按连接 id 存），本机、WSL、SSH 默认都开。在设置页的"扩展"页切换当前连接的开关。关掉后，扩展界面退回 iframe。对 SSH 来说，主界面里的代码能用到 preload 的连接管理和 SSH 密码提示，所以只有不完全信任那台服务器时才需要关掉。
+- **受信模块的约定。** `argon:ui:client` 新增可选字段 `module`，指向一个 ESM 文件，不能有裸模块 import。它的默认导出是 `activate(host)`，可以返回一个 dispose 函数。React、组件和 hooks 都从 `host` 里取，不能自己打包一份 React；JSX 用 `host.React.createElement`，或者在打包工具里把 jsxFactory 配成它。宿主用 blob URL 动态 import 这个模块。
+- **宿主 API v1**（`host.version === 1`）：
+  - `React`；
+  - `ui`：Button、Input、Textarea、Switch、Badge、Select 系列；
+  - `registerSlot(slot, entry)`：id 自动加上 `ext:<namespace>:` 前缀；
+  - `call`、`useExtensionState`、`useExtensionEvent`：只作用于扩展自己的 namespace；
+  - `useHostContext()`：返回 `{ sessionId, cwd, language }`；
+  - `notify(level, message)`。
+
+  以后只做新增，破坏性改动要升 `host.version`。
+- **两种运行方式的关系。** 受信并且扩展提供了 `module` 时运行模块，此时清单里的 `contributes` 不再注册，避免同一个入口出现两次；否则按清单用 iframe 运行 `path` 指向的脚本。iframe 不再被当作安全边界，只是不受信时的退路，也给简单扩展留一条不用打包 React 的路。以后新增的 slot 只在受信模式里提供。
+
+S6 实现时补充两条：受信模块只要有任一已加载会话声明了它，就会激活并全局注册，所以它的侧栏 tab 不会随当前会话切换（已记入 roadmap）。另外，扩展只能用到应用自己已经用过的 Tailwind 类，其余样式要写成内联样式。

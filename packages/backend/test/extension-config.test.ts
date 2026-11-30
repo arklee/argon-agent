@@ -58,9 +58,12 @@ function addExtension(name: string): string {
 }
 
 describe("extension GUI bridge", () => {
-	it("publishes an inline client's metadata and serves its cached script until reload", async () => {
+	it("publishes client metadata and serves cached scripts and modules until reload", async () => {
 		const path = join(root, "client.js");
+		const module = join(root, "client.mjs");
 		const oversized = join(root, "oversized.js");
+		const invalid = join(root, "invalid.mjs");
+		const moduleCode = "export default () => {};\n";
 		const code = "window.counter = '计数';\n";
 		const contribution = { slot: "sidePanel.tab", id: "counter", title: "Counter" };
 		const services = vi.mocked(piSdk.createAgentSessionServices);
@@ -81,17 +84,28 @@ describe("extension GUI bridge", () => {
 										namespace: "test",
 										handle: () => {
 											writeFileSync(path, code);
+											writeFileSync(module, moduleCode);
+											writeFileSync(invalid, Buffer.from([0xff]));
 											writeFileSync(oversized, "");
 											truncateSync(oversized, 2 * 1024 * 1024 + 1);
 											pi.events.emit("argon:ui:client", {
 												namespace: "test",
 												path,
+												module: invalid,
 												contributes: [{ ...contribution, id: "bad/id" }],
 											});
 											pi.events.emit("argon:ui:client", {
 												namespace: "test",
 												path,
+												module,
 												contributes: [contribution, { ...contribution, id: "bad/id" }],
+											});
+											pi.events.emit("argon:ui:client", { namespace: "module-only", module, contributes: [] });
+											pi.events.emit("argon:ui:client", {
+												namespace: "script-only",
+												path,
+												module: invalid,
+												contributes: [],
 											});
 											pi.events.emit("argon:ui:client", { namespace: "oversized", path: oversized, contributes: [] });
 											pi.events.emit("argon:ui:client", {
@@ -100,6 +114,7 @@ describe("extension GUI bridge", () => {
 												contributes: [],
 											});
 											unlinkSync(path);
+											unlinkSync(module);
 											return true;
 										},
 									});
@@ -131,12 +146,21 @@ describe("extension GUI bridge", () => {
 			session.subscribe(({ event }) => events.push(event));
 			await session.callExtension("test", "register", undefined);
 			const hash = createHash("sha256").update(code).digest("hex");
-			const client = { hash, contributes: [contribution] };
+			const moduleHash = createHash("sha256").update(moduleCode).digest("hex");
+			const client = { hash, moduleHash, contributes: [contribution] };
+			const scriptOnly = { hash, contributes: [] };
+			const moduleOnly = { moduleHash, contributes: [] };
 			expect(events.filter((event) => event.type === "extension_client_changed")).toEqual([
-				{ type: "extension_client_changed", namespace: "test", client: { hash, contributes: [] } },
+				{ type: "extension_client_changed", namespace: "test", client: scriptOnly },
 				{ type: "extension_client_changed", namespace: "test", client },
+				{ type: "extension_client_changed", namespace: "module-only", client: moduleOnly },
+				{ type: "extension_client_changed", namespace: "script-only", client: scriptOnly },
 			]);
-			expect(session.snapshot().state.extensionClients).toEqual({ test: client });
+			expect(session.snapshot().state.extensionClients).toEqual({
+				test: client,
+				"module-only": moduleOnly,
+				"script-only": scriptOnly,
+			});
 
 			const registry = {
 				require: () => ({
@@ -147,6 +171,21 @@ describe("extension GUI bridge", () => {
 			const handler = createHandlers(registry, {} as never, {} as never)["extensions.clientModule"];
 			const params = { sessionId: session.snapshot().state.sessionId, namespace: "test" };
 			await expect(handler(params, {} as never)).resolves.toEqual({ hash, code });
+			await expect(handler({ ...params, kind: "module" }, {} as never)).resolves.toEqual({
+				hash: moduleHash,
+				code: moduleCode,
+			});
+			await expect(handler({ ...params, namespace: "module-only", kind: "module" }, {} as never)).resolves.toEqual({
+				hash: moduleHash,
+				code: moduleCode,
+			});
+			await expect(handler({ ...params, namespace: "module-only" }, {} as never)).rejects.toThrow(
+				"No extension UI client",
+			);
+			await expect(handler({ ...params, namespace: "script-only" }, {} as never)).resolves.toEqual({ hash, code });
+			await expect(handler({ ...params, namespace: "script-only", kind: "module" }, {} as never)).rejects.toThrow(
+				"No extension UI client",
+			);
 			for (const namespace of ["oversized", "missing"])
 				await expect(handler({ ...params, namespace }, {} as never)).rejects.toThrow("No extension UI client");
 			await session.refreshProjectTrust(true);

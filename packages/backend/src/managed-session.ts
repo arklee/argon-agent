@@ -8,7 +8,7 @@
  */
 
 import { existsSync } from "node:fs";
-import type { ExtensionToolView, FileDiff, TranscriptItem } from "@argon/shared";
+import type { ExtensionToolView, FileDiff, Methods, TranscriptItem } from "@argon/shared";
 import {
 	applySessionEvent,
 	type BranchPoint,
@@ -1344,8 +1344,11 @@ export class ManagedSession {
 		return this.extensionUi.call(namespace, method, params);
 	}
 
-	getExtensionClientModule(namespace: string): { hash: string; code: string } {
-		return this.extensionUi.clientModule(namespace);
+	getExtensionClientModule(
+		namespace: string,
+		kind?: Methods["extensions.clientModule"]["params"]["kind"],
+	): Methods["extensions.clientModule"]["result"] {
+		return this.extensionUi.clientModule(namespace, kind);
 	}
 
 	private async bind(): Promise<void> {

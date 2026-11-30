@@ -1223,6 +1223,9 @@ export const en = {
 			tabBuiltin: "Built-in",
 			tabInstalled: "Installed",
 			tabInstalledCount: "Installed · {{count}}",
+			uiTrust: "Run extension UI in the app",
+			uiTrustDescription:
+				"On: extensions on this connection draw their UI with the app's own components. Off: their UI runs in an isolated frame. Turn off for a remote machine you do not fully trust.",
 			openai: "OpenAI-only",
 			applyPatchDescription:
 				"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
@@ -1266,6 +1269,7 @@ export const en = {
 		type: "Type in composer",
 	},
 	extensionFrame: {
+		activateFailed: "Extension {{namespace}} could not load its UI: {{error}}",
 		loadFailed: "Could not load the extension UI: {{error}}",
 	},
 	sidePanel: {

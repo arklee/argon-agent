@@ -1,7 +1,8 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { ExtensionClientContribution, Methods, SessionEvent } from "@argon/shared";
+import type { ExtensionClientContribution, ExtensionClientInfo, Methods, SessionEvent } from "@argon/shared";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import { log } from "./log.ts";
 
@@ -11,6 +12,7 @@ type UiEvent = Extract<
 >;
 type Handler = (method: string, params: unknown) => unknown | Promise<unknown>;
 type ClientModule = Methods["extensions.clientModule"]["result"];
+type ClientKind = NonNullable<Methods["extensions.clientModule"]["params"]["kind"]>;
 const MAX_CLIENT_BYTES = 2 * 1024 * 1024;
 const MAX_CONTRIBUTIONS = 16;
 
@@ -23,12 +25,27 @@ function readClientCode(path: string): string {
 		let bytes = 0;
 		while (bytes < buffer.length) {
 			const read = readSync(fd, buffer, bytes, buffer.length - bytes, null);
-			if (read === 0) return buffer.toString("utf8", 0, bytes);
+			if (read === 0) {
+				const content = buffer.subarray(0, bytes);
+				if (!isUtf8(content)) throw new Error("Expected UTF-8 client code");
+				return content.toString("utf8");
+			}
 			bytes += read;
 		}
-		throw new Error("Client script grew while reading");
+		throw new Error("Client file grew while reading");
 	} finally {
 		closeSync(fd);
+	}
+}
+
+function loadClientCode(namespace: string, kind: ClientKind, path: unknown): ClientModule | undefined {
+	if (path === undefined) return undefined;
+	try {
+		if (typeof path !== "string" || !isAbsolute(path)) throw new Error("Expected an absolute path");
+		const code = readClientCode(path);
+		return { hash: createHash("sha256").update(code).digest("hex"), code };
+	} catch (error) {
+		log.warn(`Could not read argon:ui:client ${kind} for ${namespace}`, error);
 	}
 }
 
@@ -61,13 +78,13 @@ export interface ExtensionUiBridge {
 	extension: InlineExtension;
 	onEvent(listener: (event: UiEvent) => void): void;
 	clear(): void;
-	clientModule(namespace: string): ClientModule;
+	clientModule(namespace: string, kind?: ClientKind): ClientModule;
 	call(namespace: string, method: string, params: unknown): Promise<unknown>;
 }
 
 export function createExtensionUiBridge(): ExtensionUiBridge {
 	const handlers = new Map<string, Handler>();
-	const clients = new Map<string, ClientModule>();
+	const clients = new Map<string, Partial<Record<ClientKind, ClientModule>>>();
 	let listener: ((event: UiEvent) => void) | undefined;
 	const pending: UiEvent[] = [];
 	const emit = (event: UiEvent) => {
@@ -80,15 +97,11 @@ export function createExtensionUiBridge(): ExtensionUiBridge {
 		factory: (pi) => {
 			pi.events.on("argon:ui:client", (raw) => {
 				const data = payload(raw);
-				if (!data || typeof data.path !== "string" || !isAbsolute(data.path) || !Array.isArray(data.contributes))
-					return log.warn("Invalid argon:ui:client payload");
+				if (!data || !Array.isArray(data.contributes)) return log.warn("Invalid argon:ui:client payload");
 				const namespace = data.namespace as string;
-				let code: string;
-				try {
-					code = readClientCode(data.path);
-				} catch (error) {
-					return log.warn(`Could not read argon:ui:client script for ${namespace}`, error);
-				}
+				const script = loadClientCode(namespace, "script", data.path);
+				const module = loadClientCode(namespace, "module", data.module);
+				if (!script && !module) return log.warn(`No valid argon:ui:client code for ${namespace}`);
 				const contributes: ExtensionClientContribution[] = [];
 				if (data.contributes.length > MAX_CONTRIBUTIONS)
 					log.warn(`Dropping excess argon:ui:client contributions for ${namespace}`);
@@ -97,9 +110,11 @@ export function createExtensionUiBridge(): ExtensionUiBridge {
 					if (contribution) contributes.push(contribution);
 					else log.warn(`Dropping invalid argon:ui:client contribution for ${namespace}`);
 				}
-				const hash = createHash("sha256").update(code).digest("hex");
-				clients.set(namespace, { hash, code });
-				emit({ type: "extension_client_changed", namespace, client: { hash, contributes } });
+				clients.set(namespace, { script, module });
+				const client: ExtensionClientInfo = { contributes };
+				if (script) client.hash = script.hash;
+				if (module) client.moduleHash = module.hash;
+				emit({ type: "extension_client_changed", namespace, client });
 			});
 			pi.events.on("argon:ui:serve", (raw) => {
 				const data = payload(raw);
@@ -141,9 +156,10 @@ export function createExtensionUiBridge(): ExtensionUiBridge {
 			clients.clear();
 			for (const namespace of namespaces) emit({ type: "extension_client_changed", namespace });
 		},
-		clientModule(namespace) {
-			const client = clients.get(namespace);
-			if (!client) throw new Error(`No extension UI client for namespace: ${namespace}`);
+		clientModule(namespace, kind = "script") {
+			const files = clients.get(namespace);
+			const client = kind === "script" ? files?.script : kind === "module" ? files?.module : undefined;
+			if (!client) throw new Error(`No extension UI client for namespace "${namespace}" with kind "${kind}"`);
 			return client;
 		},
 		async call(namespace, method, params) {
