@@ -1,3 +1,4 @@
+// Example of an extension with GUI (see docs/extension-ui.md).
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

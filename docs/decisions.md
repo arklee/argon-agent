@@ -498,7 +498,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 ## D28. 扩展的 GUI 插槽
 
-**日期与状态**：2026-12-01，已定方案，未实现。参考了 DeepSeek Harness（`packages/client/ui-slots`、`packages/client/modules`、`ui-settings-subagent`、`ui-sidebar-terminal`）。
+**日期与状态**：2026-12-01，S1–S6 已实现，给扩展作者的说明见 [扩展的 GUI 界面](extension-ui.md)。参考了 DeepSeek Harness（`packages/client/ui-slots`、`packages/client/modules`、`ui-settings-subagent`、`ui-sidebar-terminal`）。
 
 **背景**：两个问题实际是同一件事。一是内置扩展（subagent、MCP 等）被禁用后，GUI 里的对应菜单仍在：前端只看 backend 的 `Capability`，不知道某个会话实际加载了哪些扩展。二是 pi 扩展只能影响 TUI（D27），没法在设置页加分节、在右侧面板加 tab、在输入框旁显示状态。
 

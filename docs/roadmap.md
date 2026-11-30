@@ -304,7 +304,7 @@
 - [x] T5 用 pi 自带的 12 个示例扩展冒烟（结果见 tui-compat.md“冒烟”）；CLAUDE.md 的 pi 升级检查清单加上 pi-tui 私有字段、keybinding id、主题模块、光标标记和 ToolRenderContext 的核对
 - [ ] 以后：输入框类（`setEditorText` 等）、`registerShortcut` 入口、小游戏与交互式 diff 的专门适配
 
-## 扩展的 GUI 插槽（设计见 decisions D28）
+## 扩展的 GUI 插槽（设计见 decisions D28，作者文档见 extension-ui.md）
 
 - [x] S1 前端 slot 注册表（`packages/web/src/slots/`）与第一批 slot：`settings.section`、`sidePanel.tab`、`composer.status`、`composer.action`、`chat.header.action`、`tool.renderer`
 - [x] S2 backend 在会话状态里报告已加载的扩展 id（`loadedExtensions` / `extensions_loaded`，经 reducer 同步）

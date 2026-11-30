@@ -1,0 +1,192 @@
+# 扩展的 GUI 界面
+
+给 pi 扩展作者看：怎样让扩展在 Argon 的图形界面里加入自己的入口（右侧面板 tab、设置页分节），以及怎样和这些界面通信。设计的来龙去脉见 [decisions D28](decisions.md#d28-扩展的-gui-插槽)。完整示例在 [examples/argon-ui-counter/](examples/argon-ui-counter/index.ts)。
+
+在终端里用 pi 时，这些代码什么也不做：Argon 不在时，没有人发 `argon:ui:hello`，扩展也就不会注册任何东西。所以同一个扩展可以同时支持 pi CLI 和 Argon。
+
+## 整体结构
+
+一个带界面的扩展分成两半：
+
+- **后端部分**就是普通的 pi 扩展，运行在 backend 所在的机器上（本机、WSL 或 SSH 服务器）。它通过会话的 `pi.events` 总线和 Argon 交换消息，频道名都以 `argon:ui:` 开头。
+- **前端部分**是一个单独的文件，由 backend 读取后交给 Argon 的界面运行。它有两种形式：
+  - **受信模块**（`module`，推荐）：一个 ES 模块，直接在应用的 React 树里运行，使用应用自己的组件，外观和内置功能一致。
+  - **沙箱脚本**（`path`）：一个普通浏览器脚本，运行在隔离的 iframe 里，只能通过 `window.argon` 通信。
+
+两者可以同时提供。连接开着"在应用内运行扩展界面"时（设置 → 扩展 → 已安装，按连接设置，默认开启），Argon 运行受信模块；关掉时，或者扩展只提供了脚本时，运行沙箱脚本。沙箱脚本不是安全保证，只是退路，也是不想打包 React 时的简单选择。
+
+界面跟着会话走：只有会话加载了这个扩展，入口才会出现；扩展被禁用或会话重载时，入口会被撤掉，等扩展重新声明后再出现。
+
+## 后端：声明与通信
+
+所有消息都带一个 `namespace`：由扩展自己选定的字符串，1–128 个字符，建议用 `作者.扩展名` 的形式，避免和别人冲突。同一个 namespace 下的状态、方法和前端代码属于同一个扩展。
+
+### 等待 `argon:ui:hello`
+
+会话启动、扩展绑定完成后，Argon 发出 `argon:ui:hello`（内容是 `{ version: 1 }`）。下面的注册都要在收到它之后进行。会话每次重载，Argon 都会清空上一次注册的方法、状态和前端声明，然后再发一次 hello，所以把注册逻辑都写在这个监听器里即可。
+
+```ts
+export default function myExtension(pi: ExtensionAPI) {
+	pi.events.on("argon:ui:hello", () => {
+		// 在这里调用 serve / client / state
+	});
+}
+```
+
+### `argon:ui:serve`：提供方法
+
+```ts
+pi.events.emit("argon:ui:serve", {
+	namespace: "me.todo",
+	handle: async (method: string, params: unknown) => {
+		if (method === "list") return { items };
+		throw new Error(`Unknown method: ${method}`);
+	},
+});
+```
+
+前端调用 `call(method, params)` 时，Argon 把请求转给这个函数。返回值必须能转成 JSON，否则调用失败。抛出的错误会把消息原样带回前端。超时时间是 60 秒。同一个 namespace 后注册的会替换先注册的。只读会话（例如子代理的会话记录）拒绝这类调用。
+
+### `argon:ui:state`：发布状态
+
+```ts
+pi.events.emit("argon:ui:state", { namespace: "me.todo", state: { items } });
+```
+
+状态保存在会话状态里，前端断线重连后能恢复，适合放界面要显示的数据。省略 `state` 表示删除。值必须能转成 JSON，否则会被丢弃并记一条警告。
+
+### `argon:ui:event`：推送事件
+
+```ts
+pi.events.emit("argon:ui:event", { namespace: "me.todo", name: "added", data: { id } });
+```
+
+一次性的通知，不进入会话状态，断线期间发出的事件不会补发。需要持久显示的内容请用 state。
+
+### `argon:ui:client`：声明前端
+
+```ts
+import { fileURLToPath } from "node:url";
+
+pi.events.emit("argon:ui:client", {
+	namespace: "me.todo",
+	module: fileURLToPath(new URL("./ui.mjs", import.meta.url)),
+	path: fileURLToPath(new URL("./client.js", import.meta.url)),
+	contributes: [
+		{ slot: "sidePanel.tab", id: "todo", title: "Todo" },
+		{ slot: "settings.section", id: "todo", title: "Todo", description: "Todo settings" },
+	],
+});
+```
+
+- `module` 和 `path` 都是 backend 所在机器上的绝对路径，至少要给一个。文件必须是 UTF-8，不超过 2 MiB。Argon 在收到消息时就会读取文件，之后修改文件需要重载扩展才会生效。
+- `contributes` 只在运行沙箱脚本时使用，声明脚本出现在哪些位置，最多 16 项。`id` 只能包含字母、数字、`.`、`_`、`-`，最长 64 个字符；`title` 最长 80 个字符，`description` 最长 200 个字符。受信模块用 `registerSlot` 自己注册入口，不读这个列表。
+- 标题按原样显示，Argon 不做翻译。
+
+### 目录结构
+
+pi 会把扩展目录下的每个 `.js` / `.ts` 文件都当作扩展加载，浏览器端代码放在旁边会被当成 Node 代码执行。所以带界面的扩展要做成一个目录：
+
+```
+~/.argon/agent/extensions/my-todo/
+  index.ts     # pi 扩展入口，只有它会被加载
+  ui.mjs       # 受信模块
+  client.js    # 沙箱脚本（可选）
+```
+
+发布成 npm 包时同理：在 `package.json` 的 `pi.extensions` 里只列入口文件，前端文件随包一起分发。
+
+## 前端：受信模块
+
+受信模块是一个 ES 模块，默认导出 `activate(host)`，可以返回一个清理函数，在模块被卸载时调用。
+
+```js
+export default function activate(host) {
+	const { React, ui } = host;
+	const h = React.createElement;
+
+	function TodoTab({ cwd }) {
+		const state = host.useExtensionState();
+		return h("div", { className: "p-4" },
+			h(ui.Button, { size: "sm", onClick: () => host.call("add", { text: "new" }) }, "Add"),
+		);
+	}
+
+	host.registerSlot("sidePanel.tab", { id: "todo", title: "Todo", component: TodoTab });
+}
+```
+
+约束：
+
+- **不能有 import 语句。** 模块通过 blob URL 加载，裸模块名和相对路径都无法解析。需要第三方库就打包进去，但 React 不能自己打包一份，必须用 `host.React`，否则 hooks 会失效。
+- **JSX** 要编译成 `host.React.createElement`。用打包工具时，把 jsxFactory 配成一个局部变量，例如 esbuild 的 `--jsx-factory=h`，再在 `activate` 里写 `const h = host.React.createElement`。
+- **样式**：只有应用自己已经用到的 Tailwind 类才有样式。拿不准时用内联 `style`。
+- 模块在应用里运行，权限和应用本身相同，所以只在信任对方机器时才打开受信开关。
+
+### 宿主 API（`host.version === 1`）
+
+| 成员 | 说明 |
+|---|---|
+| `version` | `1`。以后只做新增，破坏性改动会提升版本号。 |
+| `namespace` | 当前扩展的 namespace。 |
+| `React` | 应用使用的 React。 |
+| `ui` | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
+| `registerSlot(slot, entry)` | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。 |
+| `call(method, params?)` | 调用后端用 `argon:ui:serve` 提供的方法，返回 Promise。 |
+| `useExtensionState()` | Hook，返回后端最近一次用 `argon:ui:state` 发布的状态。 |
+| `useExtensionEvent(name, listener)` | Hook，`name` 为 `undefined` 时监听所有事件。 |
+| `useHostContext()` | Hook，返回 `{ sessionId, cwd, language }`。 |
+| `notify(level, message)` | 显示一条提示，`level` 是 `info` / `success` / `warning` / `error`。 |
+
+`call` 和这几个 hook 都作用于"为这个扩展服务的会话"：优先用当前打开的会话；当前会话没有加载这个扩展时，用其他任一已加载的会话。
+
+### Slot
+
+| slot | entry 字段 | 组件收到的 props |
+|---|---|---|
+| `sidePanel.tab` | `id`、`title`、`component`、`order?` | `{ cwd }`：当前会话的项目路径 |
+| `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无 |
+
+`id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在最后。
+
+已知限制：受信模块只要被任一会话加载就会注册，所以它的侧栏 tab 不会随当前会话切换。没有任何已加载会话时，设置页里不会出现扩展的分节。
+
+## 前端：沙箱脚本
+
+沙箱脚本是一个普通的浏览器脚本，同样不能有 import。它运行在 `sandbox="allow-scripts"` 的 iframe 里，网络请求被 CSP 全部禁止。页面已经注入了应用的主题变量和一份基础样式：`button`、`button.primary`、`input`、`.card`、`.muted` 可以直接使用，主题变量包括 `var(--background)`、`var(--foreground)`、`var(--border)` 等。
+
+脚本按 `contributes` 里的每一项各运行一次，通过 `argon.context.slot` 和 `argon.context.id` 判断当前在哪个位置：
+
+```js
+(() => {
+	if (argon.context.slot === "settings.section") {
+		document.body.textContent = "Settings";
+		return;
+	}
+	const button = document.createElement("button");
+	button.textContent = "Add";
+	button.onclick = () => argon.call("add", { text: "new" });
+	document.body.append(button);
+	argon.onState((state) => { /* 重新渲染 */ });
+})();
+```
+
+`window.argon`：
+
+| 成员 | 说明 |
+|---|---|
+| `version` | `1` |
+| `context` | `{ namespace, slot, id, cwd?, language }` |
+| `call(method, params?)` | 同受信模块。 |
+| `getState()` / `onState(cb)` | 读取当前状态 / 订阅变化。`onState` 返回取消订阅的函数，下同。 |
+| `onEvent(name, cb)` | 订阅事件，`name` 为 `undefined` 时订阅全部。 |
+| `onTheme(cb)` | 主题变化时调用。主题变量会自动更新，一般不需要处理。 |
+
+放在设置页里时，iframe 的高度跟随 `body` 的高度。放在侧栏 tab 里时，iframe 填满整个面板。
+
+## 调试
+
+- 安装：把扩展目录放进 `~/.argon/agent/extensions/`（或项目的 `.argon/extensions/`，项目受信后才会加载），然后在 设置 → 扩展 里点"重载 / 重试"。
+- backend 读不了前端文件、或者消息格式不对时，会在 backend 日志里打出 `argon:ui:client` 相关的警告。
+- 受信模块加载失败时，应用会弹出提示，并在浏览器控制台里输出完整错误；沙箱脚本的错误会以 `[extension <namespace>]` 为前缀输出到控制台。
+- 想对比两种运行方式，切换 设置 → 扩展 → 已安装 里的"在应用内运行扩展界面"即可，不需要重载。
