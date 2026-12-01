@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import type {
 	ArgonProjectSettings,
 	ArgonSettings,
+	BrowserSettings,
 	ModelRef,
 	PermissionMode,
 	PermissionRule,
@@ -343,6 +344,21 @@ function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings
 	if (validateAllowedDomains(value?.allowedDomains)) result.allowedDomains = value.allowedDomains;
 	return result;
 }
+function sanitizeBrowserSettings(raw: unknown): BrowserSettings | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const data = raw as Record<string, unknown>;
+	const out: BrowserSettings = {};
+	if (data.provider === "profile" || data.provider === "cdp" || data.provider === "extension") {
+		out.provider = data.provider;
+	}
+	if (typeof data.headless === "boolean") out.headless = data.headless;
+	if (typeof data.cdpEndpoint === "string" && data.cdpEndpoint.trim()) out.cdpEndpoint = data.cdpEndpoint.trim();
+	if (typeof data.executablePath === "string" && data.executablePath.trim()) {
+		out.executablePath = data.executablePath.trim();
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
 export class ArgonSettingsStore {
 	private readonly projects = new Map<string, ArgonProjectSettings>();
 	private current: ArgonSettings = DEFAULT_ARGON;
@@ -388,6 +404,7 @@ export class ArgonSettingsStore {
 					rules: Array.isArray(permissions.rules) ? permissions.rules.filter(isPermissionRule) : [],
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
+				browser: sanitizeBrowserSettings(data.browser),
 			};
 		} catch {
 			this.current = {
@@ -434,6 +451,10 @@ export class ArgonSettingsStore {
 				patch.subagents === undefined
 					? this.current.subagents
 					: sanitizeSubagentSettings({ ...this.current.subagents, ...patch.subagents }),
+			browser:
+				patch.browser === undefined
+					? this.current.browser
+					: sanitizeBrowserSettings({ ...this.current.browser, ...patch.browser }),
 		};
 		await this.save();
 	}

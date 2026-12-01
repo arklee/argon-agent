@@ -925,6 +925,18 @@ export interface SubagentInfo {
 	warnings?: string[];
 }
 
+/** Browser automation settings for the built-in `browser` extension. */
+export interface BrowserSettings {
+	/** How Argon attaches to a browser: dedicated persistent profile, Chrome extension bridge, or CDP URL. */
+	provider?: "profile" | "cdp" | "extension";
+	/** Launch Chromium headless when using the `profile` provider (default false). */
+	headless?: boolean;
+	/** CDP endpoint URL when using the `cdp` provider (e.g. http://127.0.0.1:9222). */
+	cdpEndpoint?: string;
+	/** Optional explicit Chrome/Chromium executable path. */
+	executablePath?: string;
+}
+
 /** Argon's own settings, per backend environment ($ARGON_HOME/settings.json). */
 export interface ArgonSettings {
 	/**
@@ -956,6 +968,8 @@ export interface ArgonSettings {
 	proxy?: ProxySetting;
 	/** Subagent execution defaults and per-agent overrides. */
 	subagents?: SubagentSettings;
+	/** Built-in browser control settings. */
+	browser?: BrowserSettings;
 }
 
 /**

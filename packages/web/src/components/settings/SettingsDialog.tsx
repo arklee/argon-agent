@@ -27,6 +27,7 @@ import { ModelCombobox } from "@/components/ModelCombobox";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { AgentEnvironmentRows } from "@/components/settings/AgentEnvironmentRows";
 import { ArchivedSection } from "@/components/settings/ArchivedSection";
+import { BrowserSettingsGroup } from "@/components/settings/BrowserSettingsGroup";
 import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
@@ -640,6 +641,7 @@ function GeneralDefaults() {
 				{global && <AgentEnvironmentRows />}
 			</Group>
 			{global && <SearchToolsSection />}
+			{global && <BrowserSettingsGroup />}
 			{global && <ProxySettingsGroup />}
 			{global && (
 				<Group title={t("settings.general.projects")}>
