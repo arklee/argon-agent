@@ -554,3 +554,13 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - **两种运行方式的关系。** 受信并且扩展提供了 `module` 时运行模块，此时清单里的 `contributes` 不再注册，避免同一个入口出现两次；否则按清单用 iframe 运行 `path` 指向的脚本。iframe 不再被当作安全边界，只是不受信时的退路，也给简单扩展留一条不用打包 React 的路。以后新增的 slot 只在受信模式里提供。
 
 S6 实现时补充两条：受信模块只要有任一已加载会话声明了它，就会激活并全局注册，所以它的侧栏 tab 不会随当前会话切换（已记入 roadmap）。另外，扩展只能用到应用自己已经用过的 Tailwind 类，其余样式要写成内联样式。
+
+## 内置浏览器控制方案（2026-12-01）
+
+采用 `playwright-core` + pi inline extension（`builtin:browser`），把**LLM 交互层**与**浏览器接入层**解耦：
+
+- **LLM 交互层**：不引入 `playwright-mcp`（避免 20+ 工具 schema 与快照常驻上下文膨胀），而是暴露单个精简聚合工具 `browser`（`navigate` / `snapshot` / `click` / `hover` / `fill` / `select_option` / `upload` / `press` / `scroll` / `wait` / `screenshot` / `evaluate` / `tabs` / `select_tab` / `console` / `network` / `close`）。使用 Playwright `ariaSnapshot()` 为可交互节点分配 `@eN` 短引用，超长快照自动落盘至 `$ARGON_HOME/tmp/`；只读动作（`snapshot` / `screenshot` / `tabs` / `console` / `network`）自动放行，写操作走 `argon-permissions` 审批。
+- **浏览器接入层（`BrowserProvider`）**：
+  - `profile`（默认）：调用本机 Chrome/Edge 启动独立持久化 Profile（`$ARGON_HOME/browser-profile`），0 额外浏览器内核体积，通过 `acquireSharedBrowser` 引用计数在多会话间共享实例，避免 Profile 锁冲突。
+  - `cdp`：配置 `ARGON_BROWSER_CDP_URL` 时连接已有浏览器，关闭时仅断开不杀进程。
+  - `extension`：通过 `ExtensionBridgeServer`（127.0.0.1 + `timingSafeEqual` token 鉴权）与 `packages/chrome-extension/`（Manifest V3 + `chrome.debugger`）桥接用户已有浏览器，避免裸开 9222 端口。

@@ -397,3 +397,7 @@
 - [ ] `npm run smoke` 直接使用真实的 `~/.argon`，会继承用户设置（例如默认工具预设为 codemode_only 时 "Sandboxed bash" 会失败）；可以让冒烟使用临时 `ARGON_HOME`，只复制凭据和 environment.json
 
 - [x] 常规 CI 的两项远程测试失败已修复（2026-11-29，[通过记录](https://github.com/arklee/argon-agent/actions/runs/46192749813)）：5 MiB bridge 校验改用 `Buffer.equals()`，CI 耗时 318 ms；清理失败诊断确认为同用户 systemd 的 `/proc/<pid>/exe` 返回 EACCES，触发保守跳过清理。清理规则测试改用可控 procfs 夹具，增加权限不足时保留全部版本、活动旧运行包保留及退出后回收测试；不放宽生产清理保护，保留 stderr 诊断。全量 typecheck、lint、tests 通过。
+
+- [x] 内置浏览器控制（`builtin:browser`）：基于 `playwright-core` 实现 ARIA 快照 + `@eN` 引用、多会话共享连接池、读写分级审批、`tool-display` 摘要、超长快照落盘，以及 `ExtensionBridgeServer` + `packages/chrome-extension/`（Manifest V3）扩展桥接骨架
+- [x] 浏览器设置 UI：在通用设置页暴露浏览器模式切换（独立 Profile / Chrome 扩展 / CDP）、headless 开关、自定义浏览器路径和 CDP 地址，动态生效
+- [ ] Chrome 扩展模式运行时串联：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态，以及 `playwright-core` 经扩展桥接的浏览器级 CDP 握手实机验证
