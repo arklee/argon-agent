@@ -82,6 +82,7 @@ export interface RunSubagentDeps {
 		enableSkills?: boolean;
 		models?: Record<string, ModelRef>;
 		thinking?: Record<string, ThinkingLevel>;
+		disabled?: string[];
 	};
 	getParentPermissionMode: () => PermissionMode;
 	spawnChildSession: (options: SpawnChildSessionOptions) => Promise<ChildSessionHandle>;
@@ -260,6 +261,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	const policy: SubagentPolicy = {
 		deny: input.agent.deny ?? [],
 		permissionMode: input.agent.permissionMode,
+		...(input.agent.tools ? { allowedTools: input.agent.tools } : {}),
 	};
 
 	const enableExtensions = input.agent.extensions ?? settings.enableExtensions ?? true;

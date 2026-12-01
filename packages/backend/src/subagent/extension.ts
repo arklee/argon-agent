@@ -1,6 +1,6 @@
 import type { AgentToolResult, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
-import { DEFAULT_AGENT, discoverAgents, findAgent } from "./agents.ts";
+import { DEFAULT_AGENT, discoverAgents, findAgent, isAgentDisabled } from "./agents.ts";
 import { type RunSubagentDeps, runSubagent, type SingleSubagentResult, type SubagentToolDetails } from "./runner.ts";
 
 const MAX_TASKS = 8;
@@ -208,11 +208,15 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 
 					const mode: SubagentToolDetails["mode"] = parallelTasks ? "parallel" : "single";
 					const projectTrusted = ctx.isProjectTrusted();
+					const disabled = deps.getSubagentSettings().disabled;
 					const agents = await discoverAgents(ctx.cwd, { agentDir: deps.agentDir, projectTrusted });
-					const resolved = tasks.map((t) => ({
-						spec: t,
-						agent: findAgent(agents, t.agent ?? DEFAULT_AGENT),
-					}));
+					const resolved = tasks.map((t) => {
+						const agent = findAgent(agents, t.agent ?? DEFAULT_AGENT, disabled);
+						if (isAgentDisabled(agent.name, disabled)) {
+							throw new Error(`Subagent "${agent.name}" is disabled in settings`);
+						}
+						return { spec: t, agent };
+					});
 
 					if (params.confirmProjectAgents !== false) {
 						const projectNames = [

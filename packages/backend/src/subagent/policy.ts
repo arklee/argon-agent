@@ -3,6 +3,8 @@ import type { PermissionMode } from "@argon/shared";
 export interface SubagentPolicy {
 	deny: readonly string[];
 	permissionMode?: PermissionMode;
+	/** Tool allowlist from the agent definition; when set, nested/direct calls outside it (except `codemode`) are blocked. */
+	allowedTools?: readonly string[];
 }
 
 /** Tool name, or `toolName: glob pattern` (supports `*` and `?`). */
@@ -52,6 +54,9 @@ export function subagentBoundaryViolation(
 	toolName: string,
 	input: unknown,
 ): string | undefined {
+	if (policy.allowedTools && toolName !== "codemode" && !policy.allowedTools.includes(toolName)) {
+		return `tool "${toolName}" is not in allowed tools`;
+	}
 	const text = extractTargetText(toolName, input);
 	const denied = policy.deny.find((pattern) => matchesDenyPattern(pattern, toolName, text));
 	if (denied) return `deny rule: ${denied}`;

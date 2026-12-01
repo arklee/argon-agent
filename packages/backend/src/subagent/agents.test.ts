@@ -2,7 +2,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { discoverAgents, findAgent, parseAgentMarkdown, READ_ONLY_AGENT_TOOLS } from "./agents.ts";
+import {
+	deleteUserAgent,
+	discoverAgents,
+	findAgent,
+	isAgentDisabled,
+	isBuiltinAgentName,
+	parseAgentMarkdown,
+	READ_ONLY_AGENT_TOOLS,
+	saveUserAgent,
+	serializeAgentMarkdown,
+	toSubagentInfo,
+} from "./agents.ts";
 
 const tempDirs: string[] = [];
 
@@ -99,5 +110,131 @@ describe("discoverAgents", () => {
 		const trusted = await discoverAgents(cwd, { agentDir, projectTrusted: true });
 		expect(findAgent(trusted, "scout").description).toBe("argon scout");
 		expect(findAgent(trusted, "scout").source).toBe("project");
+	});
+});
+
+describe("preset serialization and user preset management", () => {
+	it("round-trips serialized markdown through parseAgentMarkdown", () => {
+		const markdown = serializeAgentMarkdown({
+			name: "code-reviewer",
+			description: 'Reviews diffs: checks "security" & style (中文)',
+			systemPrompt: "Line 1\n\nLine 2: be concise.",
+			tools: ["read", "grep", "find"],
+			deny: ["bash: rm *", "write"],
+			model: "anthropic/claude-sonnet-4-5",
+			thinking: "high",
+			permissionMode: "ask",
+			inheritContext: true,
+			maxTurns: 15,
+			extensions: false,
+			mcp: false,
+			skills: ["security"],
+		});
+
+		const parsed = parseAgentMarkdown(markdown, "/tmp/code-reviewer.md", "user");
+		expect(parsed).toMatchObject({
+			name: "code-reviewer",
+			description: 'Reviews diffs: checks "security" & style (中文)',
+			systemPrompt: "Line 1\n\nLine 2: be concise.",
+			tools: ["read", "grep", "find"],
+			deny: ["bash: rm *", "write"],
+			model: "anthropic/claude-sonnet-4-5",
+			thinking: "high",
+			permissionMode: "ask",
+			inheritContext: true,
+			maxTurns: 15,
+			extensions: false,
+			mcp: false,
+			skills: ["security"],
+		});
+		expect(parsed?.warnings).toBeUndefined();
+	});
+
+	it("creates, edits, renames, and deletes custom user presets", async () => {
+		const root = await makeTempDir();
+		const agentDir = join(root, "agent");
+
+		const created = await saveUserAgent(agentDir, {
+			name: "reviewer",
+			description: "Reviews PRs",
+			systemPrompt: "Review carefully.",
+			tools: ["read", "grep"],
+		});
+		expect(created.source).toBe("user");
+		expect(created.name).toBe("reviewer");
+
+		// Duplicate creation fails
+		await expect(saveUserAgent(agentDir, { name: "Reviewer", description: "dup", systemPrompt: "x" })).rejects.toThrow(
+			/already exists/,
+		);
+
+		// Rename custom preset
+		const renamed = await saveUserAgent(agentDir, {
+			originalName: "reviewer",
+			name: "security-reviewer",
+			description: "Security specialist",
+			systemPrompt: "Focus on security.",
+			maxTurns: 20,
+		});
+		expect(renamed.name).toBe("security-reviewer");
+
+		const agentsAfterRename = await discoverAgents(root, { agentDir, projectTrusted: false });
+		expect(agentsAfterRename.map((a) => a.name)).toContain("security-reviewer");
+		expect(agentsAfterRename.map((a) => a.name)).not.toContain("reviewer");
+
+		// Delete custom preset
+		expect(await deleteUserAgent(agentDir, "security-reviewer")).toBe(true);
+		const agentsAfterDelete = await discoverAgents(root, { agentDir, projectTrusted: false });
+		expect(agentsAfterDelete.map((a) => a.name)).toEqual(["general-purpose", "Explore", "Plan"]);
+	});
+
+	it("customizes built-in presets via user overrides and resets them cleanly", async () => {
+		const root = await makeTempDir();
+		const agentDir = join(root, "agent");
+
+		// Built-in cannot be renamed
+		await expect(
+			saveUserAgent(agentDir, {
+				originalName: "Explore",
+				name: "ExploreV2",
+				description: "nope",
+				systemPrompt: "nope",
+			}),
+		).rejects.toThrow(/cannot be renamed/);
+
+		// Customize built-in Explore
+		const overridden = await saveUserAgent(agentDir, {
+			originalName: "Explore",
+			name: "explore",
+			description: "Custom explorer",
+			systemPrompt: "Custom prompt for Explore",
+			tools: ["read", "grep"],
+		});
+		expect(overridden.name).toBe("Explore");
+		expect(isBuiltinAgentName(overridden.name)).toBe(true);
+
+		const agents = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const explore = toSubagentInfo(findAgent(agents, "Explore"));
+		expect(explore.builtin).toBe(true);
+		expect(explore.source).toBe("user");
+		expect(explore.description).toBe("Custom explorer");
+		expect(explore.systemPrompt).toBe("Custom prompt for Explore");
+
+		// Reset built-in override
+		expect(await deleteUserAgent(agentDir, "Explore")).toBe(true);
+		const restored = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const restoredExplore = toSubagentInfo(findAgent(restored, "Explore"));
+		expect(restoredExplore.source).toBe("builtin");
+		expect(restoredExplore.builtin).toBe(true);
+		expect(restoredExplore.tools).toEqual([...READ_ONLY_AGENT_TOOLS]);
+	});
+
+	it("tracks disabled agents case-insensitively and excludes them from available list on lookup error", async () => {
+		const root = await makeTempDir();
+		const agents = await discoverAgents(root, { agentDir: join(root, "agent"), projectTrusted: false });
+		const disabled = ["explore"];
+		expect(isAgentDisabled("Explore", disabled)).toBe(true);
+		expect(isAgentDisabled("Plan", disabled)).toBe(false);
+		expect(() => findAgent(agents, "missing", disabled)).toThrow(/general-purpose, Plan/);
 	});
 });

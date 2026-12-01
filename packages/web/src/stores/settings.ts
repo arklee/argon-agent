@@ -28,6 +28,7 @@ import type {
 	SearchToolName,
 	SearchToolsStatus,
 	SubagentInfo,
+	SubagentPresetInput,
 } from "@argon/shared";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -107,6 +108,8 @@ interface SettingsState {
 	refreshSettings(): Promise<void>;
 	refreshPlugins(): Promise<void>;
 	refreshSubagents(): Promise<void>;
+	saveSubagent(preset: SubagentPresetInput): Promise<boolean>;
+	deleteSubagent(name: string): Promise<boolean>;
 	/** The global mcp.json and the project's (with a cwd). */
 	mcp: { global: McpConfigFile; project?: McpConfigFile } | undefined;
 	refreshMcp(): Promise<void>;
@@ -257,6 +260,28 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			set({ subagents: agents });
 		} catch {
 			set({ subagents: [] });
+		}
+	},
+	async saveSubagent(preset) {
+		try {
+			const { agents } = await getClient().request("subagents.save", { preset, cwd: get().cwd });
+			set({ subagents: agents });
+			await get().refreshSettings();
+			return true;
+		} catch (e) {
+			toast.error(t("notifications.save", { error: errorMessage(e) }));
+			return false;
+		}
+	},
+	async deleteSubagent(name) {
+		try {
+			const { agents } = await getClient().request("subagents.delete", { name, cwd: get().cwd });
+			set({ subagents: agents });
+			await get().refreshSettings();
+			return true;
+		} catch (e) {
+			toast.error(t("notifications.save", { error: errorMessage(e) }));
+			return false;
 		}
 	},
 	async updateArgonProject(patch, unset) {

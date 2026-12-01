@@ -320,6 +320,19 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 		}
 		if (Object.keys(thinking).length > 0) base.thinking = thinking;
 	}
+	if (Array.isArray(obj.disabled)) {
+		const seen = new Set<string>();
+		const disabled: string[] = [];
+		for (const entry of obj.disabled) {
+			if (typeof entry !== "string") continue;
+			const trimmed = entry.trim();
+			const key = trimmed.toLowerCase();
+			if (!trimmed || seen.has(key)) continue;
+			seen.add(key);
+			disabled.push(trimmed);
+		}
+		if (disabled.length > 0) base.disabled = disabled;
+	}
 	return base;
 }
 

@@ -52,13 +52,14 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 		const explorer = await host.load({ kind: "subagent", config });
 		const explorerSession = (explorer as unknown as { session: AgentSession }).session;
 		expect(explorerSession.getActiveToolNames()).toEqual(
-			expect.arrayContaining(["read", "bash", "grep", "find", "ls"]),
+			expect.arrayContaining(["read", "bash", "grep", "find", "ls", "codemode"]),
 		);
 		expect(explorerSession.getActiveToolNames()).not.toContain("write");
+		expect(explorerSession.getActiveToolNames()).not.toContain("edit");
 
 		const child = await host.load({
 			kind: "subagent",
-			config: { ...config, agent: findAgent(agents, "general-purpose") },
+			config: { ...config, agent: findAgent(agents, "general-purpose"), parentToolPreset: "codemode_only" },
 		});
 		const session = (child as unknown as { session: AgentSession }).session;
 		expect(session.getAllTools().map((t) => t.name)).toContain("subagent");
@@ -82,6 +83,7 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 				parentSessionId: child.sessionId,
 				parentBroker: rootBroker,
 				parentAllowedDomains: domains,
+				parentToolPreset: "codemode_only",
 				permissionMode: "ask",
 			}),
 		);

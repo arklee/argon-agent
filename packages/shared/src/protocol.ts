@@ -45,6 +45,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "ui.extensions.client": per-session extension client scripts and slot contributions (D28 S5).
  * - "ui.extensions.global": backend-wide extension GUI host (settings sections available without an open session).
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
+ * - "subagents.manage": creating, editing, and deleting/resetting user subagent presets (`subagents.save`, `subagents.delete`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  */
@@ -63,6 +64,7 @@ export type Capability =
 	| "ui.extensions.client"
 	| "ui.extensions.global"
 	| "subagents"
+	| "subagents.manage"
 	| "providers.account";
 
 // ---------------------------------------------------------------------------
@@ -908,21 +910,56 @@ export interface SubagentSettings {
 	models?: Record<string, ModelRef>;
 	/** Per-agent thinking level overrides, keyed by agent name. */
 	thinking?: Record<string, ThinkingLevel>;
+	/** Disabled agent names (case-insensitive). */
+	disabled?: string[];
 }
 
 export interface SubagentInfo {
 	name: string;
 	description: string;
 	source: "builtin" | "user" | "project";
+	/** True when this agent name matches a built-in agent (even if overridden by a user/project file). */
+	builtin?: boolean;
 	/** Opaque backend-side path for user/project definitions. */
 	path?: string;
+	/** System prompt body appended to the child session. */
+	systemPrompt?: string;
 	/** Tool allowlist; undefined means all available tools. */
 	tools?: string[];
+	/** Denied tools or `tool: pattern` rules. */
+	deny?: string[];
 	model?: string;
 	thinking?: ThinkingLevel;
+	permissionMode?: PermissionMode;
 	inheritContext?: boolean;
 	maxTurns?: number;
+	/** Override global setting: true (all), false (none), or allowlist of extension names. */
+	extensions?: boolean | string[];
+	/** Override global setting: whether to load MCP servers. */
+	mcp?: boolean;
+	/** Override global setting: true (all), false (none), or allowlist of skill names. */
+	skills?: boolean | string[];
 	warnings?: string[];
+}
+
+export interface SubagentPresetInput {
+	/** Existing agent name when editing/renaming a user preset; omit when creating a new one. */
+	originalName?: string;
+	name: string;
+	description: string;
+	systemPrompt: string;
+	/** Tool allowlist; omit or leave empty to allow all available tools. */
+	tools?: string[];
+	/** Denied tools or `tool: pattern` rules. */
+	deny?: string[];
+	model?: string;
+	thinking?: ThinkingLevel;
+	permissionMode?: PermissionMode;
+	inheritContext?: boolean;
+	maxTurns?: number;
+	extensions?: boolean | string[];
+	mcp?: boolean;
+	skills?: boolean | string[];
 }
 
 /** Browser automation settings for the built-in `browser` extension. */
@@ -1431,6 +1468,11 @@ export interface Methods {
 	};
 	"sessions.list": { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
 	"subagents.list": { params: { cwd?: string }; result: { agents: SubagentInfo[] } };
+	"subagents.save": {
+		params: { preset: SubagentPresetInput; cwd?: string };
+		result: { agent: SubagentInfo; agents: SubagentInfo[] };
+	};
+	"subagents.delete": { params: { name: string; cwd?: string }; result: { agents: SubagentInfo[] } };
 	"sessions.create": { params: { cwd: string }; result: SessionSnapshot };
 	"sessions.open": { params: { sessionPath: string }; result: SessionSnapshot };
 	/**

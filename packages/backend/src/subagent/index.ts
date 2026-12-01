@@ -2,10 +2,15 @@ export type { AgentSource, DiscoverAgentsOptions, SubagentDefinition } from "./a
 export {
 	DEFAULT_AGENT,
 	DEFAULT_MAX_TURNS,
+	deleteUserAgent,
 	discoverAgents,
 	findAgent,
+	isAgentDisabled,
+	isBuiltinAgentName,
 	parseAgentMarkdown,
 	READ_ONLY_AGENT_TOOLS,
+	saveUserAgent,
+	serializeAgentMarkdown,
 	toSubagentInfo,
 } from "./agents.ts";
 export { buildParentContext } from "./context.ts";

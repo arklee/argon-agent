@@ -27,6 +27,14 @@ describe("subagent policy", () => {
 		expect(subagentBoundaryViolation({ deny: ["bash: git *"] }, "bash", { command: "ls" })).toBeUndefined();
 	});
 
+	it("enforces allowedTools on nested and direct calls while allowing codemode", () => {
+		const policy = { deny: [], allowedTools: ["read", "grep", "find", "ls"] };
+		expect(subagentBoundaryViolation(policy, "read", { path: "a.ts" })).toBeUndefined();
+		expect(subagentBoundaryViolation(policy, "codemode", { code: "return 1" })).toBeUndefined();
+		expect(subagentBoundaryViolation(policy, "write", { path: "a.ts" })).toContain("not in allowed tools");
+		expect(subagentBoundaryViolation(policy, "mcp__github__create_issue", {})).toContain("not in allowed tools");
+	});
+
 	it("retains the parent ask cap", () => {
 		expect(subagentPermissionMode("ask", "auto")).toBe("ask");
 		expect(subagentPermissionMode("auto", "ask")).toBe("ask");

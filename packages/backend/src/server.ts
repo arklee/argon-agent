@@ -54,6 +54,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"models.list": "free",
 	"sessions.list": "free",
 	"subagents.list": "free",
+	"subagents.save": "free",
+	"subagents.delete": "free",
 	"sessions.create": "exclusive",
 	"sessions.open": "exclusive",
 	"sessions.attach": "free",
@@ -311,6 +313,10 @@ export function createHandlers(
 		"subagents.list": async (params) => ({
 			agents: await registry.listSubagents(typeof params?.cwd === "string" ? params.cwd : undefined),
 		}),
+		"subagents.save": async (params) =>
+			registry.saveSubagent(params.preset, typeof params?.cwd === "string" ? params.cwd : undefined),
+		"subagents.delete": async (params) =>
+			registry.deleteSubagent(params.name, typeof params?.cwd === "string" ? params.cwd : undefined),
 		"sessions.create": async (params, conn) => {
 			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
 			const session = await registry.create(params.cwd);
@@ -689,6 +695,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
 						"subagents",
+						"subagents.manage",
 						"providers.account",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),

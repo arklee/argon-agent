@@ -1,8 +1,9 @@
 import type { Dirent } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PermissionMode, SubagentInfo, ThinkingLevel } from "@argon/shared";
+import type { PermissionMode, SubagentInfo, SubagentPresetInput, ThinkingLevel } from "@argon/shared";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { RequestError } from "../request-error.ts";
 import { isDenyPattern } from "./policy.ts";
 
 export type AgentSource = "builtin" | "user" | "project";
@@ -264,11 +265,37 @@ export async function discoverAgents(cwd: string, options: DiscoverAgentsOptions
 	return [...byKey.values()];
 }
 
-export function findAgent(agents: readonly SubagentDefinition[], name: string): SubagentDefinition {
+export function isBuiltinAgentName(name: string): boolean {
+	const key = name.trim().toLowerCase();
+	return BUILTIN_AGENTS.some((a) => a.name.toLowerCase() === key);
+}
+
+function canonicalBuiltinName(name: string): string | undefined {
+	const key = name.trim().toLowerCase();
+	return BUILTIN_AGENTS.find((a) => a.name.toLowerCase() === key)?.name;
+}
+
+export function isAgentDisabled(name: string, disabled?: readonly string[]): boolean {
+	if (!disabled?.length) return false;
+	const key = name.trim().toLowerCase();
+	return disabled.some((entry) => entry.trim().toLowerCase() === key);
+}
+
+export function findAgent(
+	agents: readonly SubagentDefinition[],
+	name: string,
+	disabled?: readonly string[],
+): SubagentDefinition {
 	const key = name.trim().toLowerCase();
 	const found = agents.find((a) => a.name.toLowerCase() === key);
 	if (!found) {
-		throw new Error(`Unknown subagent "${name}". Available agents: ${agents.map((a) => a.name).join(", ")}`);
+		const enabled = agents.filter((a) => !isAgentDisabled(a.name, disabled));
+		const list = enabled.map((a) => a.name).join(", ");
+		throw new Error(
+			list
+				? `Unknown subagent "${name}". Available agents: ${list}`
+				: `Unknown subagent "${name}". No subagents are enabled.`,
+		);
 	}
 	return found;
 }
@@ -278,12 +305,248 @@ export function toSubagentInfo(agent: SubagentDefinition): SubagentInfo {
 		name: agent.name,
 		description: agent.description,
 		source: agent.source,
+		...(isBuiltinAgentName(agent.name) ? { builtin: true } : {}),
 		...(agent.path ? { path: agent.path } : {}),
+		systemPrompt: agent.systemPrompt,
 		...(agent.tools ? { tools: [...agent.tools] } : {}),
+		...(agent.deny?.length ? { deny: [...agent.deny] } : {}),
 		...(agent.model ? { model: agent.model } : {}),
 		...(agent.thinking ? { thinking: agent.thinking } : {}),
+		...(agent.permissionMode ? { permissionMode: agent.permissionMode } : {}),
 		...(agent.inheritContext === undefined ? {} : { inheritContext: agent.inheritContext }),
 		...(agent.maxTurns === undefined ? {} : { maxTurns: agent.maxTurns }),
+		...(agent.extensions === undefined
+			? {}
+			: { extensions: Array.isArray(agent.extensions) ? [...agent.extensions] : agent.extensions }),
+		...(agent.mcp === undefined ? {} : { mcp: agent.mcp }),
+		...(agent.skills === undefined ? {} : { skills: Array.isArray(agent.skills) ? [...agent.skills] : agent.skills }),
 		...(agent.warnings?.length ? { warnings: [...agent.warnings] } : {}),
 	};
+}
+
+const VALID_AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
+const YAML_PLAIN_SAFE = /^[A-Za-z0-9._/@-]+$/;
+const YAML_RESERVED = new Set(["true", "false", "null", "yes", "no", "on", "off", "~"]);
+
+function yamlScalar(value: string): string {
+	if (YAML_PLAIN_SAFE.test(value) && !YAML_RESERVED.has(value.toLowerCase()) && Number.isNaN(Number(value))) {
+		return value;
+	}
+	return JSON.stringify(value);
+}
+
+function normalizeStringList(list?: readonly string[]): string[] | undefined {
+	if (!list) return undefined;
+	const cleaned = [...new Set(list.map((s) => s.trim()).filter(Boolean))];
+	return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function normalizeBoolOrList(value?: boolean | readonly string[]): boolean | string[] | undefined {
+	if (typeof value === "boolean") return value;
+	return normalizeStringList(value);
+}
+
+interface NormalizedPreset {
+	name: string;
+	description: string;
+	systemPrompt: string;
+	tools?: string[];
+	deny?: string[];
+	model?: string;
+	thinking?: ThinkingLevel;
+	permissionMode?: PermissionMode;
+	inheritContext?: boolean;
+	maxTurns?: number;
+	extensions?: boolean | string[];
+	mcp?: boolean;
+	skills?: boolean | string[];
+}
+
+function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPreset {
+	if (!preset || typeof preset !== "object") {
+		throw new RequestError("bad_request", "Invalid subagent preset");
+	}
+	const name = typeof preset.name === "string" ? preset.name.trim() : "";
+	if (!name || !VALID_AGENT_NAME.test(name) || name.includes("..")) {
+		throw new RequestError(
+			"bad_request",
+			"Subagent name must start with a letter or digit and use only letters, digits, spaces, '.', '_' or '-'",
+		);
+	}
+	const description = typeof preset.description === "string" ? preset.description.trim() : "";
+	const systemPrompt = typeof preset.systemPrompt === "string" ? preset.systemPrompt.trim() : "";
+
+	const tools = normalizeStringList(preset.tools);
+	const deny = normalizeStringList(preset.deny);
+	if (deny) {
+		for (const pattern of deny) {
+			if (!isDenyPattern(pattern)) {
+				throw new RequestError("bad_request", `Invalid deny pattern: "${pattern}"`);
+			}
+		}
+	}
+
+	const model = typeof preset.model === "string" && preset.model.trim() ? preset.model.trim() : undefined;
+
+	let thinking: ThinkingLevel | undefined;
+	if (preset.thinking !== undefined && preset.thinking !== "") {
+		const t = String(preset.thinking).trim();
+		if (!VALID_THINKING_LEVELS.has(t)) {
+			throw new RequestError("bad_request", `Invalid thinking level: "${t}"`);
+		}
+		thinking = t as ThinkingLevel;
+	}
+
+	let permissionMode: PermissionMode | undefined;
+	if (preset.permissionMode !== undefined) {
+		if (preset.permissionMode !== "ask" && preset.permissionMode !== "auto") {
+			throw new RequestError("bad_request", `Invalid permissionMode: "${String(preset.permissionMode)}"`);
+		}
+		permissionMode = preset.permissionMode;
+	}
+
+	let maxTurns: number | undefined;
+	if (preset.maxTurns !== undefined) {
+		if (!Number.isInteger(preset.maxTurns) || preset.maxTurns <= 0) {
+			throw new RequestError("bad_request", "maxTurns must be a positive integer");
+		}
+		maxTurns = preset.maxTurns;
+	}
+
+	const inheritContext = typeof preset.inheritContext === "boolean" ? preset.inheritContext : undefined;
+	const extensions = normalizeBoolOrList(preset.extensions);
+	const mcp = typeof preset.mcp === "boolean" ? preset.mcp : undefined;
+	const skills = normalizeBoolOrList(preset.skills);
+
+	return {
+		name,
+		description,
+		systemPrompt,
+		...(tools ? { tools } : {}),
+		...(deny ? { deny } : {}),
+		...(model ? { model } : {}),
+		...(thinking ? { thinking } : {}),
+		...(permissionMode ? { permissionMode } : {}),
+		...(inheritContext === undefined ? {} : { inheritContext }),
+		...(maxTurns === undefined ? {} : { maxTurns }),
+		...(extensions === undefined ? {} : { extensions }),
+		...(mcp === undefined ? {} : { mcp }),
+		...(skills === undefined ? {} : { skills }),
+	};
+}
+
+function appendYamlList(lines: string[], key: string, items: readonly string[]): void {
+	lines.push(`${key}:`);
+	for (const item of items) {
+		lines.push(`  - ${yamlScalar(item)}`);
+	}
+}
+
+/** Serialize a subagent preset into markdown with YAML frontmatter. */
+export function serializeAgentMarkdown(preset: SubagentPresetInput): string {
+	const data = validateAndNormalizePreset(preset);
+	const lines: string[] = ["---", `name: ${yamlScalar(data.name)}`];
+	if (data.description) lines.push(`description: ${JSON.stringify(data.description)}`);
+	if (data.tools) appendYamlList(lines, "tools", data.tools);
+	if (data.deny) appendYamlList(lines, "deny", data.deny);
+	if (data.model) lines.push(`model: ${yamlScalar(data.model)}`);
+	if (data.thinking) lines.push(`thinking: ${data.thinking}`);
+	if (data.permissionMode) lines.push(`permissionMode: ${data.permissionMode}`);
+	if (data.inheritContext !== undefined) lines.push(`inherit_context: ${data.inheritContext}`);
+	if (data.maxTurns !== undefined) lines.push(`max_turns: ${data.maxTurns}`);
+	if (data.extensions !== undefined) {
+		if (typeof data.extensions === "boolean") lines.push(`extensions: ${data.extensions}`);
+		else appendYamlList(lines, "extensions", data.extensions);
+	}
+	if (data.mcp !== undefined) lines.push(`mcp: ${data.mcp}`);
+	if (data.skills !== undefined) {
+		if (typeof data.skills === "boolean") lines.push(`skills: ${data.skills}`);
+		else appendYamlList(lines, "skills", data.skills);
+	}
+	lines.push("---");
+	if (data.systemPrompt) {
+		lines.push("", data.systemPrompt);
+	}
+	return `${lines.join("\n")}\n`;
+}
+
+function agentFileSlug(name: string): string {
+	const slug = name
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return slug || "agent";
+}
+
+/** Save a user subagent preset (new custom agent, edited user agent, or built-in override) under `<agentDir>/agents/`. */
+export async function saveUserAgent(agentDir: string, preset: SubagentPresetInput): Promise<SubagentDefinition> {
+	const normalized = validateAndNormalizePreset(preset);
+	const originalKey = preset.originalName?.trim().toLowerCase();
+	const targetKey = normalized.name.toLowerCase();
+
+	if (originalKey && isBuiltinAgentName(originalKey) && targetKey !== originalKey) {
+		throw new RequestError("bad_request", "Built-in subagents cannot be renamed");
+	}
+	const canonicalName = canonicalBuiltinName(normalized.name) ?? normalized.name;
+	const finalInput: SubagentPresetInput = { ...normalized, name: canonicalName };
+
+	const dir = join(agentDir, "agents");
+	const existing = await readAgentDirectory(dir, "user");
+	const existingByOriginal = originalKey ? existing.find((a) => a.name.toLowerCase() === originalKey) : undefined;
+	const existingByTarget = existing.find((a) => a.name.toLowerCase() === targetKey);
+
+	if (!originalKey) {
+		if (existingByTarget || isBuiltinAgentName(canonicalName)) {
+			throw new RequestError("conflict", `Subagent "${canonicalName}" already exists`);
+		}
+	} else if (targetKey !== originalKey) {
+		if (existingByTarget || isBuiltinAgentName(canonicalName)) {
+			throw new RequestError("conflict", `Subagent "${canonicalName}" already exists`);
+		}
+	}
+
+	await mkdir(dir, { recursive: true });
+	const occupiedPaths = new Set(existing.map((a) => a.path).filter((p): p is string => Boolean(p)));
+	let targetPath: string;
+	if (existingByOriginal?.path && targetKey === originalKey) {
+		targetPath = existingByOriginal.path;
+	} else {
+		const baseSlug = agentFileSlug(canonicalName);
+		let candidate = join(dir, `${baseSlug}.md`);
+		let suffix = 2;
+		while (occupiedPaths.has(candidate) && candidate !== existingByOriginal?.path) {
+			candidate = join(dir, `${baseSlug}-${suffix++}.md`);
+		}
+		targetPath = candidate;
+	}
+
+	const markdown = serializeAgentMarkdown(finalInput);
+	const tmpPath = `${targetPath}.tmp`;
+	await writeFile(tmpPath, markdown, "utf8");
+	await rename(tmpPath, targetPath);
+
+	if (existingByOriginal?.path && existingByOriginal.path !== targetPath) {
+		await unlink(existingByOriginal.path).catch(() => {});
+	}
+
+	const parsed = parseAgentMarkdown(markdown, targetPath, "user");
+	if (!parsed) {
+		throw new Error("Failed to parse serialized subagent preset");
+	}
+	return parsed;
+}
+
+/** Delete a user subagent file (or reset a built-in override) under `<agentDir>/agents/`. */
+export async function deleteUserAgent(agentDir: string, name: string): Promise<boolean> {
+	const key = name.trim().toLowerCase();
+	if (!key) throw new RequestError("bad_request", "Subagent name is required");
+	const dir = join(agentDir, "agents");
+	const existing = await readAgentDirectory(dir, "user");
+	const matches = existing.filter((a) => a.name.toLowerCase() === key && a.path);
+	if (matches.length === 0) return false;
+	for (const match of matches) {
+		if (match.path) await unlink(match.path).catch(() => {});
+	}
+	return true;
 }
