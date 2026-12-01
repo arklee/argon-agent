@@ -271,6 +271,14 @@ export const zhCN = {
 			show: "显示 Argon",
 			quit: "退出 Argon",
 		},
+		updateDialog: {
+			description: "新版本 {{latest}} 已可下载（当前版本：{{current}}）。",
+			later: "稍后提醒",
+			settings: "更新设置",
+			skipVersion: "忽略此版本",
+			title: "发现新版本 Argon {{version}}",
+			updateNow: "立即下载",
+		},
 	},
 	diagnostics: {
 		errorCount_one: "{{count, number}} 个错误",
@@ -1372,6 +1380,9 @@ export const zhCN = {
 		showLess: "收起",
 		showMore_one: "再显示 {{count, number}} 个",
 		showMore_other: "再显示 {{count, number}} 个",
+		updateAvailable: "发现新版本：Argon {{version}}",
+		updateDownloading: "正在下载 Argon {{version}}…",
+		updateReady: "Argon {{version}} 已下载，点击安装",
 	},
 	terminal: {
 		new: "新建终端",

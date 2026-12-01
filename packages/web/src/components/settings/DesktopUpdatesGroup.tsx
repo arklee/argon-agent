@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { formatBytes } from "@/lib/format";
-import { useDesktop } from "@/stores/desktop";
+import { hasDesktopUpdate, useDesktop } from "@/stores/desktop";
 
 export function DesktopUpdatesGroup() {
 	const { t } = useTranslation();
@@ -22,8 +22,7 @@ export function DesktopUpdatesGroup() {
 
 	const checking = update.status === "checking";
 	const downloading = update.status === "downloading";
-	const hasNewVersion =
-		update.status === "available" || update.status === "downloading" || update.status === "downloaded";
+	const hasNewVersion = hasDesktopUpdate(update);
 
 	let statusDescription: string;
 	switch (update.status) {

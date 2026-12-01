@@ -34,6 +34,12 @@ interface DesktopState {
 	wslAvailable: boolean;
 	updatesAvailable: boolean;
 	update?: DesktopUpdateState;
+	updateDialogOpen: boolean;
+	dismissedUpdateVersion?: string;
+	autoPromptedUpdateVersion?: string;
+	setUpdateDialogOpen(open: boolean): void;
+	dismissUpdateVersion(version: string): void;
+	markUpdateAutoPrompted(version: string): void;
 	checkUpdates(): Promise<void>;
 	downloadUpdate(): Promise<void>;
 	openUpdateInstaller(): Promise<void>;
@@ -80,6 +86,30 @@ const desktopBridge = typeof window === "undefined" ? undefined : window.argonDe
 const bridge = desktopBridge?.connections;
 const updatesBridge = desktopBridge?.updates;
 
+const DISMISSED_UPDATE_VERSION_KEY = "argon:update:dismissedVersion";
+
+function readDismissedUpdateVersion(): string | undefined {
+	try {
+		return typeof window === "undefined"
+			? undefined
+			: (window.localStorage.getItem(DISMISSED_UPDATE_VERSION_KEY) ?? undefined);
+	} catch {
+		return undefined;
+	}
+}
+
+function writeDismissedUpdateVersion(version: string): void {
+	try {
+		if (typeof window !== "undefined") window.localStorage.setItem(DISMISSED_UPDATE_VERSION_KEY, version);
+	} catch {
+		// Ignore storage errors (private mode / quota).
+	}
+}
+
+export function hasDesktopUpdate(update?: DesktopUpdateState): boolean {
+	return update?.status === "available" || update?.status === "downloading" || update?.status === "downloaded";
+}
+
 export function cleanIpcError(error: unknown): string {
 	return error instanceof Error
 		? error.message.replace(/^Error invoking remote method '[^']+': ([A-Za-z]*Error: )?/, "")
@@ -92,6 +122,18 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 	sshCreateAvailable: bridge?.createSshHost !== undefined && bridge.previewSshCommand !== undefined,
 	wslAvailable: bridge?.wslDistributions !== undefined,
 	updatesAvailable: updatesBridge !== undefined,
+	updateDialogOpen: false,
+	dismissedUpdateVersion: readDismissedUpdateVersion(),
+	setUpdateDialogOpen(open) {
+		set({ updateDialogOpen: open });
+	},
+	dismissUpdateVersion(version) {
+		writeDismissedUpdateVersion(version);
+		set({ dismissedUpdateVersion: version, updateDialogOpen: false });
+	},
+	markUpdateAutoPrompted(version) {
+		set({ autoPromptedUpdateVersion: version });
+	},
 	async checkUpdates() {
 		if (!updatesBridge) return;
 		try {

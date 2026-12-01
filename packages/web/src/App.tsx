@@ -5,6 +5,7 @@ import { AddProjectDialog } from "@/components/AddProjectDialog";
 import { ChatView } from "@/components/ChatView";
 import { ConnectionFailed, connectionErrorText } from "@/components/ConnectionFailed";
 import { ConnectScreen } from "@/components/ConnectScreen";
+import { DesktopUpdateDialog } from "@/components/DesktopUpdateDialog";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { RenderBoundary } from "@/components/RenderBoundary";
@@ -40,6 +41,7 @@ export function App() {
 				<Shell />
 			</RenderBoundary>
 			{desktopConnections && <SshAuthDialog />}
+			<DesktopUpdateDialog />
 			<Toaster position="top-center" theme={theme} />
 		</TooltipProvider>
 	);

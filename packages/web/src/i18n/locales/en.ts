@@ -276,6 +276,14 @@ export const en = {
 			show: "Show Argon",
 			quit: "Quit Argon",
 		},
+		updateDialog: {
+			description: "Version {{latest}} is ready to download (current: {{current}}).",
+			later: "Remind me later",
+			settings: "Update settings",
+			skipVersion: "Skip this version",
+			title: "Argon {{version}} is available",
+			updateNow: "Download update",
+		},
 	},
 	diagnostics: {
 		errorCount_one: "{{count, number}} error",
@@ -1407,6 +1415,9 @@ export const en = {
 		showLess: "Show less",
 		showMore_one: "Show {{count, number}} more",
 		showMore_other: "Show {{count, number}} more",
+		updateAvailable: "Update available: Argon {{version}}",
+		updateDownloading: "Downloading Argon {{version}}…",
+		updateReady: "Argon {{version}} downloaded — click to install",
 	},
 	terminal: {
 		new: "New terminal",
