@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<title>Argon Browser Bridge</title>
+	<style>
+		body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; width: 260px; padding: 12px; margin: 0; font-size: 13px; }
+		label { display: block; margin-top: 8px; font-weight: 500; }
+		input { width: 100%; box-sizing: border-box; padding: 6px; margin-top: 4px; }
+		button { width: 100%; margin-top: 12px; padding: 8px; cursor: pointer; }
+		#status { margin-top: 8px; color: #555; }
+	</style>
+</head>
+<body>
+	<strong>Argon Browser Bridge</strong>
+	<label>Bridge Port <input id="port" type="number" placeholder="e.g. 7879" /></label>
+	<label>Bridge Token <input id="token" type="password" placeholder="Token from Argon" /></label>
+	<button id="toggle">Attach Active Tab</button>
+	<div id="status">Disconnected</div>
+	<script src="popup.js"></script>
+</body>
+</html>
