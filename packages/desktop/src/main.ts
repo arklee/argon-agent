@@ -84,9 +84,9 @@ function emitSshPrompt(prompt: DesktopSshPrompt | undefined): void {
 	if (window && !window.isDestroyed()) window.webContents.send("argon:connections:ssh-prompt", prompt);
 }
 function workerPath(name: "backend" | "bridge" | "askpass"): string {
-	return app.isPackaged
-		? resolve(`${app.getAppPath()}.unpacked`, `out/main/${name}.js`)
-		: resolve(directory, `${name}.js`);
+	if (!app.isPackaged) return resolve(directory, `${name}.js`);
+	const base = name === "askpass" ? `${app.getAppPath()}.unpacked` : app.getAppPath();
+	return resolve(base, `out/main/${name}.js`);
 }
 function checkSender(event: Electron.IpcMainInvokeEvent): void {
 	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)

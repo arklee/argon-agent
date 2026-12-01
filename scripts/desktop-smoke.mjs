@@ -41,7 +41,7 @@ try {
 			: resolve(dirname(executable), "resources");
 	const imageWorker = resolve(
 		resources,
-		"app.asar.unpacked/node_modules/@earendil-works/pi-coding-agent/dist/utils/image-resize-worker.js",
+		"app.asar/node_modules/@earendil-works/pi-coding-agent/dist/utils/image-resize-worker.js",
 	);
 	const child = spawn(executable, [], {
 		env: {
