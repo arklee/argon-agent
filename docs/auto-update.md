@@ -18,10 +18,10 @@
 
 采用 **`electron-updater`（`electron-builder` 官方配套）+ Generic 双源**，一套代码同时覆盖 Windows 和 macOS（后续若开放 Linux AppImage 也可直接复用）：
 
-| 平台 | 更新引擎（底层） | 更新产物 | 证书方案 |
-| :--- | :--- | :--- | :--- |
-| **macOS** | `electron-updater` → Squirrel.Mac | `.zip` + `.blockmap` + `latest-mac.yml`（另保留 `.dmg` 供首次安装） | Apple Developer Program（\$99/年）Developer ID 签名 + Apple 公证 |
-| **Windows** | `electron-updater` → NSIS 静默覆盖 | `.exe` + `.blockmap` + `latest.yml` | 早期用 **SignPath Foundation** 开源免费签名（或过渡期先无签名跑通自动更新，后续补签名 / Azure Trusted Signing） |
+| 平台        | 更新引擎（底层）                   | 更新产物                                                            | 证书方案                                                                                                        |
+| :---------- | :--------------------------------- | :------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------- |
+| **macOS**   | `electron-updater` → Squirrel.Mac  | `.zip` + `.blockmap` + `latest-mac.yml`（另保留 `.dmg` 供首次安装） | Apple Developer Program（\$99/年）Developer ID 签名 + Apple 公证                                                |
+| **Windows** | `electron-updater` → NSIS 静默覆盖 | `.exe` + `.blockmap` + `latest.yml`                                 | 早期用 **SignPath Foundation** 开源免费签名（或过渡期先无签名跑通自动更新，后续补签名 / Azure Trusted Signing） |
 
 ### 为什么选 `electron-updater`？
 
