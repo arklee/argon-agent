@@ -85,8 +85,14 @@ jobs:
           fi
           shopt -s nullglob
           assets=(artifacts/*.exe artifacts/*.dmg artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
+          tag_notes="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")"
+          if [[ -n "${tag_notes//[[:space:]]/}" ]]; then
+            options+=(--notes "$tag_notes")
+          else
+            options+=(--generate-notes)
+          fi
           gh release create "$TAG" "${assets[@]}" \
-            --verify-tag --title "$TAG" --generate-notes "${options[@]}"
+            --verify-tag --title "$TAG" "${options[@]}"
       - name: Sync release and assets to CNB
         shell: bash
         env:
