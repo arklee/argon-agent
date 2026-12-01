@@ -1008,7 +1008,8 @@ export const en = {
 			browserExecutable: "Browser executable",
 			browserExecutableDescription: "Optional path to Chrome/Chromium. Leave blank to auto-detect.",
 			browserCdpEndpoint: "CDP URL",
-			browserCdpEndpointDescription: "Debugging endpoint of an existing browser, e.g. http://127.0.0.1:9222.",
+			browserCdpEndpointDescription:
+				"Debugging endpoint of an existing browser. Leave blank to use ARGON_BROWSER_CDP_URL or http://127.0.0.1:9222.",
 			proxyStatusEnvironment: "Using {{url}} from environment variables.",
 			proxyStatusHost: "Using {{url}} inherited from the host system.",
 			proxyStatusManual: "Routing through {{url}}.",

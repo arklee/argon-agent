@@ -985,7 +985,7 @@ export const zhCN = {
 			browserExecutable: "浏览器路径",
 			browserExecutableDescription: "可选的 Chrome/Chromium 可执行文件路径，留空则自动检测。",
 			browserCdpEndpoint: "CDP 地址",
-			browserCdpEndpointDescription: "已有浏览器的调试地址，例如 http://127.0.0.1:9222。",
+			browserCdpEndpointDescription: "已有浏览器的调试地址。留空使用 ARGON_BROWSER_CDP_URL 或 http://127.0.0.1:9222。",
 			proxyStatusEnvironment: "当前使用环境变量代理：{{url}}",
 			proxyStatusHost: "当前继承宿主机代理：{{url}}",
 			proxyStatusManual: "当前使用代理：{{url}}",

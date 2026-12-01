@@ -329,6 +329,8 @@
 
 ## 技术债与已知问题
 
+- [x] 浏览器 controller 每次工具使用检测连接配置变化，等待旧操作完成并关闭后重建；配置不变复用，关闭与会话 shutdown 串行清理（含针对性生命周期测试）。
+
 - [x] Linux CI 的真实 PTY 测试退出码丢失：忽略 POSIX PTY 正常关闭的 EIO 和暂时不可读的 EAGAIN，等待 onExit 提供真实退出码；补充正常/非零退出码、尾部输出和暂时不可读的回归测试。
 
 - [x] backend 全局异常兜底（2026-11-29，`crash-guard.ts`，装在 `startBackend` 里，dev、桌面、远程常驻服务都覆盖）：未捕获异常和未处理的 Promise 拒绝只记日志并发 `backend_error` 事件给前端提示，backend 继续运行；60 秒内 5 次未捕获异常才认为进程已坏，先尝试关闭（最多 5 秒）再以 1 退出，交给上层重启。未做：把错误归属到具体会话（只让那个会话失败）；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md) 待讨论第 2 条）
@@ -400,4 +402,5 @@
 
 - [x] 内置浏览器控制（`builtin:browser`）：基于 `playwright-core` 实现 ARIA 快照 + `@eN` 引用、多会话共享连接池、读写分级审批、`tool-display` 摘要、超长快照落盘，以及 `ExtensionBridgeServer` + `packages/chrome-extension/`（Manifest V3）扩展桥接骨架
 - [x] 浏览器设置 UI：在通用设置页暴露浏览器模式切换（独立 Profile / Chrome 扩展 / CDP）、headless 开关、自定义浏览器路径和 CDP 地址，动态生效
+- [x] CDP 地址留空时默认连接 `http://127.0.0.1:9222`，保留显式地址和 `ARGON_BROWSER_CDP_URL` 的优先级，同步连接池键与设置说明
 - [ ] Chrome 扩展模式运行时串联：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态，以及 `playwright-core` 经扩展桥接的浏览器级 CDP 握手实机验证

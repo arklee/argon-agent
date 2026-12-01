@@ -28,7 +28,7 @@ export interface BrowserConnectOptions {
 	headless?: boolean;
 	/** Optional explicit browser executable path. */
 	executablePath?: string;
-	/** Optional CDP HTTP/WS endpoint (used by `cdp` provider). */
+	/** Optional CDP HTTP/WS endpoint; defaults to ARGON_BROWSER_CDP_URL or http://127.0.0.1:9222. */
 	cdpEndpoint?: string;
 	/** Abort signal for cancelling launch/connect. */
 	signal?: AbortSignal;
@@ -89,6 +89,10 @@ export class ProfileBrowserProvider implements BrowserProvider {
 	}
 }
 
+function resolveCdpEndpoint(options: BrowserConnectOptions): string {
+	return options.cdpEndpoint?.trim() || process.env.ARGON_BROWSER_CDP_URL?.trim() || "http://127.0.0.1:9222";
+}
+
 /**
  * Attaches to an already-running Chromium browser via CDP.
  * Closing the connection detaches without terminating the user's browser.
@@ -97,10 +101,7 @@ export class CdpBrowserProvider implements BrowserProvider {
 	readonly kind = "cdp" as const;
 
 	async connect(options: BrowserConnectOptions): Promise<BrowserConnection> {
-		const endpoint = options.cdpEndpoint ?? process.env.ARGON_BROWSER_CDP_URL;
-		if (!endpoint) {
-			throw new Error("CDP provider requires cdpEndpoint or ARGON_BROWSER_CDP_URL.");
-		}
+		const endpoint = resolveCdpEndpoint(options);
 		const browser: Browser = await chromium.connectOverCDP(endpoint);
 		const context = browser.contexts()[0] ?? (await browser.newContext());
 		return {
@@ -177,7 +178,7 @@ export async function acquireSharedBrowser(
 ): Promise<BrowserConnection> {
 	const key =
 		provider.kind === "cdp"
-			? `cdp:${options.cdpEndpoint ?? process.env.ARGON_BROWSER_CDP_URL ?? ""}`
+			? `cdp:${resolveCdpEndpoint(options)}`
 			: provider.kind === "extension"
 				? "extension"
 				: `profile:${options.profileDir}:${options.headless ? "1" : "0"}`;

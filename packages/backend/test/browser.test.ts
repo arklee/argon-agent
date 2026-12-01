@@ -1,13 +1,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { chromium } from "playwright-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
 	acquireSharedBrowser,
 	annotateAriaSnapshot,
 	BrowserController,
 	type BrowserProvider,
+	CdpBrowserProvider,
 	ChromeExtensionBrowserProvider,
 	ExtensionBridgeServer,
 	isReadOnlyBrowserCall,
@@ -67,6 +69,31 @@ describe("ChromeExtensionBrowserProvider", () => {
 		await expect(provider.connect({ profileDir: "/tmp/unused" })).rejects.toThrow(
 			/Chrome extension browser provider is not implemented yet/,
 		);
+	});
+});
+
+describe("CdpBrowserProvider", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+	});
+
+	it.each([
+		[undefined, undefined, "http://127.0.0.1:9222"],
+		["", "", "http://127.0.0.1:9222"],
+		["   ", "   ", "http://127.0.0.1:9222"],
+		[undefined, "http://localhost:9333", "http://localhost:9333"],
+		["", "http://localhost:9333", "http://localhost:9333"],
+		["http://localhost:9444", "http://localhost:9333", "http://localhost:9444"],
+	])("resolves endpoint %j with environment %j to %s", async (cdpEndpoint, env, expected) => {
+		vi.stubEnv("ARGON_BROWSER_CDP_URL", env);
+		const connect = vi.spyOn(chromium, "connectOverCDP").mockResolvedValue({
+			contexts: () => [{}],
+			close: async () => {},
+		} as never);
+		const connection = await new CdpBrowserProvider().connect({ profileDir: "/tmp/unused", cdpEndpoint });
+		expect(connect).toHaveBeenCalledWith(expected);
+		await connection.close();
 	});
 });
 
