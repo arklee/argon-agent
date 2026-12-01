@@ -31,6 +31,7 @@ import { refreshImagegenExposure } from "./codex-imagegen.ts";
 import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
 import { GitWatcher } from "./git.ts";
+import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
 
@@ -101,6 +102,7 @@ export class SessionRegistry {
 	private trustRevision = 0;
 
 	readonly magpie: MagpieHost;
+	readonly globalExtensions: GlobalExtensionHost;
 	readonly extensionConfig: ExtensionConfigStore;
 	readonly packages: PackageManagement;
 	private resourceUsers = 0;
@@ -118,6 +120,12 @@ export class SessionRegistry {
 			this.broadcast({ type: "tools_status", status }),
 		);
 		void this.searchTools.start().catch((error) => log.warn("Search tool startup", error));
+		this.globalExtensions = new GlobalExtensionHost({
+			agentDir: options.agentDir,
+			modelRuntime,
+			broadcast: (event) => this.broadcast(event),
+		});
+		void this.globalExtensions.start();
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
 		this.packages = new PackageManagement(
@@ -248,6 +256,7 @@ export class SessionRegistry {
 
 	async reloadExtensions(): Promise<void> {
 		await this.extensionConfig.refresh();
+		await this.globalExtensions.reload();
 		const results = await Promise.allSettled([...this.sessions.values()].map((s) => s.refreshProjectTrust(true)));
 		this.broadcast({ type: "extensions_changed" });
 		const failure = results.find((r) => r.status === "rejected");
@@ -625,6 +634,7 @@ export class SessionRegistry {
 
 	async dispose(): Promise<void> {
 		await this.packages.dispose();
+		await this.globalExtensions.dispose();
 		this.gitWatcher.dispose();
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();

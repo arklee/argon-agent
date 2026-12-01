@@ -82,7 +82,8 @@ export interface ExtensionUiBridge {
 	call(namespace: string, method: string, params: unknown): Promise<unknown>;
 }
 
-export function createExtensionUiBridge(): ExtensionUiBridge {
+export function createExtensionUiBridge(options?: { scope?: "session" | "global" }): ExtensionUiBridge {
+	const scope = options?.scope ?? "session";
 	const handlers = new Map<string, Handler>();
 	const clients = new Map<string, Partial<Record<ClientKind, ClientModule>>>();
 	let listener: ((event: UiEvent) => void) | undefined;
@@ -141,7 +142,7 @@ export function createExtensionUiBridge(): ExtensionUiBridge {
 					log.warn("Dropping non-JSON argon:ui:event payload");
 				}
 			});
-			pi.on("session_start", () => pi.events.emit("argon:ui:hello", { version: 1 }));
+			pi.on("session_start", () => pi.events.emit("argon:ui:hello", { version: 1, scope }));
 		},
 	};
 	return {

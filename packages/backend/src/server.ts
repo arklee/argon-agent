@@ -48,6 +48,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"extensions.reload": "exclusive",
 	"extensions.call": "exclusive",
 	"extensions.clientModule": "free",
+	"extensions.globalUi": "free",
 	"environment.info": "free",
 	"fs.listDir": "free",
 	"models.list": "free",
@@ -118,6 +119,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"plugins.enable": "free",
 	"plugins.disable": "free",
 	"plugins.search": "free",
+	"plugins.detail": "free",
+	"plugins.checkUpdates": "free",
 	"plugins.change": "free",
 	"settings.get": "free",
 	"settings.update": "exclusive",
@@ -466,6 +469,8 @@ export function createHandlers(
 		"plugins.disable": async () => ({ status: await registry.magpie.disable() }),
 		"plugins.list": async () => ({ ...(await registry.magpie.list()), available: true }),
 		"plugins.search": async (params) => ({ results: await registry.magpie.search(params.query) }),
+		"plugins.detail": async (params) => registry.magpie.detail(params.name),
+		"plugins.checkUpdates": async () => registry.magpie.checkUpdates(),
 		"plugins.change": async (params) => {
 			if (params.confirmed !== true) {
 				throw new RequestError("bad_request", "Plugin changes must be confirmed by the user (confirmed: true)");
@@ -509,10 +514,15 @@ export function createHandlers(
 			return empty;
 		},
 		"extensions.call": async (params) => ({
-			result: await requireWritable(params.sessionId).callExtension(params.namespace, params.method, params.params),
+			result: params.sessionId
+				? await requireWritable(params.sessionId).callExtension(params.namespace, params.method, params.params)
+				: await registry.globalExtensions.call(params.namespace, params.method, params.params),
 		}),
 		"extensions.clientModule": async (params) =>
-			registry.require(params.sessionId).getExtensionClientModule(params.namespace, params.kind),
+			params.sessionId
+				? registry.require(params.sessionId).getExtensionClientModule(params.namespace, params.kind)
+				: registry.globalExtensions.clientModule(params.namespace, params.kind),
+		"extensions.globalUi": async () => registry.globalExtensions.snapshot(),
 		"extensions.reload": async () => {
 			await registry.reloadExtensions();
 			return empty;
@@ -676,6 +686,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"interaction.tui",
 						"ui.extensions",
 						"ui.extensions.client",
+						"ui.extensions.global",
 						"fs.listDir.includeHidden",
 						"subagents",
 						"providers.account",

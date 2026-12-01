@@ -13,8 +13,11 @@ import type {
 	GlobalEvent,
 	McpConfigFile,
 	PiSettings,
+	PluginDetail,
 	PluginInfo,
+	PluginMarketItem,
 	PluginsStatus,
+	PluginUpdateInfo,
 	ProjectPiSettings,
 	ProjectSettingsInfo,
 	ProviderAccountUsage,
@@ -120,7 +123,9 @@ interface SettingsState {
 	loadAccountUsage(providerId: string): Promise<void>;
 	checkinProvider(providerId: string): Promise<ProviderCheckinResult | undefined>;
 
-	searchPlugins(query: string): Promise<{ name: string; version: string; description?: string }[]>;
+	searchPlugins(query: string): Promise<PluginMarketItem[]>;
+	getPluginDetail(name: string): Promise<PluginDetail | undefined>;
+	checkPluginUpdates(): Promise<{ checkedAt: string; updates: PluginUpdateInfo[] } | undefined>;
 	changePlugin(action: "install" | "remove", spec: string): Promise<boolean>;
 	/**
 	 * Enable plugins with an installed Bun or magpie's download (prepared in the background), or retry a
@@ -424,6 +429,22 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		} catch (e) {
 			toast.error(t("notifications.searchFailed", { error: errorMessage(e) }));
 			return [];
+		}
+	},
+	async getPluginDetail(name) {
+		try {
+			return await getClient().request("plugins.detail", { name });
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return undefined;
+		}
+	},
+	async checkPluginUpdates() {
+		try {
+			return await getClient().request("plugins.checkUpdates", {});
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return undefined;
 		}
 	},
 	async changePlugin(action, spec) {

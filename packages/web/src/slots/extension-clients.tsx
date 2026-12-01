@@ -5,6 +5,13 @@ import { toast } from "sonner";
 import { t } from "@/i18n";
 import { getClient, useApp } from "@/stores/app";
 import { ExtensionFrame } from "./ExtensionFrame";
+import {
+	clearGlobalExtensionUi,
+	setGlobalExtensionClient,
+	setGlobalExtensionState,
+	setGlobalExtensionUiSnapshot,
+	useGlobalExtensionUi,
+} from "./global-ui";
 import { createExtensionHost } from "./host";
 import { registerSlot, type SidePanelTabProps } from "./registry";
 import { useExtensionUiTrusted } from "./trust";
@@ -19,7 +26,7 @@ import { useExtensionUiTrusted } from "./trust";
 const entryId = (namespace: string, id: string) => `ext:${namespace}:${id}`;
 
 function register(
-	sessionId: string,
+	sessionId: string | undefined,
 	namespace: string,
 	client: ExtensionClientInfo,
 	item: ExtensionClientContribution,
@@ -39,7 +46,13 @@ function register(
 		});
 	}
 	// biome-ignore lint/correctness/noComponentHookFactories: Built once per registration, not per render.
-	const Section = () => <ExtensionFrame {...common} cwd={useApp.getState().sessionStates[sessionId]?.cwd} autoHeight />;
+	const Section = () => (
+		<ExtensionFrame
+			{...common}
+			cwd={sessionId ? useApp.getState().sessionStates[sessionId]?.cwd : undefined}
+			autoHeight
+		/>
+	);
 	return registerSlot("settings.section", {
 		id: entryId(namespace, item.id),
 		order: 1000 + index,
@@ -51,7 +64,7 @@ function register(
 }
 
 interface Host {
-	sessionId: string;
+	sessionId?: string;
 	namespace: string;
 	client: ExtensionClientInfo;
 }
@@ -85,7 +98,11 @@ interface Activation {
 }
 
 /** Loads and activates a trusted module (decisions D28 S6). Errors are reported, never thrown at the app. */
-async function activateModule(sessionId: string, namespace: string, moduleHash: string): Promise<Activation> {
+async function activateModule(
+	sessionId: string | undefined,
+	namespace: string,
+	moduleHash: string,
+): Promise<Activation> {
 	const key = `${namespace}\0${moduleHash}`;
 	const disposers: (() => void)[] = [];
 	const dispose = () => {
@@ -98,7 +115,11 @@ async function activateModule(sessionId: string, namespace: string, moduleHash: 
 		}
 	};
 	try {
-		const { code } = await getClient().request("extensions.clientModule", { sessionId, namespace, kind: "module" });
+		const { code } = await getClient().request("extensions.clientModule", {
+			...(sessionId ? { sessionId } : {}),
+			namespace,
+			kind: "module",
+		});
 		const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
 		let module: { default?: unknown };
 		try {
@@ -118,13 +139,55 @@ async function activateModule(sessionId: string, namespace: string, moduleHash: 
 	return { key, dispose };
 }
 
-/** Keeps the extension slot entries in step with the loaded sessions. Mount once. */
+/** Keeps the extension slot entries in step with the loaded sessions and global extension host. Mount once. */
 export function useExtensionClientSlots(): void {
+	const connection = useApp((s) => s.connection);
 	const enabled = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.client"),
 	);
+	const globalEnabled = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.global"),
+	);
 	const trusted = useExtensionUiTrusted();
-	const hosts = useApp(selectHosts);
+	const sessionHosts = useApp(selectHosts);
+	const globalClients = useGlobalExtensionUi((s) => s.clients);
+
+	// Sync backend-wide global extension UI clients and states when supported.
+	useEffect(() => {
+		if (!globalEnabled || connection?.status !== "connected") {
+			clearGlobalExtensionUi();
+			return;
+		}
+		const client = getClient();
+		let alive = true;
+		void client
+			.request("extensions.globalUi", {})
+			.then(({ clients, states }) => {
+				if (alive) setGlobalExtensionUiSnapshot(clients, states);
+			})
+			.catch((error) => console.warn("[extension global ui] initial load failed", error));
+		const unsubscribe = client.onGlobalEvent((event) => {
+			if (!alive) return;
+			if (event.type === "global_extension_client_changed") setGlobalExtensionClient(event.namespace, event.client);
+			else if (event.type === "global_extension_state_changed") setGlobalExtensionState(event.namespace, event.state);
+		});
+		return () => {
+			alive = false;
+			unsubscribe();
+		};
+	}, [globalEnabled, connection]);
+
+	const hosts = (() => {
+		const parsed = JSON.parse(sessionHosts) as { tabs: Host[]; settings: Host[] };
+		const settings = new Map<string, Host>();
+		for (const [namespace, client] of Object.entries(globalClients)) {
+			settings.set(namespace, { namespace, client });
+		}
+		for (const host of parsed.settings) {
+			if (!settings.has(host.namespace)) settings.set(host.namespace, host);
+		}
+		return JSON.stringify({ tabs: parsed.tabs, settings: [...settings.values()] });
+	})();
 
 	// Trusted modules, one per namespace; kept across effect runs while their code is unchanged.
 	const active = useRef(new Map<string, Promise<Activation>>());

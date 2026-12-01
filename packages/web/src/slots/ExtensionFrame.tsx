@@ -4,16 +4,17 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { type FrameContext, frameDocument, readTheme } from "./frame-document";
+import { useGlobalExtensionUi } from "./global-ui";
 
 /** Client code by namespace + hash; the hash changes whenever the code does. */
 const codeCache = new Map<string, Promise<string>>();
 
-function loadCode(sessionId: string, namespace: string, hash: string): Promise<string> {
+function loadCode(sessionId: string | undefined, namespace: string, hash: string): Promise<string> {
 	const key = `${namespace}\0${hash}`;
 	let code = codeCache.get(key);
 	if (!code) {
 		code = getClient()
-			.request("extensions.clientModule", { sessionId, namespace })
+			.request("extensions.clientModule", { ...(sessionId ? { sessionId } : {}), namespace })
 			.then((r) => r.code);
 		code.catch(() => codeCache.delete(key));
 		codeCache.set(key, code);
@@ -22,7 +23,7 @@ function loadCode(sessionId: string, namespace: string, hash: string): Promise<s
 }
 
 interface Props {
-	sessionId: string;
+	sessionId?: string;
 	namespace: string;
 	hash: string;
 	slot: string;
@@ -42,7 +43,11 @@ export function ExtensionFrame({ sessionId, namespace, hash, slot, id, cwd, auto
 	const [code, setCode] = useState<string>();
 	const [error, setError] = useState<string>();
 	const [height, setHeight] = useState(160);
-	const state = useApp((s) => s.sessionStates[sessionId]?.extensionStates?.[namespace]);
+	const sessionState = useApp((s) =>
+		sessionId ? s.sessionStates[sessionId]?.extensionStates?.[namespace] : undefined,
+	);
+	const globalState = useGlobalExtensionUi((s) => s.states[namespace]);
+	const state = sessionId ? sessionState : globalState;
 	const stateRef = useRef(state);
 	stateRef.current = state;
 
@@ -84,10 +89,15 @@ export function ExtensionFrame({ sessionId, namespace, hash, slot, id, cwd, auto
 	// biome-ignore lint/correctness/useExhaustiveDependencies: post reads the current frame.
 	useEffect(() => {
 		const client = getClient();
-		const unsubscribe = client.onSessionEvent(({ sessionId: sid, event }) => {
-			if (sid === sessionId && event.type === "extension_event" && event.namespace === namespace)
-				post({ type: "event", name: event.name, data: event.data });
-		});
+		const unsubscribe = sessionId
+			? client.onSessionEvent(({ sessionId: sid, event }) => {
+					if (sid === sessionId && event.type === "extension_event" && event.namespace === namespace)
+						post({ type: "event", name: event.name, data: event.data });
+				})
+			: client.onGlobalEvent((event) => {
+					if (event.type === "global_extension_event" && event.namespace === namespace)
+						post({ type: "event", name: event.name, data: event.data });
+				});
 		const onMessage = (e: MessageEvent) => {
 			// Only messages from this frame's own window; its origin is opaque ("null"), so the source is the check.
 			if (!frame.current || e.source !== frame.current.contentWindow) return;
@@ -95,10 +105,17 @@ export function ExtensionFrame({ sessionId, namespace, hash, slot, id, cwd, auto
 			if (m?.argon !== 1) return;
 			if (m.type === "call" && typeof m.id === "number" && typeof m.method === "string") {
 				const callId = m.id;
-				client.request("extensions.call", { sessionId, namespace, method: m.method, params: m.params }).then(
-					({ result }) => post({ type: "result", id: callId, ok: true, value: result }),
-					(err) => post({ type: "result", id: callId, ok: false, error: String(err?.message ?? err) }),
-				);
+				client
+					.request("extensions.call", {
+						...(sessionId ? { sessionId } : {}),
+						namespace,
+						method: m.method,
+						params: m.params,
+					})
+					.then(
+						({ result }) => post({ type: "result", id: callId, ok: true, value: result }),
+						(err) => post({ type: "result", id: callId, ok: false, error: String(err?.message ?? err) }),
+					);
 			} else if (m.type === "height" && autoHeight) {
 				const next = Number((m as { height?: unknown }).height);
 				if (Number.isFinite(next)) setHeight(Math.min(Math.max(next, 48), 4000));

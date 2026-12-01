@@ -33,6 +33,7 @@ import {
 	startMagpie,
 } from "magpie-pi/embed";
 import { log } from "./log.ts";
+import { checkPluginUpdates, getPluginDetail, getPluginMarketCatalog } from "./plugin-market.ts";
 import { RequestError } from "./request-error.ts";
 
 const defaults = {
@@ -417,7 +418,16 @@ export class MagpieHost {
 	}
 
 	search(query: string) {
-		return this.manager.search(query);
+		return getPluginMarketCatalog(query, (q) => this.manager.search(q));
+	}
+
+	detail(name: string) {
+		return getPluginDetail(name);
+	}
+
+	async checkUpdates() {
+		const { plugins } = await this.list();
+		return checkPluginUpdates(plugins);
 	}
 
 	/** Install/remove (the client already asked the user), then restart the host to apply it. */

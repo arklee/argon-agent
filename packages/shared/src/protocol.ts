@@ -43,6 +43,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
  * - "ui.extensions": generic per-session extension GUI calls, state, and events (D28).
  * - "ui.extensions.client": per-session extension client scripts and slot contributions (D28 S5).
+ * - "ui.extensions.global": backend-wide extension GUI host (settings sections available without an open session).
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
@@ -60,6 +61,7 @@ export type Capability =
 	| "interaction.tui"
 	| "ui.extensions"
 	| "ui.extensions.client"
+	| "ui.extensions.global"
 	| "subagents"
 	| "providers.account";
 
@@ -742,6 +744,36 @@ export interface PluginInfo {
 	managed: boolean;
 }
 
+export interface PluginMarketItem {
+	name: string;
+	version: string;
+	description?: string;
+	displayName?: string;
+	icon?: string;
+	iconUrl?: string;
+	community?: boolean;
+	providers?: string[];
+	summaryZh?: string;
+	summaryEn?: string;
+	weekly?: number;
+	license?: string;
+	homepage?: string;
+	repository?: string;
+	modified?: string;
+}
+
+export interface PluginDetail extends PluginMarketItem {
+	readme?: string;
+}
+
+export interface PluginUpdateInfo {
+	spec: string;
+	name: string;
+	currentVersion: string;
+	latestVersion: string;
+	hasUpdate: boolean;
+}
+
 // --- Settings ---
 
 /** The agent-relevant subset of pi's settings (global scope, ~/.pi/agent/settings.json). */
@@ -1171,6 +1203,12 @@ export type GlobalEvent =
 	| { type: "git_changed"; repoRoot: string }
 	/** Terminals were created, exited or closed under `cwd` (re-query terminal.list). */
 	| { type: "terminals_changed"; cwd: string }
+	/** Backend-wide extension UI client registration changed (global host, no session required). */
+	| { type: "global_extension_client_changed"; namespace: string; client?: ExtensionClientInfo }
+	/** Backend-wide extension UI state changed (global host). */
+	| { type: "global_extension_state_changed"; namespace: string; state?: unknown }
+	/** Transient backend-wide extension UI event (global host). */
+	| { type: "global_extension_event"; namespace: string; name: string; data?: unknown }
 	/**
 	 * The backend caught an uncaught exception or unhandled rejection and kept running (repeats of the
 	 * same message are throttled). `fatal`: too many in a short time; it is closing and its supervisor
@@ -1340,13 +1378,18 @@ export interface Methods {
 	 */
 	"extensions.remove": { params: { id: string }; result: Record<string, never> };
 	"extensions.call": {
-		params: { sessionId: string; namespace: string; method: string; params?: unknown };
+		/** Omit sessionId to target the backend-wide global extension host. */
+		params: { sessionId?: string; namespace: string; method: string; params?: unknown };
 		result: { result: unknown };
 	};
 	"extensions.clientModule": {
-		/** Omit kind to request the browser script. */
-		params: { sessionId: string; namespace: string; kind?: "script" | "module" };
+		/** Omit sessionId for the global extension host; omit kind to request the browser script. */
+		params: { sessionId?: string; namespace: string; kind?: "script" | "module" };
 		result: { hash: string; code: string };
+	};
+	"extensions.globalUi": {
+		params: Record<string, never>;
+		result: { clients: Record<string, ExtensionClientInfo>; states: Record<string, unknown> };
 	};
 	"extensions.reload": { params: Record<string, never>; result: Record<string, never> };
 	"environment.info": { params: Record<string, never>; result: EnvironmentInfo };
@@ -1641,7 +1684,15 @@ export interface Methods {
 	"plugins.disable": { params: Record<string, never>; result: { status: PluginsStatus } };
 	"plugins.search": {
 		params: { query: string };
-		result: { results: { name: string; version: string; description?: string }[] };
+		result: { results: PluginMarketItem[] };
+	};
+	"plugins.detail": {
+		params: { name: string };
+		result: PluginDetail;
+	};
+	"plugins.checkUpdates": {
+		params: Record<string, never>;
+		result: { checkedAt: string; updates: PluginUpdateInfo[] };
 	};
 	/**
 	 * Install or remove a community plugin, then restart the plugin host. `confirmed` must be true:
