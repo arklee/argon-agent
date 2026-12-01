@@ -4,7 +4,7 @@
 //   npm run icons -w @argon/desktop
 //
 // Runs inside Electron so rasterising uses Chromium's SVG renderer (no extra dependencies).
-// Outputs: build/Argon.icon (macOS 26+, light + dark), build/icon.{svg,icns,ico,png}, resources/tray*.png, web/public/{favicon.svg,apple-touch-icon.png}.
+// Outputs: build/Argon.icon (macOS 26+, light + dark), build/icon.{svg,icns,ico,png}, build/icon-win.svg, resources/tray*.png, web/public/{favicon.svg,apple-touch-icon.png}.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -128,11 +128,53 @@ function adaptive(opts) {
 	);
 }
 
+/**
+ * Windows icon: transparent background (no macOS squircle tile) with rich violet
+ * segments that stay legible on both light and dark Windows taskbars.
+ */
+function winArt({ size = 1024, detail = "full" } = {}) {
+	const inset = size * (4 / 256);
+	const B = size - inset * 2;
+	const c = size / 2;
+	const id = detail === "full" ? "win" : "win-small";
+	const shells =
+		detail === "full"
+			? [
+					{ r: 0.135 * B, n: 2, centerDeg: -90, color: "#6846e6" },
+					{ r: 0.278 * B, n: 8, centerDeg: -90, color: "#7d5df0" },
+					{ r: 0.422 * B, n: 8, centerDeg: -67.5, color: "#977cf7" },
+				]
+			: [{ r: 0.375 * B, n: 8, centerDeg: -67.5, color: "#7c5cf0" }];
+	const stroke = (detail === "full" ? 0.048 : 0.125) * B;
+	const gap = (detail === "full" ? 0.052 : 0.095) * B;
+	const coreR = (detail === "full" ? 0.068 : 0.145) * B;
+
+	const defs = [
+		`<linearGradient id="${id}-core" x1="20%" y1="15%" x2="80%" y2="85%"><stop offset="0" stop-color="#a88eff"/><stop offset="1" stop-color="#5d3bd6"/></linearGradient>`,
+	];
+	const body = [];
+	if (detail === "full") {
+		defs.push(
+			`<filter id="${id}-glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="${f(B * 0.016)}"/></filter>`,
+		);
+		body.push(
+			`<g filter="url(#${id}-glow)" opacity="0.45">${shells
+				.map((s) => shell({ c, stroke: stroke * 1.9, gap: gap - stroke * 0.9, ...s, color: "#8c6eff" }))
+				.join("")}<circle cx="${c}" cy="${c}" r="${f(coreR * 1.9)}" fill="#8c6eff"/></g>`,
+		);
+	}
+	for (const s of shells) body.push(shell({ c, stroke, gap, ...s }));
+	body.push(`<circle cx="${c}" cy="${c}" r="${f(coreR)}" fill="url(#${id}-core)"/>`);
+	return svg(size, `<defs>${defs.join("")}</defs>${body.join("")}`);
+}
+
 const variants = {
 	mac: art({ inset: 100 }), // macOS: 824 tile on a 1024 canvas
 	macLight: art({ inset: 100, theme: "light" }),
-	full: art({}), // Windows / Linux / touch icons: tile fills the canvas
+	full: art({}), // Linux / touch icons: tile fills the canvas
 	small: art({ detail: "small" }), // ≤ 32 px
+	win: winArt({}), // Windows: transparent background, no squircle tile
+	winSmall: winArt({ detail: "small" }), // Windows ≤ 32 px & tray
 	tray: art({ detail: "small", theme: "mono" }),
 };
 
@@ -233,6 +275,7 @@ async function main() {
 	write(join(build, "icon-light.svg"), variants.macLight);
 	write(join(build, "icon-full.svg"), variants.full);
 	write(join(build, "icon-small.svg"), variants.small);
+	write(join(build, "icon-win.svg"), variants.win);
 
 	// macOS 26+ appearance-aware icon.
 	const doc = join(build, "Argon.icon");
@@ -268,17 +311,17 @@ async function main() {
 	// Windows .ico and Linux .png.
 	const icoEntries = [];
 	for (const size of [16, 24, 32, 48, 64, 128, 256]) {
-		icoEntries.push({ size, png: await render(win, size <= 32 ? variants.small : variants.full, size) });
+		icoEntries.push({ size, png: await render(win, size <= 32 ? variants.winSmall : variants.win, size) });
 	}
 	write(join(build, "icon.ico"), ico(icoEntries));
 	write(join(build, "icon.png"), await render(win, variants.mac, 1024));
 
-	// Tray: macOS template (black + alpha) and a coloured one for Windows / Linux.
+	// Tray: macOS template (black + alpha) and a transparent coloured glyph for Windows.
 	const resources = join(desktop, "resources");
 	write(join(resources, "trayTemplate.png"), await render(win, variants.tray, 16));
 	write(join(resources, "trayTemplate@2x.png"), await render(win, variants.tray, 32));
-	write(join(resources, "tray.png"), await render(win, variants.small, 16));
-	write(join(resources, "tray@2x.png"), await render(win, variants.small, 32));
+	write(join(resources, "tray.png"), await render(win, variants.winSmall, 16));
+	write(join(resources, "tray@2x.png"), await render(win, variants.winSmall, 32));
 
 	// Web.
 	write(join(web, "public/favicon.svg"), adaptive({ detail: "small" }));
