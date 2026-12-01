@@ -60,7 +60,10 @@ import { displayHints, ExtensionRenderer } from "./extension-render.ts";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { InteractionBroker } from "./interactions.ts";
-import { log } from "./log.ts";
+import { createLogger } from "./log.ts";
+
+const log = createLogger("session");
+
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames } from "./model-family.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";

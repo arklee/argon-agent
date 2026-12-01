@@ -12,7 +12,10 @@ import {
 	TruncatedText,
 } from "@earendil-works/pi-tui";
 import type { InteractionBroker } from "./interactions.ts";
-import { log } from "./log.ts";
+import { createLogger } from "./log.ts";
+
+const log = createLogger("tui-host");
+
 import { createHeadlessTui, stripAnsi, toTerminalLine } from "./ui-bridge.ts";
 
 // ESM initialization runs once, before any session can bind its extensions. No watcher.

@@ -32,7 +32,10 @@ import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
 import { GitWatcher } from "./git.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
-import { log } from "./log.ts";
+import { createLogger } from "./log.ts";
+
+const log = createLogger("registry");
+
 import { MagpieHost } from "./magpie-host.ts";
 import {
 	type ExtensionSessionHost,

@@ -6,7 +6,9 @@
  * (desktop, systemd, the resident service) starts a fresh one.
  */
 import type { GlobalEvent } from "@argon/shared";
-import { log } from "./log.ts";
+import { createLogger } from "./log.ts";
+
+const log = createLogger("crash-guard");
 
 export interface CrashGuardOptions {
 	/** Report to connected clients. */

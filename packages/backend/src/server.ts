@@ -26,7 +26,10 @@ import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
 import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
-import { log } from "./log.ts";
+import { createLogger } from "./log.ts";
+
+const log = createLogger("server");
+
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
 import { listenUnix, removeSocket } from "./remote/socket.ts";
@@ -701,6 +704,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	async function handleRequest(conn: Connection, frame: Extract<ClientFrame, { kind: "request" }>): Promise<void> {
 		const handler = handlers[frame.method] as Handler<MethodName> | undefined;
 		if (!handler) {
+			log.warn("unknown rpc method", { connId: conn.id, reqId: frame.id, method: frame.method });
 			conn.send({
 				kind: "response",
 				id: frame.id,
@@ -709,18 +713,25 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 			});
 			return;
 		}
+		const startedAt = Date.now();
 		try {
 			// Reads needed for reconnect/progress remain available during maintenance. Other session/config
 			// operations reserve access through their async preflight, closing prompt/load races.
 			const usesResources = PACKAGE_LOCK[frame.method] === "exclusive";
 			const invoke = () => handler((frame.params ?? {}) as never, conn);
 			const result = usesResources ? await registry.withPackageResources(invoke) : await invoke();
+			log.debug("rpc ok", { connId: conn.id, reqId: frame.id, method: frame.method, ms: Date.now() - startedAt });
 			conn.send({ kind: "response", id: frame.id, ok: true, result });
 		} catch (error) {
 			const code: ProtocolError["code"] =
 				error instanceof RequestError ? error.code : error instanceof NotFoundError ? "not_found" : "internal";
 			const message = error instanceof Error ? error.message : String(error);
-			if (code === "internal") log.error(`${frame.method} failed`, error);
+			const ms = Date.now() - startedAt;
+			if (code === "internal") {
+				log.error("rpc failed", { connId: conn.id, reqId: frame.id, method: frame.method, code, ms, err: error });
+			} else {
+				log.debug("rpc rejected", { connId: conn.id, reqId: frame.id, method: frame.method, code, message, ms });
+			}
 			conn.send({ kind: "response", id: frame.id, ok: false, error: { code, message } });
 		}
 	}

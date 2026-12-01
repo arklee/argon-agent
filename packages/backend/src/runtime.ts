@@ -1,15 +1,35 @@
+import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { installCrashGuard } from "./crash-guard.ts";
 import { configureHttpDispatcher } from "./http-proxy.ts";
+import { configureFileLogging, createLogger, getLogLevel } from "./log.ts";
 import { SessionRegistry } from "./registry.ts";
 import { sandboxFor } from "./sandbox.ts";
 import { startServer } from "./server.ts";
 import { ArgonSettingsStore } from "./settings.ts";
 
+const log = createLogger("runtime");
+
 /** Shared Node lifecycle for CLI and the desktop utility process. */
 export async function startBackend() {
 	configureHttpDispatcher();
 	const config = loadConfig();
+	const logFile = configureFileLogging({ dir: join(config.argonHome, "logs"), filename: "backend.log" });
+	log.info("backend starting", {
+		version: config.environment.argonVersion,
+		piVersion: config.environment.piVersion,
+		node: process.versions.node,
+		logLevel: getLogLevel(),
+		logFile,
+	});
+	log.debug("backend config loaded", {
+		argonHome: config.argonHome,
+		host: config.host,
+		port: config.port,
+		socketPath: config.socketPath,
+		sandboxSupported: config.environment.sandbox.supported,
+		permissionModeOverride: config.permissionModeOverride,
+	});
 	const settings = new ArgonSettingsStore(config.argonHome, config.permissionModeOverride, config.environment.sandbox);
 	await settings.load();
 	configureHttpDispatcher(settings.get().proxy);

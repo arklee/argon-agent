@@ -27,6 +27,7 @@ import {
 	Tray,
 	utilityProcess,
 } from "electron";
+import { configureFileLogging, createLogger } from "../../backend/src/log.ts";
 import { type RunningGateway, startGateway, TargetError } from "../../backend/src/remote/gateway.ts";
 import { desktopShellEnvironment } from "../../backend/src/shell-environment.ts";
 import { en } from "../../web/src/i18n/locales/en.ts";
@@ -45,6 +46,9 @@ import { createUpdateManager } from "./updater.ts";
 import { displayWorkAreas, fitWindowBounds, readWindowState, trackWindowState } from "./window-state.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
+const desktopLogDir = join(resolve(process.env.ARGON_HOME ?? join(homedir(), ".argon")), "logs");
+configureFileLogging({ dir: desktopLogDir, filename: "desktop.log" });
+const log = createLogger("desktop");
 const origin = "argon://app";
 const rendererUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const token = randomBytes(32).toString("base64url");
@@ -422,13 +426,13 @@ async function loadWindowNow(): Promise<void> {
 		});
 		window.webContents.on("render-process-gone", (_event, details) => {
 			if (quitRequested || details.reason === "clean-exit") return;
-			console.error(`Renderer process gone (${details.reason}); reloading window`);
+			log.error("renderer process gone; reloading window", { reason: details.reason, exitCode: details.exitCode });
 			scheduleWindowRetry();
 		});
 		window.webContents.on("did-fail-load", (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
 			// -3 is ERR_ABORTED, emitted when a newer navigation supersedes an in-flight loadURL.
 			if (quitRequested || !isMainFrame || errorCode === -3) return;
-			console.error(`Main frame failed to load (${errorCode}: ${errorDescription}); retrying`);
+			log.error("main frame failed to load; retrying", { errorCode, errorDescription });
 			scheduleWindowRetry();
 		});
 	}
@@ -473,13 +477,13 @@ function startBackend(): void {
 		if (message?.type !== "ready") return;
 		clearTimeout(startup);
 		backendUrl = message.url;
-		console.error(`Desktop backend ready (Node ${message.node})`);
+		log.info("desktop backend ready", { node: message.node });
 		const shouldReload = reloadLocal && activeId === "local";
 		reloadLocal = false;
 		if (shouldReload) link = undefined;
 		if (!window || shouldReload)
-			void loadWindow().catch(() => {
-				console.error("Could not load environment window");
+			void loadWindow().catch((error) => {
+				log.error("could not load environment window", error);
 				app.quit();
 			});
 		// Existing clients reconnect to the same address and recover via SessionMirror.
@@ -504,7 +508,7 @@ function startBackend(): void {
 			app.quit();
 			return;
 		}
-		console.error(`Desktop backend exited (${code})`);
+		log.error("desktop backend exited", { code, restarts: restarts + 1 });
 		if (++restarts <= 3) setTimeout(startBackend, 1000);
 		else {
 			process.exitCode = 1;
@@ -812,6 +816,6 @@ void app
 		}
 	})
 	.catch((error) => {
-		console.error(error);
+		log.error("desktop main failed", error);
 		app.exit(1);
 	});
