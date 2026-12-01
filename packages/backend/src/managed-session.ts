@@ -53,6 +53,7 @@ import {
 import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
+import { isReadOnlyBrowserCall } from "./browser/index.ts";
 import { createBuiltinExtensions, sessionMcpOptions } from "./builtin-extensions.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
 import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
@@ -1946,9 +1947,11 @@ export class ManagedSession {
 					? !unsandboxed
 					: READ_ONLY_TOOLS.has(check.toolName)
 						? policy.canRead(safePath, check.toolName === "grep" || check.toolName === "find")
-						: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
-							typeof path === "string" &&
-							policy.canWrite(path);
+						: isReadOnlyBrowserCall(check.toolName, check.input)
+							? true
+							: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
+								typeof path === "string" &&
+								policy.canWrite(path);
 		if (safeBuiltin || (unsandboxed ? this.unsandboxedBashAllowed : this.sessionAllowedTools.has(check.toolName))) {
 			return { allow: true, waited: false };
 		}

@@ -53,6 +53,25 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				return { kind: "generic", title, summary: (prompt.split(/\r\n?|\n/, 1)[0] ?? "").slice(0, 120) };
 			break;
 		}
+		case "browser": {
+			const action = stringArg(args.action);
+			if (!action) break;
+			const parts = [action];
+			const url = stringArg(args.url);
+			const ref = stringArg(args.ref);
+			const key = stringArg(args.key);
+			const direction = stringArg(args.direction);
+			const expression = stringArg(args.expression);
+			const index = numberArg(args.index);
+			if (action === "navigate" && url) parts.push(url);
+			else if (action === "click" && ref) parts.push(ref);
+			else if (action === "fill" && ref) parts.push(ref);
+			else if (action === "press" && key) parts.push(ref ? `${key} on ${ref}` : key);
+			else if (action === "scroll") parts.push(direction ?? "down");
+			else if (action === "select_tab" && index !== undefined) parts.push(`#${index}`);
+			else if (action === "evaluate" && expression) parts.push((expression.split(/\r\n?|\n/, 1)[0] ?? "").slice(0, 80));
+			return { kind: "generic", title, summary: parts.join(" ").slice(0, 160) };
+		}
 		case "read": {
 			const path = stringArg(args.path);
 			if (!path) break;

@@ -21,6 +21,7 @@ import {
 	type SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { applyPatchExtension } from "./apply-patch.ts";
+import { createBrowserExtension } from "./browser/index.ts";
 import { createCompactExtension } from "./codex-compact.ts";
 import { createImagegenExtension } from "./codex-imagegen.ts";
 import { createWebSearchExtension } from "./codex-web-run.ts";
@@ -47,6 +48,7 @@ const llamaExtension = await loadLlamaExtension();
 /** Shared by resource discovery and the GUI; omit optional extensions that could not be imported. */
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
+	"browser",
 	"subagent",
 	"apply-patch",
 	"codex-compact",
@@ -109,6 +111,7 @@ export function createBuiltinExtensions(
 	mcpOptions: Parameters<typeof createMcpExtension>[0] = {},
 ): InlineExtension[] {
 	return [
+		createBrowserExtension(settings.argonHome, () => settings.get().browser),
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
 		{ name: "codex-compact", factory: createCompactExtension(settings), builtin: true, replaceable: true },
 		{ name: "codex-web-run", factory: createWebSearchExtension(settings), builtin: true, replaceable: true },
