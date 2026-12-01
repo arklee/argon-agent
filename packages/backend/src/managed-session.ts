@@ -365,7 +365,7 @@ export class ManagedSession {
 			const subagentExtensionFilter = subagentConfig
 				? (resource: { path: string; enabled: boolean }) => {
 						const lower = resource.path.toLowerCase();
-						if (lower === "builtin:subagent" || lower === "builtin:ask" || lower.includes("pi-subagents")) {
+						if (lower === "builtin:ask") {
 							return false;
 						}
 						if (subagentConfig.enableExtensions === false) return false;
@@ -399,38 +399,37 @@ export class ManagedSession {
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
 					);
 
-			const parentSubagentExtension =
-				!subagentConfig && deps.sessionHost?.spawnSubagent
-					? createSubagentExtension({
-							agentDir,
-							argonHome: deps.settings.argonHome,
-							modelRuntime: deps.modelRuntime,
-							getSubagentSettings: () => deps.settings.get().subagents ?? {},
-							getParentPermissionMode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
-							getParentSessionId: () => self?.state.sessionId ?? "",
-							spawnChildSession: (opts) => {
-								if (!self || !deps.sessionHost?.spawnSubagent) throw new Error("Subagent host unavailable");
-								return deps.sessionHost.spawnSubagent({
-									...opts,
-									parentBroker: self.broker,
-									parentAllowedDomains: self.networkAllowedDomains,
-								});
-							},
-							releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
-							confirmProjectAgents: async (names, signal) => {
-								if (!self) return false;
-								const response = await self.broker.request(
-									{
-										kind: "confirm",
-										title: "Allow project subagent definitions?",
-										message: `This project defines subagents (${names.join(", ")}). Their instructions will run in isolated sessions.`,
-									},
-									{ signal, fallback: { confirmed: false } },
-								);
-								return "confirmed" in response && response.confirmed === true;
-							},
-						})
-					: undefined;
+			const parentSubagentExtension = deps.sessionHost?.spawnSubagent
+				? createSubagentExtension({
+						agentDir,
+						argonHome: deps.settings.argonHome,
+						modelRuntime: deps.modelRuntime,
+						getSubagentSettings: () => deps.settings.get().subagents ?? {},
+						getParentPermissionMode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
+						getParentSessionId: () => self?.state.sessionId ?? "",
+						spawnChildSession: (opts) => {
+							if (!self || !deps.sessionHost?.spawnSubagent) throw new Error("Subagent host unavailable");
+							return deps.sessionHost.spawnSubagent({
+								...opts,
+								parentBroker: subagentConfig?.parentBroker ?? self.broker,
+								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
+							});
+						},
+						releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
+						confirmProjectAgents: async (names, signal) => {
+							if (!self) return false;
+							const response = await (subagentConfig?.parentBroker ?? self.broker).request(
+								{
+									kind: "confirm",
+									title: "Allow project subagent definitions?",
+									message: `This project defines subagents (${names.join(", ")}). Their instructions will run in isolated sessions.`,
+								},
+								{ signal, fallback: { confirmed: false } },
+							);
+							return "confirmed" in response && response.confirmed === true;
+						},
+					})
+				: undefined;
 
 			const services = await createAgentSessionServices({
 				cwd,
@@ -573,14 +572,16 @@ export class ManagedSession {
 		await managed.bind();
 		managed.applyToolSet(initialPreset);
 		if (subagentConfig) {
-			const active = managed.session
-				.getActiveToolNames()
-				.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
 			if (subagentConfig.agent.tools) {
 				const allowed = new Set(subagentConfig.agent.tools);
-				managed.session.setActiveToolsByName(active.filter((name) => allowed.has(name)));
-			} else {
-				managed.session.setActiveToolsByName(active);
+				// An explicit role tool set must not lose bash/search tools just because
+				// the parent's codemode-only preset hid them during extension binding.
+				managed.session.setActiveToolsByName(
+					managed.session
+						.getAllTools()
+						.map((tool) => tool.name)
+						.filter((name) => allowed.has(name)),
+				);
 			}
 		}
 		// After binding: session_start handlers (e.g. MCP config loading) can add diagnostics.
@@ -1902,12 +1903,7 @@ export class ManagedSession {
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
 		if (this.subagentConfig) {
-			const violation = subagentBoundaryViolation(
-				this.subagentConfig.policy,
-				check.toolName,
-				check.input,
-				this.state.cwd,
-			);
+			const violation = subagentBoundaryViolation(this.subagentConfig.policy, check.toolName, check.input);
 			if (violation) {
 				return {
 					allow: false,

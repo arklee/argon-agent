@@ -13,11 +13,8 @@ export type { CreateSubagentExtensionDeps } from "./extension.ts";
 export { createSubagentExtension, finalizeSubagentResult, subagentParams } from "./extension.ts";
 export type { SubagentPolicy } from "./policy.ts";
 export {
-	forbiddenGitCommand,
 	isDenyPattern,
 	matchesDenyPattern,
-	PROTECTED_STATE_FILENAMES,
-	READ_ONLY_GIT_COMMANDS,
 	subagentBoundaryViolation,
 	subagentPermissionMode,
 } from "./policy.ts";

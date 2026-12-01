@@ -9,14 +9,14 @@ export type AgentSource = "builtin" | "user" | "project";
 
 export const DEFAULT_AGENT = "general-purpose";
 export const DEFAULT_MAX_TURNS = 30;
-export const READ_ONLY_AGENT_TOOLS = ["read", "grep", "find", "ls"] as const;
+export const READ_ONLY_AGENT_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
 
 const VALID_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
 
 export interface SubagentDefinition {
 	name: string;
 	description: string;
-	/** Tool allowlist. Undefined means all available tools (excluding subagent). */
+	/** Tool allowlist. Undefined means all available tools. */
 	tools?: string[];
 	/** Denied tools or `tool: pattern` rules. */
 	deny?: string[];
@@ -58,6 +58,7 @@ const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 		tools: [...READ_ONLY_AGENT_TOOLS],
 		systemPrompt: [
 			"You are Explore, a read-only codebase search specialist.",
+			"Use bash only for read-only inspection; do not modify files or repository state.",
 			"Your role is exclusively to locate files, trace code paths, and report factual findings.",
 			"Prefer find for file patterns, grep for content search, and read for targeted inspection.",
 			"Cite exact file paths and line numbers. Do not suggest speculative changes unless asked.",
@@ -71,6 +72,7 @@ const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 		tools: [...READ_ONLY_AGENT_TOOLS],
 		systemPrompt: [
 			"You are Plan, a read-only software architect and planning specialist.",
+			"Use bash only for read-only inspection; do not modify files or repository state.",
 			"Explore the relevant parts of the codebase thoroughly, consider trade-offs, and produce a concrete step-by-step implementation plan.",
 			"End your report with a short list of the critical files to create or modify and why.",
 		].join("\n"),

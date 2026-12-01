@@ -324,6 +324,7 @@
 - [ ] 重试上一次失败的回合（percho 用补丁实现了 `retryLastFailedTurn`）
 - [ ] 判断会话"真正空闲"的可靠接口（percho 补丁中的 `tryAcquireIdleLease`），后台卸载、reload 时需要
 - [x] 子代理（subagent）的可视化（内置 `builtin:subagent` 扩展、单任务/有界并行、`general-purpose`/`Explore`/`Plan` 预置角色、自定义 Markdown、上下文继承、`resume` 续聊、实时卡片与只读检视、设置页配置）
+- [x] 放宽子代理额外权限：Explore/Plan 支持只读 bash；移除子代理专属 Git/状态路径硬拦截；不再硬禁嵌套委派，改用提示词约束，保留角色工具范围、显式 deny 与正常审批/沙箱
 - [ ] Argon 专属工具（customTools）：例如在 GUI 中预览文件、打开浏览器预览
 
 ## 技术债与已知问题

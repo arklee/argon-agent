@@ -258,8 +258,6 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 
 	const permissionMode = subagentPermissionMode(deps.getParentPermissionMode(), input.agent.permissionMode);
 	const policy: SubagentPolicy = {
-		argonHome: deps.argonHome,
-		agentDir: deps.agentDir,
 		deny: input.agent.deny ?? [],
 		permissionMode: input.agent.permissionMode,
 	};

@@ -1,57 +1,35 @@
 import { describe, expect, it } from "vitest";
-import {
-	forbiddenGitCommand,
-	matchesDenyPattern,
-	subagentBoundaryViolation,
-	subagentPermissionMode,
-} from "./policy.ts";
+import { subagentBoundaryViolation, subagentPermissionMode } from "./policy.ts";
 
-const POLICY = {
-	argonHome: "/home/user/.argon",
-	agentDir: "/home/user/.argon/agent",
-	deny: ["bash: curl *", "write"],
-};
-
-describe("subagentPermissionMode", () => {
-	it("never escalates beyond parent ask mode", () => {
-		expect(subagentPermissionMode("ask", "auto")).toBe("ask");
-		expect(subagentPermissionMode("ask", undefined)).toBe("ask");
-		expect(subagentPermissionMode("auto", "ask")).toBe("ask");
-		expect(subagentPermissionMode("auto", undefined)).toBe("auto");
-	});
-});
-
-describe("forbiddenGitCommand", () => {
-	it("allows read-only git subcommands", () => {
-		expect(forbiddenGitCommand("git status")).toBeUndefined();
-		expect(forbiddenGitCommand("git diff --stat && git log -n 5")).toBeUndefined();
+describe("subagent policy", () => {
+	it.each([
+		["subagent", { task: "hi" }],
+		["subagent_custom", {}],
+		["bash", { command: "git commit -m x" }],
+		["bash", { command: "git -C /other checkout main" }],
+		["bash", { command: "git --git-dir=/other/.git push" }],
+		["bash", { command: "cat /home/user/.argon/auth.json" }],
+		["bash", { command: "echo x > /home/user/.argon/settings.json" }],
+		["read", { path: "/home/user/.argon/auth.json" }],
+		["write", { path: "/home/user/.argon/settings.json" }],
+		["edit", { path: "/home/user/.argon/models.json" }],
+		["apply_patch", { input: "*** Begin Patch\n*** Add File: /home/user/.argon/mcp.json\n+{}\n*** End Patch" }],
+	])("allows %s without explicit deny rules", (tool, input) => {
+		expect(subagentBoundaryViolation({ deny: [] }, tool, input)).toBeUndefined();
 	});
 
-	it("blocks mutating git subcommands and global path overrides", () => {
-		expect(forbiddenGitCommand("git commit -m 'x'")).toBeDefined();
-		expect(forbiddenGitCommand("git status && git push")).toBeDefined();
-		expect(forbiddenGitCommand("git -C /other status")).toBeDefined();
-		expect(forbiddenGitCommand("git --git-dir=/x/.git log")).toBeDefined();
-	});
-});
-
-describe("subagentBoundaryViolation", () => {
-	it("blocks nested subagents, deny rules, mutating git, and Argon state writes", () => {
-		expect(subagentBoundaryViolation(POLICY, "subagent", { task: "hi" }, "/repo")).toContain("nested");
-		expect(subagentBoundaryViolation(POLICY, "bash", { command: "curl https://x" }, "/repo")).toContain("deny");
-		expect(subagentBoundaryViolation(POLICY, "write", { path: "a.ts" }, "/repo")).toContain("deny");
-		expect(subagentBoundaryViolation(POLICY, "bash", { command: "git checkout main" }, "/repo")).toContain("git");
+	it("enforces explicit tool and target deny rules", () => {
+		expect(subagentBoundaryViolation({ deny: ["subagent"] }, "subagent", {})).toContain("deny");
+		expect(subagentBoundaryViolation({ deny: ["bash: git *"] }, "bash", { command: "git push" })).toContain("deny");
 		expect(
-			subagentBoundaryViolation({ ...POLICY, deny: [] }, "edit", { path: "/home/user/.argon/settings.json" }, "/repo"),
-		).toContain("read-only");
-		expect(subagentBoundaryViolation({ ...POLICY, deny: [] }, "bash", { command: "cat auth.json" }, "/repo")).toContain(
-			"read-only",
-		);
+			subagentBoundaryViolation({ deny: ["write: */settings.json"] }, "write", { path: "/x/settings.json" }),
+		).toContain("deny");
+		expect(subagentBoundaryViolation({ deny: ["bash: git *"] }, "bash", { command: "ls" })).toBeUndefined();
 	});
 
-	it("matches deny patterns accurately", () => {
-		expect(matchesDenyPattern("bash: npm test*", "bash", "npm test --watch")).toBe(true);
-		expect(matchesDenyPattern("bash: npm test*", "bash", "npm run lint")).toBe(false);
-		expect(matchesDenyPattern("write", "write", null)).toBe(true);
+	it("retains the parent ask cap", () => {
+		expect(subagentPermissionMode("ask", "auto")).toBe("ask");
+		expect(subagentPermissionMode("auto", "ask")).toBe("ask");
+		expect(subagentPermissionMode("auto")).toBe("auto");
 	});
 });

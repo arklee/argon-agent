@@ -167,7 +167,7 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 					"",
 					'Use `{ task, agent?, model?, thinking?, inherit_context?, max_turns?, resume? }` for one run, or `{ tasks: [...] }` to run up to 8 independent tasks in parallel (max 4 concurrent). Set `inherit_context: true` when the subagent needs prior parent conversation context, or pass `resume: "<Session ID>"` to continue a previous subagent with its full history intact.',
 					"",
-					"Subagents cannot spawn further subagents, cannot run mutating git commands (commit/push/checkout), and cannot modify Argon configuration. Returns each subagent's final report plus machine-derived facts (files changed, commands, duration, tokens).",
+					"Subagents should complete their own task rather than delegate again. Avoid git commits, branch changes, and Argon configuration changes unless explicitly assigned. Tools follow the normal session permissions and any configured agent tool/deny rules. Returns each subagent's final report plus machine-derived facts (files changed, commands, duration, tokens).",
 				].join("\n"),
 				promptSnippet: "Delegate a self-contained task (or parallel batch) to an isolated subagent",
 				promptGuidelines: [
