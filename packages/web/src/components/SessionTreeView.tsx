@@ -1,4 +1,4 @@
-import type { EntryTrace, SessionState, SessionTreeNode, SessionTreeSnapshot, SessionTreeStep } from "@argon/shared";
+import type { EntryTrace, SessionState, SessionTreeNode, SessionTreeStep } from "@argon/shared";
 import {
 	Bookmark,
 	ChevronDown,
@@ -11,10 +11,13 @@ import {
 	Maximize2,
 	MessageSquare,
 	Minimize2,
+	PanelBottom,
+	PanelRight,
 	Pencil,
 	Play,
 	RotateCcw,
 	Scan,
+	Sparkles,
 	Tag,
 	Wrench,
 	X,
@@ -38,6 +41,16 @@ import {
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
+import {
+	TREE_AUTO_HORIZONTAL_BREAKPOINT,
+	TREE_CANVAS_MIN_HEIGHT,
+	TREE_CANVAS_MIN_WIDTH,
+	TREE_INSPECTOR_DEFAULT_HEIGHT,
+	TREE_INSPECTOR_DEFAULT_WIDTH,
+	TREE_INSPECTOR_MIN_HEIGHT,
+	TREE_INSPECTOR_MIN_WIDTH,
+	useTreeView,
+} from "@/stores/tree-view";
 
 const MIN_SCALE = 0.35;
 const MAX_SCALE = 1.5;
@@ -68,7 +81,6 @@ export function SessionTreeTab(_props: { cwd: string }) {
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const session = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined));
 	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
-	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 
 	if (!activeSessionId || !session) {
 		return (
@@ -79,50 +91,219 @@ export function SessionTreeTab(_props: { cwd: string }) {
 	}
 
 	if (treeExpandedSessionId === session.sessionId) {
-		return (
-			<div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-				<GitFork className="size-7 text-muted-foreground/60" />
-				<p className="text-sm text-muted-foreground">{t("tree.expandedNotice")}</p>
-				<Button type="button" variant="outline" size="sm" onClick={() => setTreeExpanded(undefined)}>
-					<Minimize2 className="size-3.5" />
-					{t("tree.restoreToPanel")}
-				</Button>
-			</div>
-		);
+		return <SessionTreeInspector session={session} inSidePanelForExpanded />;
 	}
 
+	return <SessionTreeView session={session} />;
+}
+
+export function SessionTreeMainView({ session }: { session: SessionState }) {
+	return <SessionTreeCanvas session={session} expanded />;
+}
+
+export function SessionTreeView({ session }: { session: SessionState }) {
+	const { t } = useTranslation();
+	const containerRef = useRef<HTMLDivElement>(null);
+	const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+	const [resizing, setResizing] = useState(false);
+
+	const inspectorDock = useTreeView((s) => s.inspectorDock);
+	const inspectorWidth = useTreeView((s) => s.inspectorWidth);
+	const inspectorHeight = useTreeView((s) => s.inspectorHeight);
+	const setInspectorWidth = useTreeView((s) => s.setInspectorWidth);
+	const setInspectorHeight = useTreeView((s) => s.setInspectorHeight);
+	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
+	const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
+
+	const hasSelectedNode = Boolean(selectedNodeId && snapshot?.nodes.some((n) => n.id === selectedNodeId));
+
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			setContainerSize({ width: el.clientWidth, height: el.clientHeight });
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+
+	const resolvedDock: "bottom" | "right" =
+		inspectorDock === "bottom"
+			? "bottom"
+			: inspectorDock === "right"
+				? "right"
+				: containerSize.width >= TREE_AUTO_HORIZONTAL_BREAKPOINT
+					? "right"
+					: "bottom";
+
+	const maxBottomHeight =
+		containerSize.height > 0 ? Math.max(TREE_INSPECTOR_MIN_HEIGHT, containerSize.height - TREE_CANVAS_MIN_HEIGHT) : 480;
+	const clampedHeight = Math.min(
+		maxBottomHeight,
+		Math.max(TREE_INSPECTOR_MIN_HEIGHT, inspectorHeight ?? TREE_INSPECTOR_DEFAULT_HEIGHT),
+	);
+
+	const maxRightWidth = containerSize.width > 0 ? Math.max(180, containerSize.width - TREE_CANVAS_MIN_WIDTH) : 440;
+	const minRightWidth = Math.min(TREE_INSPECTOR_MIN_WIDTH, maxRightWidth);
+	const clampedWidth = Math.min(maxRightWidth, Math.max(minRightWidth, inspectorWidth ?? TREE_INSPECTOR_DEFAULT_WIDTH));
+
 	return (
-		<SessionTreeView session={session} expanded={false} onToggleExpand={() => setTreeExpanded(session.sessionId)} />
+		<div
+			ref={containerRef}
+			className={cn(
+				"flex min-h-0 flex-1 overflow-hidden",
+				resolvedDock === "right" ? "flex-row" : "flex-col",
+				resizing && "select-none",
+			)}
+		>
+			<SessionTreeCanvas session={session} expanded={false} />
+
+			{hasSelectedNode && (
+				<>
+					<TreeResizeHandle
+						orientation={resolvedDock === "right" ? "vertical" : "horizontal"}
+						label={t("tree.resizeInspector")}
+						size={resolvedDock === "right" ? clampedWidth : clampedHeight}
+						min={resolvedDock === "right" ? minRightWidth : TREE_INSPECTOR_MIN_HEIGHT}
+						onResizingChange={setResizing}
+						onReset={() => {
+							if (resolvedDock === "right") setInspectorWidth(undefined);
+							else setInspectorHeight(undefined);
+						}}
+						onResize={(next) => {
+							if (resolvedDock === "right") {
+								setInspectorWidth(Math.round(Math.min(maxRightWidth, Math.max(minRightWidth, next))));
+							} else {
+								setInspectorHeight(Math.round(Math.min(maxBottomHeight, Math.max(TREE_INSPECTOR_MIN_HEIGHT, next))));
+							}
+						}}
+					/>
+					<div
+						style={resolvedDock === "right" ? { width: clampedWidth } : { height: clampedHeight }}
+						className={cn(
+							"flex min-h-0 min-w-0 shrink-0 flex-col bg-background",
+							resolvedDock === "right" ? "border-l" : "border-t",
+						)}
+					>
+						<SessionTreeInspector session={session} showDockControls resolvedDock={resolvedDock} />
+					</div>
+				</>
+			)}
+		</div>
 	);
 }
 
-export function SessionTreeView({
-	session,
-	expanded,
-	onToggleExpand,
-	onExitExpanded,
+function TreeResizeHandle({
+	orientation,
+	label,
+	size,
+	min,
+	onResize,
+	onReset,
+	onResizingChange,
 }: {
-	session: SessionState;
-	expanded: boolean;
-	onToggleExpand: () => void;
-	onExitExpanded?: () => void;
+	orientation: "vertical" | "horizontal";
+	label: string;
+	size: number;
+	min: number;
+	onResize(size: number): void;
+	onReset(): void;
+	onResizingChange?(resizing: boolean): void;
 }) {
-	const { t } = useTranslation();
-	const getSessionTree = useApp((s) => s.getSessionTree);
-	const navigateSessionTree = useApp((s) => s.navigateSessionTree);
-	const setTreeEntryLabel = useApp((s) => s.setTreeEntryLabel);
-	const cloneBranch = useApp((s) => s.cloneBranch);
+	const [resizing, setResizing] = useState(false);
+	const isVertical = orientation === "vertical";
+	const setBoth = (next: boolean) => {
+		setResizing(next);
+		onResizingChange?.(next);
+	};
 
-	const [snapshot, setSnapshot] = useState<SessionTreeSnapshot>();
-	const [loading, setLoading] = useState(true);
-	const [busy, setBusy] = useState(false);
-	const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-	const [selectedNodeId, setSelectedNodeId] = useState<string>();
-	const [selectedStepId, setSelectedStepId] = useState<string>();
+	return (
+		<div className={cn("relative z-20 shrink-0", isVertical ? "w-0" : "h-0")}>
+			{/* biome-ignore lint/a11y/useSemanticElements: a focusable separator is the ARIA window splitter pattern. */}
+			<div
+				role="separator"
+				aria-orientation={orientation}
+				aria-label={label}
+				aria-valuemin={min}
+				aria-valuenow={Math.round(size)}
+				tabIndex={0}
+				className={cn(
+					"absolute outline-none",
+					isVertical
+						? "inset-y-0 -left-1 w-2 cursor-col-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5"
+						: "inset-x-0 -top-1 h-2 cursor-row-resize after:absolute after:inset-x-0 after:top-[3px] after:h-0.5",
+					"after:transition-colors hover:after:bg-ring/50 focus-visible:after:bg-ring",
+					resizing && "after:bg-ring/50",
+				)}
+				onDoubleClick={onReset}
+				onKeyDown={(event) => {
+					const delta = isVertical
+						? event.key === "ArrowLeft"
+							? 16
+							: event.key === "ArrowRight"
+								? -16
+								: 0
+						: event.key === "ArrowUp"
+							? 16
+							: event.key === "ArrowDown"
+								? -16
+								: 0;
+					if (!delta) return;
+					event.preventDefault();
+					onResize(size + delta);
+				}}
+				onPointerDown={(event) => {
+					if (event.button !== 0) return;
+					event.preventDefault();
+					const handle = event.currentTarget;
+					handle.setPointerCapture(event.pointerId);
+					const startPos = isVertical ? event.clientX : event.clientY;
+					const startSize = size;
+					setBoth(true);
+					const body = document.body.style;
+					const restore = { cursor: body.cursor, userSelect: body.userSelect };
+					body.cursor = isVertical ? "col-resize" : "row-resize";
+					body.userSelect = "none";
+					const onMove = (move: PointerEvent) => {
+						const pos = isVertical ? move.clientX : move.clientY;
+						onResize(startSize + (startPos - pos));
+					};
+					const onEnd = (end: PointerEvent) => {
+						const endPos = isVertical ? end.clientX : end.clientY;
+						if (end.type === "pointerup" && endPos !== startPos) onMove(end);
+						handle.removeEventListener("pointermove", onMove);
+						handle.removeEventListener("pointerup", onEnd);
+						handle.removeEventListener("pointercancel", onEnd);
+						body.cursor = restore.cursor;
+						body.userSelect = restore.userSelect;
+						setBoth(false);
+					};
+					handle.addEventListener("pointermove", onMove);
+					handle.addEventListener("pointerup", onEnd);
+					handle.addEventListener("pointercancel", onEnd);
+				}}
+			/>
+		</div>
+	);
+}
+
+function SessionTreeCanvas({ session, expanded }: { session: SessionState; expanded: boolean }) {
+	const { t } = useTranslation();
+	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
+
+	const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
+	const loading = useTreeView((s) => s.loading);
+	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
+	const selectedStepId = useTreeView((s) => s.selectedStepId);
+	const expandedNodeIds = useTreeView((s) => s.expandedNodeIds);
+	const ensureSession = useTreeView((s) => s.ensureSession);
+	const loadTree = useTreeView((s) => s.loadTree);
+	const selectNode = useTreeView((s) => s.selectNode);
+	const toggleNodeExpanded = useTreeView((s) => s.toggleNodeExpanded);
+
 	const [hoveredNodeId, setHoveredNodeId] = useState<string>();
-	const [inspectorTab, setInspectorTab] = useState<"overview" | "request">("overview");
-	const [editingLabel, setEditingLabel] = useState(false);
-	const [labelDraft, setLabelDraft] = useState("");
 	const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
 
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -136,43 +317,23 @@ export function SessionTreeView({
 	} | null>(null);
 	const initializedSessionRef = useRef<string | undefined>(undefined);
 
-	const reloadTree = useCallback(async () => {
-		const next = await getSessionTree(session.sessionId);
-		if (next) setSnapshot(next);
-		setLoading(false);
-		return next;
-	}, [getSessionTree, session.sessionId]);
-
 	// Reload when session switches or transcript updates (e.g. turn finishes or branch switches).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Reload when status or item count changes.
 	useEffect(() => {
-		let cancelled = false;
-		setLoading((prev) => (snapshot?.sessionId === session.sessionId ? prev : true));
-		void getSessionTree(session.sessionId).then((next) => {
-			if (cancelled) return;
-			if (next) setSnapshot(next);
-			setLoading(false);
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [getSessionTree, session.sessionId, session.status, session.items.length, snapshot?.sessionId]);
+		ensureSession(session.sessionId);
+		void loadTree(session.sessionId);
+	}, [ensureSession, loadTree, session.sessionId, session.status, session.items.length]);
+
+	const expandedIdSet = useMemo(() => new Set(Object.keys(expandedNodeIds)), [expandedNodeIds]);
 
 	const layout = useMemo(
-		() => (snapshot ? layoutSessionTree(snapshot, expandedIds) : undefined),
-		[snapshot, expandedIds],
+		() => (snapshot ? layoutSessionTree(snapshot, expandedIdSet) : undefined),
+		[snapshot, expandedIdSet],
 	);
 
 	const hoveredAncestors = useMemo(
 		() => (snapshot && hoveredNodeId ? ancestorIdsOf(snapshot, hoveredNodeId) : new Set<string>()),
 		[snapshot, hoveredNodeId],
-	);
-
-	const selectedNode = useMemo(() => snapshot?.nodes.find((n) => n.id === selectedNodeId), [snapshot, selectedNodeId]);
-
-	const selectedStep = useMemo(
-		() => selectedNode?.steps.find((s) => s.entryId === selectedStepId),
-		[selectedNode, selectedStepId],
 	);
 
 	const fitView = useCallback(() => {
@@ -271,119 +432,29 @@ export function SessionTreeView({
 		return () => vp.removeEventListener("wheel", onWheel);
 	}, []);
 
-	// Escape closes inspector first, or exits expanded main view.
+	// Escape clears selection first, or exits expanded main view.
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || e.isComposing) return;
-			if (editingLabel) {
-				setEditingLabel(false);
+			const target = e.target as HTMLElement | null;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
 				return;
 			}
 			if (selectedNodeId) {
-				setSelectedNodeId(undefined);
-				setSelectedStepId(undefined);
+				selectNode(undefined, undefined);
 				return;
 			}
-			if (expanded) onExitExpanded?.();
+			if (expanded) setTreeExpanded(undefined);
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [editingLabel, selectedNodeId, expanded, onExitExpanded]);
+	}, [selectedNodeId, selectNode, expanded, setTreeExpanded]);
 
-	const toggleExpanded = (nodeId: string) => {
-		setExpandedIds((prev) => {
-			const next = new Set(prev);
-			if (next.has(nodeId)) next.delete(nodeId);
-			else next.add(nodeId);
-			return next;
-		});
-	};
-
-	const selectNode = (node: SessionTreeNode, stepId?: string) => {
-		setSelectedNodeId(node.id);
-		setSelectedStepId(stepId);
-		setEditingLabel(false);
-		const targetStep = stepId ? node.steps.find((s) => s.entryId === stepId) : undefined;
-		setLabelDraft(targetStep?.label ?? node.label ?? "");
-	};
-
-	const canMutate = session.status === "idle" && !session.readOnly && !busy;
-	const disabledReason = session.readOnly
-		? t("tree.disabledReadOnly")
-		: session.status !== "idle"
-			? t("tree.disabledRunning")
-			: undefined;
-
-	const focusComposer = () => {
-		requestAnimationFrame(() => {
-			document.querySelector<HTMLTextAreaElement>("#argon-composer")?.focus();
-		});
-	};
-
-	const handleJumpHere = async () => {
-		if (!selectedNode || !canMutate) return;
-		setBusy(true);
-		const toLatestLeaf = !selectedNode.isOnActivePath && selectedNode.childIds.length > 0;
-		const res = await navigateSessionTree(session.sessionId, {
-			targetId: selectedNode.tailEntryId,
-			toLatestLeaf,
-		});
-		setBusy(false);
-		if (res && !res.cancelled) {
-			if (expanded) onExitExpanded?.();
-			else void reloadTree();
+	const handleSelectNode = (node: SessionTreeNode, stepId?: string) => {
+		selectNode(node.id, stepId);
+		if (expanded) {
+			useSidePanel.getState().show("tree");
 		}
-	};
-
-	const handleBranchFromHere = async () => {
-		if (!selectedNode || !canMutate) return;
-		setBusy(true);
-		const targetId = selectedStep && selectedStep.kind !== "user" ? selectedStep.entryId : selectedNode.tailEntryId;
-		const res = await navigateSessionTree(session.sessionId, {
-			targetId,
-			toLatestLeaf: false,
-		});
-		setBusy(false);
-		if (res && !res.cancelled) {
-			if (expanded) onExitExpanded?.();
-			else void reloadTree();
-			focusComposer();
-		}
-	};
-
-	const handleEditAndBranch = async () => {
-		if (!selectedNode?.userEntryId || !canMutate) return;
-		setBusy(true);
-		const res = await navigateSessionTree(session.sessionId, {
-			targetId: selectedNode.userEntryId,
-			toLatestLeaf: false,
-		});
-		setBusy(false);
-		if (res && !res.cancelled) {
-			if (expanded) onExitExpanded?.();
-			else void reloadTree();
-			focusComposer();
-		}
-	};
-
-	const handleCloneBranch = async () => {
-		if (!selectedNode || !canMutate) return;
-		setBusy(true);
-		await cloneBranch(session.sessionId, selectedNode.tailEntryId);
-		setBusy(false);
-		if (expanded) onExitExpanded?.();
-	};
-
-	const handleSaveLabel = async (value: string) => {
-		if (!selectedNode || !canMutate) return;
-		setBusy(true);
-		const targetEntryId = selectedStep?.entryId ?? selectedNode.headEntryId;
-		const ok = await setTreeEntryLabel(session.sessionId, targetEntryId, value);
-		if (ok) {
-			setEditingLabel(false);
-			await reloadTree();
-		}
-		setBusy(false);
 	};
 
 	const zoomBy = (factor: number) => {
@@ -425,7 +496,7 @@ export function SessionTreeView({
 				<GitFork className="size-8 text-muted-foreground/60" />
 				<p className="text-sm text-muted-foreground">{t("tree.empty")}</p>
 				{expanded && (
-					<Button variant="outline" size="sm" onClick={onToggleExpand}>
+					<Button variant="outline" size="sm" onClick={() => setTreeExpanded(undefined)}>
 						<Minimize2 className="size-3.5" />
 						{t("tree.restoreToPanel")}
 					</Button>
@@ -435,368 +506,571 @@ export function SessionTreeView({
 	}
 
 	return (
-		<div className="@container/tree flex min-h-0 flex-1 flex-col overflow-hidden @3xl/tree:flex-row">
-			{/* Mind-map canvas */}
+		<div
+			ref={viewportRef}
+			className="@container/canvas relative min-h-0 min-w-0 flex-1 select-none overflow-hidden bg-[radial-gradient(color-mix(in_oklch,var(--border),transparent_40%)_1px,transparent_1px)] [background-size:20px_20px]"
+			onPointerDown={(e) => {
+				if (e.button !== 0) return;
+				const target = e.target as HTMLElement;
+				if (target.closest("[data-tree-node]") || target.closest("[data-tree-controls]")) return;
+				e.currentTarget.setPointerCapture(e.pointerId);
+				dragRef.current = {
+					pointerId: e.pointerId,
+					startX: e.clientX,
+					startY: e.clientY,
+					originX: transform.x,
+					originY: transform.y,
+					moved: false,
+				};
+			}}
+			onPointerMove={(e) => {
+				const drag = dragRef.current;
+				if (!drag || drag.pointerId !== e.pointerId) return;
+				const dx = e.clientX - drag.startX;
+				const dy = e.clientY - drag.startY;
+				if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
+				if (drag.moved) {
+					setTransform((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }));
+				}
+			}}
+			onPointerUp={(e) => {
+				const drag = dragRef.current;
+				if (!drag || drag.pointerId !== e.pointerId) return;
+				dragRef.current = null;
+				if (!drag.moved) {
+					selectNode(undefined, undefined);
+				}
+			}}
+			onPointerCancel={() => {
+				dragRef.current = null;
+			}}
+		>
+			{/* Top-left status bar */}
 			<div
-				ref={viewportRef}
-				className="relative min-h-0 min-w-0 flex-1 select-none overflow-hidden bg-[radial-gradient(color-mix(in_oklch,var(--border),transparent_40%)_1px,transparent_1px)] [background-size:20px_20px]"
-				onPointerDown={(e) => {
-					if (e.button !== 0) return;
-					const target = e.target as HTMLElement;
-					if (target.closest("[data-tree-node]") || target.closest("[data-tree-controls]")) return;
-					e.currentTarget.setPointerCapture(e.pointerId);
-					dragRef.current = {
-						pointerId: e.pointerId,
-						startX: e.clientX,
-						startY: e.clientY,
-						originX: transform.x,
-						originY: transform.y,
-						moved: false,
-					};
-				}}
-				onPointerMove={(e) => {
-					const drag = dragRef.current;
-					if (!drag || drag.pointerId !== e.pointerId) return;
-					const dx = e.clientX - drag.startX;
-					const dy = e.clientY - drag.startY;
-					if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
-					if (drag.moved) {
-						setTransform((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }));
-					}
-				}}
-				onPointerUp={(e) => {
-					const drag = dragRef.current;
-					if (!drag || drag.pointerId !== e.pointerId) return;
-					dragRef.current = null;
-					if (!drag.moved) {
-						setSelectedNodeId(undefined);
-						setSelectedStepId(undefined);
-						setEditingLabel(false);
-					}
-				}}
-				onPointerCancel={() => {
-					dragRef.current = null;
-				}}
+				data-tree-controls
+				className="absolute top-3 left-3 z-10 flex items-center gap-2 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur"
 			>
-				{/* Top-left status & back bar */}
-				<div
-					data-tree-controls
-					className="absolute top-3 left-3 z-10 flex items-center gap-2 rounded-lg border bg-background/90 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur"
-				>
-					<GitBranch className="size-3.5 text-primary" />
-					<span className="font-medium">{t("tree.title")}</span>
-					<span className="text-muted-foreground">{t("tree.branchCount", { count: snapshot.branchCount })}</span>
-				</div>
-
-				{/* Bottom-left zoom & navigation controls */}
-				<div
-					data-tree-controls
-					className="absolute bottom-3 left-3 z-10 flex items-center gap-1 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur"
-				>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tree.zoomOut")}
-						aria-label={t("tree.zoomOut")}
-						onClick={() => zoomBy(1 / 1.2)}
-					>
-						<ZoomOut />
-					</Button>
-					<span className="w-10 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
-						{Math.round(transform.scale * 100)}%
-					</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tree.zoomIn")}
-						aria-label={t("tree.zoomIn")}
-						onClick={() => zoomBy(1.2)}
-					>
-						<ZoomIn />
-					</Button>
-					<div className="mx-0.5 h-4 w-px bg-border" />
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tree.fitView")}
-						aria-label={t("tree.fitView")}
-						onClick={fitView}
-					>
-						<Scan />
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tree.focusActive")}
-						aria-label={t("tree.focusActive")}
-						onClick={focusActiveLeaf}
-					>
-						<Crosshair />
-					</Button>
-					<div className="mx-0.5 h-4 w-px bg-border" />
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						title={expanded ? t("tree.restoreToPanel") : t("tree.expandToMain")}
-						onClick={onToggleExpand}
-					>
-						{expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-						<span className="hidden @lg/tree:inline">
-							{expanded ? t("tree.restoreToPanel") : t("tree.expandToMain")}
-						</span>
-					</Button>
-				</div>
-
-				{/* Transformed canvas layer */}
-				<div
-					style={{
-						transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
-						transformOrigin: "0 0",
-						width: Math.max(1, layout.width),
-						height: Math.max(1, layout.height),
-					}}
-					className="relative transition-transform duration-75 ease-out"
-				>
-					<svg
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-0 overflow-visible"
-						width={Math.max(1, layout.width)}
-						height={Math.max(1, layout.height)}
-					>
-						{orderedEdges.map((edge) => {
-							const hovered = hoveredAncestors.has(edge.fromId) && hoveredAncestors.has(edge.toId);
-							return (
-								<path
-									key={edge.id}
-									d={edge.path}
-									fill="none"
-									strokeLinecap="round"
-									className={cn(
-										"transition-colors duration-150",
-										edge.isActive
-											? "stroke-primary stroke-[2.25]"
-											: hovered
-												? "stroke-foreground/60 stroke-[2]"
-												: "stroke-border stroke-[1.5]",
-									)}
-								/>
-							);
-						})}
-					</svg>
-
-					{layout.nodes.map((item) => (
-						<TreeNodeCard
-							key={item.node.id}
-							item={item}
-							selected={selectedNodeId === item.node.id}
-							selectedStepId={selectedNodeId === item.node.id ? selectedStepId : undefined}
-							hoveredPath={hoveredAncestors.has(item.node.id)}
-							onHover={(hover) => setHoveredNodeId(hover ? item.node.id : undefined)}
-							onSelect={(stepId) => selectNode(item.node, stepId)}
-							onToggleExpand={() => toggleExpanded(item.node.id)}
-						/>
-					))}
-				</div>
+				<GitFork className="size-3.5 text-primary" />
+				<span className="font-medium">{t("tree.title")}</span>
+				<span className="text-muted-foreground">{t("tree.branchCount", { count: snapshot.branchCount })}</span>
 			</div>
 
-			{/* Slide-out Inspector drawer (bottom when narrow, right when wide) */}
-			{selectedNode && (
-				<aside
-					aria-label={t("tree.inspector.title")}
-					className="flex h-[46%] min-h-56 max-h-96 shrink-0 flex-col border-t bg-background @3xl/tree:h-auto @3xl/tree:max-h-none @3xl/tree:w-88 @3xl/tree:border-t-0 @3xl/tree:border-l @5xl/tree:w-96"
+			{/* Bottom-left zoom & navigation controls */}
+			<div
+				data-tree-controls
+				className="absolute bottom-3 left-3 z-10 flex items-center gap-1 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur"
+			>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={t("tree.zoomOut")}
+					aria-label={t("tree.zoomOut")}
+					onClick={() => zoomBy(1 / 1.2)}
 				>
-					<div className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5">
-						<div className="min-w-0">
-							<div className="flex items-center gap-1.5 text-sm font-medium">
-								{selectedStep ? (
-									<span>{stepKindLabel(selectedStep.kind, t)}</span>
-								) : selectedNode.kind === "compaction" ? (
-									<span>{t("tree.milestone.compaction")}</span>
-								) : selectedNode.kind === "branch_summary" ? (
-									<span>{t("tree.milestone.branchSummary")}</span>
-								) : (
-									<span>{t("tree.inspector.turnTitle")}</span>
+					<ZoomOut />
+				</Button>
+				<span className="w-10 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
+					{Math.round(transform.scale * 100)}%
+				</span>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={t("tree.zoomIn")}
+					aria-label={t("tree.zoomIn")}
+					onClick={() => zoomBy(1.2)}
+				>
+					<ZoomIn />
+				</Button>
+				<div className="mx-0.5 h-4 w-px bg-border" />
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={t("tree.fitView")}
+					aria-label={t("tree.fitView")}
+					onClick={fitView}
+				>
+					<Scan />
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={t("tree.focusActive")}
+					aria-label={t("tree.focusActive")}
+					onClick={focusActiveLeaf}
+				>
+					<Crosshair />
+				</Button>
+				<div className="mx-0.5 h-4 w-px bg-border" />
+				<Button
+					type="button"
+					variant="ghost"
+					size="xs"
+					title={expanded ? t("tree.restoreToPanel") : t("tree.expandToMain")}
+					onClick={() => setTreeExpanded(expanded ? undefined : session.sessionId)}
+				>
+					{expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+					<span className="hidden @md/canvas:inline">
+						{expanded ? t("tree.restoreToPanel") : t("tree.expandToMain")}
+					</span>
+				</Button>
+			</div>
+
+			{/* Transformed canvas layer */}
+			<div
+				style={{
+					transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
+					transformOrigin: "0 0",
+					width: Math.max(1, layout.width),
+					height: Math.max(1, layout.height),
+				}}
+				className="relative transition-transform duration-75 ease-out"
+			>
+				<svg
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-0 overflow-visible"
+					width={Math.max(1, layout.width)}
+					height={Math.max(1, layout.height)}
+				>
+					{orderedEdges.map((edge) => {
+						const hovered = hoveredAncestors.has(edge.fromId) && hoveredAncestors.has(edge.toId);
+						return (
+							<path
+								key={edge.id}
+								d={edge.path}
+								fill="none"
+								strokeLinecap="round"
+								className={cn(
+									"transition-colors duration-150",
+									edge.isActive
+										? "stroke-primary stroke-[2.25]"
+										: hovered
+											? "stroke-foreground/60 stroke-[2]"
+											: "stroke-border stroke-[1.5]",
 								)}
-								{selectedNode.isActiveLeaf && !selectedStep && (
-									<span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-										{t("tree.currentBadge")}
-									</span>
+							/>
+						);
+					})}
+				</svg>
+
+				{layout.nodes.map((item) => (
+					<TreeNodeCard
+						key={item.node.id}
+						item={item}
+						selected={selectedNodeId === item.node.id}
+						selectedStepId={selectedNodeId === item.node.id ? selectedStepId : undefined}
+						hoveredPath={hoveredAncestors.has(item.node.id)}
+						onHover={(hover) => setHoveredNodeId(hover ? item.node.id : undefined)}
+						onSelect={(stepId) => handleSelectNode(item.node, stepId)}
+						onToggleExpand={() => toggleNodeExpanded(item.node.id)}
+					/>
+				))}
+			</div>
+		</div>
+	);
+}
+
+function SessionTreeInspector({
+	session,
+	showDockControls = false,
+	resolvedDock,
+	inSidePanelForExpanded = false,
+}: {
+	session: SessionState;
+	showDockControls?: boolean;
+	resolvedDock?: "bottom" | "right";
+	inSidePanelForExpanded?: boolean;
+}) {
+	const { t } = useTranslation();
+	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
+	const navigateSessionTree = useApp((s) => s.navigateSessionTree);
+	const setTreeEntryLabel = useApp((s) => s.setTreeEntryLabel);
+	const cloneBranch = useApp((s) => s.cloneBranch);
+
+	const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
+	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
+	const selectedStepId = useTreeView((s) => s.selectedStepId);
+	const inspectorTab = useTreeView((s) => s.inspectorTab);
+	const inspectorDock = useTreeView((s) => s.inspectorDock);
+	const loadTree = useTreeView((s) => s.loadTree);
+	const selectNode = useTreeView((s) => s.selectNode);
+	const setInspectorTab = useTreeView((s) => s.setInspectorTab);
+	const setInspectorDock = useTreeView((s) => s.setInspectorDock);
+
+	const [busy, setBusy] = useState(false);
+	const [editingLabel, setEditingLabel] = useState(false);
+	const [labelDraft, setLabelDraft] = useState("");
+
+	const selectedNode = useMemo(() => snapshot?.nodes.find((n) => n.id === selectedNodeId), [snapshot, selectedNodeId]);
+	const selectedStep = useMemo(
+		() => selectedNode?.steps.find((s) => s.entryId === selectedStepId),
+		[selectedNode, selectedStepId],
+	);
+
+	// Reset label draft when selection changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Reset draft when selected node or step changes.
+	useEffect(() => {
+		setEditingLabel(false);
+		setLabelDraft(selectedStep?.label ?? selectedNode?.label ?? "");
+	}, [selectedNode?.id, selectedNode?.label, selectedStep?.entryId, selectedStep?.label]);
+
+	if (!selectedNode) {
+		if (!inSidePanelForExpanded) return null;
+		return (
+			<div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+				<GitFork className="size-7 text-muted-foreground/60" />
+				<div className="space-y-1">
+					<p className="text-sm font-medium text-foreground">{t("tree.selectNodePrompt")}</p>
+					{snapshot && (
+						<p className="text-xs text-muted-foreground">{t("tree.branchCount", { count: snapshot.branchCount })}</p>
+					)}
+				</div>
+				<Button type="button" variant="outline" size="sm" onClick={() => setTreeExpanded(undefined)}>
+					<Minimize2 className="size-3.5" />
+					{t("tree.restoreToPanel")}
+				</Button>
+			</div>
+		);
+	}
+
+	const canMutate = session.status === "idle" && !session.readOnly && !busy;
+	const disabledReason = session.readOnly
+		? t("tree.disabledReadOnly")
+		: session.status !== "idle"
+			? t("tree.disabledRunning")
+			: undefined;
+
+	const focusComposer = () => {
+		requestAnimationFrame(() => {
+			document.querySelector<HTMLTextAreaElement>("#argon-composer")?.focus();
+		});
+	};
+
+	const finishMutation = (focusInput = false) => {
+		if (inSidePanelForExpanded) {
+			setTreeExpanded(undefined);
+		} else {
+			void loadTree(session.sessionId);
+		}
+		if (focusInput) focusComposer();
+	};
+
+	const handleJumpHere = async () => {
+		if (!canMutate) return;
+		setBusy(true);
+		const toLatestLeaf = !selectedNode.isOnActivePath && selectedNode.childIds.length > 0;
+		const res = await navigateSessionTree(session.sessionId, {
+			targetId: selectedNode.tailEntryId,
+			toLatestLeaf,
+		});
+		setBusy(false);
+		if (res && !res.cancelled) finishMutation(false);
+	};
+
+	const handleBranchFromHere = async () => {
+		if (!canMutate) return;
+		setBusy(true);
+		const targetId = selectedStep && selectedStep.kind !== "user" ? selectedStep.entryId : selectedNode.tailEntryId;
+		const res = await navigateSessionTree(session.sessionId, {
+			targetId,
+			toLatestLeaf: false,
+		});
+		setBusy(false);
+		if (res && !res.cancelled) finishMutation(true);
+	};
+
+	const handleEditAndBranch = async () => {
+		if (!selectedNode.userEntryId || !canMutate) return;
+		setBusy(true);
+		const res = await navigateSessionTree(session.sessionId, {
+			targetId: selectedNode.userEntryId,
+			toLatestLeaf: false,
+		});
+		setBusy(false);
+		if (res && !res.cancelled) finishMutation(true);
+	};
+
+	const handleCloneBranch = async () => {
+		if (!canMutate) return;
+		setBusy(true);
+		await cloneBranch(session.sessionId, selectedNode.tailEntryId);
+		setBusy(false);
+		if (inSidePanelForExpanded) setTreeExpanded(undefined);
+	};
+
+	const handleSaveLabel = async (value: string) => {
+		if (!canMutate) return;
+		setBusy(true);
+		const targetEntryId = selectedStep?.entryId ?? selectedNode.headEntryId;
+		const ok = await setTreeEntryLabel(session.sessionId, targetEntryId, value);
+		if (ok) {
+			setEditingLabel(false);
+			await loadTree(session.sessionId);
+		}
+		setBusy(false);
+	};
+
+	return (
+		<aside aria-label={t("tree.inspector.title")} className="flex min-h-0 flex-1 flex-col bg-background">
+			<div className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5">
+				<div className="min-w-0">
+					<div className="flex items-center gap-1.5 text-sm font-medium">
+						{selectedStep ? (
+							<span>{stepKindLabel(selectedStep.kind, t)}</span>
+						) : selectedNode.kind === "compaction" ? (
+							<span>{t("tree.milestone.compaction")}</span>
+						) : selectedNode.kind === "branch_summary" ? (
+							<span>{t("tree.milestone.branchSummary")}</span>
+						) : (
+							<span>{t("tree.inspector.turnTitle")}</span>
+						)}
+						{selectedNode.isActiveLeaf && !selectedStep && (
+							<span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+								{t("tree.currentBadge")}
+							</span>
+						)}
+					</div>
+					<p className="truncate font-mono text-[11px] text-muted-foreground">
+						{selectedStep?.entryId ?? selectedNode.headEntryId}
+					</p>
+				</div>
+
+				<div className="flex shrink-0 items-center gap-1">
+					{showDockControls && (
+						<fieldset
+							aria-label={t("tree.dock.label")}
+							className="flex items-center rounded-md border bg-muted/40 p-0.5"
+						>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-xs"
+								title={t("tree.dock.auto", {
+									mode: resolvedDock === "right" ? t("tree.dock.right") : t("tree.dock.bottom"),
+								})}
+								aria-label={t("tree.dock.auto", {
+									mode: resolvedDock === "right" ? t("tree.dock.right") : t("tree.dock.bottom"),
+								})}
+								aria-pressed={inspectorDock === "auto"}
+								onClick={() => setInspectorDock("auto")}
+								className={cn(
+									"size-5 rounded-sm",
+									inspectorDock === "auto" && "bg-background text-foreground shadow-2xs",
 								)}
-							</div>
-							<p className="truncate font-mono text-[11px] text-muted-foreground">
-								{selectedStep?.entryId ?? selectedNode.headEntryId}
-							</p>
-						</div>
+							>
+								<Sparkles className="size-3" />
+							</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-xs"
+								title={t("tree.dock.bottom")}
+								aria-label={t("tree.dock.bottom")}
+								aria-pressed={inspectorDock === "bottom"}
+								onClick={() => setInspectorDock("bottom")}
+								className={cn(
+									"size-5 rounded-sm",
+									inspectorDock === "bottom" && "bg-background text-foreground shadow-2xs",
+								)}
+							>
+								<PanelBottom className="size-3" />
+							</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-xs"
+								title={t("tree.dock.right")}
+								aria-label={t("tree.dock.right")}
+								aria-pressed={inspectorDock === "right"}
+								onClick={() => setInspectorDock("right")}
+								className={cn(
+									"size-5 rounded-sm",
+									inspectorDock === "right" && "bg-background text-foreground shadow-2xs",
+								)}
+							>
+								<PanelRight className="size-3" />
+							</Button>
+						</fieldset>
+					)}
+					{inSidePanelForExpanded && (
 						<Button
 							type="button"
 							variant="ghost"
-							size="icon-xs"
-							aria-label={t("common.close")}
-							onClick={() => {
-								setSelectedNodeId(undefined);
-								setSelectedStepId(undefined);
-								setEditingLabel(false);
-							}}
+							size="xs"
+							title={t("tree.restoreToPanel")}
+							onClick={() => setTreeExpanded(undefined)}
 						>
-							<X />
+							<Minimize2 className="size-3.5" />
+							{t("tree.restoreToPanel")}
 						</Button>
-					</div>
+					)}
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("common.close")}
+						onClick={() => {
+							selectNode(undefined, undefined);
+							setEditingLabel(false);
+						}}
+					>
+						<X />
+					</Button>
+				</div>
+			</div>
 
-					{/* Action bar */}
-					<div className="space-y-2 border-b bg-muted/25 px-3.5 py-2.5">
-						<div className="flex flex-wrap gap-1.5">
-							<Button
-								type="button"
-								size="xs"
-								variant="default"
-								disabled={!canMutate}
-								title={disabledReason}
-								onClick={() => void handleJumpHere()}
-							>
-								<Play className="size-3" />
-								{t("tree.actions.jumpHere")}
-							</Button>
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								disabled={!canMutate}
-								title={disabledReason}
-								onClick={() => void handleBranchFromHere()}
-							>
-								<GitBranch className="size-3" />
-								{t("tree.actions.branchHere")}
-							</Button>
-							{selectedNode.userEntryId && (
-								<Button
-									type="button"
-									size="xs"
-									variant="outline"
-									disabled={!canMutate}
-									title={disabledReason}
-									onClick={() => void handleEditAndBranch()}
-								>
-									<Pencil className="size-3" />
-									{t("tree.actions.editAndBranch")}
-								</Button>
-							)}
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								disabled={!canMutate}
-								title={disabledReason}
-								onClick={() => {
-									setLabelDraft(selectedStep?.label ?? selectedNode.label ?? "");
-									setEditingLabel((v) => !v);
-								}}
-							>
-								<Tag className="size-3" />
-								{t("tree.actions.label")}
-							</Button>
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								disabled={!canMutate}
-								title={disabledReason}
-								onClick={() => void handleCloneBranch()}
-							>
-								<CopyPlus className="size-3" />
-								{t("tree.actions.clone")}
-							</Button>
-						</div>
+			{/* Action bar */}
+			<div className="space-y-2 border-b bg-muted/25 px-3.5 py-2.5">
+				<div className="flex flex-wrap gap-1.5">
+					<Button
+						type="button"
+						size="xs"
+						variant="default"
+						disabled={!canMutate}
+						title={disabledReason}
+						onClick={() => void handleJumpHere()}
+					>
+						<Play className="size-3" />
+						{t("tree.actions.jumpHere")}
+					</Button>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						disabled={!canMutate}
+						title={disabledReason}
+						onClick={() => void handleBranchFromHere()}
+					>
+						<GitBranch className="size-3" />
+						{t("tree.actions.branchHere")}
+					</Button>
+					{selectedNode.userEntryId && (
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={!canMutate}
+							title={disabledReason}
+							onClick={() => void handleEditAndBranch()}
+						>
+							<Pencil className="size-3" />
+							{t("tree.actions.editAndBranch")}
+						</Button>
+					)}
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						disabled={!canMutate}
+						title={disabledReason}
+						onClick={() => {
+							setLabelDraft(selectedStep?.label ?? selectedNode.label ?? "");
+							setEditingLabel((v) => !v);
+						}}
+					>
+						<Tag className="size-3" />
+						{t("tree.actions.label")}
+					</Button>
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						disabled={!canMutate}
+						title={disabledReason}
+						onClick={() => void handleCloneBranch()}
+					>
+						<CopyPlus className="size-3" />
+						{t("tree.actions.clone")}
+					</Button>
+				</div>
 
-						{disabledReason && <p className="text-[11px] text-muted-foreground">{disabledReason}</p>}
+				{disabledReason && <p className="text-[11px] text-muted-foreground">{disabledReason}</p>}
 
-						{editingLabel && (
-							<div className="flex items-center gap-1.5 pt-1">
-								<Input
-									value={labelDraft}
-									onChange={(e) => setLabelDraft(e.target.value)}
-									placeholder={t("tree.labelPlaceholder")}
-									className="h-7 text-xs"
-									autoFocus
-									onKeyDown={(e) => {
-										if (e.nativeEvent.isComposing) return;
-										if (e.key === "Enter") {
-											e.preventDefault();
-											void handleSaveLabel(labelDraft);
-										} else if (e.key === "Escape") {
-											e.preventDefault();
-											setEditingLabel(false);
-										}
-									}}
-								/>
-								<Button type="button" size="xs" disabled={!canMutate} onClick={() => void handleSaveLabel(labelDraft)}>
-									{t("common.save")}
-								</Button>
-								{(selectedStep?.label ?? selectedNode.label) && (
-									<Button
-										type="button"
-										size="xs"
-										variant="ghost"
-										disabled={!canMutate}
-										onClick={() => void handleSaveLabel("")}
-									>
-										{t("tree.actions.clearLabel")}
-									</Button>
-								)}
-							</div>
+				{editingLabel && (
+					<div className="flex items-center gap-1.5 pt-1">
+						<Input
+							value={labelDraft}
+							onChange={(e) => setLabelDraft(e.target.value)}
+							placeholder={t("tree.labelPlaceholder")}
+							className="h-7 text-xs"
+							autoFocus
+							onKeyDown={(e) => {
+								if (e.nativeEvent.isComposing) return;
+								if (e.key === "Enter") {
+									e.preventDefault();
+									void handleSaveLabel(labelDraft);
+								} else if (e.key === "Escape") {
+									e.preventDefault();
+									e.stopPropagation();
+									setEditingLabel(false);
+								}
+							}}
+						/>
+						<Button type="button" size="xs" disabled={!canMutate} onClick={() => void handleSaveLabel(labelDraft)}>
+							{t("common.save")}
+						</Button>
+						{(selectedStep?.label ?? selectedNode.label) && (
+							<Button
+								type="button"
+								size="xs"
+								variant="ghost"
+								disabled={!canMutate}
+								onClick={() => void handleSaveLabel("")}
+							>
+								{t("tree.actions.clearLabel")}
+							</Button>
 						)}
 					</div>
+				)}
+			</div>
 
-					{/* Inspector tabs: Overview | Request (Phase 2 slot) */}
-					<div className="flex border-b px-3.5" role="tablist">
-						<button
-							type="button"
-							role="tab"
-							aria-selected={inspectorTab === "overview"}
-							onClick={() => setInspectorTab("overview")}
-							className={cn(
-								"border-b-2 px-2.5 py-2 text-xs font-medium transition-colors",
-								inspectorTab === "overview"
-									? "border-primary text-foreground"
-									: "border-transparent text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{t("tree.inspector.overviewTab")}
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={inspectorTab === "request"}
-							onClick={() => setInspectorTab("request")}
-							className={cn(
-								"border-b-2 px-2.5 py-2 text-xs font-medium transition-colors",
-								inspectorTab === "request"
-									? "border-primary text-foreground"
-									: "border-transparent text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{t("tree.inspector.requestTab")}
-						</button>
-					</div>
+			{/* Inspector tabs: Overview | Request */}
+			<div className="flex border-b px-3.5" role="tablist">
+				<button
+					type="button"
+					role="tab"
+					aria-selected={inspectorTab === "overview"}
+					onClick={() => setInspectorTab("overview")}
+					className={cn(
+						"border-b-2 px-2.5 py-2 text-xs font-medium transition-colors",
+						inspectorTab === "overview"
+							? "border-primary text-foreground"
+							: "border-transparent text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{t("tree.inspector.overviewTab")}
+				</button>
+				<button
+					type="button"
+					role="tab"
+					aria-selected={inspectorTab === "request"}
+					onClick={() => setInspectorTab("request")}
+					className={cn(
+						"border-b-2 px-2.5 py-2 text-xs font-medium transition-colors",
+						inspectorTab === "request"
+							? "border-primary text-foreground"
+							: "border-transparent text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{t("tree.inspector.requestTab")}
+				</button>
+			</div>
 
-					<div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
-						{inspectorTab === "overview" ? (
-							<TreeOverviewTab
-								node={selectedNode}
-								step={selectedStep}
-								onSelectStep={(entryId) => setSelectedStepId(entryId)}
-							/>
-						) : (
-							<TreeRequestTab sessionId={session.sessionId} node={selectedNode} step={selectedStep} />
-						)}
-					</div>
-				</aside>
-			)}
-		</div>
+			<div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
+				{inspectorTab === "overview" ? (
+					<TreeOverviewTab
+						node={selectedNode}
+						step={selectedStep}
+						onSelectStep={(entryId) => selectNode(selectedNode.id, entryId)}
+					/>
+				) : (
+					<TreeRequestTab sessionId={session.sessionId} node={selectedNode} step={selectedStep} />
+				)}
+			</div>
+		</aside>
 	);
 }
 

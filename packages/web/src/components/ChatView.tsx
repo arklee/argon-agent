@@ -10,7 +10,7 @@ import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
-import { SessionTreeView } from "@/components/SessionTreeView";
+import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,6 @@ export function ChatView({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const panelOpen = useSidePanel((s) => s.open);
 	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
-	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 	const connection = useApp((s) => s.connection);
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
@@ -88,12 +87,7 @@ export function ChatView({ session }: { session: SessionState }) {
 			<div className="@container/panels relative flex min-h-0 flex-1">
 				<div className={cn("flex min-w-0 flex-1 flex-col", panelOpen && "@max-[42.5rem]/panels:invisible")}>
 					{treeExpanded ? (
-						<SessionTreeView
-							session={session}
-							expanded
-							onToggleExpand={() => setTreeExpanded(undefined)}
-							onExitExpanded={() => setTreeExpanded(undefined)}
-						/>
+						<SessionTreeMainView session={session} />
 					) : (
 						<>
 							{empty ? (

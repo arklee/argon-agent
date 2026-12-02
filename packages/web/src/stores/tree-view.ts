@@ -1,0 +1,151 @@
+import type { SessionTreeSnapshot } from "@argon/shared";
+import { create } from "zustand";
+import { useApp } from "@/stores/app";
+
+export type TreeInspectorDock = "auto" | "bottom" | "right";
+
+export const TREE_INSPECTOR_DEFAULT_WIDTH = 360;
+export const TREE_INSPECTOR_MIN_WIDTH = 260;
+export const TREE_CANVAS_MIN_WIDTH = 220;
+
+export const TREE_INSPECTOR_DEFAULT_HEIGHT = 320;
+export const TREE_INSPECTOR_MIN_HEIGHT = 180;
+export const TREE_CANVAS_MIN_HEIGHT = 160;
+
+export const TREE_AUTO_HORIZONTAL_BREAKPOINT = 672;
+
+const storageKey = "argon.treeView";
+
+interface Stored {
+	inspectorDock: TreeInspectorDock;
+	inspectorWidth?: number;
+	inspectorHeight?: number;
+}
+
+function read(): Stored {
+	try {
+		const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
+		const dock =
+			raw.inspectorDock === "auto" || raw.inspectorDock === "bottom" || raw.inspectorDock === "right"
+				? raw.inspectorDock
+				: "auto";
+		const width =
+			typeof raw.inspectorWidth === "number" && Number.isFinite(raw.inspectorWidth)
+				? Math.max(TREE_INSPECTOR_MIN_WIDTH, raw.inspectorWidth)
+				: undefined;
+		const height =
+			typeof raw.inspectorHeight === "number" && Number.isFinite(raw.inspectorHeight)
+				? Math.max(TREE_INSPECTOR_MIN_HEIGHT, raw.inspectorHeight)
+				: undefined;
+		return { inspectorDock: dock, inspectorWidth: width, inspectorHeight: height };
+	} catch {
+		return { inspectorDock: "auto" };
+	}
+}
+
+function write(state: Stored): void {
+	try {
+		localStorage.setItem(
+			storageKey,
+			JSON.stringify({
+				inspectorDock: state.inspectorDock,
+				inspectorWidth: state.inspectorWidth,
+				inspectorHeight: state.inspectorHeight,
+			}),
+		);
+	} catch {
+		// Kept for this page only.
+	}
+}
+
+interface TreeViewState extends Stored {
+	sessionId?: string;
+	snapshots: Record<string, SessionTreeSnapshot>;
+	loading: boolean;
+	selectedNodeId?: string;
+	selectedStepId?: string;
+	expandedNodeIds: Record<string, true>;
+	inspectorTab: "overview" | "request";
+
+	ensureSession(sessionId: string): void;
+	loadTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
+	selectNode(nodeId?: string, stepId?: string): void;
+	toggleNodeExpanded(nodeId: string): void;
+	setInspectorTab(tab: "overview" | "request"): void;
+	setInspectorDock(dock: TreeInspectorDock): void;
+	setInspectorWidth(width?: number): void;
+	setInspectorHeight(height?: number): void;
+}
+
+export const useTreeView = create<TreeViewState>((set, get) => {
+	const updateStored = (patch: Partial<Stored>) => {
+		set(patch);
+		write(get());
+	};
+
+	return {
+		...read(),
+		sessionId: undefined,
+		snapshots: {},
+		loading: false,
+		selectedNodeId: undefined,
+		selectedStepId: undefined,
+		expandedNodeIds: {},
+		inspectorTab: "overview",
+
+		ensureSession(sessionId) {
+			if (get().sessionId === sessionId) return;
+			set({
+				sessionId,
+				selectedNodeId: undefined,
+				selectedStepId: undefined,
+				expandedNodeIds: {},
+			});
+		},
+
+		async loadTree(sessionId) {
+			get().ensureSession(sessionId);
+			const hadSnapshot = Boolean(get().snapshots[sessionId]);
+			if (!hadSnapshot) set({ loading: true });
+			const snapshot = await useApp.getState().getSessionTree(sessionId);
+			if (snapshot) {
+				set((s) => ({
+					snapshots: { ...s.snapshots, [sessionId]: snapshot },
+					loading: false,
+				}));
+			} else {
+				set({ loading: false });
+			}
+			return snapshot;
+		},
+
+		selectNode(selectedNodeId, selectedStepId) {
+			set({ selectedNodeId, selectedStepId });
+		},
+
+		toggleNodeExpanded(nodeId) {
+			set((s) => {
+				const next = { ...s.expandedNodeIds };
+				if (next[nodeId]) delete next[nodeId];
+				else next[nodeId] = true;
+				return { expandedNodeIds: next };
+			});
+		},
+
+		setInspectorTab(inspectorTab) {
+			set({ inspectorTab });
+		},
+
+		setInspectorDock(inspectorDock) {
+			updateStored({ inspectorDock });
+		},
+
+		setInspectorWidth(inspectorWidth) {
+			updateStored({ inspectorWidth });
+		},
+
+		setInspectorHeight(inspectorHeight) {
+			updateStored({ inspectorHeight });
+		},
+	};
+});
