@@ -230,3 +230,300 @@ it("creates CNB release and performs 3-step asset upload", async () => {
 		"POST https://api.cnb.cool/ark1ee/argon/-/releases/rel-123/asset-upload-confirmation/tok/path?ttl=0",
 	]);
 });
+
+it("uses native auto-updater when release includes latest-mac.yml and calls quitAndInstall", async () => {
+	const root = await directory();
+	const prefsPath = join(root, "updates.json");
+	const feedUrls: string[] = [];
+	const quitAndInstall = vi.fn(async () => {});
+	const nativeUpdater = {
+		setFeedUrl: (url: string) => {
+			feedUrls.push(url);
+		},
+		checkForUpdates: vi.fn(async () => {}),
+		downloadUpdate: vi.fn(async (onProgress: (done: number, total: number) => void) => {
+			onProgress(500, 1000);
+			onProgress(1000, 1000);
+		}),
+		quitAndInstall,
+	};
+
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: prefsPath,
+		downloadsDir: () => root,
+		locale: "zh-CN",
+		platform: "darwin",
+		arch: "arm64",
+		nativeUpdater,
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					body: "Signed auto-update release",
+					assets: [
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 2000 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 },
+						{ name: "latest-mac.yml", size: 256 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("auto");
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 });
+
+	const downloaded = await manager.download();
+	expect(downloaded.status).toBe("downloaded");
+	expect(downloaded.mode).toBe("auto");
+	expect(feedUrls).toEqual(["https://cnb.cool/ark1ee/argon/-/releases/download/v0.1.19/"]);
+	expect(nativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+	expect(nativeUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+
+	await manager.installAndRestart();
+	expect(quitAndInstall).toHaveBeenCalledTimes(1);
+});
+
+it("falls back to manual installer download when running from a read-only macOS location", async () => {
+	const root = await directory();
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: join(root, "updates.json"),
+		downloadsDir: () => root,
+		locale: "en-US",
+		platform: "darwin",
+		arch: "arm64",
+		readOnlyLocation: true,
+		nativeUpdater: {
+			setFeedUrl: () => {},
+			checkForUpdates: async () => {},
+			downloadUpdate: async () => {},
+			quitAndInstall: async () => {},
+		},
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					assets: [
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 2000 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 },
+						{ name: "latest-mac.yml", size: 256 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("manual");
+	expect(checked.readOnlyLocation).toBe(true);
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.dmg", size: 2000 });
+});
+
+it("uses native auto-updater when release includes manifest and invokes quitAndInstall", async () => {
+	const root = await directory();
+	const feedUrls: string[] = [];
+	const quitCalls: number[] = [];
+	const nativeUpdater = {
+		setFeedUrl: (url: string) => feedUrls.push(url),
+		checkForUpdates: vi.fn(async () => {}),
+		downloadUpdate: vi.fn(async (onProgress: (done: number, total: number) => void) => {
+			onProgress(500, 1000);
+			onProgress(1000, 1000);
+		}),
+		quitAndInstall: vi.fn(async () => {
+			quitCalls.push(1);
+		}),
+	};
+
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: join(root, "updates.json"),
+		downloadsDir: () => join(root, "downloads"),
+		locale: "zh-CN",
+		platform: "darwin",
+		arch: "arm64",
+		nativeUpdater,
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					body: "Auto update release",
+					assets: [
+						{ name: "latest-mac.yml", size: 300 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 },
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 1200 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("auto");
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 });
+
+	const downloaded = await manager.download();
+	expect(downloaded.status).toBe("downloaded");
+	expect(downloaded.mode).toBe("auto");
+	expect(feedUrls).toEqual(["https://cnb.cool/ark1ee/argon/-/releases/download/v0.1.19/"]);
+	expect(nativeUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+	expect(nativeUpdater.downloadUpdate).toHaveBeenCalledTimes(1);
+
+	await manager.installAndRestart();
+	expect(quitCalls).toEqual([1]);
+});
+
+it("falls back to manual mode when running from a read-only location on macOS", async () => {
+	const root = await directory();
+	const nativeUpdater = {
+		setFeedUrl: vi.fn(),
+		checkForUpdates: vi.fn(async () => {}),
+		downloadUpdate: vi.fn(async () => {}),
+		quitAndInstall: vi.fn(async () => {}),
+	};
+
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: join(root, "updates.json"),
+		downloadsDir: () => join(root, "downloads"),
+		locale: "en-US",
+		platform: "darwin",
+		arch: "arm64",
+		readOnlyLocation: true,
+		nativeUpdater,
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					assets: [
+						{ name: "latest-mac.yml", size: 300 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1000 },
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 1200 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("manual");
+	expect(checked.readOnlyLocation).toBe(true);
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.dmg", size: 1200 });
+	await expect(manager.installAndRestart()).rejects.toThrow("No downloaded auto-update ready to install");
+});
+
+it("uses native auto-updater when release includes update manifest and installs on restart", async () => {
+	const root = await directory();
+	const feedUrls: string[] = [];
+	const checkForUpdates = vi.fn(async () => {});
+	const downloadUpdate = vi.fn(async (onProgress: (done: number, total: number) => void) => {
+		onProgress(512, 1024);
+		onProgress(1024, 1024);
+	});
+	const quitAndInstall = vi.fn(async () => {});
+
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: join(root, "updates.json"),
+		downloadsDir: () => root,
+		locale: "zh-CN",
+		platform: "darwin",
+		arch: "arm64",
+		nativeUpdater: {
+			setFeedUrl: (url) => feedUrls.push(url),
+			checkForUpdates,
+			downloadUpdate,
+			quitAndInstall,
+		},
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					body: "Signed release",
+					assets: [
+						{ name: "latest-mac.yml", size: 320 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1024 },
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 2048 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("auto");
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.zip", size: 1024 });
+
+	const downloaded = await manager.download();
+	expect(downloaded.status).toBe("downloaded");
+	expect(downloaded.mode).toBe("auto");
+	expect(feedUrls).toEqual(["https://cnb.cool/ark1ee/argon/-/releases/download/v0.1.19/"]);
+	expect(checkForUpdates).toHaveBeenCalledTimes(1);
+	expect(downloadUpdate).toHaveBeenCalledTimes(1);
+
+	await manager.installAndRestart();
+	expect(quitAndInstall).toHaveBeenCalledTimes(1);
+});
+
+it("falls back to manual mode when running from a read-only macOS location", async () => {
+	const root = await directory();
+	const manager = await createUpdateManager({
+		currentVersion: "0.1.18",
+		preferencesPath: join(root, "updates.json"),
+		downloadsDir: () => root,
+		locale: "en-US",
+		platform: "darwin",
+		arch: "arm64",
+		readOnlyLocation: true,
+		nativeUpdater: {
+			setFeedUrl: () => {},
+			checkForUpdates: async () => {},
+			downloadUpdate: async () => {},
+			quitAndInstall: async () => {},
+		},
+		fetch: async () =>
+			new Response(
+				JSON.stringify({
+					tag_name: "v0.1.19",
+					assets: [
+						{ name: "latest-mac.yml", size: 320 },
+						{ name: "Argon-0.1.19-mac-arm64.zip", size: 1024 },
+						{ name: "Argon-0.1.19-mac-arm64.dmg", size: 2048 },
+					],
+				}),
+				{ status: 200 },
+			),
+		openPath: async () => "",
+		showItemInFolder: () => {},
+		emit: () => {},
+	});
+
+	const checked = await manager.check();
+	expect(checked.status).toBe("available");
+	expect(checked.mode).toBe("manual");
+	expect(checked.readOnlyLocation).toBe(true);
+	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.dmg", size: 2048 });
+});

@@ -13,6 +13,13 @@ export interface UpdatePreferences {
 	source: DesktopReleaseSource;
 }
 
+export interface NativeAutoUpdater {
+	setFeedUrl(url: string): void;
+	checkForUpdates(): Promise<void>;
+	downloadUpdate(onProgress: (done: number, total: number) => void): Promise<void>;
+	quitAndInstall(): Promise<void>;
+}
+
 interface RawReleaseAsset {
 	name?: unknown;
 	size?: unknown;
@@ -38,6 +45,11 @@ export interface ParsedRelease {
 		name: string;
 		size: number;
 		downloadUrl: string;
+	};
+	hasAutoUpdateManifest?: boolean;
+	autoUpdateAsset?: {
+		name: string;
+		size: number;
 	};
 }
 
@@ -107,6 +119,20 @@ function installerSuffix(platform: NodeJS.Platform, arch: string): string | unde
 	return undefined;
 }
 
+export function autoUpdateManifestName(platform: NodeJS.Platform = process.platform): string | undefined {
+	if (platform === "darwin") return "latest-mac.yml";
+	if (platform === "win32") return "latest.yml";
+	if (platform === "linux") return "latest-linux.yml";
+	return undefined;
+}
+
+function autoUpdateAssetSuffix(platform: NodeJS.Platform, arch: string): string | undefined {
+	if (platform === "darwin") return `-mac-${arch}.zip`;
+	if (platform === "win32") return `-win-${arch}.exe`;
+	if (platform === "linux") return `-linux-${arch}.AppImage`;
+	return undefined;
+}
+
 export function parseReleasePayload(
 	raw: unknown,
 	source: DesktopReleaseSource,
@@ -159,12 +185,34 @@ export function parseReleasePayload(
 			? release.html_url
 			: RELEASE_PAGE_URL[source](tag);
 	const notes = typeof release.body === "string" && release.body.trim() ? release.body.trim() : undefined;
+	const manifestName = autoUpdateManifestName(platform);
+	const hasAutoUpdateManifest =
+		manifestName !== undefined &&
+		assets.some((item) => item && typeof item.name === "string" && basename(item.name) === manifestName);
+	const autoSuffix = autoUpdateAssetSuffix(platform, arch);
+	const matchedAuto =
+		hasAutoUpdateManifest && autoSuffix
+			? assets.find((item) => {
+					if (!item || typeof item.name !== "string") return false;
+					const name = basename(item.name);
+					return name.startsWith("Argon-") && name.endsWith(autoSuffix);
+				})
+			: undefined;
+	const autoUpdateAsset =
+		matchedAuto &&
+		typeof matchedAuto.name === "string" &&
+		Number.isSafeInteger(matchedAuto.size) &&
+		(matchedAuto.size as number) > 0
+			? { name: basename(matchedAuto.name), size: matchedAuto.size as number }
+			: undefined;
 	return {
 		version,
 		tag,
 		notes,
 		releaseUrl,
 		asset,
+		...(hasAutoUpdateManifest ? { hasAutoUpdateManifest: true } : {}),
+		...(autoUpdateAsset ? { autoUpdateAsset } : {}),
 	};
 }
 
@@ -175,6 +223,8 @@ export async function createUpdateManager(options: {
 	locale?: string;
 	platform?: NodeJS.Platform;
 	arch?: string;
+	readOnlyLocation?: boolean;
+	nativeUpdater?: NativeAutoUpdater;
 	fetch: (url: string, init?: RequestInit) => Promise<Response>;
 	openPath: (path: string) => Promise<string>;
 	showItemInFolder: (path: string) => void;
@@ -182,8 +232,10 @@ export async function createUpdateManager(options: {
 }) {
 	const platform = options.platform ?? process.platform;
 	const arch = options.arch ?? process.arch;
+	const readOnlyLocation = options.readOnlyLocation === true;
 	let prefs = await readUpdatePreferences(options.preferencesPath, options.locale);
 	let latestRelease: ParsedRelease | undefined;
+	let autoDownloadedVersion: string | undefined;
 	let activeCheck: Promise<DesktopUpdateState> | undefined;
 	let activeDownload: Promise<DesktopUpdateState> | undefined;
 
@@ -192,6 +244,7 @@ export async function createUpdateManager(options: {
 		autoCheck: prefs.autoCheck,
 		source: prefs.source,
 		status: "idle",
+		...(readOnlyLocation ? { readOnlyLocation: true } : {}),
 	};
 
 	function updateState(patch: Partial<DesktopUpdateState>): DesktopUpdateState {
@@ -201,6 +254,7 @@ export async function createUpdateManager(options: {
 			currentVersion: options.currentVersion,
 			autoCheck: prefs.autoCheck,
 			source: prefs.source,
+			...(readOnlyLocation ? { readOnlyLocation: true } : {}),
 		};
 		options.emit(state);
 		return state;
@@ -245,6 +299,7 @@ export async function createUpdateManager(options: {
 					latestRelease = undefined;
 					return updateState({
 						status: "up-to-date",
+						mode: undefined,
 						latestVersion: options.currentVersion,
 						releaseNotes: undefined,
 						releaseUrl: undefined,
@@ -257,6 +312,26 @@ export async function createUpdateManager(options: {
 					});
 				}
 				latestRelease = release;
+				const canAuto = Boolean(options.nativeUpdater && !readOnlyLocation && release.hasAutoUpdateManifest);
+				if (canAuto) {
+					const displayAsset =
+						release.autoUpdateAsset ??
+						(release.asset ? { name: release.asset.name, size: release.asset.size } : undefined);
+					const alreadyReady = autoDownloadedVersion === release.version;
+					return updateState({
+						status: alreadyReady ? "downloaded" : "available",
+						mode: "auto",
+						latestVersion: release.version,
+						releaseNotes: release.notes,
+						releaseUrl: release.releaseUrl,
+						asset: displayAsset,
+						done: alreadyReady && displayAsset ? displayAsset.size : undefined,
+						total: alreadyReady && displayAsset ? displayAsset.size : undefined,
+						downloadedPath: undefined,
+						checkedAt,
+						message: undefined,
+					});
+				}
 				let alreadyDownloadedPath: string | undefined;
 				if (release.asset) {
 					const target = join(options.downloadsDir(), basename(release.asset.name));
@@ -269,6 +344,7 @@ export async function createUpdateManager(options: {
 				}
 				return updateState({
 					status: alreadyDownloadedPath ? "downloaded" : "available",
+					mode: "manual",
 					latestVersion: release.version,
 					releaseNotes: release.notes,
 					releaseUrl: release.releaseUrl,
@@ -295,6 +371,68 @@ export async function createUpdateManager(options: {
 
 	async function download(): Promise<DesktopUpdateState> {
 		if (activeDownload) return activeDownload;
+		if (state.mode === "auto" && options.nativeUpdater && latestRelease) {
+			const release = latestRelease;
+			const native = options.nativeUpdater;
+			if (autoDownloadedVersion === release.version) {
+				return updateState({
+					status: "downloaded",
+					mode: "auto",
+					message: undefined,
+				});
+			}
+			const expectedSize = release.autoUpdateAsset?.size ?? release.asset?.size;
+			const run = (async () => {
+				updateState({
+					status: "downloading",
+					mode: "auto",
+					done: 0,
+					total: expectedSize,
+					downloadedPath: undefined,
+					message: undefined,
+				});
+				try {
+					native.setFeedUrl(RELEASE_DOWNLOAD_BASE[prefs.source](release.version));
+					await native.checkForUpdates();
+					let lastEmit = 0;
+					let lastTotal = expectedSize;
+					await native.downloadUpdate((done, total) => {
+						if (total > 0) lastTotal = total;
+						const now = Date.now();
+						if (now - lastEmit >= 100) {
+							lastEmit = now;
+							updateState({
+								status: "downloading",
+								mode: "auto",
+								done,
+								total: lastTotal,
+							});
+						}
+					});
+					autoDownloadedVersion = release.version;
+					return updateState({
+						status: "downloaded",
+						mode: "auto",
+						done: lastTotal,
+						total: lastTotal,
+						downloadedPath: undefined,
+						message: undefined,
+					});
+				} catch (error) {
+					return updateState({
+						status: "failed",
+						mode: "auto",
+						done: undefined,
+						total: undefined,
+						message: safeUpdateMessage(error),
+					});
+				} finally {
+					activeDownload = undefined;
+				}
+			})();
+			activeDownload = run;
+			return run;
+		}
 		if (!latestRelease?.asset) throw new Error("No update package available for this platform");
 		const asset = latestRelease.asset;
 		const run = (async () => {
@@ -303,6 +441,7 @@ export async function createUpdateManager(options: {
 			const part = `${target}.part`;
 			updateState({
 				status: "downloading",
+				mode: "manual",
 				done: 0,
 				total: asset.size,
 				downloadedPath: undefined,
@@ -315,6 +454,7 @@ export async function createUpdateManager(options: {
 					if (existing.isFile() && existing.size === asset.size) {
 						return updateState({
 							status: "downloaded",
+							mode: "manual",
 							done: asset.size,
 							total: asset.size,
 							downloadedPath: target,
@@ -342,6 +482,7 @@ export async function createUpdateManager(options: {
 								lastEmit = now;
 								updateState({
 									status: "downloading",
+									mode: "manual",
 									done: bytes,
 									total: asset.size,
 								});
@@ -355,6 +496,7 @@ export async function createUpdateManager(options: {
 				await rename(part, target);
 				return updateState({
 					status: "downloaded",
+					mode: "manual",
 					done: asset.size,
 					total: asset.size,
 					downloadedPath: target,
@@ -406,6 +548,12 @@ export async function createUpdateManager(options: {
 		},
 		check,
 		download,
+		async installAndRestart(): Promise<void> {
+			if (!options.nativeUpdater || state.mode !== "auto" || state.status !== "downloaded") {
+				throw new Error("No downloaded auto-update ready to install");
+			}
+			await options.nativeUpdater.quitAndInstall();
+		},
 		async openInstaller(): Promise<void> {
 			const path = state.downloadedPath;
 			if (!path) throw new Error("No downloaded installer found");
@@ -423,11 +571,20 @@ export async function createUpdateManager(options: {
 function safeUpdateMessage(error: unknown): string {
 	const message = error instanceof Error ? error.message : "";
 	if (
-		/^(Update check failed \(\d+\)|Installer download failed \(\d+\)|Installer download exceeds expected size|Installer download size mismatch|No update package available for this platform|No downloaded installer found)$/.test(
+		/^(Update check failed \(\d+\)|Installer download failed \(\d+\)|Installer download exceeds expected size|Installer download size mismatch|No update package available for this platform|No downloaded installer found|No downloaded auto-update ready to install)$/.test(
 			message,
 		)
 	) {
 		return message;
+	}
+	if (/code signature|cannot be verified/i.test(message)) {
+		return "App signature verification failed; download the installer manually.";
+	}
+	if (/read-only|EROFS|AppTranslocation/i.test(message)) {
+		return "App is running from a read-only location; move Argon to Applications to enable auto-update.";
+	}
+	if (/EACCES|EPERM|access is denied/i.test(message)) {
+		return "Permission denied while updating; download and run the installer manually.";
 	}
 	return "Could not check or download update";
 }

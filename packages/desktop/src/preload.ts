@@ -22,6 +22,7 @@ const bridge: ArgonDesktopBridge = {
 		setPreferences: (patch) => ipcRenderer.invoke("argon:updates:set-preferences", patch),
 		check: () => ipcRenderer.invoke("argon:updates:check"),
 		download: () => ipcRenderer.invoke("argon:updates:download"),
+		installAndRestart: () => ipcRenderer.invoke("argon:updates:install-and-restart"),
 		openInstaller: () => ipcRenderer.invoke("argon:updates:open"),
 		revealInstaller: () => ipcRenderer.invoke("argon:updates:reveal"),
 		onState: (listener) => {

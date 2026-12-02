@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import { homedir, release } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -42,7 +42,7 @@ import { RUNTIME_PUBLIC_KEYS } from "./runtime-keys.ts";
 import { createSsh } from "./ssh.ts";
 import { createSshAskpassServer, type SshAskpassServer } from "./ssh-askpass.ts";
 import { createSshSecretStore, type SshSecretStore } from "./ssh-secrets.ts";
-import { createUpdateManager } from "./updater.ts";
+import { createUpdateManager, type NativeAutoUpdater } from "./updater.ts";
 import { displayWorkAreas, fitWindowBounds, readWindowState, trackWindowState } from "./window-state.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -57,6 +57,7 @@ let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitRequested = false;
 let quitting = false;
+let installingUpdate = false;
 let stopped = false;
 let backendUrl: string | undefined;
 let localMode: "embedded" | "service" = "embedded";
@@ -265,6 +266,10 @@ ipcMain.handle("argon:updates:check", (event) => {
 ipcMain.handle("argon:updates:download", (event) => {
 	checkSender(event);
 	return updater.download();
+});
+ipcMain.handle("argon:updates:install-and-restart", (event) => {
+	checkSender(event);
+	return updater.installAndRestart();
 });
 ipcMain.handle("argon:updates:open", (event) => {
 	checkSender(event);
@@ -513,7 +518,6 @@ function startBackend(): void {
 		if (child === worker) child = undefined;
 		if (quitting) {
 			stopped = true;
-			app.quit();
 			return;
 		}
 		log.error("desktop backend exited", { code, restarts: restarts + 1 });
@@ -526,6 +530,126 @@ function startBackend(): void {
 }
 
 let sshCleanupDone = false;
+let cleanupPromise: Promise<void> | undefined;
+
+function prepareForQuit(): Promise<void> {
+	quitRequested = true;
+	const needsGatewayClose = Boolean(gateway && !gatewayClosed);
+	const needsChildStop = Boolean(child && !stopped);
+	const needsSshCleanup = Boolean((sshAskpass || catalog) && !sshCleanupDone);
+	if (!needsGatewayClose && !needsChildStop && !needsSshCleanup) return Promise.resolve();
+	if (cleanupPromise) return cleanupPromise;
+	quitting = true;
+	cleanupPromise = new Promise<void>((resolveDone) => {
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timeout);
+			resolveDone();
+		};
+		const tasks: Promise<unknown>[] = [];
+		if (gateway && !gatewayClosed) {
+			tasks.push(
+				gateway.close().then(() => {
+					gatewayClosed = true;
+				}),
+			);
+		}
+		if ((sshAskpass || catalog) && !sshCleanupDone) {
+			tasks.push(
+				Promise.allSettled([sshAskpass?.close(), catalog?.closeAllMasters()]).then(() => {
+					sshCleanupDone = true;
+				}),
+			);
+		}
+		if (child && !stopped) {
+			const currentChild = child;
+			tasks.push(
+				new Promise<void>((resolveChild) => {
+					currentChild.once("exit", () => {
+						stopped = true;
+						resolveChild();
+					});
+					currentChild.postMessage("shutdown");
+				}),
+			);
+		}
+		const timeout = setTimeout(() => {
+			child?.kill();
+			gatewayClosed = true;
+			sshCleanupDone = true;
+			stopped = true;
+			finish();
+		}, 10_000);
+		timeout.unref();
+		void Promise.allSettled(tasks).then(finish);
+	});
+	return cleanupPromise;
+}
+
+function isMacReadOnlyLocation(): boolean {
+	if (process.platform !== "darwin" || !app.isPackaged) return false;
+	const exePath = app.getPath("exe");
+	if (exePath.includes("/AppTranslocation/")) return true;
+	const bundlePath = resolve(exePath, "../../..");
+	if (bundlePath.startsWith("/Volumes/")) return true;
+	try {
+		accessSync(bundlePath, fsConstants.W_OK);
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+async function createNativeAutoUpdater(): Promise<NativeAutoUpdater | undefined> {
+	if (!app.isPackaged || process.env.ARGON_DESKTOP_SMOKE) return undefined;
+	if (process.platform !== "darwin" && process.platform !== "win32") return undefined;
+	try {
+		const mod = await import("electron-updater");
+		const { autoUpdater } = mod.default ?? mod;
+		autoUpdater.autoDownload = false;
+		autoUpdater.autoInstallOnAppQuit = true;
+		autoUpdater.autoRunAppAfterInstall = true;
+		autoUpdater.logger = {
+			info: (message: unknown) => log.info("auto-updater", { message: String(message) }),
+			warn: (message: unknown) => log.warn("auto-updater", { message: String(message) }),
+			error: (message: unknown) => log.error("auto-updater", { message: String(message) }),
+			debug: () => {},
+		};
+		return {
+			setFeedUrl(url: string) {
+				autoUpdater.setFeedURL({ provider: "generic", url });
+			},
+			async checkForUpdates() {
+				await refreshHostProxy();
+				await autoUpdater.checkForUpdates();
+			},
+			async downloadUpdate(onProgress) {
+				await refreshHostProxy();
+				const onDownloadProgress = (progress: { transferred: number; total: number }) => {
+					onProgress(progress.transferred, progress.total);
+				};
+				autoUpdater.on("download-progress", onDownloadProgress);
+				try {
+					await autoUpdater.downloadUpdate();
+				} finally {
+					autoUpdater.removeListener("download-progress", onDownloadProgress);
+				}
+			},
+			async quitAndInstall() {
+				installingUpdate = true;
+				await prepareForQuit();
+				if (window && !window.isDestroyed()) window.destroy();
+				autoUpdater.quitAndInstall(true, true);
+			},
+		};
+	} catch (error) {
+		log.warn("native auto-updater unavailable; falling back to manual installer downloads", error);
+		return undefined;
+	}
+}
+
 app.on("before-quit", (event) => {
 	quitRequested = true;
 	const needsGatewayClose = Boolean(gateway && !gatewayClosed);
@@ -533,36 +657,9 @@ app.on("before-quit", (event) => {
 	const needsSshCleanup = Boolean((sshAskpass || catalog) && !sshCleanupDone);
 	if (!needsGatewayClose && !needsChildStop && !needsSshCleanup) return;
 	event.preventDefault();
-	if (quitting) return;
-	quitting = true;
-	const tasks: Promise<unknown>[] = [];
-	if (gateway) {
-		tasks.push(
-			gateway.close().then(() => {
-				gatewayClosed = true;
-			}),
-		);
-	}
-	if (!sshCleanupDone) {
-		tasks.push(
-			Promise.allSettled([sshAskpass?.close(), catalog?.closeAllMasters()]).then(() => {
-				sshCleanupDone = true;
-			}),
-		);
-	}
-	if (tasks.length > 0) {
-		void Promise.allSettled(tasks).then(() => {
-			if (!child || stopped) app.quit();
-		});
-	}
-	child?.postMessage("shutdown");
-	setTimeout(() => {
-		child?.kill();
-		gatewayClosed = true;
-		sshCleanupDone = true;
-		stopped = true;
-		app.quit();
-	}, 10_000).unref();
+	void prepareForQuit().then(() => {
+		if (!installingUpdate) app.quit();
+	});
 });
 app.on("quit", () => child?.kill());
 app.on("window-all-closed", () => {
@@ -705,11 +802,15 @@ void app
 				},
 			},
 		);
+		const readOnlyLocation = isMacReadOnlyLocation();
+		const nativeUpdater = readOnlyLocation ? undefined : await createNativeAutoUpdater();
 		updater = await createUpdateManager({
 			currentVersion: app.getVersion(),
 			preferencesPath: join(app.getPath("userData"), "updates.json"),
 			downloadsDir: () => app.getPath("downloads"),
 			locale: app.getLocale(),
+			readOnlyLocation,
+			nativeUpdater,
 			fetch: async (url, init) => {
 				await refreshHostProxy();
 				return net.fetch(url, init);

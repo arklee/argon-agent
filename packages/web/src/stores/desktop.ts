@@ -42,6 +42,7 @@ interface DesktopState {
 	markUpdateAutoPrompted(version: string): void;
 	checkUpdates(): Promise<void>;
 	downloadUpdate(): Promise<void>;
+	installAndRestartUpdate(): Promise<void>;
 	openUpdateInstaller(): Promise<void>;
 	revealUpdateInstaller(): Promise<void>;
 	setUpdatePreferences(patch: { autoCheck?: boolean; source?: DesktopReleaseSource }): Promise<void>;
@@ -148,6 +149,14 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 		try {
 			const update = await updatesBridge.download();
 			set({ update });
+		} catch (error) {
+			toast.error(cleanIpcError(error));
+		}
+	},
+	async installAndRestartUpdate() {
+		if (!updatesBridge?.installAndRestart) return;
+		try {
+			await updatesBridge.installAndRestart();
 		} catch (error) {
 			toast.error(cleanIpcError(error));
 		}

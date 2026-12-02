@@ -2,6 +2,7 @@
 	"name": "@argon/desktop",
 	"version": "0.1.18",
 	"private": true,
+	"license": "MIT",
 	"type": "module",
 	"description": "Argon desktop application",
 	"main": "out/main/index.js",
@@ -17,12 +18,13 @@
 	"dependencies": {
 		"@argon/backend": "*",
 		"@argon/shared": "*",
-		"@lydell/node-pty": "1.2.0-beta.18"
+		"@lydell/node-pty": "1.2.0-beta.18",
+		"electron-updater": "^6.8.11"
 	},
 	"devDependencies": {
 		"electron": "45.5.0",
-		"electron-vite": "6.0.0",
 		"electron-builder": "26.18.0",
+		"electron-vite": "6.0.0",
 		"vitest": "^4.1.0"
 	},
 	"build": {
@@ -62,10 +64,21 @@
 		"mac": {
 			"icon": "build/Argon.icon",
 			"target": [
-				"dmg"
+				"dmg",
+				"zip"
 			],
-			"category": "public.app-category.developer-tools"
+			"category": "public.app-category.developer-tools",
+			"hardenedRuntime": true,
+			"gatekeeperAssess": false,
+			"entitlements": "build/entitlements.mac.plist",
+			"entitlementsInherit": "build/entitlements.mac.plist"
 		},
+		"publish": [
+			{
+				"provider": "generic",
+				"url": "https://github.com/arklee/argon-agent/releases/latest/download"
+			}
+		],
 		"win": {
 			"target": [
 				"nsis"

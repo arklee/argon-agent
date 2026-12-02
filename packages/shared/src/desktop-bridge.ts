@@ -284,6 +284,10 @@ export interface DesktopUpdateState {
 	autoCheck: boolean;
 	source: DesktopReleaseSource;
 	status: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "failed";
+	/** "auto" when seamless in-app update (electron-updater) is active; "manual" when downloading the installer file. */
+	mode?: "auto" | "manual";
+	/** True on macOS when running from a read-only location (e.g. DMG or App Translocation), preventing in-place update. */
+	readOnlyLocation?: boolean;
 	latestVersion?: string;
 	releaseNotes?: string;
 	releaseUrl?: string;
@@ -300,6 +304,8 @@ export interface DesktopUpdatesBridge {
 	setPreferences(patch: { autoCheck?: boolean; source?: DesktopReleaseSource }): Promise<DesktopUpdateState>;
 	check(): Promise<DesktopUpdateState>;
 	download(): Promise<DesktopUpdateState>;
+	/** Install a downloaded auto-update and restart the application (available when `mode === "auto"`). */
+	installAndRestart?(): Promise<void>;
 	openInstaller(): Promise<void>;
 	revealInstaller(): Promise<void>;
 	onState(listener: (state: DesktopUpdateState) => void): () => void;
