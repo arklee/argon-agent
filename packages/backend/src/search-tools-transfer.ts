@@ -42,8 +42,12 @@ export async function downloadTool(
 	destination: string,
 	progress: (received: number, total?: number) => void = () => {},
 	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal,
 ): Promise<void> {
+	if (signal?.aborted) throw new Error(`${url}: Aborted`);
 	const controller = new AbortController();
+	const onAbort = () => controller.abort();
+	signal?.addEventListener("abort", onAbort, { once: true });
 	const timeout = setTimeout(() => controller.abort(), 120_000);
 	try {
 		const response = await fetcher(url, { signal: controller.signal });
@@ -51,25 +55,36 @@ export async function downloadTool(
 		const total = Number(response.headers.get("content-length")) || undefined;
 		if (total && total > MAX_TOOL_BYTES) throw new Error("Download exceeds 40 MiB");
 		const file = await open(destination, "wx", 0o600);
+		const reader = response.body.getReader();
+		const cancelReader = () => void reader.cancel().catch(() => undefined);
+		controller.signal.addEventListener("abort", cancelReader, { once: true });
 		let received = 0;
 		let last = 0;
 		try {
-			for await (const chunk of response.body) {
-				received += chunk.length;
+			while (true) {
+				if (controller.signal.aborted) throw new Error("Aborted");
+				const { done, value } = await reader.read();
+				if (controller.signal.aborted) throw new Error("Aborted");
+				if (done) break;
+				received += value.length;
 				if (received > MAX_TOOL_BYTES) throw new Error("Download exceeds 40 MiB");
-				await file.writeFile(chunk);
+				await file.writeFile(value);
 				if (Date.now() - last >= 150) {
 					progress(received, total);
 					last = Date.now();
 				}
 			}
+			if (controller.signal.aborted) throw new Error("Aborted");
 			progress(received, total);
 		} finally {
+			controller.signal.removeEventListener("abort", cancelReader);
+			reader.releaseLock();
 			await file.close();
 		}
 	} catch (error) {
 		throw new Error(`${url}: ${errorChain(error)}`);
 	} finally {
+		signal?.removeEventListener("abort", onAbort);
 		controller.abort();
 		clearTimeout(timeout);
 	}

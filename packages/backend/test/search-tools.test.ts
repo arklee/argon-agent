@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -183,5 +183,37 @@ describe("search tools", () => {
 		await expect(downloadTool("https://example.com/fd", join(f.root, "download"), undefined, fetcher)).rejects.toThrow(
 			"exceeds 40 MiB",
 		);
+	});
+	it("aborts in-flight downloads and removes temp directories on dispose", async () => {
+		const f = await fixture({
+			fetcher: vi.fn<typeof fetch>(async (_input, init) => {
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(new Uint8Array([1, 2, 3]));
+							init?.signal?.addEventListener(
+								"abort",
+								() => {
+									try {
+										controller.close();
+									} catch {
+										/* Stream may already be cancelled by reader.cancel(). */
+									}
+								},
+								{ once: true },
+							);
+						},
+					}),
+				);
+			}),
+		});
+		await f.manager.install({ tools: ["fd"] });
+		await vi.waitFor(async () => {
+			const entries = await readdir(join(f.agent, "bin")).catch(() => [] as string[]);
+			expect(entries.some((e) => e.startsWith(".search-tool-"))).toBe(true);
+		});
+		await f.manager.dispose();
+		expect(await readdir(join(f.agent, "bin"))).toEqual([]);
+		await expect(rm(f.root, { recursive: true, force: true })).resolves.toBeUndefined();
 	});
 });

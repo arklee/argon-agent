@@ -853,6 +853,7 @@ export class SessionRegistry {
 	}
 
 	async dispose(): Promise<void> {
+		await this.searchTools.dispose().catch(() => undefined);
 		await this.packages.dispose();
 		await this.globalExtensions.dispose();
 		this.gitWatcher.dispose();

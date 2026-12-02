@@ -48,6 +48,8 @@ export class SearchTools {
 	private storedMirror = "github";
 	private readonly bin: string;
 	private readonly prefs: string;
+	private readonly abortController = new AbortController();
+	private disposed = false;
 	private starting?: Promise<void>;
 	constructor(
 		private readonly home: string,
@@ -145,7 +147,7 @@ export class SearchTools {
 		try {
 			await action(dir);
 		} finally {
-			await rm(dir, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 		}
 	}
 	private async publish(tool: SearchToolName, binary: string) {
@@ -175,6 +177,7 @@ export class SearchTools {
 			}
 			this.storedMirror = mirror;
 		}
+		if (this.disposed) return this.status(false);
 		const mirror = this.mirror;
 		// Runs in the background: progress and the outcome arrive as tools_status events.
 		for (const tool of selected)
@@ -182,7 +185,7 @@ export class SearchTools {
 		return this.status(false);
 	}
 	private async download(tool: SearchToolName, mirror: string) {
-		if (await this.ready(tool)) return;
+		if (this.disposed || (await this.ready(tool)) || this.disposed) return;
 		let url = "";
 		try {
 			const source = mirror === "npmmirror" ? "npmmirror" : "github";
@@ -194,6 +197,7 @@ export class SearchTools {
 			this.states.set(tool, { state: "downloading", received: 0 });
 			await this.emit();
 			await this.temporary(async (dir) => {
+				if (this.disposed) return;
 				const archive = join(dir, "archive");
 				const binary = join(dir, "binary");
 				await downloadTool(
@@ -204,17 +208,20 @@ export class SearchTools {
 						void this.emit().catch((error) => log.warn("Search tool progress", error));
 					},
 					this.deps.fetch,
+					this.abortController.signal,
 				);
+				if (this.disposed) return;
 				await extractTool(archive, basename(new URL(asset.url).pathname), this.binary(tool), binary);
 				if ((await fileHash(binary)) !== asset.sha256) throw new Error("SHA-256 mismatch");
 				// A system install or pi's last-resort download may have completed in the meantime.
-				if (await this.ready(tool)) {
+				if (this.disposed || (await this.ready(tool)) || this.disposed) {
 					this.states.delete(tool);
 					return;
 				}
 				await this.publish(tool, binary);
 			});
 		} catch (error) {
+			if (this.disposed) return;
 			const detail = errorChain(error);
 			const message = url && detail.startsWith(url) ? detail : `${url || `source ${mirror}`}: ${detail}`;
 			this.states.set(tool, { state: "failed", error: message });
@@ -270,20 +277,29 @@ export class SearchTools {
 		this.starting ??= this.startOnce();
 		return this.starting;
 	}
+	async dispose(): Promise<void> {
+		this.disposed = true;
+		this.abortController.abort();
+		await this.starting?.catch(() => undefined);
+		await this.whenIdle();
+	}
 	private async startOnce() {
+		if (this.disposed) return;
 		const bundled = this.deps.env.ARGON_BUNDLED_TOOLS;
 		if (bundled)
 			await Promise.all(
 				names.map((tool) =>
 					this.lock(tool, async () => {
+						if (this.disposed) return;
 						const source = join(bundled, this.binary(tool));
 						if (!existsSync(source) || existsSync(join(this.bin, this.binary(tool)))) return;
 						try {
 							await this.temporary(async (dir) => {
+								if (this.disposed) return;
 								const binary = join(dir, "binary");
 								await copyFile(source, binary);
 								if (!this.accepts(tool, await fileHash(binary))) throw new Error("Bundled binary SHA-256 mismatch");
-								if (!existsSync(join(this.bin, this.binary(tool)))) await this.publish(tool, binary);
+								if (!this.disposed && !existsSync(join(this.bin, this.binary(tool)))) await this.publish(tool, binary);
 							});
 						} catch (error) {
 							log.warn(`Skipping bundled ${source}`, error);
@@ -291,6 +307,6 @@ export class SearchTools {
 					}),
 				),
 			);
-		await this.install();
+		if (!this.disposed) await this.install();
 	}
 }
