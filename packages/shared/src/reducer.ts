@@ -64,16 +64,14 @@ function applyAssistantDelta(
 				argsText: event.delta,
 			};
 		}
-		return next;
-	}
-	if (existing && existing.type === event.blockType) {
+	} else if (existing && existing.type === event.blockType) {
 		next[event.contentIndex] = { ...existing, text: existing.text + event.delta };
 	} else {
 		next[event.contentIndex] = { type: event.blockType, text: event.delta };
 	}
 	// Fill holes so array indexes always map to content indexes.
 	for (let i = 0; i < next.length; i++) {
-		if (next[i] === undefined) next[i] = { type: "text", text: "" };
+		if (next[i] == null) next[i] = { type: "text", text: "" };
 	}
 	return next;
 }

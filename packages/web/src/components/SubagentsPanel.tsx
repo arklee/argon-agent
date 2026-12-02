@@ -29,7 +29,7 @@ function collectSessionSubagents(session: SessionState | undefined): SessionSuba
 	for (const item of session.items) {
 		if (item.kind !== "assistant") continue;
 		for (const block of item.blocks) {
-			if (block.type === "toolCall") pushTool(block.toolCallId);
+			if (block?.type === "toolCall") pushTool(block.toolCallId);
 		}
 	}
 	for (const toolCallId of Object.keys(session.tools)) {

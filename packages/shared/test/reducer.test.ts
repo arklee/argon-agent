@@ -287,3 +287,24 @@ it("sets and removes chrome slots immutably, removing the empty container", () =
 	expect(footer.extensionChrome).toEqual({ footer: ["footer"] });
 	expect(Object.hasOwn(empty, "extensionChrome")).toBe(false);
 });
+
+it("fills holes when a toolCall assistant_delta arrives at a non-zero contentIndex", () => {
+	const state = run([
+		{ type: "item_added", item: { id: "m1", kind: "assistant", blocks: [], streaming: true, timestamp: 1 } },
+		{
+			type: "assistant_delta",
+			itemId: "m1",
+			contentIndex: 1,
+			blockType: "toolCall",
+			delta: '{"cmd":"ls"}',
+			toolCall: { toolCallId: "tc1", name: "bash" },
+		},
+	]);
+	const item = state.items[0];
+	expect(item?.kind).toBe("assistant");
+	if (item?.kind !== "assistant") return;
+	expect(item.blocks).toEqual([
+		{ type: "text", text: "" },
+		{ type: "toolCall", toolCallId: "tc1", name: "bash", args: {}, argsText: '{"cmd":"ls"}' },
+	]);
+});
