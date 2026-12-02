@@ -18,7 +18,7 @@ jobs:
           - platform: macos-arm64
             runner: macos-26
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,9 +33,42 @@ jobs:
       - name: Check actool (Icon Composer icon needs Xcode 26+)
         if: runner.os == 'macOS'
         run: xcrun actool --version
-      - run: npm run dist -w @argon/desktop -- --publish never
+      - name: Prepare Apple notarization API key
+        if: runner.os == 'macOS' && secrets.APPLE_API_KEY_B64 != ''
+        shell: bash
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          APPLE_API_KEY_B64: ${{ secrets.APPLE_API_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/apple-api-key.p8"
+          printf '%s' "$APPLE_API_KEY_B64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
+      - name: Build desktop installers
+        run: npm run dist -w @argon/desktop -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.CSC_LINK != '' && 'true' || 'false' }}
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+      - name: Clean up Apple notarization API key
+        if: always() && runner.os == 'macOS' && env.APPLE_API_KEY != ''
+        shell: bash
+        run: rm -f "$APPLE_API_KEY"
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS' && secrets.CSC_LINK != ''
+        shell: bash
+        env:
+          HAS_NOTARIZE: ${{ secrets.APPLE_API_KEY_B64 != '' }}
+        run: |
+          set -euo pipefail
+          app_path="packages/desktop/dist/mac-arm64/Argon.app"
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          if [ "$HAS_NOTARIZE" = "true" ]; then
+            spctl --assess --type execute --verbose "$app_path"
+            xcrun stapler validate "$app_path"
+          fi
       - run: npm run smoke:desktop
       - uses: actions/upload-artifact@v4
         with:
@@ -43,4 +76,7 @@ jobs:
           path: |
             packages/desktop/dist/*.exe
             packages/desktop/dist/*.dmg
+            packages/desktop/dist/*.zip
+            packages/desktop/dist/*.blockmap
+            packages/desktop/dist/latest*.yml
           if-no-files-found: error
