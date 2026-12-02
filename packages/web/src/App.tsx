@@ -30,14 +30,13 @@ import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
 export function App() {
 	const theme = useResolvedTheme();
-	const activeSessionId = useApp((s) => s.activeSessionId);
 	const desktopConnections = useDesktop((s) => s.available);
 	useGlobalExtensionsSync();
 	useExtensionClientSlots();
 	return (
 		<TooltipProvider delayDuration={300}>
 			<div className="window-drag-strip" aria-hidden="true" />
-			<RenderBoundary resetKey={activeSessionId} fallback={(error) => <AppCrashFallback error={error} />}>
+			<RenderBoundary fallback={(error) => <AppCrashFallback error={error} />}>
 				<Shell />
 			</RenderBoundary>
 			{desktopConnections && <SshAuthDialog />}
@@ -149,7 +148,13 @@ function Shell() {
 					</div>
 				)}
 				{connection?.status === "connected" && <RuntimeUpdateBanner />}
-				{active ? <ChatView session={active} /> : <Welcome />}
+				{active ? (
+					<RenderBoundary resetKey={active.sessionId} fallback={(error) => <AppCrashFallback error={error} />}>
+						<ChatView session={active} />
+					</RenderBoundary>
+				) : (
+					<Welcome />
+				)}
 			</main>
 			{/* Last in the DOM: Electron resolves app-region overlaps in document order, not by z-index. */}
 			<SidebarToggle />

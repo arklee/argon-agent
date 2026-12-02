@@ -435,6 +435,14 @@ async function loadWindowNow(): Promise<void> {
 			log.error("main frame failed to load; retrying", { errorCode, errorDescription });
 			scheduleWindowRetry();
 		});
+		window.webContents.on("console-message", (event) => {
+			if (event.level !== "error") return;
+			log.error("renderer console error", {
+				message: event.message,
+				source: event.sourceId || undefined,
+				line: event.lineNumber || undefined,
+			});
+		});
 	}
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
 	if (integratedChrome) url.searchParams.set("windowChrome", process.platform);

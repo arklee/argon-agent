@@ -22,7 +22,9 @@ export class RenderBoundary extends Component<
 	}
 
 	override componentDidCatch(error: unknown, info: ErrorInfo) {
-		console.error("Render failed", error, info.componentStack);
+		const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+		const stack = info.componentStack?.trim();
+		console.error(stack ? `Render failed: ${detail}\n${stack}` : `Render failed: ${detail}`);
 	}
 
 	override render() {
