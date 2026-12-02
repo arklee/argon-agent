@@ -1,12 +1,12 @@
 import {
 	BUILTIN_SCHEMES,
 	type ColorScheme,
+	isBundledShikiTheme,
 	isSafeCssColor,
 	SCHEME_TOKEN_VARS,
 	type SchemePolarity,
 	type SchemeTerminal,
 	type SchemeTokens,
-	type ShikiThemeName,
 } from "./color-schemes";
 
 export type ImportSchemeError = "empty" | "format" | "json" | "polarity" | "tokens";
@@ -481,12 +481,11 @@ function parseObject(obj: Record<string, unknown>, ids: Set<string>): ImportSche
 			return { ok: false, error: "tokens" };
 		}
 		const terminal = obj.terminal !== undefined ? validateTerminal(obj.terminal) : undefined;
-		const shikiTheme =
-			typeof obj.shikiTheme === "string" && /^[\w-]+$/.test(obj.shikiTheme)
-				? (obj.shikiTheme as ShikiThemeName)
-				: explicitPolarity === "dark"
-					? "github-dark"
-					: "github-light";
+		const shikiTheme = isBundledShikiTheme(obj.shikiTheme)
+			? obj.shikiTheme
+			: explicitPolarity === "dark"
+				? "github-dark"
+				: "github-light";
 		return {
 			ok: true,
 			scheme: {
@@ -556,12 +555,11 @@ export function sanitizeStoredCustomSchemes(raw: unknown): ColorScheme[] {
 		const tokens = validateAndFillTokens(item.tokens as Record<string, unknown>);
 		if (!tokens) continue;
 		const terminal = item.terminal !== undefined ? validateTerminal(item.terminal) : undefined;
-		const shikiTheme =
-			typeof item.shikiTheme === "string" && /^[\w-]+$/.test(item.shikiTheme)
-				? (item.shikiTheme as ShikiThemeName)
-				: polarity === "dark"
-					? "github-dark"
-					: "github-light";
+		const shikiTheme = isBundledShikiTheme(item.shikiTheme)
+			? item.shikiTheme
+			: polarity === "dark"
+				? "github-dark"
+				: "github-light";
 		const preview: [string, string, string, string] =
 			Array.isArray(item.preview) &&
 			item.preview.length === 4 &&

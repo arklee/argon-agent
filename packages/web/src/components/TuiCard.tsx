@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { type ColorScheme, DEFAULT_DARK_SCHEME_ID } from "@/lib/color-schemes";
+import { getActiveDarkScheme, useActiveDarkScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -362,9 +364,18 @@ const TERMINAL_THEME = {
 	selectionBackground: "#264f78",
 };
 
+function readTuiTerminalTheme(scheme: ColorScheme) {
+	if (scheme.id !== DEFAULT_DARK_SCHEME_ID && scheme.terminal) {
+		return { ...scheme.terminal, cursor: scheme.terminal.background };
+	}
+	return TERMINAL_THEME;
+}
+
 /** Components the backend cannot map to controls: their rendered lines, with keys sent back as typed. */
 function TuiTerminal({ view, send }: { view: Extract<TuiView, { mode: "terminal" }>; send: Send }) {
 	const { t } = useTranslation();
+	const darkScheme = useActiveDarkScheme();
+	const terminalTheme = readTuiTerminalTheme(darkScheme);
 	const host = useRef<HTMLDivElement>(null);
 	const term = useRef<Terminal>(undefined);
 	const sendRef = useRef(send);
@@ -382,7 +393,7 @@ function TuiTerminal({ view, send }: { view: Extract<TuiView, { mode: "terminal"
 			// Not 0: xterm 6 throws on line feeds after a resize when there is no scrollback.
 			scrollback: MAX_TERMINAL_ROWS,
 			allowProposedApi: false,
-			theme: TERMINAL_THEME,
+			theme: readTuiTerminalTheme(getActiveDarkScheme()),
 			cols: columnsRef.current,
 			rows: 4,
 		});
@@ -413,6 +424,10 @@ function TuiTerminal({ view, send }: { view: Extract<TuiView, { mode: "terminal"
 		};
 	}, []);
 
+	useEffect(() => {
+		if (term.current) term.current.options.theme = terminalTheme;
+	}, [terminalTheme]);
+
 	// Every snapshot redraws the whole screen.
 	useEffect(() => {
 		const instance = term.current;
@@ -432,7 +447,7 @@ function TuiTerminal({ view, send }: { view: Extract<TuiView, { mode: "terminal"
 
 	return (
 		<>
-			<div ref={host} className="overflow-hidden rounded-md p-2" style={{ background: TERMINAL_THEME.background }} />
+			<div ref={host} className="overflow-hidden rounded-md p-2" style={{ background: terminalTheme.background }} />
 			<p className="mt-1.5 text-xs text-muted-foreground">{t("tui.terminalHint")}</p>
 		</>
 	);

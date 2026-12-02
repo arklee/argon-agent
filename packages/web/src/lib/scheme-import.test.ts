@@ -141,6 +141,26 @@ describe("parseImportedScheme", () => {
 		);
 		expect(unsafe.ok).toBe(false);
 	});
+
+	it("falls back to default Shiki theme when imported shikiTheme is unknown", () => {
+		const unknownTheme = parseImportedScheme(
+			JSON.stringify({
+				name: "Unknown Shiki",
+				polarity: "dark",
+				shikiTheme: "not-a-real-theme",
+				tokens: {
+					background: "#1e1e2e",
+					foreground: "#cdd6f4",
+					primary: "#cba6f7",
+					primaryForeground: "#1e1e2e",
+				},
+			}),
+		);
+		expect(unknownTheme.ok).toBe(true);
+		if (unknownTheme.ok) {
+			expect(unknownTheme.scheme.shikiTheme).toBe("github-dark");
+		}
+	});
 });
 
 describe("sanitizeStoredCustomSchemes", () => {

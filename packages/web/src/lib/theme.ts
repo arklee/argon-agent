@@ -36,10 +36,16 @@ const CUSTOM_SCHEMES_STORAGE_KEY = "argon.customSchemes";
 
 const listeners = new Set<() => void>();
 const boundWindows = new WeakSet<object>();
+const mediaByWindow = new WeakMap<object, MediaQueryList>();
 
 function getMedia(): MediaQueryList | undefined {
 	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-	return window.matchMedia("(prefers-color-scheme: dark)");
+	let media = mediaByWindow.get(window);
+	if (!media) {
+		media = window.matchMedia("(prefers-color-scheme: dark)");
+		mediaByWindow.set(window, media);
+	}
+	return media;
 }
 
 function isThemePreference(value: unknown): value is ThemePreference {
