@@ -2,6 +2,7 @@
 	"name": "argon",
 	"private": true,
 	"version": "0.1.0",
+	"license": "MIT",
 	"description": "Argon — a GUI agent built on the pi coding agent",
 	"type": "module",
 	"workspaces": [
