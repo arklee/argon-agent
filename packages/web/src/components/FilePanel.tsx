@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { formatBytes, isMarkdownPath, languageFor } from "@/lib/file-links";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
+import { useShikiThemes } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { cwdPanel, type OpenFile, useSidePanel } from "@/stores/side-panel";
@@ -310,6 +311,7 @@ function Message({ tone, children }: { tone?: "error"; children: React.ReactNode
 
 /** Shiki tokens per line for the file, once loaded; undefined while loading or when not highlighted. */
 function useHighlighted(path: string, text: string): Token[][] | undefined {
+	const shikiThemes = useShikiThemes();
 	const [tokens, setTokens] = useState<Token[][]>();
 	useEffect(() => {
 		setTokens(undefined);
@@ -318,14 +320,14 @@ function useHighlighted(path: string, text: string): Token[][] | undefined {
 		if (!language) return;
 		let live = true;
 		const result = code.highlight(
-			{ code: text, language: language as never, themes: code.getThemes() },
+			{ code: text, language: language as never, themes: shikiThemes },
 			(late) => live && setTokens(late.tokens),
 		);
 		if (result) setTokens(result.tokens);
 		return () => {
 			live = false;
 		};
-	}, [path, text]);
+	}, [path, text, shikiThemes]);
 	return tokens;
 }
 

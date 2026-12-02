@@ -386,12 +386,11 @@ body {
 	background: transparent;
 }
 :root[data-window-material] .window-sidebar {
-	--sidebar: oklch(0.97 0 0 / 85%);
+	background-color: color-mix(in oklch, var(--sidebar) 85%, transparent);
 	--sidebar-accent: oklch(0 0 0 / 8%);
 	--sidebar-border: oklch(0 0 0 / 8%);
 }
 :root.dark[data-window-material] .window-sidebar {
-	--sidebar: oklch(0.235 0 0 / 85%);
 	--sidebar-accent: oklch(1 0 0 / 9%);
 	--sidebar-border: oklch(1 0 0 / 8%);
 }

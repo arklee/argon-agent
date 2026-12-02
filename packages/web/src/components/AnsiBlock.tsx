@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { type AnsiSegment, ansiCss, parseAnsi } from "@/lib/ansi";
+import { DEFAULT_DARK_SCHEME_ID, terminalAnsiPalette } from "@/lib/color-schemes";
+import { useActiveDarkScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 /** pi's dark theme produced the colors, so the block stays dark in both app themes (decisions D27). */
@@ -13,11 +15,26 @@ interface Row {
 
 /** Lines an extension renderer drew, with their ANSI colors and links. */
 export function AnsiBlock({ lines, className }: { lines: string[]; className?: string }) {
-	const rows = useMemo(() => lines.map((line) => trimEnd(parseAnsi(line))), [lines]);
+	const darkScheme = useActiveDarkScheme();
+	const defaults = useMemo(
+		() =>
+			darkScheme.id !== DEFAULT_DARK_SCHEME_ID && darkScheme.terminal
+				? { fg: darkScheme.terminal.foreground, bg: darkScheme.terminal.background }
+				: DEFAULTS,
+		[darkScheme],
+	);
+	const palette = useMemo(
+		() =>
+			darkScheme.id !== DEFAULT_DARK_SCHEME_ID && darkScheme.terminal
+				? terminalAnsiPalette(darkScheme.terminal)
+				: undefined,
+		[darkScheme],
+	);
+	const rows = useMemo(() => lines.map((line) => trimEnd(parseAnsi(line, palette))), [lines, palette]);
 	return (
 		<pre
 			className={cn("max-w-full min-w-0 overflow-x-auto rounded-md p-2 font-mono text-xs leading-[1.35]", className)}
-			style={{ backgroundColor: DEFAULTS.bg, color: DEFAULTS.fg }}
+			style={{ backgroundColor: defaults.bg, color: defaults.fg }}
 		>
 			{rows.map((row, index) => (
 				<div
@@ -28,7 +45,7 @@ export function AnsiBlock({ lines, className }: { lines: string[]; className?: s
 				>
 					{row.segments.map((segment, i) => {
 						// Inline blocks so a background covers the whole line height, not just the glyphs.
-						const style = { ...ansiCss(segment.style, DEFAULTS), display: "inline-block", height: "100%" };
+						const style = { ...ansiCss(segment.style, defaults), display: "inline-block", height: "100%" };
 						return segment.href ? (
 							<a
 								// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional

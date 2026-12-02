@@ -82,7 +82,10 @@ export function ExtensionFrame({ sessionId, namespace, hash, slot, id, cwd, auto
 	// biome-ignore lint/correctness/useExhaustiveDependencies: post reads the current frame.
 	useEffect(() => {
 		const observer = new MutationObserver(() => post({ type: "theme", theme: readTheme() }));
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+		observer.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["class", "style", "data-scheme"],
+		});
 		return () => observer.disconnect();
 	}, []);
 

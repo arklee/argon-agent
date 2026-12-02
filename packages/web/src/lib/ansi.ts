@@ -41,9 +41,9 @@ const BASE_COLORS = [
 	"#e5e5e5",
 ];
 
-function color256(n: number): string | undefined {
+function color256(n: number, palette: readonly string[]): string | undefined {
 	if (!Number.isInteger(n) || n < 0 || n > 255) return undefined;
-	if (n < 16) return BASE_COLORS[n];
+	if (n < 16) return palette[n] ?? BASE_COLORS[n];
 	if (n >= 232) {
 		const v = 8 + (n - 232) * 10;
 		return `rgb(${v}, ${v}, ${v})`;
@@ -54,7 +54,7 @@ function color256(n: number): string | undefined {
 }
 
 /** Applies one SGR parameter list to `style`, returning the new style. */
-function applySgr(style: AnsiStyle, params: number[]): AnsiStyle {
+function applySgr(style: AnsiStyle, params: number[], palette: readonly string[]): AnsiStyle {
 	const next = { ...style };
 	for (let i = 0; i < params.length; i++) {
 		const code = params[i] ?? 0;
@@ -71,16 +71,16 @@ function applySgr(style: AnsiStyle, params: number[]): AnsiStyle {
 		else if (code === 24) next.underline = undefined;
 		else if (code === 27) next.inverse = undefined;
 		else if (code === 29) next.strike = undefined;
-		else if (code >= 30 && code <= 37) next.fg = BASE_COLORS[code - 30];
-		else if (code >= 90 && code <= 97) next.fg = BASE_COLORS[code - 90 + 8];
+		else if (code >= 30 && code <= 37) next.fg = palette[code - 30] ?? BASE_COLORS[code - 30];
+		else if (code >= 90 && code <= 97) next.fg = palette[code - 90 + 8] ?? BASE_COLORS[code - 90 + 8];
 		else if (code === 39) next.fg = undefined;
-		else if (code >= 40 && code <= 47) next.bg = BASE_COLORS[code - 40];
-		else if (code >= 100 && code <= 107) next.bg = BASE_COLORS[code - 100 + 8];
+		else if (code >= 40 && code <= 47) next.bg = palette[code - 40] ?? BASE_COLORS[code - 40];
+		else if (code >= 100 && code <= 107) next.bg = palette[code - 100 + 8] ?? BASE_COLORS[code - 100 + 8];
 		else if (code === 49) next.bg = undefined;
 		else if (code === 38 || code === 48) {
 			const target = code === 38 ? "fg" : "bg";
 			if (params[i + 1] === 5) {
-				next[target] = color256(params[i + 2] ?? -1);
+				next[target] = color256(params[i + 2] ?? -1, palette);
 				i += 2;
 			} else if (params[i + 1] === 2) {
 				const [r, g, b] = [params[i + 2], params[i + 3], params[i + 4]];
@@ -98,7 +98,7 @@ const TOKEN =
 	/\x1b\[([0-9;:?]*)([ -/]*)([@-~])|\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b[_P^X][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[^\x1b]+|\x1b/g;
 
 /** Splits one line into styled segments. Adjacent text with the same style and link is merged. */
-export function parseAnsi(line: string): AnsiSegment[] {
+export function parseAnsi(line: string, palette: readonly string[] = BASE_COLORS): AnsiSegment[] {
 	const segments: AnsiSegment[] = [];
 	let style: AnsiStyle = {};
 	let href: string | undefined;
@@ -107,7 +107,7 @@ export function parseAnsi(line: string): AnsiSegment[] {
 		if (csiFinal !== undefined) {
 			if (csiFinal === "m") {
 				const params = (csiParams ?? "").split(/[;:]/).map((p) => (p === "" ? 0 : Number(p)));
-				style = applySgr(style, params);
+				style = applySgr(style, params, palette);
 			}
 			continue;
 		}

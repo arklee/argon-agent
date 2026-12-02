@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { insertIntoComposer } from "@/lib/composer-insert";
+import { getActiveScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { cwdPanel, useSidePanel } from "@/stores/side-panel";
@@ -149,6 +150,8 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 }
 
 function readTheme() {
+	const terminal = getActiveScheme().terminal;
+	if (terminal) return { ...terminal };
 	const styles = getComputedStyle(document.documentElement);
 	const color = (name: string) => styles.getPropertyValue(name).trim();
 	const dark = document.documentElement.classList.contains("dark");
@@ -201,7 +204,10 @@ function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean })
 		const themeObserver = new MutationObserver(() => {
 			instance.options.theme = readTheme();
 		});
-		themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+		themeObserver.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["class", "style", "data-scheme"],
+		});
 		return () => {
 			input.dispose();
 			select.dispose();

@@ -12,6 +12,7 @@ import { t } from "@/i18n";
 import { fileLinkTarget, rehypeFileLinks } from "@/lib/file-links";
 import { normalizeMath } from "@/lib/math-delimiters";
 import { useSmoothText } from "@/lib/smooth-text";
+import { useShikiThemes } from "@/lib/theme";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 
 // Single-dollar inline math is on; normalizeMath escapes dollars that do not pair (currency) before parsing.
@@ -117,6 +118,7 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 		[t],
 	);
 	const remoteName = useRemoteEnvironmentName();
+	const shikiTheme = useShikiThemes();
 	const components = useMemo(() => linkComponents(cwd, remoteName), [cwd, remoteName]);
 	return (
 		<Streamdown
@@ -124,6 +126,7 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 			// Keep the incomplete-markdown handling on while the paced text is still catching up.
 			isAnimating={Boolean(streaming) || smooth.pending}
 			className="argon-markdown"
+			shikiTheme={shikiTheme}
 			translations={translations}
 			controls={controls}
 			lineNumbers={false}

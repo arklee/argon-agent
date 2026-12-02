@@ -31,6 +31,7 @@ import { AccountsSection } from "@/components/settings/AccountsSection";
 import { AgentEnvironmentRows } from "@/components/settings/AgentEnvironmentRows";
 import { ArchivedSection } from "@/components/settings/ArchivedSection";
 import { BrowserSettingsGroup } from "@/components/settings/BrowserSettingsGroup";
+import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
 import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
@@ -480,59 +481,62 @@ function AppearanceSection() {
 	const theme = useThemePreference();
 	const processFold = useProcessFold();
 	return (
-		<Group title={t("settings.general.appearance")}>
-			<Row label={t("settings.general.language")}>
-				<Choice<LanguagePreference>
-					ariaLabel={t("settings.general.language")}
-					value={preference}
-					options={[
-						{ value: "system", label: t("settings.general.systemLanguage") },
-						{ value: "en", label: t("settings.general.english") },
-						{ value: "zh-CN", label: t("settings.general.simplifiedChinese") },
-					]}
-					onChange={(value) => {
-						setPreference(value);
-						void setLanguagePreference(value);
-					}}
-				/>
-			</Row>
-			<Row label={t("settings.general.theme")}>
-				<Choice<ThemePreference>
-					ariaLabel={t("settings.general.theme")}
-					value={theme}
-					options={[
-						{ value: "system", label: t("settings.general.themeSystem") },
-						{ value: "light", label: t("settings.general.themeLight") },
-						{ value: "dark", label: t("settings.general.themeDark") },
-					]}
-					onChange={setThemePreference}
-				/>
-			</Row>
-			<Row
-				label={t("settings.general.processFold")}
-				description={t(`settings.general.processFoldDescription.${processFold}`)}
-			>
-				<Choice<ProcessFold>
-					ariaLabel={t("settings.general.processFold")}
-					value={processFold}
-					options={[
-						{ value: "auto", label: t("settings.general.processFoldAuto") },
-						{ value: "expanded", label: t("settings.general.processFoldExpanded") },
-						{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
-					]}
-					onChange={setProcessFold}
-				/>
-			</Row>
-			{(["ui", "content", "code"] as const).map((role) => (
-				<Row
-					key={role}
-					label={t(`settings.general.font.${role}`)}
-					description={t(`settings.general.fontDescription.${role}`)}
-				>
-					<FontInput role={role} />
+		<>
+			<Group title={t("settings.general.appearance")}>
+				<Row label={t("settings.general.language")}>
+					<Choice<LanguagePreference>
+						ariaLabel={t("settings.general.language")}
+						value={preference}
+						options={[
+							{ value: "system", label: t("settings.general.systemLanguage") },
+							{ value: "en", label: t("settings.general.english") },
+							{ value: "zh-CN", label: t("settings.general.simplifiedChinese") },
+						]}
+						onChange={(value) => {
+							setPreference(value);
+							void setLanguagePreference(value);
+						}}
+					/>
 				</Row>
-			))}
-		</Group>
+				<Row label={t("settings.general.theme")}>
+					<Choice<ThemePreference>
+						ariaLabel={t("settings.general.theme")}
+						value={theme}
+						options={[
+							{ value: "system", label: t("settings.general.themeSystem") },
+							{ value: "light", label: t("settings.general.themeLight") },
+							{ value: "dark", label: t("settings.general.themeDark") },
+						]}
+						onChange={setThemePreference}
+					/>
+				</Row>
+				<Row
+					label={t("settings.general.processFold")}
+					description={t(`settings.general.processFoldDescription.${processFold}`)}
+				>
+					<Choice<ProcessFold>
+						ariaLabel={t("settings.general.processFold")}
+						value={processFold}
+						options={[
+							{ value: "auto", label: t("settings.general.processFoldAuto") },
+							{ value: "expanded", label: t("settings.general.processFoldExpanded") },
+							{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
+						]}
+						onChange={setProcessFold}
+					/>
+				</Row>
+				{(["ui", "content", "code"] as const).map((role) => (
+					<Row
+						key={role}
+						label={t(`settings.general.font.${role}`)}
+						description={t(`settings.general.fontDescription.${role}`)}
+					>
+						<FontInput role={role} />
+					</Row>
+				))}
+			</Group>
+			<ColorSchemeGroup />
+		</>
 	);
 }
 

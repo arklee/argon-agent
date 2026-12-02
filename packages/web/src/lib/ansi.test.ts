@@ -29,6 +29,14 @@ describe("parseAnsi", () => {
 	it("merges adjacent text with equal styles", () => {
 		expect(parseAnsi("\x1b[1ma\x1b[1mb")).toEqual([{ text: "ab", style: { bold: true }, href: undefined }]);
 	});
+
+	it("uses a custom 16-color palette when provided", () => {
+		const palette = Array.from({ length: 16 }, (_, i) => `#${String(i).padStart(2, "0")}0000`);
+		expect(parseAnsi("\x1b[31mred\x1b[94mblue", palette)).toEqual([
+			{ text: "red", style: { fg: "#010000" }, href: undefined },
+			{ text: "blue", style: { fg: "#120000" }, href: undefined },
+		]);
+	});
 });
 
 describe("ansiCss", () => {
