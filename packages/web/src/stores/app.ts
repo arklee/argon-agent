@@ -7,6 +7,9 @@ import { t } from "@/i18n";
 import {
 	type AgentClient,
 	AgentClientError,
+	type AgentModeInfo,
+	type AgentPreset,
+	type AvailableToolInfo,
 	type ConnectionState,
 	type EnvironmentInfo,
 	type ImageData,
@@ -72,6 +75,9 @@ interface AppState {
 	switchBranch(sessionId: string, itemId: string, direction: -1 | 1): Promise<void>;
 	models: ModelInfo[];
 	toolPresets: ToolPresetInfo[];
+	agentModes: AgentModeInfo[];
+	availableTools: AvailableToolInfo[];
+	presetsEnabled: boolean;
 	openingSession: boolean;
 	mcpPanelOpen: boolean;
 
@@ -81,6 +87,8 @@ interface AppState {
 	refreshSessions(): Promise<void>;
 	refreshModels(): Promise<void>;
 	refreshToolPresets(): Promise<void>;
+	savePreset(preset: AgentPreset): Promise<boolean>;
+	deletePreset(id: ToolPresetId): Promise<boolean>;
 	openSession(summary: SessionSummary): Promise<void>;
 	openSubagentSession(sessionPath: string): Promise<void>;
 	returnToParent(childSessionId: string): Promise<void>;
@@ -238,6 +246,9 @@ export const useApp = create<AppState>((set, get) => ({
 	subagentParents: {},
 	models: [],
 	toolPresets: [],
+	agentModes: [],
+	availableTools: [],
+	presetsEnabled: true,
 	openingSession: false,
 	mcpPanelOpen: false,
 
@@ -379,11 +390,45 @@ export const useApp = create<AppState>((set, get) => ({
 	async refreshToolPresets() {
 		if (!client) return;
 		try {
-			const { presets } = await client.request("toolPresets.list", {});
-			set({ toolPresets: presets });
+			const res = await client.request("presets.list", { sessionId: get().activeSessionId });
+			set({
+				toolPresets: res.presets,
+				agentModes: res.modes,
+				availableTools: res.tools,
+				presetsEnabled: res.enabled,
+			});
+		} catch {
+			try {
+				const { presets } = await client.request("toolPresets.list", {});
+				set({ toolPresets: presets, presetsEnabled: true });
+			} catch (error) {
+				// An older backend has no presets; the picker stays hidden.
+				console.warn("toolPresets.list failed", error);
+			}
+		}
+	},
+
+	async savePreset(preset) {
+		if (!client) return false;
+		try {
+			await client.request("presets.save", { preset });
+			await get().refreshToolPresets();
+			return true;
 		} catch (error) {
-			// An older backend has no presets; the picker stays hidden.
-			console.warn("toolPresets.list failed", error);
+			toast.error(t("notifications.save", { error: errorMessage(error) }));
+			return false;
+		}
+	},
+
+	async deletePreset(id) {
+		if (!client) return false;
+		try {
+			await client.request("presets.delete", { id });
+			await get().refreshToolPresets();
+			return true;
+		} catch (error) {
+			toast.error(t("notifications.save", { error: errorMessage(error) }));
+			return false;
 		}
 	},
 

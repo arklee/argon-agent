@@ -285,6 +285,7 @@ const DEFAULT_ARGON: ArgonSettings = {
 	shellEnvironment: { mode: "login" },
 	proxy: { ...DEFAULT_PROXY_SETTING },
 	defaultToolPreset: "classic",
+	presetsEnabled: true,
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
 	permissions: { defaultMode: "ask", rules: [] },
@@ -345,10 +346,17 @@ function validatePermissionRules(value: unknown): value is PermissionRule[] {
 	return Array.isArray(value) && value.every(isPermissionRule);
 }
 
+function sanitizePresetId(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const trimmed = value.trim();
+	return trimmed ? trimmed : undefined;
+}
+
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
 	if (value?.permissionMode === "auto" || value?.permissionMode === "ask") result.permissionMode = value.permissionMode;
-	if (typeof value?.toolPreset === "string") result.toolPreset = resolveToolPreset(value.toolPreset).id;
+	const presetId = sanitizePresetId(value?.toolPreset);
+	if (presetId) result.toolPreset = presetId;
 	if (value?.mcpServers && typeof value.mcpServers === "object" && !Array.isArray(value.mcpServers)) {
 		const entries = Object.entries(value.mcpServers).filter(([, enabled]) => typeof enabled === "boolean");
 		if (entries.length) result.mcpServers = Object.fromEntries(entries);
@@ -377,6 +385,11 @@ export class ArgonSettingsStore {
 	private current: ArgonSettings = DEFAULT_ARGON;
 	private readonly path: string;
 	private writes: Promise<void> = Promise.resolve();
+	private resolvePresetId: (id: unknown) => string = (id) => resolveToolPreset(id).id;
+
+	setPresetResolver(resolver: (id: unknown) => string): void {
+		this.resolvePresetId = resolver;
+	}
 
 	constructor(
 		readonly argonHome: string,
@@ -406,7 +419,8 @@ export class ArgonSettingsStore {
 			this.current = {
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
-				defaultToolPreset: resolveToolPreset(data.defaultToolPreset).id,
+				defaultToolPreset: sanitizePresetId(data.defaultToolPreset) ?? resolveToolPreset(data.defaultToolPreset).id,
+				presetsEnabled: typeof data.presetsEnabled === "boolean" ? data.presetsEnabled : true,
 				gptApplyPatch: typeof data.gptApplyPatch === "boolean" ? data.gptApplyPatch : true,
 				openaiFeatures: isOpenaiFeaturesMode(data.openaiFeatures) ? data.openaiFeatures : "openai",
 				sandbox: {
@@ -448,6 +462,8 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid openaiFeatures");
 		if (patch.gptApplyPatch !== undefined && typeof patch.gptApplyPatch !== "boolean")
 			throw new Error("Invalid gptApplyPatch");
+		if (patch.presetsEnabled !== undefined && typeof patch.presetsEnabled !== "boolean")
+			throw new Error("Invalid presetsEnabled");
 		if (patch.permissions?.defaultMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
 		if (patch.permissions?.rules !== undefined && !validatePermissionRules(patch.permissions.rules))
 			throw new Error("Invalid permissions rules");
@@ -458,7 +474,8 @@ export class ArgonSettingsStore {
 			...patch,
 			shellEnvironment,
 			proxy,
-			defaultToolPreset: resolveToolPreset(patch.defaultToolPreset ?? this.current.defaultToolPreset).id,
+			defaultToolPreset: this.resolvePresetId(patch.defaultToolPreset ?? this.current.defaultToolPreset),
+			presetsEnabled: patch.presetsEnabled ?? this.current.presetsEnabled ?? true,
 			permissions: { ...this.current.permissions, ...patch.permissions },
 			subagents:
 				patch.subagents === undefined

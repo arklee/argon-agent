@@ -205,7 +205,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 **背景**：pi 的工具体系可能大改。Argon 要支持多套“工具预设”：传统模式（read / write / edit / bash 等分开的工具）、pi 的 codemode、codemode only，以后还可能参考 pi-codex-conversion 的几种模式（Structured、Code、TS Notebook、VM Code，工具是 `exec_command`、`apply_patch`、`exec`、`notebook` 等）。每种预设有自己的工具，也要能控制这些工具怎么显示。此前 Argon 对工具的假设是写死的：前端按工具名写摘要、只有 edit/write 有 diff、`READ_ONLY_TOOLS` 固定、“始终允许”规则只认 bash、嵌套调用一律丢掉。
 
-**决定**：
+**决定**（2026-12-02：预设扩充为用户自定义的"模式 + 提示词 + 工具"，模式可由扩展提供，见 D29）：
 
 1. **预设是 backend 概念**，负责：启用哪些工具、如何配置 pi（例如 `defaultTools`、`codemode.mode`）、审批策略。全局设置给出默认预设；每个会话可以单独切换，存在会话文件里（与权限模式相同），在两轮之间生效。切换会改变工具列表和系统提示词，下一次请求的缓存会全部失效。
 2. **显示描述由 backend 给出，前端按类型渲染，并可按工具覆盖**。backend 的 presenter（`backend/src/tool-display.ts`）把每个调用映射成显示描述 `ToolDisplay`：类型、标题、摘要，以及该类型需要的字段，随 `tool_started` 事件和历史投影下发。类型按语义划分，不按工具名：`shell`、`file_read`、`file_change`（一开始就支持多文件，以容纳 `apply_patch`）、`search`、`script`（带子调用）、`generic`。前端为每种类型提供渲染器；遇到不认识的类型，就用描述里的通用字段（标题、摘要、参数、输出）显示成通用卡片。需要特别定制时，前端可以按“来源 + 工具名”注册专门的渲染器，覆盖按类型的默认渲染。
@@ -554,6 +554,86 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - **两种运行方式的关系。** 受信并且扩展提供了 `module` 时运行模块，此时清单里的 `contributes` 不再注册，避免同一个入口出现两次；否则按清单用 iframe 运行 `path` 指向的脚本。iframe 不再被当作安全边界，只是不受信时的退路，也给简单扩展留一条不用打包 React 的路。以后新增的 slot 只在受信模式里提供。
 
 S6 实现时补充两条：受信模块只要有任一已加载会话声明了它，就会激活并全局注册，所以它的侧栏 tab 不会随当前会话切换（已记入 roadmap）。另外，扩展只能用到应用自己已经用过的 Tailwind 类，其余样式要写成内联样式。
+
+## D29. 用户自定义预设：模式 + 提示词 + 工具
+
+**状态**：设计于 2026-12-02，尚未实现。扩充 D13 第 1 条的"工具预设"，D13 关于显示的部分不变。
+
+**背景**：
+
+- **工具：** 除了 read / edit / write / bash，Argon 还提供子代理、浏览器等工具，以后会更多。read / edit / write 只是 pi 的默认组合，并不适合所有模型：GPT 用自己的 `apply_patch` 和 `exec_command`（目前靠 D17 按 provider 自动切换），也有模型更适合基于 hash line 的编辑工具。
+- **提示词：** pi 的默认提示词很简陋，很多模型要在自己的提示词下才能正常工作。
+- **模式：** 现在只有传统、codemode、codemode only 三种，以后可能实现 pi-codex-conversion 那样的 Code、TS Notebook、VM Code 等模式。
+
+现有预设（`tool-presets.ts`）只是三个写死的 codemode 开关。用户希望在应用里自己创建预设：选一个模式，写提示词，挑工具；需要额外工具就通过扩展提供。也有用户只想用自己装的 pi-codex-conversion 之类的扩展，整套替换掉 Argon 的做法。
+
+**pi 1.7.0 提供的定制点**（预设全部映射到这些公开接口上，不需要改 pi）：
+
+- **提示词，由粗到细：**
+  - `SYSTEM.md` / `APPEND_SYSTEM.md`：基于文件，全局或按项目生效；
+  - `DefaultResourceLoader` 的 `systemPromptOverride` / `appendSystemPromptOverride`：创建会话时固定；
+  - 扩展钩子 `before_agent_start` 修改 `systemPromptOptions`：可改 `customPrompt`（替换开头那段）、`sections`、`promptGuidelines`、`toolSnippets` / `toolGuidelines`、`appendSystemPrompt`、`contextFiles`、`skills`。pi 只发送改动部分的补丁，缓存保留；
+  - 同一钩子返回 `systemPrompt` 或设置 `forceSystemPrompt`：整段替换，缓存失效；
+  - 更底层的 `context` / `context_with_system` / `before_provider_request`。
+
+  注意 `customPrompt` 只替换开头那段，工具列表、规则、AGENTS.md、skills、cwd 仍由 pi 拼接。
+- **工具：**
+  - 内置工具由 `defaultTools`（支持 `+x` / `-x`）或 SDK 的 `tools` / `noTools` / `excludeTools` / `customTools` 选择；
+  - 扩展用 `registerTool` 注册工具，注册同名工具即可覆盖内置工具；
+  - `defaultActive: false` 只注册不启用，`setActiveTools()` 在运行时切换，提示词里的工具规则随之更新；
+  - `exposure`（`direct` / `model-only` / `codemode` / `deferred` / `hidden`）和 `namespace` 控制模型怎么看到工具。
+- **模式：** pi 没有"模式"这个概念。codemode 只是一个扩展，用到的是 `exposure`、`prepareLoadout`（改写声明的工具描述、隐藏其他工具的声明）、`reachesTools` 和 `executeTool`。pi-codex-conversion 也一样：自己注册 `exec` / `wait` / `notebook` / `apply_patch`，自己决定接管哪些模型，还可以替换开头那段提示词。
+
+**决定**：
+
+1. **预设是 backend 里的数据，用户可在应用中增删改。** 结构草案：
+
+   ```ts
+   interface ModePromptSlot {
+   	id: string;                 // 例如 "preamble" | "persona" | "append"
+   	label: string;
+   	description?: string;
+   	target: "customPrompt" | "append" | { section: string };
+   	defaultText?: string;       // 默认参考文案，用户可在此基础上修改
+   }
+
+   interface AgentPreset {
+   	id: string; name: string; description?: string;
+   	mode: string;                 // "classic" | "codemode" | "codemode_only" | 扩展注册的模式 id
+   	prompt?: {
+   		slots?: Record<string, string>; // 按模式声明的 promptSlots 覆盖对应槽位
+   		force?: string;                 // 高级：整段替换（forceSystemPrompt，支持模板变量）
+   	};
+   	tools?: { include?: string[]; exclude?: string[] }; // 在基准工具集和模式必需工具之上增减
+   	match?: { providers?: string[]; models?: string[] }; // 可选：新建会话时按模型自动匹配，中途切模型只提示
+   }
+   ```
+
+   内置的三种预设变成只读的预设数据。选择的方式和优先级沿用 D13 和 D16：会话 > 项目 > 全局，按会话切换，存在会话文件里，本轮结束后生效。
+2. **提示词由模式声明可定制的槽位，默认改结构化的 `systemPromptOptions`。** 模式在注册时通过 `promptSlots` 声明哪些部分允许用户定制（映射到 `customPrompt`、`appendSystemPrompt` 或某个具名 `sections[key]`），未暴露的核心协议段落由模式自己锁定；槽位为空等价于完全由模式接管提示词。由 Argon 的 inline extension 在 `before_agent_start` 里按槽位写入，这样 skills、AGENTS.md、其他扩展的工具规则和缓存都能保留。整段替换（`forceSystemPrompt`）只作为"高级"选项提供，并配上模板变量（`{{tools}}`、`{{skills}}`、`{{contextFiles}}`、`{{cwd}}` 等），避免用户写的整段提示词丢掉这些内容。不写 `SYSTEM.md` 文件，因为它是全局的，不跟会话走。
+3. **工具选择以 `pi.getAllTools()` 为准，并约定基准与保底策略。** 返回结果里已有来源、`exposure` 和 `namespace`，设置页按来源分组展示；无活跃会话时由内置工具与已启用扩展快照兜底，保存预设时保留当前未加载的工具名（标为"当前未加载"），避免临时禁用扩展或切项目时丢失配置。基准约定：替代型工具（如 `apply_patch`、`exec_command`、hashline 编辑）注册时设为 `defaultActive: false`，能力型扩展与 MCP 工具保持 `defaultActive: true`，这样 `include` / `exclude` 默认继承新安装的扩展工具，不会静默屏蔽。额外的工具一律通过扩展提供，预设只做选择。
+4. **模式可插拔，内置模式和第三方模式一视同仁。** 参照 `argon:mcp:*`，约定一条 `pi.events` 通道：扩展发送 `argon:mode:register { id, label, description, requiredTools, ownsTools, promptSlots, allowForcePrompt? }`，并实现 `activate` / `deactivate`。Argon 自带的传统模式和 codemode 也走这个接口注册。新模式（例如以后的 Code / Notebook）作为独立的 inline extension 实现，不改预设框架。
+5. **每个会话只有一个工具和提示词的"所有者"。** 现在 Argon 自己会改启用的工具：codemode 预设的 `setActiveToolsByName` 校正，以及 D17 的 apply-patch 切换。第三方扩展也会改，两者在同一会话里会互相抢。模式声明了 `ownsTools`（或 `promptSlots` 为空）时，Argon 不再插手对应部分：不做预设校正，不做 apply-patch 切换，也不注入预设提示词。审批、`InteractionBroker`、工具显示（D13，不认识的工具退回通用卡片或 `script` 卡片）和会话状态仍由 Argon 负责。
+6. **整套预设系统可开关，并保留"交给扩展"模式。**
+   - **总开关**：用户可在全局设置里直接关闭内置预设系统（关闭后 Argon 不介入工具集与系统提示词，不触发 apply-patch 切换，前端隐藏预设切换器），彻底让位给 pi 原生配置与用户自装的第三方扩展（如 pi-codex-conversion / PCC）。
+   - **按会话/项目让权**：开启预设系统时，仍提供"由扩展接管"模式（效果等同于 `ownsTools: true` + `promptSlots: []`），方便在部分会话或项目里交给不认识这套约定的第三方扩展。扩展自己的细节设置（如 `/codex`）不由 Argon 代理，仍通过 D27 的 TUI 兼容层在扩展自己的界面里修改。
+7. **说明能力边界。** 第三方执行类工具不在 `argon-sandbox` 内（D15）。选择由扩展接管的模式时，设置页和顶栏要明确标出"未隔离"，ask 模式下这类工具每次调用都会询问。
+8. **与现有机制合并。**
+   - 子代理预设（`SubagentPresetInput`）已有 `systemPrompt` 和 `tools`，两者共用同一套 schema：子代理预设等于主预设再加 model、maxTurns 等字段，且 `mode` 支持 `"inherit"`（跟随父会话模式，同时允许覆盖提示词和工具）。
+   - D17 的 apply-patch 按 provider 自动切换，以后改写成内置 GPT 预设的 `match` 规则，不再作为单独的特例。`match` 仅在新建会话时按初始模型自动选中，会话中途切换模型时只提示推荐，不静默换预设以免清空缓存和中途改变工具集。
+   - 迁移时现有的 `defaultToolPreset` / `argon.tool_preset` 记录要能对应到新预设的 id。
+9. **协议。** `ToolPresetId` 本来就是开放字符串。新增 `presets.save` / `presets.delete` 方法，以及可选的 `ToolPresetInfo` 字段（`mode`、`owner`、`unsandboxed` 等），不升协议版本。
+
+**待定**：
+
+- 切换时扩展内部状态的处理：从扩展接管的模式切出时，扩展的 notebook 内核、后台 shell 可能还在，需要 `deactivate` 钩子约定清理方式。另外还要定：未声明约定、由用户手动接管的扩展怎么处理。
+- 提示词模板变量的具体清单，以及模板是否允许按模型写条件分支。
+
+**考虑过的方案**：
+
+- 写 `SYSTEM.md` / 改 pi 的 `defaultTools` 设置：全局生效，不能按会话切换，reload 后还会丢（D13 实现时已遇到）。否决。
+- Argon 代理第三方扩展的全部设置：耦合太深，扩展一升级就会坏。改为只决定会话由谁管理。
+- 只提供整段替换的提示词：会丢掉 skills、AGENTS.md 和工具规则，并且每次切换都让缓存失效。保留为高级选项。
 
 ## 内置浏览器控制方案（2026-12-01）
 

@@ -990,8 +990,10 @@ export interface ArgonSettings {
 	permissions: { defaultMode: PermissionMode; rules: PermissionRule[] };
 	/** OS sandbox policy (decisions D15); used in "ask" mode where the sandbox is supported. */
 	sandbox: { allowedDomains: string[] };
-	/** Tool preset for new sessions (decisions D13). */
+	/** Tool preset for new sessions (decisions D13, D29). */
 	defaultToolPreset: ToolPresetId;
+	/** Whether Argon's built-in preset system is enabled. Default true; when false, Argon leaves tools and prompt to pi / extensions (decisions D29). */
+	presetsEnabled?: boolean;
 	/**
 	 * Agent environment source for resident services (applies on the next service start). Absent from
 	 * older backends; current ones always return it (default `{ mode: "login" }`). The desktop's built-in
@@ -1010,17 +1012,89 @@ export interface ArgonSettings {
 }
 
 /**
- * A tool preset (decisions D13): which tools the model gets and how they are presented. Ids are open
- * strings so the backend can add presets; frontends label known ids and fall back to `label`.
- * Built-in ids: "classic" (separate tools), "codemode" (codemode alongside them), "codemode_only".
+ * A tool/agent preset (decisions D13, D29): mode + prompt + tool selection. Ids are open
+ * strings so the backend and users can add presets; frontends label known built-in ids and fall back to `label`.
+ * Built-in ids: "classic", "codemode", "codemode_only", "passthrough".
  */
 export type ToolPresetId = string;
 
-export interface ToolPresetInfo {
-	id: ToolPresetId;
-	/** English fallback label. */
+/** A customizable prompt slot declared by a mode (decisions D29). */
+export interface ModePromptSlot {
+	id: string;
+	label: string;
+	description?: string;
+	target: "customPrompt" | "append" | { section: string };
+	defaultText?: string;
+}
+
+/** A mode registered by Argon or an extension via `argon:mode:register` (decisions D29). */
+export interface AgentModeInfo {
+	id: string;
 	label: string;
 	description: string;
+	builtin?: boolean;
+	requiredTools?: string[];
+	ownsTools?: boolean;
+	promptSlots: ModePromptSlot[];
+	allowForcePrompt?: boolean;
+	unsandboxed?: boolean;
+}
+
+export interface AgentPresetPrompt {
+	/** Text overrides keyed by `ModePromptSlot.id`. */
+	slots?: Record<string, string>;
+	/** Advanced: full system prompt replacement (`forceSystemPrompt`), supporting template variables. */
+	force?: string;
+}
+
+export interface AgentPresetTools {
+	/** Extra tools to enable on top of the baseline active set and mode's requiredTools. */
+	include?: string[];
+	/** Tools to remove from the active set. */
+	exclude?: string[];
+}
+
+export interface AgentPresetMatch {
+	/** Provider ids (e.g. "openai", "openai-codex"). */
+	providers?: string[];
+	/** Model patterns (supports `*` wildcards, matched against `provider/id` or `id`). */
+	models?: string[];
+}
+
+/** Stored / editable user preset definition (decisions D29). */
+export interface AgentPreset {
+	id: ToolPresetId;
+	name: string;
+	description?: string;
+	mode: string;
+	prompt?: AgentPresetPrompt;
+	tools?: AgentPresetTools;
+	match?: AgentPresetMatch;
+}
+
+/** Metadata of a tool registered in the backend, used by the preset editor's tool picker. */
+export interface AvailableToolInfo {
+	name: string;
+	label?: string;
+	description: string;
+	source: string;
+	exposure?: "direct" | "model-only" | "codemode" | "deferred" | "hidden";
+	namespace?: string;
+	defaultActive?: boolean;
+}
+
+export interface ToolPresetInfo {
+	id: ToolPresetId;
+	/** Display label (English fallback for built-ins, user-chosen name for custom presets). */
+	label: string;
+	description: string;
+	builtin?: boolean;
+	mode?: string;
+	owner?: "argon" | "extension";
+	unsandboxed?: boolean;
+	prompt?: AgentPresetPrompt;
+	tools?: AgentPresetTools;
+	match?: AgentPresetMatch;
 }
 
 export interface StatusEntry {
@@ -1639,6 +1713,18 @@ export interface Methods {
 	/** Takes effect at the next turn boundary; changing tools resets the prompt cache once. */
 	"sessions.setToolPreset": { params: { sessionId: string; preset: ToolPresetId }; result: Record<string, never> };
 	"toolPresets.list": { params: Record<string, never>; result: { presets: ToolPresetInfo[] } };
+	/** Full preset catalog: built-in + user presets, registered modes, available tools, and global switch (D29). */
+	"presets.list": {
+		params: { sessionId?: string };
+		result: {
+			presets: ToolPresetInfo[];
+			modes: AgentModeInfo[];
+			tools: AvailableToolInfo[];
+			enabled: boolean;
+		};
+	};
+	"presets.save": { params: { preset: AgentPreset }; result: { preset: ToolPresetInfo } };
+	"presets.delete": { params: { id: ToolPresetId }; result: Record<string, never> };
 	"sessions.rename": { params: { sessionId: string; name: string }; result: Record<string, never> };
 	/** `exposure` is required for the "exposure" action. Resolves when the action finished or started in the background. */
 	"sessions.mcpAction": {

@@ -39,5 +39,6 @@ it("rejects an unknown preset before accessing the session", async () => {
 		"classic",
 		"codemode",
 		"codemode_only",
+		"passthrough",
 	]);
 });

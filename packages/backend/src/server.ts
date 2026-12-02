@@ -35,7 +35,6 @@ import { NotFoundError, type SessionRegistry } from "./registry.ts";
 import { listenUnix, removeSocket } from "./remote/socket.ts";
 import { RequestError } from "./request-error.ts";
 import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
-
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 
 // Keep every protocol method explicitly classified when Methods grows.
@@ -68,6 +67,9 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"files.uploadCommit": "free",
 	"files.uploadAbort": "free",
 	"toolPresets.list": "free",
+	"presets.list": "free",
+	"presets.save": "free",
+	"presets.delete": "free",
 	"tools.status": "free",
 	"tools.install": "free",
 	"tools.upload": "free",
@@ -360,9 +362,17 @@ export function createHandlers(
 			requireWritable(params.sessionId).setThinkingLevel(params.level);
 			return empty;
 		},
-		"toolPresets.list": async () => ({ presets: listToolPresets() }),
+		"toolPresets.list": async () => ({
+			presets: typeof registry.listPresets === "function" ? registry.listPresets().presets : listToolPresets(),
+		}),
+		"presets.list": async (params) => registry.listPresets(params.sessionId),
+		"presets.save": async (params) => registry.savePreset(params.preset),
+		"presets.delete": async (params) => {
+			await registry.deletePreset(params.id);
+			return empty;
+		},
 		"sessions.setToolPreset": async (params) => {
-			const preset = findToolPreset(params.preset);
+			const preset = findToolPreset(params.preset, registry.presetStore);
 			if (!preset) throw new RequestError("bad_request", "Unknown tool preset");
 			requireWritable(params.sessionId).setToolPreset(preset);
 			return empty;

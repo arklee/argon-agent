@@ -1,5 +1,5 @@
 import type { SessionState, ToolPresetId, ToolPresetInfo } from "@argon/shared";
-import { Blocks, Clock } from "lucide-react";
+import { Blocks, Clock, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toolbarButton } from "@/components/SessionControls";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import {
 import type { t as translate } from "@/i18n";
 import { useApp } from "@/stores/app";
 
-/** Built-in presets have translated labels; others (from a newer backend) use the backend's English label. */
+/** Built-in presets have translated labels; user or extension presets use their own label. */
 export function presetLabel(id: ToolPresetId, presets: readonly ToolPresetInfo[], t: typeof translate): string {
 	switch (id) {
 		case "classic":
@@ -24,6 +24,8 @@ export function presetLabel(id: ToolPresetId, presets: readonly ToolPresetInfo[]
 			return t("presets.labels.codemode");
 		case "codemode_only":
 			return t("presets.labels.codemode_only");
+		case "passthrough":
+			return t("presets.labels.passthrough");
 		default:
 			return presets.find((p) => p.id === id)?.label ?? id;
 	}
@@ -37,18 +39,23 @@ export function presetDescription(preset: ToolPresetInfo, t: typeof translate): 
 			return t("presets.descriptions.codemode");
 		case "codemode_only":
 			return t("presets.descriptions.codemode_only");
+		case "passthrough":
+			return t("presets.descriptions.passthrough");
 		default:
 			return preset.description;
 	}
 }
 
-/** Composer-toolbar picker for the session's tool preset (decisions D13). Hidden when the backend has none. */
+/** Composer-toolbar picker for the session's tool preset (decisions D13, D29). Hidden when disabled or unsupported. */
 export function ToolPresetPicker({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
+	const presetsEnabled = useApp((s) => s.presetsEnabled);
 	const presets = useApp((s) => s.toolPresets);
 	const setToolPreset = useApp((s) => s.setToolPreset);
-	if (presets.length === 0 || !session.toolPreset) return null;
+	if (!presetsEnabled || presets.length === 0 || !session.toolPreset) return null;
 	const pending = Boolean(session.toolPresetPending);
+	const current = presets.find((p) => p.id === session.toolPreset);
+	const unsandboxed = Boolean(current?.unsandboxed);
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
@@ -56,20 +63,33 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 					variant="ghost"
 					size="sm"
 					className={toolbarButton}
-					title={`${t("presets.title")}: ${presetLabel(session.toolPreset, presets, t)}${pending ? ` (${t("presets.pending")})` : ""}`}
+					title={`${t("presets.title")}: ${presetLabel(session.toolPreset, presets, t)}${unsandboxed ? ` (${t("presets.unsandboxed")})` : ""}${pending ? ` (${t("presets.pending")})` : ""}`}
 				>
-					{pending ? <Clock className="text-amber-600 dark:text-amber-400" /> : <Blocks />}
+					{pending ? (
+						<Clock className="text-amber-600 dark:text-amber-400" />
+					) : unsandboxed ? (
+						<ShieldAlert className="text-amber-600 dark:text-amber-400" />
+					) : (
+						<Blocks />
+					)}
 					<span className="@max-md/toolbar:hidden">{presetLabel(session.toolPreset, presets, t)}</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-72">
+			<DropdownMenuContent align="start" className="w-80">
 				<DropdownMenuLabel>{t("presets.title")}</DropdownMenuLabel>
 				<DropdownMenuSeparator />
 				<DropdownMenuRadioGroup value={session.toolPreset} onValueChange={(v) => void setToolPreset(v)}>
 					{presets.map((preset) => (
 						<DropdownMenuRadioItem key={preset.id} value={preset.id}>
-							<div>
-								<div>{presetLabel(preset.id, presets, t)}</div>
+							<div className="min-w-0">
+								<div className="flex items-center gap-1.5">
+									<span className="truncate">{presetLabel(preset.id, presets, t)}</span>
+									{preset.unsandboxed && (
+										<span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+											{t("presets.unsandboxed")}
+										</span>
+									)}
+								</div>
 								<div className="text-xs text-muted-foreground">{presetDescription(preset, t)}</div>
 							</div>
 						</DropdownMenuRadioItem>

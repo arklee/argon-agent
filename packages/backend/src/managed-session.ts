@@ -8,7 +8,14 @@
  */
 
 import { existsSync } from "node:fs";
-import type { ExtensionToolView, FileDiff, Methods, TranscriptItem } from "@argon/shared";
+import type {
+	AgentModeInfo,
+	AvailableToolInfo,
+	ExtensionToolView,
+	FileDiff,
+	Methods,
+	TranscriptItem,
+} from "@argon/shared";
 import {
 	applySessionEvent,
 	type BranchPoint,
@@ -77,6 +84,7 @@ import {
 	type ToolCallCheck,
 	type ToolCallDecision,
 } from "./permissions.ts";
+import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode, SandboxPolicy } from "./sandbox-policy.ts";
@@ -88,7 +96,7 @@ import {
 	subagentBoundaryViolation,
 } from "./subagent/index.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
-import { resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
+import { type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
 import {
 	contentToText,
 	MESSAGE_TIMING_ENTRY,
@@ -138,6 +146,8 @@ export interface ManagedSessionDeps {
 	modelRuntime: ModelRuntime;
 	/** Default permission mode and persisted "always allow" rules. */
 	settings: ArgonSettingsStore;
+	/** User-defined and built-in agent presets (decisions D29). */
+	presetStore?: PresetStore;
 	extensionConfig?: ExtensionConfigStore;
 	/** `extensions`: the user-level extensions pi loads before trust is known (for the `project_trust` event). */
 	resolveProjectTrust(
@@ -222,6 +232,10 @@ export class ManagedSession {
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
 	private readonly patchRemovedTools = new Set<string>();
+	private readonly presetAddedTools = new Set<string>();
+	private readonly presetRemovedTools = new Set<string>();
+	private readonly modeRegistry: ModeRegistry;
+	private readonly presetStore?: PresetStore;
 	private readonly writeDiffs = new Map<string, FileDiff[]>();
 	private unsubscribe: (() => void) | undefined;
 	private liveItemCounter = 0;
@@ -256,11 +270,19 @@ export class ManagedSession {
 		private readonly modelRuntime?: ModelRuntime,
 		private readonly settings?: ArgonSettingsStore,
 		trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {},
-		options: { readOnly?: boolean; subagent?: SubagentRuntimeOptions; extensionIds?: Map<string, string> } = {},
+		options: {
+			readOnly?: boolean;
+			subagent?: SubagentRuntimeOptions;
+			extensionIds?: Map<string, string>;
+			modeRegistry?: ModeRegistry;
+			presetStore?: PresetStore;
+		} = {},
 	) {
 		const session = runtime.session;
 		this.trust = trust;
 		this.extensionIds = options.extensionIds ?? new Map();
+		this.modeRegistry = options.modeRegistry ?? new ModeRegistry();
+		this.presetStore = options.presetStore;
 		this.subagentConfig = options.subagent;
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
@@ -300,6 +322,7 @@ export class ManagedSession {
 	/** Create a new session in `cwd`, or open an existing session file. */
 	static async load(target: SessionTarget, deps: ManagedSessionDeps): Promise<ManagedSession> {
 		const extensionIds = new Map<string, string>();
+		const modeRegistry = new ModeRegistry();
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
 		const permissionExtension = createPermissionExtension({
@@ -474,6 +497,11 @@ export class ManagedSession {
 					extensionFactories: [
 						extensionUi.extension,
 						permissionExtension,
+						createPresetExtension({
+							isEnabled: () => !subagentConfig && deps.settings.get().presetsEnabled !== false,
+							getPreset: () => self?.appliedToolPreset ?? initialPreset,
+							modes: modeRegistry,
+						}),
 						...(!subagentConfig
 							? [
 									createAskExtension(() => {
@@ -547,16 +575,34 @@ export class ManagedSession {
 		const entry = sessionManager
 			.getEntries()
 			.findLast((e) => e.type === "custom" && e.customType === TOOL_PRESET_ENTRY);
-		const initialPreset = resolveToolPreset(
+		let initialPreset = resolveToolPreset(
 			subagentConfig?.parentToolPreset ??
 				(entry?.type === "custom" ? (entry.data as { preset?: unknown } | null)?.preset : undefined),
 			deps.settings.toolPresetFor(sessionManager.getCwd()),
+			deps.presetStore,
+			modeRegistry.list(),
 		);
 		const runtime = await createAgentSessionRuntime(createRuntime, {
 			cwd: sessionManager.getCwd(),
 			agentDir: deps.agentDir,
 			sessionManager,
 		});
+		// For a brand-new session with no explicit project override, check preset `match` rules against the initial model.
+		if (
+			target.kind === "new" &&
+			!subagentConfig &&
+			!entry &&
+			deps.settings.get().presetsEnabled !== false &&
+			!deps.settings.getProject(sessionManager.getCwd()).toolPreset &&
+			deps.presetStore
+		) {
+			const matched = deps.presetStore.matchForModel(
+				runtime.session.model?.provider,
+				runtime.session.model?.id,
+				modeRegistry.list(),
+			);
+			if (matched) initialPreset = matched;
+		}
 		const managed = new ManagedSession(
 			runtime,
 			mcp,
@@ -573,7 +619,13 @@ export class ManagedSession {
 			deps.modelRuntime,
 			deps.settings,
 			trust,
-			{ readOnly: isReadOnlyTarget, subagent: subagentConfig, extensionIds },
+			{
+				readOnly: isReadOnlyTarget,
+				subagent: subagentConfig,
+				extensionIds,
+				modeRegistry,
+				presetStore: deps.presetStore,
+			},
 		);
 		self = managed;
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
@@ -853,7 +905,7 @@ export class ManagedSession {
 			return;
 		}
 		if (this.state.toolPresetPending && this.isIdleForChanges()) {
-			const preset = resolveToolPreset(this.state.toolPreset);
+			const preset = resolveToolPreset(this.state.toolPreset, undefined, this.presetStore, this.modeRegistry.list());
 			this.applyToolSet(preset);
 			this.emit({ type: "tool_preset_changed", preset: preset.id, pending: false });
 		}
@@ -1176,30 +1228,115 @@ export class ManagedSession {
 	}
 
 	private applyToolSet(preset = this.appliedToolPreset): void {
+		const previousMode = this.modeRegistry.get(this.appliedToolPreset.mode ?? "classic");
+		const nextMode = this.modeRegistry.get(preset.mode ?? "classic");
+		const settings = this.settings?.get();
+		const enabled = settings?.presetsEnabled !== false;
+
+		this.appliedToolPreset = preset;
+		this.toolSetPending = false;
+
+		if (previousMode && nextMode && previousMode.id !== nextMode.id && (previousMode.deactivate || nextMode.activate)) {
+			const ctx = this.session.extensionRunner?.createCommandContext?.();
+			if (ctx) {
+				if (previousMode.deactivate) {
+					void Promise.resolve(previousMode.deactivate(ctx)).catch((error: unknown) => {
+						log.warn(`mode "${previousMode.id}" deactivate failed: ${error}`);
+					});
+				}
+				if (nextMode.activate) {
+					void Promise.resolve(nextMode.activate(ctx)).catch((error: unknown) => {
+						log.warn(`mode "${nextMode.id}" activate failed: ${error}`);
+					});
+				}
+			}
+		}
+
+		// When preset management is disabled globally or the mode owns its own tools, do not touch active tools.
+		if (!enabled || nextMode?.ownsTools) {
+			return;
+		}
+
 		const active = this.session.getActiveToolNames();
 		const registered = this.session.getAllTools().map(({ name }) => name);
-		const settings = this.settings?.get();
+		const include = preset.tools?.include ?? [];
+		const exclude = preset.tools?.exclude ?? [];
+		const presetTouchesPatch =
+			include.includes("apply_patch") ||
+			exclude.includes("apply_patch") ||
+			include.includes("edit") ||
+			exclude.includes("edit") ||
+			include.includes("write") ||
+			exclude.includes("write");
 		const patchMode =
+			!presetTouchesPatch &&
 			(settings?.gptApplyPatch ?? true) &&
 			openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider) &&
 			registered.includes("apply_patch");
 		if (patchMode) for (const name of ["edit", "write"]) if (active.includes(name)) this.patchRemovedTools.add(name);
+
+		const baselineActive = new Set(active);
+		for (const name of this.presetRemovedTools) if (registered.includes(name)) baselineActive.add(name);
+		for (const name of this.presetAddedTools) baselineActive.delete(name);
+
 		const next = activeToolNames(active, {
 			codemode: preset.codemodeMode !== undefined,
 			patchMode,
 			registered,
 			removed: [...this.patchRemovedTools],
+			requiredTools: nextMode?.requiredTools,
+			include,
+			exclude,
+			previousAdded: [...this.presetAddedTools],
+			previousRemoved: [...this.presetRemovedTools],
 		});
-		this.appliedToolPreset = preset;
+
+		this.presetAddedTools.clear();
+		this.presetRemovedTools.clear();
+		for (const name of include)
+			if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
+		for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
+
 		if (next.length !== active.length || next.some((name, index) => name !== active[index]))
 			this.session.setActiveToolsByName(next);
 		if (!patchMode) this.patchRemovedTools.clear();
-		this.toolSetPending = false;
 	}
 
 	refreshToolSet(): void {
 		this.toolSetPending = true;
 		if (this.isIdleForChanges()) this.applyToolSet();
+	}
+
+	reloadPresetDefinition(): void {
+		const next = resolveToolPreset(this.state.toolPreset, undefined, this.presetStore, this.modeRegistry.list());
+		const idChanged = next.id !== this.state.toolPreset;
+		if (idChanged) {
+			const pending = !this.isIdleForChanges();
+			if (!pending) this.applyToolSet(next);
+			this.emit({ type: "tool_preset_changed", preset: next.id, pending });
+		} else {
+			this.appliedToolPreset = next;
+			this.refreshToolSet();
+		}
+	}
+
+	getAvailableTools(): AvailableToolInfo[] {
+		return this.session.getAllTools().map((tool) => {
+			const namespace = tool.namespace?.name;
+			const rawSource = tool.sourceInfo?.source ?? "extension";
+			const source = namespace?.startsWith("mcp__") ? "mcp" : rawSource;
+			return {
+				name: tool.name,
+				description: tool.description,
+				source,
+				exposure: tool.exposure,
+				...(namespace ? { namespace } : {}),
+			};
+		});
+	}
+
+	getRegisteredModes(): AgentModeInfo[] {
+		return this.modeRegistry.list();
 	}
 
 	setToolPreset(preset: ToolPreset): void {

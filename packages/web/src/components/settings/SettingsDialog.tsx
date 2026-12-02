@@ -8,6 +8,7 @@ import type {
 } from "@argon/shared";
 import {
 	Archive,
+	Blocks,
 	FolderInput,
 	FolderTree,
 	Info,
@@ -33,6 +34,7 @@ import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
 import { PluginsSection } from "@/components/settings/PluginsSection";
+import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
 import { presetLabel } from "@/components/ToolPresetPicker";
@@ -61,6 +63,7 @@ import { useSettings } from "@/stores/settings";
 /** The dialog's own sections. Slot sections (decisions D28) sort among them by `order` (these use multiples of 10). */
 type FixedSectionId =
 	| "general"
+	| "presets"
 	| "appearance"
 	| "accounts"
 	| "plugins"
@@ -71,6 +74,7 @@ type FixedSectionId =
 	| "about";
 const FIXED_SECTIONS: { id: FixedSectionId; icon: LucideIcon; component: ComponentType }[] = [
 	{ id: "general", icon: SlidersHorizontal, component: GeneralSection },
+	{ id: "presets", icon: Blocks, component: PresetsSection },
 	{ id: "appearance", icon: Palette, component: AppearanceSection },
 	{ id: "accounts", icon: KeyRound, component: AccountsSection },
 	{ id: "plugins", icon: Store, component: PluginsSection },
@@ -516,10 +520,17 @@ function AppearanceSection() {
 
 function GeneralDefaults() {
 	const { t } = useTranslation();
+	const scope = useSettings((s) => s.scope);
 	const { project, values: pi, update } = useScopedPi();
 	const updatePi = useSettings((s) => s.updatePi);
-	if (!pi) return <Loading />;
+	const argon = useSettings((s) => s.settings?.argon);
+	const argonProject = useSettings((s) => s.settings?.argonProject);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	const updateArgonProject = useSettings((s) => s.updateArgonProject);
+	const presets = useApp((s) => s.toolPresets);
+	if (!pi || !argon) return <Loading />;
 	const global = project === undefined;
+	const isProject = scope === "project";
 	const queueModes = [
 		{ value: "one-at-a-time", label: t("settings.general.oneAtATime") },
 		{ value: "all", label: t("settings.general.allAtOnce") },
@@ -555,6 +566,23 @@ function GeneralDefaults() {
 				</ScopedRow>
 			</Group>
 			<Group title={t("settings.general.conversation")}>
+				{argon.presetsEnabled !== false && (
+					<OverrideRow
+						label={t("settings.general.toolPreset")}
+						description={t("settings.general.toolPresetDescription")}
+						isSet={isProject && argonProject?.toolPreset !== undefined}
+						onReset={() => void updateArgonProject({}, ["toolPreset"])}
+					>
+						<Choice
+							ariaLabel={t("settings.general.toolPreset")}
+							value={(isProject ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset}
+							options={presets.map((preset) => ({ value: preset.id, label: presetLabel(preset.id, presets, t) }))}
+							onChange={(toolPreset) =>
+								void (isProject ? updateArgonProject({ toolPreset }) : updateArgon({ defaultToolPreset: toolPreset }))
+							}
+						/>
+					</OverrideRow>
+				)}
 				<ScopedRow
 					settingKey="steeringMode"
 					label={t("settings.general.steering")}
@@ -847,7 +875,6 @@ function PermissionsSection() {
 	const scope = useSettings((s) => s.scope);
 	const argonProject = useSettings((s) => s.settings?.argonProject);
 	const updateArgonProject = useSettings((s) => s.updateArgonProject);
-	const presets = useApp((s) => s.toolPresets);
 	const sandbox = useApp((s) => s.environment?.sandbox);
 	if (!argon) return <Loading />;
 	const project = scope === "project";
@@ -884,20 +911,6 @@ function PermissionsSection() {
 		<>
 			<ScopeSwitch />
 			<Group title={t("settings.permissions.defaults")}>
-				<OverrideRow
-					label={t("settings.general.toolPreset")}
-					description={t("settings.general.toolPresetDescription")}
-					isSet={project && argonProject?.toolPreset !== undefined}
-					onReset={() => void updateArgonProject({}, ["toolPreset"])}
-				>
-					<Choice
-						value={(project ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset}
-						options={presets.map((preset) => ({ value: preset.id, label: presetLabel(preset.id, presets, t) }))}
-						onChange={(toolPreset) =>
-							void (project ? updateArgonProject({ toolPreset }) : updateArgon({ defaultToolPreset: toolPreset }))
-						}
-					/>
-				</OverrideRow>
 				<OverrideRow
 					label={t("settings.permissions.defaultMode")}
 					description={

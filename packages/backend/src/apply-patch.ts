@@ -186,6 +186,7 @@ export const applyPatchExtension: ExtensionFactory = (pi) => {
 		promptGuidelines: [
 			"Use apply_patch for file changes. Include enough context to uniquely identify each change; use @@ context headers to locate sections. Paths may be relative to the working directory or absolute. Do not wrap patches in Markdown fences.",
 		],
+		defaultActive: false,
 		parameters: Type.Object({ input: Type.String() }, { additionalProperties: false }),
 		constrainedSampling: { type: "grammar", variants: { openai_lark: APPLY_PATCH_LARK } },
 		async execute(_id, { input }, signal, _onUpdate, ctx) {

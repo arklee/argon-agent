@@ -6,7 +6,9 @@ import { existsSync } from "node:fs";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
+	AgentPreset,
 	ArgonSettings,
+	AvailableToolInfo,
 	GlobalEvent,
 	MethodParams,
 	MethodResult,
@@ -18,6 +20,7 @@ import type {
 	SessionSummary,
 	SubagentInfo,
 	SubagentPresetInput,
+	ToolPresetInfo,
 } from "@argon/shared";
 import {
 	type DefaultProjectTrust,
@@ -74,7 +77,60 @@ import {
 	saveUserAgent,
 	toSubagentInfo,
 } from "./subagent/index.ts";
+import { BUILTIN_MODES, PresetStore } from "./tool-presets.ts";
 import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
+
+/** Fallback tool list used when editing presets before any session is open (D29). */
+const FALLBACK_TOOLS: readonly AvailableToolInfo[] = [
+	{ name: "read", description: "Read file contents", source: "builtin", exposure: "direct", defaultActive: true },
+	{ name: "edit", description: "Edit an existing file", source: "builtin", exposure: "direct", defaultActive: true },
+	{
+		name: "write",
+		description: "Create or overwrite a file",
+		source: "builtin",
+		exposure: "direct",
+		defaultActive: true,
+	},
+	{ name: "bash", description: "Run shell commands", source: "builtin", exposure: "direct", defaultActive: true },
+	{ name: "grep", description: "Search file contents", source: "builtin", exposure: "direct", defaultActive: true },
+	{ name: "find", description: "Find files by pattern", source: "builtin", exposure: "direct", defaultActive: true },
+	{ name: "ls", description: "List directory contents", source: "builtin", exposure: "direct", defaultActive: true },
+	{
+		name: "apply_patch",
+		description: "Apply unified file patches",
+		source: "builtin",
+		exposure: "direct",
+		defaultActive: false,
+	},
+	{
+		name: "ask",
+		description: "Ask the user clarifying questions",
+		source: "builtin",
+		exposure: "model-only",
+		defaultActive: true,
+	},
+	{
+		name: "browser",
+		description: "Control a browser for web tasks",
+		source: "builtin",
+		exposure: "direct",
+		defaultActive: true,
+	},
+	{
+		name: "subagent",
+		description: "Delegate tasks to subagents",
+		source: "builtin",
+		exposure: "direct",
+		defaultActive: true,
+	},
+	{
+		name: "codemode",
+		description: "Execute scripts composing tools",
+		source: "builtin",
+		exposure: "model-only",
+		defaultActive: false,
+	},
+];
 
 /** pi's session directory (bootstrap.ts points PI_CODING_AGENT_SESSION_DIR at Argon's). */
 function sessionsDir(): string {
@@ -118,6 +174,7 @@ export class SessionRegistry {
 	readonly searchTools: SearchTools;
 	readonly mcpConfig: McpConfigStore;
 	readonly modelsConfig: ModelsConfigStore;
+	readonly presetStore: PresetStore;
 	readonly auth: AuthFlows;
 
 	private constructor(
@@ -136,6 +193,8 @@ export class SessionRegistry {
 		void this.globalExtensions.start();
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
+		this.presetStore = new PresetStore(options.argonHome);
+		options.settings.setPresetResolver((id) => this.presetStore.resolve(id).id);
 		this.packages = new PackageManagement(
 			options.agentDir,
 			{
@@ -281,8 +340,39 @@ export class SessionRegistry {
 		}
 		if (update.argon?.openaiFeatures !== undefined) refreshWebSearchExposure(this.options.settings);
 		if (update.argon?.openaiFeatures !== undefined) refreshImagegenExposure(this.options.settings);
-		if (update.argon?.gptApplyPatch !== undefined || update.argon?.openaiFeatures !== undefined)
+		if (
+			update.argon?.gptApplyPatch !== undefined ||
+			update.argon?.openaiFeatures !== undefined ||
+			update.argon?.presetsEnabled !== undefined
+		)
 			for (const session of this.sessions.values()) session.refreshToolSet();
+	}
+
+	listPresets(sessionId?: string): MethodResult<"presets.list"> {
+		const session =
+			(sessionId ? this.sessions.get(sessionId) : undefined) ??
+			[...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
+		const modes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
+		const tools = session ? session.getAvailableTools() : [...FALLBACK_TOOLS];
+		return {
+			presets: this.presetStore.list(modes),
+			modes,
+			tools,
+			enabled: this.options.settings.get().presetsEnabled !== false,
+		};
+	}
+
+	async savePreset(preset: AgentPreset): Promise<{ preset: ToolPresetInfo }> {
+		const session = [...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
+		const modes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
+		const saved = await this.presetStore.save(preset, modes);
+		for (const open of this.sessions.values()) open.reloadPresetDefinition();
+		return { preset: saved };
+	}
+
+	async deletePreset(id: string): Promise<void> {
+		await this.presetStore.delete(id);
+		for (const open of this.sessions.values()) open.reloadPresetDefinition();
 	}
 
 	async updateArgonProject({ cwd, set, unset }: MethodParams<"settings.updateArgonProject">) {
@@ -337,6 +427,7 @@ export class SessionRegistry {
 			modelsPath: join(options.agentDir, "models.json"),
 		});
 		const registry = new SessionRegistry(options, modelRuntime);
+		await registry.presetStore.load();
 		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
 		return registry;
 	}
@@ -738,6 +829,7 @@ export class SessionRegistry {
 			agentDir: this.options.agentDir,
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,
+			presetStore: this.presetStore,
 			extensionConfig: this.extensionConfig,
 			sessionHost: this.sessionHost,
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>
