@@ -450,6 +450,7 @@ export interface McpConfigFile {
 
 /** A config location: the global file, or a project's (`cwd` required). */
 export type McpConfigTarget = { scope: "global" } | { scope: "project"; cwd: string };
+export type SettingsConfigTarget = { scope: "global" } | { scope: "project"; cwd: string };
 
 // --- Argon's private per-project settings (decisions D16) ---
 
@@ -1779,6 +1780,19 @@ export interface Methods {
 	"auth.cancel": { params: { flowId: string }; result: Record<string, never> };
 	"auth.logout": { params: { providerId: string }; result: Record<string, never> };
 	/**
+	 * auth.json as text, for the raw editor (`text` is "" when the file does not exist).
+	 * `version` identifies the content (pass it back to `auth.config.set`).
+	 */
+	"auth.config.get": {
+		params: Record<string, never>;
+		result: { path: string; text: string; version: string; error?: string };
+	};
+	/**
+	 * Replace auth.json. Rejected (bad_request) when it is not a valid JSON object, and
+	 * (conflict) when the file changed since `version` was read. Reloads auth/models.
+	 */
+	"auth.config.set": { params: { text: string; version: string }; result: { version: string } };
+	/**
 	 * models.json as text, for the raw editor. `version` identifies the content (pass it back to
 	 * `models.config.set`); `error` is pi's current problem loading it, if any.
 	 */
@@ -1870,6 +1884,19 @@ export interface Methods {
 	"settings.updateProject": {
 		params: { cwd: string; set?: Partial<ProjectPiSettings>; unset?: (keyof ProjectPiSettings)[] };
 		result: Record<string, never>;
+	};
+	/** A pi settings.json (global or project) as text, for the raw editor (`text` is "" when missing). */
+	"settings.config.getText": {
+		params: SettingsConfigTarget;
+		result: { path: string; text: string; version: string; error?: string };
+	};
+	/**
+	 * Replace a pi settings.json (global or project). Rejected (bad_request) when it is not a valid
+	 * JSON object, and (conflict) when the file changed since `version` was read.
+	 */
+	"settings.config.setText": {
+		params: SettingsConfigTarget & { text: string; version: string };
+		result: { version: string };
 	};
 	/**
 	 * Set (`set`) or remove (`unset`, falling back to the global value) the project's private Argon

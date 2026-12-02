@@ -1,6 +1,6 @@
-/** Raw editors for pi's JSON config files (models.json, mcp.json), for everything the forms do not cover. */
+/** Raw editors for pi's JSON config files (models.json, auth.json, mcp.json, settings.json). */
 
-import { AgentClientError } from "@argon/shared";
+import { AgentClientError, type SettingsConfigTarget } from "@argon/shared";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,6 +31,45 @@ export function ModelsJsonEditor({ open, onOpenChange }: { open: boolean; onOpen
 			template={MODELS_TEMPLATE}
 			load={() => getClient().request("models.config.get", {})}
 			save={(text, version) => getClient().request("models.config.set", { text, version })}
+		/>
+	);
+}
+
+export function AuthJsonEditor({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+	return (
+		<JsonFileEditor
+			open={open}
+			onOpenChange={onOpenChange}
+			fileName="auth.json"
+			template={"{}\n"}
+			load={() => getClient().request("auth.config.get", {})}
+			save={(text, version) => getClient().request("auth.config.set", { text, version })}
+		/>
+	);
+}
+
+export function SettingsJsonEditor({
+	open,
+	onOpenChange,
+	target,
+	onSaved,
+}: {
+	open: boolean;
+	onOpenChange(open: boolean): void;
+	target: SettingsConfigTarget;
+	onSaved?(): void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<JsonFileEditor
+			open={open}
+			onOpenChange={onOpenChange}
+			fileName="settings.json"
+			template={"{}\n"}
+			hint={t("settings.general.settingsJsonHint")}
+			load={() => getClient().request("settings.config.getText", target)}
+			save={(text, version) => getClient().request("settings.config.setText", { ...target, text, version })}
+			onSaved={onSaved}
 		/>
 	);
 }

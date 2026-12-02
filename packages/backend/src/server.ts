@@ -114,6 +114,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"auth.respond": "free",
 	"auth.cancel": "free",
 	"auth.logout": "free",
+	"auth.config.get": "free",
+	"auth.config.set": "free",
 	"models.config.get": "free",
 	"models.config.set": "free",
 	"providers.save": "free",
@@ -129,6 +131,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"settings.get": "free",
 	"settings.update": "exclusive",
 	"settings.updateProject": "exclusive",
+	"settings.config.getText": "exclusive",
+	"settings.config.setText": "exclusive",
 	"settings.updateArgonProject": "exclusive",
 	"mcp.config.get": "exclusive",
 	"mcp.config.saveServer": "exclusive",
@@ -442,6 +446,8 @@ export function createHandlers(
 			requireWritable(params.sessionId);
 			return registry.clone(params.sessionId);
 		},
+		"auth.config.get": async () => registry.readAuthText(),
+		"auth.config.set": ({ text, version }) => registry.writeAuthText(text, version),
 		"models.config.get": () => registry.modelsConfig.get(),
 		"models.config.set": ({ text, version }) => registry.modelsConfig.set(text, version),
 		"providers.save": async ({ id, config, create }) => {
@@ -560,6 +566,8 @@ export function createHandlers(
 			}
 			return empty;
 		},
+		"settings.config.getText": async (params) => registry.readSettingsText(params),
+		"settings.config.setText": async (params) => registry.writeSettingsText(params, params.text, params.version),
 		"projects.list": async () => ({ projects: await registry.listProjects() }),
 		"projects.update": async (params) => {
 			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");

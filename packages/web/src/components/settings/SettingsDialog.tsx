@@ -5,10 +5,12 @@ import type {
 	ProxySetting,
 	ProxyStatus,
 	ResourceSettings,
+	SettingsConfigTarget,
 } from "@argon/shared";
 import {
 	Archive,
 	Blocks,
+	FileJson,
 	FolderInput,
 	FolderTree,
 	Info,
@@ -33,6 +35,7 @@ import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
+import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { PluginsSection } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
@@ -444,14 +447,29 @@ function ProjectAliasGroup({ cwd }: { cwd: string }) {
 }
 
 function GeneralSection() {
+	const { t } = useTranslation();
 	const scope = useSettings((s) => s.scope);
 	const cwd = useSettings((s) => s.cwd);
+	const [jsonOpen, setJsonOpen] = useState(false);
+	const target: SettingsConfigTarget = scope === "project" && cwd ? { scope: "project", cwd } : { scope: "global" };
 	return (
 		<>
 			<ScopeSwitch />
+			<div className="mb-4 flex justify-end">
+				<Button variant="ghost" size="sm" onClick={() => setJsonOpen(true)} title={t("settings.general.editJsonHint")}>
+					<FileJson />
+					settings.json
+				</Button>
+			</div>
 			{scope === "project" && cwd && <ProjectAliasGroup cwd={cwd} />}
 			{scope === "project" && <ProjectScopeNote />}
 			<GeneralDefaults />
+			<SettingsJsonEditor
+				open={jsonOpen}
+				onOpenChange={setJsonOpen}
+				target={target}
+				onSaved={() => void useSettings.getState().refreshSettings()}
+			/>
 		</>
 	);
 }

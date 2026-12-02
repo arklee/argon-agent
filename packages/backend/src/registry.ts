@@ -18,6 +18,7 @@ import type {
 	ProjectPiSettings,
 	ProjectPrefs,
 	SessionSummary,
+	SettingsConfigTarget,
 	SubagentInfo,
 	SubagentPresetInput,
 	ToolPresetInfo,
@@ -64,10 +65,14 @@ import { SessionIndex } from "./session-index.ts";
 import { SessionPrefs } from "./session-prefs.ts";
 import {
 	type ArgonSettingsStore,
+	readAuthText,
 	readPiSettings,
 	readProjectSettings,
+	readSettingsText,
+	writeAuthText,
 	writePiSettings,
 	writeProjectSettings,
+	writeSettingsText,
 } from "./settings.ts";
 import {
 	deleteUserAgent,
@@ -306,6 +311,29 @@ export class SessionRegistry {
 					}
 				: {}),
 		};
+	}
+
+	readSettingsText(target: SettingsConfigTarget): MethodResult<"settings.config.getText"> {
+		return readSettingsText(this.options.agentDir, target);
+	}
+
+	writeSettingsText(
+		target: SettingsConfigTarget,
+		text: string,
+		version: string,
+	): MethodResult<"settings.config.setText"> {
+		return writeSettingsText(this.options.agentDir, target, text, version);
+	}
+
+	readAuthText(): MethodResult<"auth.config.get"> {
+		return readAuthText(this.options.agentDir);
+	}
+
+	async writeAuthText(text: string, version: string): Promise<MethodResult<"auth.config.set">> {
+		const result = writeAuthText(this.options.agentDir, text, version);
+		await this.modelRuntime.refresh();
+		this.broadcast({ type: "providers_changed" });
+		return result;
 	}
 
 	async listExtensions(includeHidden = false): Promise<MethodResult<"extensions.list">> {

@@ -7,6 +7,7 @@ import {
 	ChevronUp,
 	Copy,
 	ExternalLink,
+	KeyRound,
 	Loader2,
 	MoreHorizontal,
 	Plus,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
+import { AuthJsonEditor, ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { ProviderEditor } from "@/components/settings/ProviderEditor";
 import { Group, Loading } from "@/components/settings/parts";
 import { Badge } from "@/components/ui/badge";
@@ -46,7 +47,7 @@ export function AccountsSection() {
 	const [query, setQuery] = useState("");
 	// `provider: undefined`: adding a new one. The key remounts the form for each opening.
 	const [editing, setEditing] = useState<{ provider?: ProviderInfo; key: number }>();
-	const [jsonOpen, setJsonOpen] = useState(false);
+	const [jsonEditor, setJsonEditor] = useState<"models" | "auth">();
 	const [removing, setRemoving] = useState<ProviderInfo>();
 	const actions: RowActions = {
 		edit: (provider) => setEditing({ provider, key: Date.now() }),
@@ -77,9 +78,23 @@ export function AccountsSection() {
 					<Plus />
 					{t("settings.accounts.addProvider")}
 				</Button>
-				<Button variant="ghost" size="sm" onClick={() => setJsonOpen(true)} title={t("settings.accounts.editJsonHint")}>
+				<Button
+					variant="ghost"
+					size="sm"
+					onClick={() => setJsonEditor("models")}
+					title={t("settings.accounts.editJsonHint")}
+				>
 					<Braces />
-					{t("settings.accounts.editJson")}
+					models.json
+				</Button>
+				<Button
+					variant="ghost"
+					size="sm"
+					onClick={() => setJsonEditor("auth")}
+					title={t("settings.accounts.editAuthJsonHint")}
+				>
+					<KeyRound />
+					auth.json
 				</Button>
 			</div>
 			{connected.length > 0 && (
@@ -107,11 +122,12 @@ export function AccountsSection() {
 					onOpenChange={(open) => !open && setEditing(undefined)}
 					onEditJson={() => {
 						setEditing(undefined);
-						setJsonOpen(true);
+						setJsonEditor("models");
 					}}
 				/>
 			)}
-			<ModelsJsonEditor open={jsonOpen} onOpenChange={setJsonOpen} />
+			<ModelsJsonEditor open={jsonEditor === "models"} onOpenChange={(open) => !open && setJsonEditor(undefined)} />
+			<AuthJsonEditor open={jsonEditor === "auth"} onOpenChange={(open) => !open && setJsonEditor(undefined)} />
 			<RemoveDialog provider={removing} onClose={() => setRemoving(undefined)} />
 		</>
 	);

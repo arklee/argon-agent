@@ -7,7 +7,7 @@ import { isOpenaiFeaturesMode } from "./openai-features.ts";
  * - Argon settings: $ARGON_HOME/settings.json (default permission mode, persisted "always allow" rules).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
@@ -21,11 +21,13 @@ import type {
 	ProjectPiSettings,
 	ProjectSettingsInfo,
 	ResourceSettings,
+	SettingsConfigTarget,
 	SubagentSettings,
 	ThinkingLevel,
 } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
+import { configVersion } from "./models-config.ts";
 import { canonicalProjectPath } from "./project-trust.ts";
 import { DEFAULT_PROXY_SETTING, parseProxySetting } from "./proxy-setting.ts";
 import { RequestError } from "./request-error.ts";
@@ -218,11 +220,11 @@ function withProjectFile(cwd: string, update: (data: Json) => void): void {
 	}
 }
 
-function lockWithRetry(path: string): () => void {
+function lockWithRetry(path: string, realpath = false): () => void {
 	for (let attempt = 1; ; attempt++) {
 		try {
-			// Same options as pi's FileSettingsStorage, so both lock the same file.
-			return lockfile.lockSync(path, { realpath: false });
+			// Match pi's FileSettingsStorage (`realpath: false`) and FileAuthStorageBackend (`realpath: true`).
+			return lockfile.lockSync(path, { realpath });
 		} catch (error) {
 			if ((error as { code?: string }).code !== "ELOCKED" || attempt >= 10) throw error;
 			const until = Date.now() + 20;
@@ -274,6 +276,116 @@ export function writeProjectSettings(
 				setPath(data, PROJECT_KEYS[key], value);
 			}
 		}
+	});
+}
+
+function settingsTargetPath(agentDir: string, target: SettingsConfigTarget): string {
+	if (target.scope === "global") return join(agentDir, "settings.json");
+	if (target.scope !== "project" || typeof target.cwd !== "string" || !target.cwd.trim()) {
+		throw new RequestError("bad_request", "Project scope requires cwd");
+	}
+	let isDir = false;
+	try {
+		isDir = statSync(target.cwd).isDirectory();
+	} catch {
+		isDir = false;
+	}
+	if (!isDir) throw new RequestError("bad_request", `Not a directory: ${target.cwd}`);
+	return projectSettingsPath(target.cwd);
+}
+
+function validateJsonObject(text: string, label: string): void {
+	let data: unknown;
+	try {
+		data = JSON.parse(text.replace(/^\uFEFF/, ""));
+	} catch (error) {
+		throw new RequestError("bad_request", `Invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	if (!data || typeof data !== "object" || Array.isArray(data)) {
+		throw new RequestError("bad_request", `${label} must hold a JSON object`);
+	}
+}
+
+function readJsonText(path: string, label: string): { path: string; text: string; version: string; error?: string } {
+	const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+	let error: string | undefined;
+	if (text.trim()) {
+		try {
+			validateJsonObject(text, label);
+		} catch (err) {
+			error = err instanceof Error ? err.message : String(err);
+		}
+	}
+	return { path, text, version: configVersion(text), ...(error ? { error } : {}) };
+}
+
+function writeJsonText(
+	path: string,
+	text: string,
+	version: string,
+	options: { label: string; mode?: number; dirMode?: number; lockRealpath?: boolean },
+): { version: string } {
+	if (typeof text !== "string") throw new RequestError("bad_request", `Expected ${options.label} text`);
+	validateJsonObject(text, options.label);
+	let created = false;
+	if (!existsSync(path)) {
+		if (configVersion("") !== version) {
+			throw new RequestError("conflict", `${options.label} changed since it was read`);
+		}
+		mkdirSync(dirname(path), { recursive: true, mode: options.dirMode });
+		try {
+			writeFileSync(path, "{}\n", { flag: "wx", mode: options.mode });
+			created = true;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
+	const release = lockWithRetry(path, options.lockRealpath);
+	try {
+		const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+		if (!created && configVersion(current) !== version) {
+			throw new RequestError("conflict", `${options.label} changed since it was read`);
+		}
+		writeFileSync(path, text, { encoding: "utf8", mode: options.mode });
+	} finally {
+		release();
+	}
+	return { version: configVersion(text) };
+}
+
+/** Read pi's global or project settings.json as raw text for the JSON editor. */
+export function readSettingsText(
+	agentDir: string,
+	target: SettingsConfigTarget,
+): { path: string; text: string; version: string; error?: string } {
+	return readJsonText(settingsTargetPath(agentDir, target), "settings.json");
+}
+
+/** Replace pi's global or project settings.json under pi's settings lock. */
+export function writeSettingsText(
+	agentDir: string,
+	target: SettingsConfigTarget,
+	text: string,
+	version: string,
+): { version: string } {
+	return writeJsonText(settingsTargetPath(agentDir, target), text, version, {
+		label: "settings.json",
+		lockRealpath: false,
+	});
+}
+
+/** Read pi's global auth.json as raw text for the JSON editor. */
+export function readAuthText(agentDir: string): { path: string; text: string; version: string; error?: string } {
+	return readJsonText(join(agentDir, "auth.json"), "auth.json");
+}
+
+/** Replace pi's global auth.json under pi's auth lock (mode 0600). */
+export function writeAuthText(agentDir: string, text: string, version: string): { version: string } {
+	return writeJsonText(join(agentDir, "auth.json"), text, version, {
+		label: "auth.json",
+		mode: 0o600,
+		dirMode: 0o700,
+		lockRealpath: true,
 	});
 }
 
