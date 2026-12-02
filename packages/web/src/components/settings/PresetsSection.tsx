@@ -322,8 +322,12 @@ function PresetEditorDialog({
 		const trimmedName = name.trim();
 		if (!trimmedId || !trimmedName) return;
 		const cleanSlots: Record<string, string> = {};
+		const defaultBySlot = new Map(selectedMode?.promptSlots.map((s) => [s.id, (s.defaultText ?? "").trim()]) ?? []);
 		for (const [k, v] of Object.entries(slots)) {
-			if (v.trim()) cleanSlots[k] = v;
+			const trimmed = v.trim();
+			if (!trimmed) continue;
+			if (defaultBySlot.has(k) && trimmed === defaultBySlot.get(k)) continue;
+			cleanSlots[k] = v;
 		}
 		const hasPrompt = Object.keys(cleanSlots).length > 0 || Boolean(forcePrompt.trim());
 		const providers = splitCsv(providersText);
@@ -442,24 +446,50 @@ function PresetEditorDialog({
 							<p className="text-xs text-muted-foreground">{t("settings.presets.modeOwnsPrompt")}</p>
 						) : (
 							<>
-								{selectedMode.promptSlots.map((slot) => (
-									<div key={slot.id} className="space-y-1">
-										<label htmlFor={`preset-slot-${slot.id}`} className="text-xs font-medium">
-											{slotLabel(slot, t)}
-										</label>
-										{slotDescription(slot, t) && (
-											<p className="text-xs text-muted-foreground">{slotDescription(slot, t)}</p>
-										)}
-										<Textarea
-											id={`preset-slot-${slot.id}`}
-											rows={3}
-											value={slots[slot.id] ?? ""}
-											onChange={(e) => setSlots((prev) => ({ ...prev, [slot.id]: e.target.value }))}
-											placeholder={slot.defaultText ?? t("settings.presets.slotPlaceholder")}
-											className="font-mono text-xs"
-										/>
-									</div>
-								))}
+								{selectedMode.promptSlots.map((slot) => {
+									const defaultText = slot.defaultText ?? "";
+									const value = slots[slot.id] ?? defaultText;
+									const isModified = value.trim() !== defaultText.trim();
+									return (
+										<div key={slot.id} className="space-y-1">
+											<div className="flex items-center justify-between gap-2">
+												<label htmlFor={`preset-slot-${slot.id}`} className="text-xs font-medium">
+													{slotLabel(slot, t)}
+												</label>
+												{isModified ? (
+													<button
+														type="button"
+														onClick={() =>
+															setSlots((prev) => {
+																const next = { ...prev };
+																delete next[slot.id];
+																return next;
+															})
+														}
+														className="text-[11px] text-muted-foreground hover:text-foreground"
+													>
+														{t("settings.presets.resetSlot")}
+													</button>
+												) : defaultText ? (
+													<span className="text-[11px] text-muted-foreground">
+														{t("settings.presets.slotUsingDefault")}
+													</span>
+												) : null}
+											</div>
+											{slotDescription(slot, t) && (
+												<p className="text-xs text-muted-foreground">{slotDescription(slot, t)}</p>
+											)}
+											<Textarea
+												id={`preset-slot-${slot.id}`}
+												rows={defaultText ? 5 : 3}
+												value={value}
+												onChange={(e) => setSlots((prev) => ({ ...prev, [slot.id]: e.target.value }))}
+												placeholder={t("settings.presets.slotPlaceholder")}
+												className="font-mono text-xs"
+											/>
+										</div>
+									);
+								})}
 
 								{selectedMode.allowForcePrompt && (
 									<div className="pt-1">

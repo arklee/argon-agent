@@ -15,12 +15,21 @@ export interface ToolPreset extends ToolPresetInfo {
 	codemodeMode?: "on" | "only";
 }
 
+export const DEFAULT_PREAMBLE_TEXT = [
+	"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+	"",
+	"Guidelines:",
+	"- Be concise in your responses",
+	"- Show file paths clearly when working with files",
+].join("\n");
+
 export const STANDARD_PROMPT_SLOTS: readonly ModePromptSlot[] = [
 	{
 		id: "preamble",
 		label: "System prompt",
 		description: "Replaces pi's default opening instructions while keeping AGENTS.md, skills, and tool guidelines.",
 		target: "customPrompt",
+		defaultText: DEFAULT_PREAMBLE_TEXT,
 	},
 	{
 		id: "append",

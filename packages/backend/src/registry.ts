@@ -2,7 +2,7 @@
  * Registry of loaded sessions plus backend-wide pi services (shared ModelRuntime).
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
@@ -352,7 +352,29 @@ export class SessionRegistry {
 		const session =
 			(sessionId ? this.sessions.get(sessionId) : undefined) ??
 			[...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
-		const modes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
+		const rawModes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
+		const readOptional = (file: string): string | undefined => {
+			try {
+				if (!existsSync(file)) return undefined;
+				const text = readFileSync(file, "utf8").trim();
+				return text || undefined;
+			} catch {
+				return undefined;
+			}
+		};
+		const systemMd = readOptional(join(this.options.agentDir, "SYSTEM.md"));
+		const appendMd = readOptional(join(this.options.agentDir, "APPEND_SYSTEM.md"));
+		const modes =
+			systemMd || appendMd
+				? rawModes.map((mode) => ({
+						...mode,
+						promptSlots: mode.promptSlots.map((slot) => {
+							if (slot.id === "preamble" && systemMd) return { ...slot, defaultText: systemMd };
+							if (slot.id === "append" && appendMd) return { ...slot, defaultText: appendMd };
+							return slot;
+						}),
+					}))
+				: rawModes;
 		const tools = session ? session.getAvailableTools() : [...FALLBACK_TOOLS];
 		return {
 			presets: this.presetStore.list(modes),
