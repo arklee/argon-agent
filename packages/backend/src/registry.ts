@@ -581,8 +581,8 @@ export class SessionRegistry {
 			this.broadcast({ type: "sessions_changed" });
 			return;
 		}
-		const known = (await this.sessionIndex.list()).some((info) => info.path === sessionPath);
-		if (!known) throw new NotFoundError(`Not a known session: ${sessionPath}`);
+		const info = (await this.sessionIndex.list()).find((item) => item.path === sessionPath);
+		if (!info) throw new NotFoundError(`Not a known session: ${sessionPath}`);
 		for (const session of [...this.sessions.values()]) {
 			if (session.sessionPath === sessionPath) {
 				if (session.isRunning) await session.abort();
@@ -591,6 +591,7 @@ export class SessionRegistry {
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
 		await unlink(sessionPath);
+		if (info.id) await unlink(join(this.options.argonHome, "traces", `${info.id}.jsonl`)).catch(() => undefined);
 		this.sessionIndex.invalidate();
 		await this.prefs.forget(sessionPath);
 		void this.uploadsGc.cleanDeletedSession(uploadKeys);
@@ -606,10 +607,10 @@ export class SessionRegistry {
 		return { sessionPath: target.sessionPath ?? "", text };
 	}
 
-	/** New session with a copy of the current branch. */
-	async clone(sessionId: string): Promise<{ sessionPath: string }> {
+	/** New session with a copy of the current branch (or a specified leaf). */
+	async clone(sessionId: string, leafId?: string): Promise<{ sessionPath: string }> {
 		const source = this.require(sessionId);
-		const path = source.branchToNewFile(source.leafId);
+		const path = source.branchToNewFile(leafId ?? source.leafId);
 		const target = path ? await this.open(path) : await this.emptyCopyOf(source);
 		return { sessionPath: target.sessionPath ?? "" };
 	}
@@ -877,6 +878,7 @@ export class SessionRegistry {
 		const session = await ManagedSession.load(target, {
 			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
+			tracesDir: join(this.options.argonHome, "traces"),
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,
 			presetStore: this.presetStore,

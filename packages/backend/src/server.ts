@@ -106,6 +106,10 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.switchBranch": "exclusive",
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
+	"sessions.getTree": "exclusive",
+	"sessions.navigateTree": "exclusive",
+	"sessions.setEntryLabel": "exclusive",
+	"sessions.getEntryTrace": "exclusive",
 	"providers.list": "free",
 	"providers.accountUsage": "free",
 	"providers.checkin": "free",
@@ -444,8 +448,17 @@ export function createHandlers(
 		},
 		"sessions.clone": async (params) => {
 			requireWritable(params.sessionId);
-			return registry.clone(params.sessionId);
+			return registry.clone(params.sessionId, params.leafId);
 		},
+		"sessions.getTree": async (params) => registry.require(params.sessionId).getTree(),
+		"sessions.navigateTree": async (params) => requireWritable(params.sessionId).navigateToEntry(params),
+		"sessions.setEntryLabel": async (params) => {
+			requireWritable(params.sessionId).setEntryLabel(params.entryId, params.label);
+			return empty;
+		},
+		"sessions.getEntryTrace": async (params) => ({
+			trace: registry.require(params.sessionId).getEntryTrace(params.entryId),
+		}),
 		"auth.config.get": async () => registry.readAuthText(),
 		"auth.config.set": ({ text, version }) => registry.writeAuthText(text, version),
 		"models.config.get": () => registry.modelsConfig.get(),
@@ -715,6 +728,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents",
 						"subagents.manage",
 						"providers.account",
+						"sessions.tree",
+						"sessions.trace",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

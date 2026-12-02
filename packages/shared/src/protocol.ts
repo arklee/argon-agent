@@ -48,6 +48,11 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "subagents.manage": creating, editing, and deleting/resetting user subagent presets (`subagents.save`, `subagents.delete`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
+ * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
+ *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
+ *   specific leaf (`sessions.clone { leafId }`).
+ * - "sessions.trace": per-LLM-call HTTP request/response trace inspection (`sessions.getEntryTrace`,
+ *   `SessionTreeStep.hasTrace`).
  */
 export type Capability =
 	| "packages.manage"
@@ -65,7 +70,9 @@ export type Capability =
 	| "ui.extensions.global"
 	| "subagents"
 	| "subagents.manage"
-	| "providers.account";
+	| "providers.account"
+	| "sessions.tree"
+	| "sessions.trace";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -508,6 +515,102 @@ export interface BranchPoint {
 	/** 0-based position among the sibling user messages, oldest first. */
 	index: number;
 	count: number;
+}
+
+export type SessionTreeStepKind = "user" | "llm_call" | "tool_result" | "compaction" | "branch_summary" | "custom";
+
+/** One granular entry inside a folded SessionTreeNode (1:1 with a raw session entry). */
+export interface SessionTreeStep {
+	entryId: string;
+	kind: SessionTreeStepKind;
+	timestamp: number;
+	label?: string;
+	preview: string;
+	fullText?: string;
+	model?: string;
+	toolNames?: string[];
+	toolCallCount?: number;
+	isError?: boolean;
+	aborted?: boolean;
+	usage?: UsageInfo;
+	/** Reserved for Phase 2 Request/Trace Inspector. */
+	hasTrace?: boolean;
+}
+
+export type SessionTreeNodeKind = "turn" | "compaction" | "branch_summary" | "entry";
+
+/** Projected visual node in the session tree (a folded turn, a branch split, or a milestone). */
+export interface SessionTreeNode {
+	id: string;
+	parentId: string | null;
+	childIds: string[];
+	kind: SessionTreeNodeKind;
+	entryIds: string[];
+	headEntryId: string;
+	tailEntryId: string;
+	userEntryId?: string;
+	timestamp: number;
+	label?: string;
+	userPreview?: string;
+	assistantPreview?: string;
+	toolCallCount: number;
+	llmCallCount: number;
+	model?: string;
+	totalUsage?: UsageInfo;
+	isError?: boolean;
+	aborted?: boolean;
+	steps: SessionTreeStep[];
+	isOnActivePath: boolean;
+	isActiveLeaf: boolean;
+}
+
+export interface SessionTreeSnapshot {
+	sessionId: string;
+	activeLeafId: string | null;
+	rootIds: string[];
+	nodes: SessionTreeNode[];
+	branchCount: number;
+}
+
+export interface TraceContextMessage {
+	index: number;
+	role: string;
+	preview: string;
+	fullText?: string;
+	chars: number;
+	toolNames?: string[];
+	isNew: boolean;
+}
+
+export interface TraceToolSummary {
+	name: string;
+	description?: string;
+	schemaChars: number;
+}
+
+export interface TraceSizeBreakdown {
+	systemChars: number;
+	toolsChars: number;
+	historyChars: number;
+	newMessagesChars: number;
+	totalChars: number;
+}
+
+/** Captured model request/response trace for one `llm_call` session entry (`sessions.trace`). */
+export interface EntryTrace {
+	entryId: string;
+	timestamp: number;
+	provider?: string;
+	model?: string;
+	status?: number;
+	responseHeaders?: Record<string, string>;
+	usage?: UsageInfo;
+	systemPrompt?: string;
+	tools: TraceToolSummary[];
+	contextMessages: TraceContextMessage[];
+	breakdown: TraceSizeBreakdown;
+	payloadJson?: string;
+	payloadTruncated?: boolean;
 }
 
 /** Per-environment project preferences, stored on the backend. */
@@ -1765,8 +1868,32 @@ export interface Methods {
 	 * sessions.open) and the message text, for the composer.
 	 */
 	"sessions.fork": { params: { sessionId: string; itemId: string }; result: { sessionPath: string; text: string } };
-	/** New session with a copy of the current branch (pi's /clone). */
-	"sessions.clone": { params: { sessionId: string }; result: { sessionPath: string } };
+	/** New session with a copy of the current branch (or ending at `leafId`). */
+	"sessions.clone": { params: { sessionId: string; leafId?: string }; result: { sessionPath: string } };
+	/** Projected session tree for the visual mind-map view (`sessions.tree` capability). */
+	"sessions.getTree": { params: { sessionId: string }; result: SessionTreeSnapshot };
+	/** Navigate the session tree to `targetId` (or its latest leaf when `toLatestLeaf` is true). Idle sessions only. */
+	"sessions.navigateTree": {
+		params: {
+			sessionId: string;
+			targetId: string;
+			toLatestLeaf?: boolean;
+			summarize?: boolean;
+			customInstructions?: string;
+			label?: string;
+		};
+		result: { cancelled: boolean; editorText?: string; activeLeafId: string | null };
+	};
+	/** Set or clear a bookmark label on a session entry (`sessions.tree` capability). */
+	"sessions.setEntryLabel": {
+		params: { sessionId: string; entryId: string; label?: string };
+		result: Record<string, never>;
+	};
+	/** Fetch the captured LLM request/response trace for a session entry (`sessions.trace` capability). */
+	"sessions.getEntryTrace": {
+		params: { sessionId: string; entryId: string };
+		result: { trace: EntryTrace | null };
+	};
 	"providers.list": { params: Record<string, never>; result: { providers: ProviderInfo[] } };
 	/** Read plan, quota windows, resets and credits of a signed-in plugin provider (`providers.account`). */
 	"providers.accountUsage": { params: { providerId: string }; result: { usage: ProviderAccountUsage } };

@@ -11,6 +11,7 @@ import {
 	type AgentPreset,
 	type AvailableToolInfo,
 	type ConnectionState,
+	type EntryTrace,
 	type EnvironmentInfo,
 	type ImageData,
 	type InteractionResponse,
@@ -24,6 +25,7 @@ import {
 	SessionMirror,
 	type SessionState,
 	type SessionSummary,
+	type SessionTreeSnapshot,
 	type ThinkingLevel,
 	type ToolPresetId,
 	type ToolPresetInfo,
@@ -73,6 +75,14 @@ interface AppState {
 	deleteSession(summary: SessionSummary): Promise<void>;
 	forkMessage(sessionId: string, itemId: string): Promise<void>;
 	switchBranch(sessionId: string, itemId: string, direction: -1 | 1): Promise<void>;
+	getSessionTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
+	navigateSessionTree(
+		sessionId: string,
+		params: { targetId: string; toLatestLeaf?: boolean },
+	): Promise<{ cancelled: boolean; editorText?: string } | undefined>;
+	setTreeEntryLabel(sessionId: string, entryId: string, label?: string): Promise<boolean>;
+	cloneBranch(sessionId: string, leafId: string): Promise<void>;
+	getEntryTrace(sessionId: string, entryId: string): Promise<EntryTrace | null>;
 	models: ModelInfo[];
 	toolPresets: ToolPresetInfo[];
 	agentModes: AgentModeInfo[];
@@ -676,6 +686,81 @@ export const useApp = create<AppState>((set, get) => ({
 		await getClient()
 			.request("sessions.switchBranch", { sessionId, itemId, direction })
 			.catch((e) => toast.error(errorMessage(e)));
+	},
+	async getSessionTree(sessionId) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return undefined;
+				sessionId = loaded;
+			}
+			return await getClient().request("sessions.getTree", { sessionId });
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return undefined;
+		}
+	},
+	async navigateSessionTree(sessionId, params) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return undefined;
+				sessionId = loaded;
+			}
+			const result = await getClient().request("sessions.navigateTree", { sessionId, ...params });
+			if (!result.cancelled && result.editorText !== undefined) {
+				set((s) => ({
+					composerDrafts: { ...s.composerDrafts, [sessionId]: result.editorText! },
+				}));
+			}
+			return result;
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return undefined;
+		}
+	},
+	async setTreeEntryLabel(sessionId, entryId, label) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return false;
+				sessionId = loaded;
+			}
+			await getClient().request("sessions.setEntryLabel", { sessionId, entryId, label });
+			return true;
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return false;
+		}
+	},
+	async cloneBranch(sessionId, leafId) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return;
+				sessionId = loaded;
+			}
+			const { sessionPath } = await getClient().request("sessions.clone", { sessionId, leafId });
+			await activatePath(sessionPath);
+		} catch (e) {
+			toast.error(errorMessage(e));
+		}
+	},
+	async getEntryTrace(sessionId, entryId) {
+		try {
+			const c = getClient();
+			if (!c.hasCapability("sessions.trace")) return null;
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return null;
+				sessionId = loaded;
+			}
+			const { trace } = await c.request("sessions.getEntryTrace", { sessionId, entryId });
+			return trace;
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return null;
+		}
 	},
 	async sendPrompt(text, streamingBehavior, images) {
 		try {

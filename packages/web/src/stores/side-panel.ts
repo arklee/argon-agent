@@ -6,7 +6,7 @@ import { create } from "zustand";
  * per browser, kept in localStorage like the sidebar; what each tab shows is keyed by the active session's cwd.
  */
 /** Built-in tab ids; extensions add their own through the sidePanel.tab slot (decisions D28). */
-export type SidePanelTabId = "files" | "git" | "terminal" | "subagents" | (string & {});
+export type SidePanelTabId = "files" | "git" | "terminal" | "subagents" | "tree" | (string & {});
 
 /** A file shown in the files tab (decisions D22). `target` is passed to fs.readFile as is. */
 export interface OpenFile {
@@ -78,6 +78,8 @@ function write(state: Stored): void {
 
 interface SidePanelState extends Stored {
 	byCwd: Record<string, CwdPanelState>;
+	treeExpandedSessionId?: string;
+	setTreeExpanded(sessionId?: string): void;
 	setOpen(open: boolean): void;
 	toggle(): void;
 	/** Open the panel on `tab`. */
@@ -113,6 +115,8 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 	return {
 		...read(),
 		byCwd: {},
+		treeExpandedSessionId: undefined,
+		setTreeExpanded: (treeExpandedSessionId) => set({ treeExpandedSessionId }),
 		setOpen: (open) => update({ open }),
 		toggle: () => update({ open: !get().open }),
 		show: (tab) => update({ open: true, tab }),
