@@ -16,7 +16,6 @@ import {
 	Play,
 	RotateCcw,
 	Scan,
-	Sparkles,
 	Tag,
 	X,
 	ZoomIn,
@@ -34,6 +33,8 @@ import {
 	TurnTimeline,
 	UsageSummaryGrid,
 } from "@/components/SessionTreeDetails";
+import { SessionTreeRail } from "@/components/SessionTreeRail";
+import { TreeNodeHoverCard, useTreeHoverPreview } from "@/components/TreeNodeHoverCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatTokens } from "@/lib/format";
@@ -50,13 +51,16 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import {
-	TREE_AUTO_HORIZONTAL_BREAKPOINT,
-	TREE_CANVAS_MIN_HEIGHT,
-	TREE_CANVAS_MIN_WIDTH,
 	TREE_INSPECTOR_DEFAULT_HEIGHT,
 	TREE_INSPECTOR_DEFAULT_WIDTH,
 	TREE_INSPECTOR_MIN_HEIGHT,
 	TREE_INSPECTOR_MIN_WIDTH,
+	TREE_RAIL_ENTER_HEIGHT,
+	TREE_RAIL_ENTER_WIDTH,
+	TREE_RAIL_EXIT_HEIGHT,
+	TREE_RAIL_EXIT_WIDTH,
+	TREE_RAIL_MIN_HEIGHT,
+	TREE_RAIL_MIN_WIDTH,
 	useTreeView,
 } from "@/stores/tree-view";
 
@@ -97,6 +101,7 @@ export function SessionTreeView({ session }: { session: SessionState }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 	const [resizing, setResizing] = useState(false);
+	const [railMode, setRailMode] = useState(false);
 
 	const inspectorDock = useTreeView((s) => s.inspectorDock);
 	const inspectorWidth = useTreeView((s) => s.inspectorWidth);
@@ -120,65 +125,91 @@ export function SessionTreeView({ session }: { session: SessionState }) {
 		return () => observer.disconnect();
 	}, []);
 
-	const resolvedDock: "bottom" | "right" =
-		inspectorDock === "bottom"
-			? "bottom"
-			: inspectorDock === "right"
-				? "right"
-				: containerSize.width >= TREE_AUTO_HORIZONTAL_BREAKPOINT
-					? "right"
-					: "bottom";
-
-	const maxBottomHeight =
-		containerSize.height > 0 ? Math.max(TREE_INSPECTOR_MIN_HEIGHT, containerSize.height - TREE_CANVAS_MIN_HEIGHT) : 480;
+	const maxBottomHeight = containerSize.height > 0 ? Math.max(160, containerSize.height - TREE_RAIL_MIN_HEIGHT) : 480;
+	const minBottomHeight = Math.min(TREE_INSPECTOR_MIN_HEIGHT, maxBottomHeight);
 	const clampedHeight = Math.min(
 		maxBottomHeight,
-		Math.max(TREE_INSPECTOR_MIN_HEIGHT, inspectorHeight ?? TREE_INSPECTOR_DEFAULT_HEIGHT),
+		Math.max(minBottomHeight, inspectorHeight ?? TREE_INSPECTOR_DEFAULT_HEIGHT),
 	);
 
-	const maxRightWidth = containerSize.width > 0 ? Math.max(180, containerSize.width - TREE_CANVAS_MIN_WIDTH) : 440;
+	const maxRightWidth = containerSize.width > 0 ? Math.max(180, containerSize.width - TREE_RAIL_MIN_WIDTH) : 440;
 	const minRightWidth = Math.min(TREE_INSPECTOR_MIN_WIDTH, maxRightWidth);
 	const clampedWidth = Math.min(maxRightWidth, Math.max(minRightWidth, inspectorWidth ?? TREE_INSPECTOR_DEFAULT_WIDTH));
+
+	// Switch between full canvas and compact Git-graph rail with hysteresis to avoid flicker near the threshold.
+	useEffect(() => {
+		if (!hasSelectedNode) {
+			setRailMode(false);
+			return;
+		}
+		if (inspectorDock === "right") {
+			if (containerSize.width <= 0) return;
+			const canvasWidth = containerSize.width - clampedWidth;
+			setRailMode((prev) => {
+				if (canvasWidth < TREE_RAIL_ENTER_WIDTH) return true;
+				if (canvasWidth >= TREE_RAIL_EXIT_WIDTH) return false;
+				return prev;
+			});
+		} else {
+			if (containerSize.height <= 0) return;
+			const canvasHeight = containerSize.height - clampedHeight;
+			setRailMode((prev) => {
+				if (canvasHeight < TREE_RAIL_ENTER_HEIGHT) return true;
+				if (canvasHeight >= TREE_RAIL_EXIT_HEIGHT) return false;
+				return prev;
+			});
+		}
+	}, [hasSelectedNode, inspectorDock, containerSize.width, containerSize.height, clampedWidth, clampedHeight]);
+
+	const isRightDock = inspectorDock === "right";
 
 	return (
 		<div
 			ref={containerRef}
 			className={cn(
 				"flex min-h-0 flex-1 overflow-hidden",
-				resolvedDock === "right" ? "flex-row" : "flex-col",
+				isRightDock ? "flex-row" : "flex-col",
 				resizing && "select-none",
 			)}
 		>
-			<SessionTreeCanvas session={session} expanded={false} />
+			{railMode && hasSelectedNode ? (
+				<SessionTreeRail
+					session={session}
+					orientation={isRightDock ? "vertical" : "horizontal"}
+					disabledHover={resizing}
+				/>
+			) : (
+				<SessionTreeCanvas session={session} expanded={false} disabledHover={resizing} />
+			)}
 
 			{hasSelectedNode && (
 				<>
 					<TreeResizeHandle
-						orientation={resolvedDock === "right" ? "vertical" : "horizontal"}
+						orientation={isRightDock ? "vertical" : "horizontal"}
 						label={t("tree.resizeInspector")}
-						size={resolvedDock === "right" ? clampedWidth : clampedHeight}
-						min={resolvedDock === "right" ? minRightWidth : TREE_INSPECTOR_MIN_HEIGHT}
+						size={isRightDock ? clampedWidth : clampedHeight}
+						min={isRightDock ? minRightWidth : minBottomHeight}
 						onResizingChange={setResizing}
 						onReset={() => {
-							if (resolvedDock === "right") setInspectorWidth(undefined);
+							if (isRightDock) setInspectorWidth(undefined);
 							else setInspectorHeight(undefined);
 						}}
 						onResize={(next) => {
-							if (resolvedDock === "right") {
+							if (isRightDock) {
 								setInspectorWidth(Math.round(Math.min(maxRightWidth, Math.max(minRightWidth, next))));
 							} else {
-								setInspectorHeight(Math.round(Math.min(maxBottomHeight, Math.max(TREE_INSPECTOR_MIN_HEIGHT, next))));
+								setInspectorHeight(Math.round(Math.min(maxBottomHeight, Math.max(minBottomHeight, next))));
 							}
 						}}
 					/>
 					<div
-						style={resolvedDock === "right" ? { width: clampedWidth } : { height: clampedHeight }}
+						style={isRightDock ? { width: clampedWidth } : { height: clampedHeight }}
 						className={cn(
 							"flex min-h-0 min-w-0 shrink-0 flex-col bg-background",
-							resolvedDock === "right" ? "border-l" : "border-t",
+							isRightDock ? "border-l" : "border-t",
 						)}
 					>
-						<SessionTreeInspector session={session} showDockControls resolvedDock={resolvedDock} />
+						<SessionTreeInspector session={session} showDockControls />
 					</div>
 				</>
 			)}
@@ -280,7 +311,15 @@ function TreeResizeHandle({
 	);
 }
 
-function SessionTreeCanvas({ session, expanded }: { session: SessionState; expanded: boolean }) {
+function SessionTreeCanvas({
+	session,
+	expanded,
+	disabledHover = false,
+}: {
+	session: SessionState;
+	expanded: boolean;
+	disabledHover?: boolean;
+}) {
 	const { t } = useTranslation();
 	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 
@@ -296,6 +335,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 
 	const [hoveredNodeId, setHoveredNodeId] = useState<string>();
 	const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
+	const { preview, scheduleOpen, scheduleClose, cancelClose, cancelAndClose } = useTreeHoverPreview(disabledHover);
 
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
@@ -401,6 +441,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 		if (!viewportEl) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
+			cancelAndClose();
 			const deltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
 			if (deltaY === 0) return;
 			const rect = viewportEl.getBoundingClientRect();
@@ -420,7 +461,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 		};
 		viewportEl.addEventListener("wheel", onWheel, { passive: false });
 		return () => viewportEl.removeEventListener("wheel", onWheel);
-	}, [viewportEl]);
+	}, [viewportEl, cancelAndClose]);
 
 	// Escape clears selection first, or exits expanded main view.
 	useEffect(() => {
@@ -441,6 +482,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 	}, [selectedNodeId, selectNode, expanded, setTreeExpanded]);
 
 	const handleSelectNode = (node: SessionTreeNode, stepId?: string) => {
+		cancelAndClose();
 		selectNode(node.id, stepId);
 		if (expanded) {
 			useSidePanel.getState().show("tree");
@@ -503,6 +545,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 				if (e.button !== 0) return;
 				const target = e.target as HTMLElement;
 				if (target.closest("[data-tree-node]") || target.closest("[data-tree-controls]")) return;
+				cancelAndClose();
 				e.currentTarget.setPointerCapture(e.pointerId);
 				dragRef.current = {
 					pointerId: e.pointerId,
@@ -520,6 +563,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 				const dy = e.clientY - drag.startY;
 				if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
 				if (drag.moved) {
+					cancelAndClose();
 					setTransform((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }));
 				}
 			}}
@@ -653,12 +697,28 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 						selected={selectedNodeId === item.node.id}
 						selectedStepId={selectedNodeId === item.node.id ? selectedStepId : undefined}
 						hoveredPath={hoveredAncestors.has(item.node.id)}
-						onHover={(hover) => setHoveredNodeId(hover ? item.node.id : undefined)}
+						onHover={(hover, el) => {
+							if (hover) {
+								setHoveredNodeId(item.node.id);
+								if (el) scheduleOpen(item.node, el);
+							} else {
+								setHoveredNodeId((prev) => (prev === item.node.id ? undefined : prev));
+								scheduleClose();
+							}
+						}}
 						onSelect={(stepId) => handleSelectNode(item.node, stepId)}
 						onToggleExpand={() => toggleNodeExpanded(item.node.id)}
 					/>
 				))}
 			</div>
+
+			<TreeNodeHoverCard
+				preview={preview}
+				preferredSide="right"
+				onMouseEnter={cancelClose}
+				onMouseLeave={scheduleClose}
+				onSelectStep={(node, stepId) => handleSelectNode(node, stepId)}
+			/>
 		</div>
 	);
 }
@@ -666,12 +726,10 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 function SessionTreeInspector({
 	session,
 	showDockControls = false,
-	resolvedDock,
 	inSidePanelForExpanded = false,
 }: {
 	session: SessionState;
 	showDockControls?: boolean;
-	resolvedDock?: "bottom" | "right";
 	inSidePanelForExpanded?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -862,25 +920,6 @@ function SessionTreeInspector({
 							aria-label={t("tree.dock.label")}
 							className="flex items-center rounded-md border bg-muted/40 p-0.5"
 						>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-xs"
-								title={t("tree.dock.auto", {
-									mode: resolvedDock === "right" ? t("tree.dock.right") : t("tree.dock.bottom"),
-								})}
-								aria-label={t("tree.dock.auto", {
-									mode: resolvedDock === "right" ? t("tree.dock.right") : t("tree.dock.bottom"),
-								})}
-								aria-pressed={inspectorDock === "auto"}
-								onClick={() => setInspectorDock("auto")}
-								className={cn(
-									"size-5 rounded-sm",
-									inspectorDock === "auto" && "bg-background text-foreground shadow-2xs",
-								)}
-							>
-								<Sparkles className="size-3" />
-							</Button>
 							<Button
 								type="button"
 								variant="ghost"
@@ -1115,7 +1154,7 @@ function TreeNodeCard({
 	selected: boolean;
 	selectedStepId?: string;
 	hoveredPath: boolean;
-	onHover: (hover: boolean) => void;
+	onHover: (hover: boolean, el?: HTMLElement) => void;
 	onSelect: (stepId?: string) => void;
 	onToggleExpand: () => void;
 }) {
@@ -1131,7 +1170,7 @@ function TreeNodeCard({
 				tabIndex={0}
 				aria-selected={selected}
 				style={{ left: x, top: y, width, height }}
-				onMouseEnter={() => onHover(true)}
+				onMouseEnter={(e) => onHover(true, e.currentTarget)}
 				onMouseLeave={() => onHover(false)}
 				onClick={() => onSelect(undefined)}
 				onKeyDown={(e) => {
@@ -1181,7 +1220,7 @@ function TreeNodeCard({
 			tabIndex={0}
 			aria-selected={selected}
 			style={{ left: x, top: y, width, height }}
-			onMouseEnter={() => onHover(true)}
+			onMouseEnter={(e) => onHover(true, e.currentTarget)}
 			onMouseLeave={() => onHover(false)}
 			onClick={() => onSelect(undefined)}
 			onKeyDown={(e) => {

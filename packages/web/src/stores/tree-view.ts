@@ -2,18 +2,20 @@ import type { SessionTreeSnapshot } from "@argon/shared";
 import { create } from "zustand";
 import { useApp } from "@/stores/app";
 
-export type TreeInspectorDock = "auto" | "bottom" | "right";
+export type TreeInspectorDock = "bottom" | "right";
 export type TreeInspectorTab = "overview" | "steps" | "context" | "raw";
 
 export const TREE_INSPECTOR_DEFAULT_WIDTH = 360;
 export const TREE_INSPECTOR_MIN_WIDTH = 260;
-export const TREE_CANVAS_MIN_WIDTH = 220;
+export const TREE_RAIL_MIN_WIDTH = 52;
+export const TREE_RAIL_ENTER_WIDTH = 160;
+export const TREE_RAIL_EXIT_WIDTH = 200;
 
 export const TREE_INSPECTOR_DEFAULT_HEIGHT = 320;
 export const TREE_INSPECTOR_MIN_HEIGHT = 180;
-export const TREE_CANVAS_MIN_HEIGHT = 160;
-
-export const TREE_AUTO_HORIZONTAL_BREAKPOINT = 672;
+export const TREE_RAIL_MIN_HEIGHT = 52;
+export const TREE_RAIL_ENTER_HEIGHT = 120;
+export const TREE_RAIL_EXIT_HEIGHT = 160;
 
 const storageKey = "argon.treeView";
 
@@ -26,10 +28,8 @@ interface Stored {
 function read(): Stored {
 	try {
 		const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
-		const dock =
-			raw.inspectorDock === "auto" || raw.inspectorDock === "bottom" || raw.inspectorDock === "right"
-				? raw.inspectorDock
-				: "auto";
+		const dock: TreeInspectorDock =
+			raw.inspectorDock === "bottom" || raw.inspectorDock === "right" ? raw.inspectorDock : "right";
 		const width =
 			typeof raw.inspectorWidth === "number" && Number.isFinite(raw.inspectorWidth)
 				? Math.max(TREE_INSPECTOR_MIN_WIDTH, raw.inspectorWidth)
@@ -40,7 +40,7 @@ function read(): Stored {
 				: undefined;
 		return { inspectorDock: dock, inspectorWidth: width, inspectorHeight: height };
 	} catch {
-		return { inspectorDock: "auto" };
+		return { inspectorDock: "right" };
 	}
 }
 
