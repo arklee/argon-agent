@@ -786,10 +786,10 @@ function SessionTreeInspector({
 	const handleJumpHere = async () => {
 		if (!canMutate) return;
 		setBusy(true);
-		const toLatestLeaf = !selectedNode.isOnActivePath && selectedNode.childIds.length > 0;
+		const targetId = selectedStep && selectedStep.kind !== "user" ? selectedStep.entryId : selectedNode.tailEntryId;
 		const res = await navigateSessionTree(session.sessionId, {
-			targetId: selectedNode.tailEntryId,
-			toLatestLeaf,
+			targetId,
+			toLatestLeaf: false,
 		});
 		setBusy(false);
 		if (res && !res.cancelled) finishMutation(false);
