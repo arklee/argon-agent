@@ -365,9 +365,12 @@ it("preserves the maintenance classification of every existing protocol method",
 		"extensions.globalUi",
 		"settings.get",
 		"projects.list",
+		"resources.list",
+		"resources.readText",
 	]);
 	for (const [method, mode] of Object.entries(PACKAGE_LOCK)) {
-		const previouslyBlocked = /^(sessions|extensions|settings|projects|mcp)\./.test(method) && !free.has(method);
+		const previouslyBlocked =
+			/^(sessions|extensions|settings|projects|mcp|resources)\./.test(method) && !free.has(method);
 		expect(mode, method).toBe(previouslyBlocked ? "exclusive" : "free");
 	}
 });

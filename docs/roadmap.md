@@ -85,6 +85,7 @@
 - [x] 项目信任（project trust）流程：信任未决的项目先按不信任加载，对话区顶部横幅询问（信任 / 信任上级目录 / 仅本次 / 不信任），顶栏盾牌图标可随时更改；`projects.setTrust` 会重新加载受影响的会话（运行中的等本轮结束）。见 decisions D11
 - [x] 在 GUI 中展示扩展加载诊断（diagnostics）和扩展错误：`SessionState.diagnostics`，顶栏警告图标显示数量，弹层列出来源、信息和路径
 - [x] 更丰富地渲染扩展 widget：`SessionState.widgets` 记录 key、行和位置（输入框上方或下方），组件型 widget 由 backend 以 100 列无头渲染成文本（剥离 ANSI，`requestRender` 时重绘）；`setWorkingMessage` 替换“正在处理”提示
+- [x] pi 原生资源管理（设置 → 技能与资源）：支持全局（`$ARGON_HOME/agent`）与项目（`<cwd>`）作用域下 `AGENTS.md` / `CLAUDE.md` 上下文文件链查看、创建、编辑与删除（上级目录只读），Skills（含 `.agents/skills` 与扩展包来源）和 Prompt Templates 的新建、编辑、启停（写 pi `settings.json`）与删除，变更后自动重载受影响会话并支持按后端 `resources.manage` 能力协商降级
 
 ### 质量
 

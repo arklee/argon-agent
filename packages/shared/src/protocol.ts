@@ -53,6 +53,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   specific leaf (`sessions.clone { leafId }`).
  * - "sessions.trace": per-LLM-call HTTP request/response trace inspection (`sessions.getEntryTrace`,
  *   `SessionTreeStep.hasTrace`).
+ * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
+ *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
 export type Capability =
 	| "packages.manage"
@@ -72,7 +74,8 @@ export type Capability =
 	| "subagents.manage"
 	| "providers.account"
 	| "sessions.tree"
-	| "sessions.trace";
+	| "sessions.trace"
+	| "resources.manage";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -1001,6 +1004,72 @@ export interface ResourceSettings {
 	prompts: string[];
 }
 
+export type ResourceScope = "global" | "project";
+export type ContextFileRole = "global" | "project" | "ancestor";
+export type ResourceOrigin = "local" | "agents" | "package" | "settings";
+export type ManagedResourceKind = "context" | "skill" | "prompt";
+
+export interface ContextFileInfo {
+	role: ContextFileRole;
+	path: string;
+	fileName: string;
+	exists: boolean;
+	editable: boolean;
+	size?: number;
+}
+
+export interface ManagedSkillInfo {
+	path: string;
+	baseDir: string;
+	name: string;
+	description: string;
+	disableModelInvocation: boolean;
+	scope: ResourceScope;
+	origin: ResourceOrigin;
+	package?: string;
+	enabled: boolean;
+	toggleable: boolean;
+	editable: boolean;
+	deletable: boolean;
+	isDirectorySkill: boolean;
+	extraFiles?: string[];
+	diagnostics?: string[];
+}
+
+export interface ManagedPromptInfo {
+	path: string;
+	name: string;
+	description: string;
+	argumentHint?: string;
+	scope: ResourceScope;
+	origin: Exclude<ResourceOrigin, "agents">;
+	package?: string;
+	enabled: boolean;
+	toggleable: boolean;
+	editable: boolean;
+	deletable: boolean;
+	diagnostics?: string[];
+}
+
+export interface ManagedResourcesSnapshot {
+	globalDir: string;
+	projectDir?: string;
+	projectTrusted?: boolean;
+	contextFiles: ContextFileInfo[];
+	skills: ManagedSkillInfo[];
+	prompts: ManagedPromptInfo[];
+	warnings: string[];
+	pendingSessions: string[];
+}
+
+export interface ResourceTextResult {
+	path: string;
+	text: string;
+	version: string;
+	exists: boolean;
+	editable: boolean;
+}
+
 /** A persisted "always allow" rule. `command` (bash only) matches commands equal to it or starting with it plus a space. */
 export interface PermissionRule {
 	tool: string;
@@ -1414,6 +1483,7 @@ export interface SessionEventEnvelope {
 export type GlobalEvent =
 	| { type: "extensions_changed" }
 	| { type: "packages_changed" }
+	| { type: "resources_changed" }
 	| { type: "sessions_changed" }
 	| { type: "session_unloaded"; sessionId: string }
 	| { type: "projects_changed" }
@@ -2082,6 +2152,45 @@ export interface Methods {
 	};
 	"projects.setTrust": {
 		params: { cwd: string; decision: ProjectTrustDecision };
+		result: Record<string, never>;
+	};
+	"resources.list": { params: { cwd?: string }; result: ManagedResourcesSnapshot };
+	"resources.readText": {
+		params: { kind: ManagedResourceKind; path: string; cwd?: string };
+		result: ResourceTextResult;
+	};
+	"resources.writeText": {
+		params: { kind: ManagedResourceKind; path: string; text: string; version: string; cwd?: string };
+		result: { path: string; version: string };
+	};
+	"resources.createSkill": {
+		params: {
+			scope: ResourceScope;
+			cwd?: string;
+			name: string;
+			description: string;
+			body: string;
+			disableModelInvocation?: boolean;
+		};
+		result: { path: string; version: string };
+	};
+	"resources.createPrompt": {
+		params: {
+			scope: ResourceScope;
+			cwd?: string;
+			name: string;
+			description?: string;
+			argumentHint?: string;
+			body: string;
+		};
+		result: { path: string; version: string };
+	};
+	"resources.delete": {
+		params: { kind: ManagedResourceKind; path: string; cwd?: string };
+		result: Record<string, never>;
+	};
+	"resources.setEnabled": {
+		params: { kind: "skill" | "prompt"; path: string; scope: ResourceScope; cwd?: string; enabled: boolean };
 		result: Record<string, never>;
 	};
 	"sessions.unload": { params: { sessionId: string }; result: Record<string, never> };

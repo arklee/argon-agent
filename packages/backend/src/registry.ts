@@ -59,6 +59,7 @@ import {
 	resolveProjectTrustWithExtensions,
 } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
+import { ResourcesStore } from "./resources.ts";
 import { sandboxFor } from "./sandbox.ts";
 import { SearchTools } from "./search-tools.ts";
 import { SessionIndex } from "./session-index.ts";
@@ -178,6 +179,7 @@ export class SessionRegistry {
 	private packageReservation = false;
 	readonly searchTools: SearchTools;
 	readonly mcpConfig: McpConfigStore;
+	readonly resources: ResourcesStore;
 	readonly modelsConfig: ModelsConfigStore;
 	readonly presetStore: PresetStore;
 	readonly auth: AuthFlows;
@@ -270,6 +272,27 @@ export class SessionRegistry {
 						.filter((s) => !path || canonicalProjectPath(s.snapshot().state.cwd) === path)
 						.map((s) => s.refreshProjectTrust(true)),
 				);
+			},
+		);
+		this.resources = new ResourcesStore(
+			options.agentDir,
+			(cwd) => this.isProjectTrusted(cwd),
+			() => [...this.sessions.values()].filter((s) => s.configRefreshPending).map((s) => s.sessionId),
+			async (target) => {
+				this.broadcast({ type: "resources_changed" });
+				const targetCwd = target.scope === "project" ? canonicalProjectPath(target.cwd) : undefined;
+				const updates = [...this.sessions.values()]
+					.filter((session) => {
+						if (!targetCwd) return true;
+						const child = relative(targetCwd, canonicalProjectPath(session.snapshot().state.cwd));
+						return child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+					})
+					.map((session) => session.refreshProjectTrust(true));
+				const results = await Promise.allSettled(updates);
+				this.broadcast({ type: "resources_changed" });
+				for (const result of results) {
+					if (result.status === "rejected") log.warn("Failed to reload session after resource change", result.reason);
+				}
 			},
 		);
 		this.modelsConfig = new ModelsConfigStore(join(options.agentDir, "models.json"), modelRuntime, () =>

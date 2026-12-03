@@ -208,6 +208,9 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			void get().refreshMcp();
 			void get().refreshSettings();
 		}
+		if (event.type === "resources_changed" && get().open) {
+			void get().refreshSettings();
+		}
 		if (event.type === "providers_changed" && get().open) {
 			void get().refreshProviders();
 			void get().refreshPlugins();

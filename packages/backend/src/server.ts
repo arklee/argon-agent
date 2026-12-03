@@ -148,6 +148,13 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"projects.list": "free",
 	"projects.update": "exclusive",
 	"projects.setTrust": "exclusive",
+	"resources.list": "free",
+	"resources.readText": "free",
+	"resources.writeText": "exclusive",
+	"resources.createSkill": "exclusive",
+	"resources.createPrompt": "exclusive",
+	"resources.delete": "exclusive",
+	"resources.setEnabled": "exclusive",
 	"sessions.unload": "exclusive",
 	"interactions.respond": "free",
 	"interactions.tuiAction": "free",
@@ -605,6 +612,19 @@ export function createHandlers(
 			await registry.setProjectTrust(params);
 			return empty;
 		},
+		"resources.list": async (params) => registry.resources.list(params.cwd),
+		"resources.readText": async (params) => registry.resources.readText(params),
+		"resources.writeText": async (params) => registry.resources.writeText(params),
+		"resources.createSkill": async (params) => registry.resources.createSkill(params),
+		"resources.createPrompt": async (params) => registry.resources.createPrompt(params),
+		"resources.delete": async (params) => {
+			await registry.resources.delete(params);
+			return empty;
+		},
+		"resources.setEnabled": async (params) => {
+			await registry.resources.setEnabled(params);
+			return empty;
+		},
 		"sessions.unload": async (params) => {
 			await registry.unload(params.sessionId);
 			return empty;
@@ -730,6 +750,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.account",
 						"sessions.tree",
 						"sessions.trace",
+						"resources.manage",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal"] : []),
 					],

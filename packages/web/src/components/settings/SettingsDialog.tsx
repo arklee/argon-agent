@@ -4,7 +4,6 @@ import type {
 	ProjectPiSettings,
 	ProxySetting,
 	ProxyStatus,
-	ResourceSettings,
 	SettingsConfigTarget,
 } from "@argon/shared";
 import {
@@ -40,6 +39,7 @@ import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { PluginsSection } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
+import { ResourcesSection } from "@/components/settings/ResourcesSection";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
 import { presetLabel } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
@@ -56,7 +56,7 @@ import {
 	MIN_FONT_SIZE,
 	setFont,
 } from "@/lib/fonts";
-import { basename, displayPath, formatNumber, thinkingLevelLabel } from "@/lib/format";
+import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
 import { type ProcessFold, setProcessFold, useProcessFold } from "@/lib/process-fold";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -994,61 +994,6 @@ function PermissionsSection() {
 					<HostList hosts={globalHosts} onMove={(host) => void moveHost(host)} onRemove={removeGlobalHost} />
 				</Group>
 			)}
-		</>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Resources
-// ---------------------------------------------------------------------------
-
-function ResourceList({ label, items }: { label: string; items: string[] }) {
-	return (
-		<div className="py-3">
-			<div className="text-sm">
-				{label} <span className="text-muted-foreground">{formatNumber(items.length)}</span>
-			</div>
-			{items.length > 0 && (
-				<ul className="mt-1.5 space-y-1">
-					{items.map((item) => (
-						<li key={item} className="truncate font-mono text-xs text-muted-foreground" title={item}>
-							{item}
-						</li>
-					))}
-				</ul>
-			)}
-		</div>
-	);
-}
-
-function ResourceScope({ scope }: { scope: ResourceSettings }) {
-	const { t } = useTranslation();
-	return (
-		<Group title={scope.scope === "global" ? t("settings.resources.global") : t("settings.resources.project")}>
-			<div className="truncate py-2.5 font-mono text-xs text-muted-foreground" title={scope.path}>
-				{scope.path}
-			</div>
-			<ResourceList label={t("settings.resources.packages")} items={scope.packages} />
-			<ResourceList label={t("settings.resources.extensions")} items={scope.extensions} />
-			<ResourceList label={t("settings.resources.skills")} items={scope.skills} />
-			<ResourceList label={t("settings.resources.prompts")} items={scope.prompts} />
-		</Group>
-	);
-}
-
-function ResourcesSection() {
-	const { t } = useTranslation();
-	const resources = useSettings((s) => s.settings?.resources);
-	const cwd = useSettings((s) => s.cwd);
-	if (!resources) return <Loading />;
-	return (
-		<>
-			{resources.map((scope) => (
-				<ResourceScope key={scope.scope} scope={scope} />
-			))}
-			<p className="mb-6 text-xs text-muted-foreground">
-				{cwd ? t("settings.resources.readOnly") : t("settings.resources.readOnlyAndOpenSession")}
-			</p>
 		</>
 	);
 }
