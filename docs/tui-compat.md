@@ -219,6 +219,8 @@ pi 自带的示例扩展（`node_modules/@earendil-works/pi-coding-agent/example
 1. 新建一个临时 `ARGON_HOME`，把要测的示例复制到 `$ARGON_HOME/agent/extensions/`，用 `ARGON_HOME=… ARGON_PORT=7879 npm run dev -- --no-open` 启动。
 2. 测工具需要模型。不要复制真实凭据：在同一目录放一个小扩展，用 pi-ai 的 `fauxProvider` 注册假模型，按用户消息里的关键词返回对应的 `fauxToolCall`，工具结果之后回一句文字。
 
+2026-12-04 用 pi 1.8.0 复测 custom-header、widget-placement、status-line、todo（工具渲染器）、question（终端视图键盘选择）、tools（原生开关）、timed-confirm（倒计时）、snake，结果与下表一致；会话分支（fork）文件仍写在源文件旁边。`question` 示例在工具被拒绝后 `renderResult` 读 `details.options` 报错，这是示例自身的问题（1.7.0 同样存在），Argon 的 guard 捕获后只记一条 warn。
+
 2026-11-29 的结果（pi 1.7.0）：
 
 | 示例                                                                   | 用到的能力                                                  | 结果                                                                                                 |

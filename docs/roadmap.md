@@ -411,6 +411,7 @@
 - [x] 社区插件开关：设置 → 插件 里启用/停用，首次启用时下载 Bun（进度、失败 URL、换源重试）；下载源可选 GitHub / npmmirror / npmmirror CDN / 自定义 HTTPS 地址，`ARGON_BUN_MIRROR` 可在 backend 固定；保留 SHA-256 校验。可选用 backend 机器上已安装的兼容 Bun（≥ 1.3.14）而不下载。依赖 magpie-pi 0.3.2（`prepareBun` / `bunReady` / `findBun`）。
 - [x] 社区插件账号详情与签到：magpie-pi 0.3.4 暴露插件的 `auth.usage` / `auth.checkin`（嵌入接口 + `/magpie-account` 命令，无需本地补丁）；Argon 增加 `providers.account` 能力与 `providers.accountUsage` / `providers.checkin`，设置 → 提供方 对已登录插件提供方展示套餐、额度窗口/进度、重置倒计时、积分余额及每日签到按钮（退出登录后即拒绝访问，不绕过 pi 登录态）。
 
+- [x] 升级 pi 到 1.8.0（2026-12-04）：补丁涉及的文件与 1.7.0 逐字节相同，只改文件名；pi-agent-core 与 pi-tui 的 SettingsList / SelectList 未变。1.8.0 的 `SessionManager.open(path)` 不传 `sessionDir` 时，`/new`、`/fork`、`/clone` 改用 cwd 的默认目录，`managed-session.ts` 的三处 `open` 显式传入原文件目录（subagent 传它的 sessionDir），保持新文件与源文件同目录。lockfile 需先删掉旧的 pi 条目，否则会留下 1.7.0。`npm run smoke`（openai-codex/gpt-6-luna，临时 ARGON_HOME）与 TUI 示例冒烟通过
 - [x] 升级 pi 到 1.7.0：补丁原样可用；`magpie-pi` 的 peer 依赖钉在 `~1.6.0`，会让 npm 再装一份 1.6.1 并把补丁打在旧的那份上，根 `package.json` 用 `overrides` 统一到 1.7.0
 - [x] `npm run smoke` 的 "Write diff" 步骤还在读 D17 之前的 `ToolCallState.diff`，GPT 模型下也不会用 write：改为检查 `diffs`，并接受 write 或 apply_patch
 - [ ] `scripts/*.ts` 不在任何 typecheck 里（tsx 直接运行），协议改字段时冒烟脚本不会报错，上面的 `diff` → `diffs` 就是这样漏掉的

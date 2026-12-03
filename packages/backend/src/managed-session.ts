@@ -8,7 +8,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type {
 	AgentModeInfo,
 	AvailableToolInfo,
@@ -591,9 +591,9 @@ export class ManagedSession {
 					)
 				: target.kind === "subagent"
 					? target.config.resumeSessionPath
-						? SessionManager.open(target.config.resumeSessionPath)
+						? SessionManager.open(target.config.resumeSessionPath, target.config.sessionDir)
 						: SessionManager.create(target.config.cwd, target.config.sessionDir)
-					: SessionManager.open(target.sessionPath);
+					: SessionManager.open(target.sessionPath, dirname(target.sessionPath));
 		if (target.kind === "new" && target.setup) await target.setup(sessionManager);
 		const entry = sessionManager
 			.getEntries()
@@ -1156,7 +1156,7 @@ export class ManagedSession {
 		if (!leafId) return undefined;
 		const file = this.session.sessionFile;
 		if (!file) throw new Error("This session has not been saved yet");
-		const path = SessionManager.open(file).createBranchedSession(leafId);
+		const path = SessionManager.open(file, dirname(file)).createBranchedSession(leafId);
 		// pi writes a session file only once it has an assistant message; a branch without one is
 		// equivalent to a new empty session (callers create one).
 		return path && existsSync(path) ? path : undefined;
