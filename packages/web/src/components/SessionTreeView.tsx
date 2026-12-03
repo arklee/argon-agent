@@ -1,5 +1,6 @@
 import type { EntryTrace, SessionState, SessionTreeNode, SessionTreeStep } from "@argon/shared";
 import {
+	ArrowLeft,
 	Bookmark,
 	ChevronDown,
 	ChevronRight,
@@ -24,7 +25,7 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "@/components/MessageActions";
 import { Button } from "@/components/ui/button";
@@ -400,33 +401,27 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 		}
 	}, [snapshot, layout, fitView]);
 
-	// Native wheel listener so ctrl/meta+wheel can prevent browser page zoom cleanly.
+	// Native wheel listener: scroll wheel zooms around the pointer; drag pans the canvas.
 	useEffect(() => {
 		const vp = viewportRef.current;
 		if (!vp) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
-			if (e.ctrlKey || e.metaKey) {
-				const rect = vp.getBoundingClientRect();
-				const pointerX = e.clientX - rect.left;
-				const pointerY = e.clientY - rect.top;
-				const factor = Math.exp(-e.deltaY * 0.008);
-				setTransform((prev) => {
-					const nextScale = clampScale(prev.scale * factor);
-					const ratio = nextScale / prev.scale;
-					return {
-						scale: nextScale,
-						x: pointerX - (pointerX - prev.x) * ratio,
-						y: pointerY - (pointerY - prev.y) * ratio,
-					};
-				});
-			} else {
-				setTransform((prev) => ({
-					...prev,
-					x: prev.x - e.deltaX,
-					y: prev.y - e.deltaY,
-				}));
-			}
+			const rect = vp.getBoundingClientRect();
+			const pointerX = e.clientX - rect.left;
+			const pointerY = e.clientY - rect.top;
+			const deltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+			const sensitivity = e.ctrlKey || e.metaKey ? 0.008 : 0.002;
+			const factor = Math.exp(-deltaY * sensitivity);
+			setTransform((prev) => {
+				const nextScale = clampScale(prev.scale * factor);
+				const ratio = nextScale / prev.scale;
+				return {
+					scale: nextScale,
+					x: pointerX - (pointerX - prev.x) * ratio,
+					y: pointerY - (pointerY - prev.y) * ratio,
+				};
+			});
 		};
 		vp.addEventListener("wheel", onWheel, { passive: false });
 		return () => vp.removeEventListener("wheel", onWheel);
@@ -703,12 +698,29 @@ function SessionTreeInspector({
 	const [busy, setBusy] = useState(false);
 	const [editingLabel, setEditingLabel] = useState(false);
 	const [labelDraft, setLabelDraft] = useState("");
+	const inspectorScrollRef = useRef<HTMLDivElement>(null);
+	const overviewScrollTopRef = useRef<Map<string, number>>(new Map());
+	const prevSelectionRef = useRef<{ nodeId?: string; stepId?: string }>({});
 
 	const selectedNode = useMemo(() => snapshot?.nodes.find((n) => n.id === selectedNodeId), [snapshot, selectedNodeId]);
 	const selectedStep = useMemo(
 		() => selectedNode?.steps.find((s) => s.entryId === selectedStepId),
 		[selectedNode, selectedStepId],
 	);
+
+	// Preserve overview scroll position when drilling into a step and returning to the turn.
+	useLayoutEffect(() => {
+		const scroller = inspectorScrollRef.current;
+		const prev = prevSelectionRef.current;
+		prevSelectionRef.current = { nodeId: selectedNodeId, stepId: selectedStepId };
+		if (!scroller || inspectorTab !== "overview") return;
+		if (selectedNodeId && !selectedStepId && prev.nodeId === selectedNodeId && prev.stepId) {
+			const saved = overviewScrollTopRef.current.get(selectedNodeId);
+			if (saved !== undefined) scroller.scrollTop = saved;
+		} else if (selectedStepId) {
+			scroller.scrollTop = 0;
+		}
+	}, [selectedNodeId, selectedStepId, inspectorTab]);
 
 	// Reset label draft when selection changes.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Reset draft when selected node or step changes.
@@ -814,7 +826,7 @@ function SessionTreeInspector({
 	};
 
 	return (
-		<aside aria-label={t("tree.inspector.title")} className="flex min-h-0 flex-1 flex-col bg-background">
+		<aside aria-label={t("tree.inspector.title")} className="flex min-h-0 flex-1 select-text flex-col bg-background">
 			<div className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5">
 				<div className="min-w-0">
 					<div className="flex items-center gap-1.5 text-sm font-medium">
@@ -1059,12 +1071,17 @@ function SessionTreeInspector({
 				</button>
 			</div>
 
-			<div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
+			<div ref={inspectorScrollRef} className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
 				{inspectorTab === "overview" ? (
 					<TreeOverviewTab
 						node={selectedNode}
 						step={selectedStep}
-						onSelectStep={(entryId) => selectNode(selectedNode.id, entryId)}
+						onSelectStep={(entryId) => {
+							if (entryId && !selectedStep && inspectorScrollRef.current) {
+								overviewScrollTopRef.current.set(selectedNode.id, inspectorScrollRef.current.scrollTop);
+							}
+							selectNode(selectedNode.id, entryId);
+						}}
 					/>
 				) : (
 					<TreeRequestTab sessionId={session.sessionId} node={selectedNode} step={selectedStep} />
@@ -1292,17 +1309,22 @@ function TreeOverviewTab({
 	const { t } = useTranslation();
 
 	if (step) {
+		const stepText = step.fullText ?? step.preview;
 		return (
 			<div className="space-y-3">
 				<div className="flex items-center justify-between gap-2">
-					<span className="font-medium text-foreground">{stepKindLabel(step.kind, t)}</span>
 					<button
 						type="button"
 						onClick={() => onSelectStep(undefined)}
-						className="text-[11px] text-primary hover:underline"
+						className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
 					>
+						<ArrowLeft className="size-3.5" />
 						{t("tree.inspector.backToTurn")}
 					</button>
+					<div className="flex items-center gap-1">
+						<span className="font-medium text-foreground">{stepKindLabel(step.kind, t)}</span>
+						<CopyButton text={stepText} />
+					</div>
 				</div>
 
 				{(step.model || step.label) && (
@@ -1335,7 +1357,7 @@ function TreeOverviewTab({
 
 				<div className="rounded-lg border bg-muted/20 p-2.5">
 					<pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-foreground">
-						{step.fullText ?? step.preview}
+						{stepText}
 					</pre>
 				</div>
 			</div>
@@ -1345,6 +1367,8 @@ function TreeOverviewTab({
 	const userStep = node.steps.find((s) => s.kind === "user");
 	const lastLlm = [...node.steps].reverse().find((s) => s.kind === "llm_call");
 	const milestoneStep = node.kind === "compaction" || node.kind === "branch_summary" ? node.steps[0] : undefined;
+	const userText = userStep ? (userStep.fullText ?? userStep.preview) : undefined;
+	const responseText = (milestoneStep ?? lastLlm)?.fullText ?? (milestoneStep ?? lastLlm)?.preview;
 
 	return (
 		<div className="space-y-4">
@@ -1355,28 +1379,30 @@ function TreeOverviewTab({
 				</div>
 			)}
 
-			{userStep && (
+			{userStep && userText !== undefined && (
 				<section className="space-y-1">
-					<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-						{t("tree.stepKind.user")}
-					</h3>
-					<div className="rounded-lg border bg-muted/20 p-2.5">
-						<p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
-							{userStep.fullText ?? userStep.preview}
-						</p>
+					<div className="flex items-center justify-between gap-2">
+						<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							{t("tree.stepKind.user")}
+						</h3>
+						<CopyButton text={userText} />
+					</div>
+					<div className="max-h-48 overflow-y-auto rounded-lg border bg-muted/20 p-2.5">
+						<p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">{userText}</p>
 					</div>
 				</section>
 			)}
 
-			{(lastLlm || milestoneStep) && (
+			{(lastLlm || milestoneStep) && responseText !== undefined && (
 				<section className="space-y-1">
-					<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-						{milestoneStep ? stepKindLabel(milestoneStep.kind, t) : t("tree.inspector.response")}
-					</h3>
-					<div className="rounded-lg border bg-muted/20 p-2.5">
-						<p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">
-							{(milestoneStep ?? lastLlm)?.fullText ?? (milestoneStep ?? lastLlm)?.preview}
-						</p>
+					<div className="flex items-center justify-between gap-2">
+						<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							{milestoneStep ? stepKindLabel(milestoneStep.kind, t) : t("tree.inspector.response")}
+						</h3>
+						<CopyButton text={responseText} />
+					</div>
+					<div className="max-h-48 overflow-y-auto rounded-lg border bg-muted/20 p-2.5">
+						<p className="whitespace-pre-wrap break-words leading-relaxed text-foreground">{responseText}</p>
 					</div>
 				</section>
 			)}
@@ -1465,6 +1491,7 @@ function TreeRequestTab({
 	const llmStep = step?.kind === "llm_call" ? step : [...node.steps].reverse().find((s) => s.kind === "llm_call");
 	const entryId = llmStep?.entryId;
 
+	const [scope, setScope] = useState<"all" | "turn">("all");
 	const [state, setState] = useState<{ entryId?: string; trace: EntryTrace | null; loading: boolean }>({
 		trace: null,
 		loading: false,
@@ -1533,8 +1560,7 @@ function TreeRequestTab({
 	}
 
 	const newMessages = trace.contextMessages.filter((m) => m.isNew);
-	const totalChars = Math.max(1, trace.breakdown.totalChars);
-	const segments = [
+	const allSegments = [
 		{ key: "system", label: t("tree.request.systemPrompt"), chars: trace.breakdown.systemChars, color: "bg-sky-500" },
 		{ key: "tools", label: t("tree.request.tools"), chars: trace.breakdown.toolsChars, color: "bg-amber-500" },
 		{ key: "history", label: t("tree.request.history"), chars: trace.breakdown.historyChars, color: "bg-slate-400" },
@@ -1545,6 +1571,9 @@ function TreeRequestTab({
 			color: "bg-emerald-500",
 		},
 	];
+	const segments = scope === "turn" ? allSegments.filter((s) => s.key === "new") : allSegments;
+	const displayedTotalChars = scope === "turn" ? trace.breakdown.newMessagesChars : trace.breakdown.totalChars;
+	const totalChars = Math.max(1, displayedTotalChars);
 
 	return (
 		<div className="space-y-3.5">
@@ -1578,11 +1607,44 @@ function TreeRequestTab({
 
 			{/* Context size breakdown */}
 			<section className="space-y-1.5 rounded-lg border p-2.5">
-				<div className="flex items-center justify-between">
+				<div className="flex flex-wrap items-center justify-between gap-2">
 					<h3 className="text-[11px] font-medium text-foreground">{t("tree.request.breakdown")}</h3>
-					<span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-						{t("tree.request.chars", { count: trace.breakdown.totalChars })}
-					</span>
+					<div className="flex items-center gap-2">
+						<fieldset
+							aria-label={t("tree.request.scopeLabel")}
+							className="flex items-center rounded border bg-muted/40 p-0.5 text-[10px]"
+						>
+							<button
+								type="button"
+								aria-pressed={scope === "all"}
+								onClick={() => setScope("all")}
+								className={cn(
+									"rounded-xs px-1.5 py-0.5 transition-colors",
+									scope === "all"
+										? "bg-background font-medium text-foreground shadow-2xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("tree.request.scopeAll")}
+							</button>
+							<button
+								type="button"
+								aria-pressed={scope === "turn"}
+								onClick={() => setScope("turn")}
+								className={cn(
+									"rounded-xs px-1.5 py-0.5 transition-colors",
+									scope === "turn"
+										? "bg-background font-medium text-foreground shadow-2xs"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{t("tree.request.scopeTurn")}
+							</button>
+						</fieldset>
+						<span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+							{t("tree.request.chars", { count: displayedTotalChars })}
+						</span>
+					</div>
 				</div>
 				<div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
 					{segments.map((seg) =>
@@ -1755,9 +1817,12 @@ function TraceMessageCard({ message }: { message: EntryTrace["contextMessages"][
 						</span>
 					)}
 				</div>
-				<span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-					{t("tree.request.chars", { count: message.chars })}
-				</span>
+				<div className="flex items-center gap-1">
+					<span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+						{t("tree.request.chars", { count: message.chars })}
+					</span>
+					<CopyButton text={message.fullText ?? message.preview} />
+				</div>
 			</div>
 			<p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-foreground/90">
 				{expanded ? (message.fullText ?? message.preview) : message.preview}
