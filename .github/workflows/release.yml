@@ -80,10 +80,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          options=()
-          if [[ "$TAG" == *-* ]]; then
-            options+=(--prerelease)
-          fi
+          options=(--prerelease)
           shopt -s nullglob
           assets=(artifacts/*.exe artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest*.yml artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
           tag_notes="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")"
