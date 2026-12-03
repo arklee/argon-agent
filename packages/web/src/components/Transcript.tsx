@@ -28,6 +28,14 @@ import { RenderBoundary } from "@/components/RenderBoundary";
 import { ToolRun } from "@/components/ToolRun";
 import { useCountLabels, useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type Activity, callKind, liveActivity, thoughtTitle, turnStartedAt } from "@/lib/activity";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
@@ -578,11 +586,13 @@ function TurnAnswer({
 	turn,
 	tools,
 	regenerate,
+	retry,
 	isLast,
 }: {
 	turn: Turn;
 	tools: Tools;
 	regenerate?: () => void;
+	retry?: () => void;
 	isLast: boolean;
 }) {
 	const { t } = useTranslation();
@@ -605,7 +615,7 @@ function TurnAnswer({
 					/>
 				) : null,
 			)}
-			{failed && <RequestFailure message={last.errorMessage} retry={regenerate} />}
+			{failed && <RequestFailure message={last.errorMessage} retry={retry} />}
 			{last.stopReason === "aborted" && (
 				<span className="mt-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
 					<CircleStop className="size-3" />
@@ -643,6 +653,7 @@ const AnswerRow = memo(
 	(prev, next) =>
 		prev.isLast === next.isLast &&
 		prev.regenerate === next.regenerate &&
+		prev.retry === next.retry &&
 		sameAnswer(prev.turn, next.turn) &&
 		sameTools(prev.tools, next.tools),
 );
@@ -796,6 +807,8 @@ export function Transcript({ session }: { session: SessionState }) {
 		if (lastAssistant < lastUser || user?.kind !== "user") return undefined;
 		return () => void editMessage(user.id, user.text).catch(() => undefined);
 	}, [idle, session.items, editMessage]);
+	const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+	const requestRegenerate = useMemo(() => (regenerate ? () => setConfirmRegenerate(true) : undefined), [regenerate]);
 	const lastAnswerKey = rows.findLast((row) => row.kind === "answer")?.key;
 
 	/** Tools a row shows (its calls and their nested calls), so rows re-render only for their own tools. */
@@ -905,7 +918,8 @@ export function Transcript({ session }: { session: SessionState }) {
 						turn={row.turn}
 						tools={rowTools(turnCalls(row.turn))}
 						isLast={row.key === lastAnswerKey}
-						regenerate={row.key === lastAnswerKey ? regenerate : undefined}
+						regenerate={row.key === lastAnswerKey ? requestRegenerate : undefined}
+						retry={row.key === lastAnswerKey ? regenerate : undefined}
 					/>
 				);
 		}
@@ -1010,6 +1024,28 @@ export function Transcript({ session }: { session: SessionState }) {
 					);
 				}}
 			</Virtualizer>
+			<Dialog open={confirmRegenerate && regenerate !== undefined} onOpenChange={setConfirmRegenerate}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>{t("chat.confirmRegenerateTitle")}</DialogTitle>
+						<DialogDescription>{t("chat.confirmRegenerateDescription")}</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => setConfirmRegenerate(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button
+							variant="destructive"
+							onClick={() => {
+								setConfirmRegenerate(false);
+								regenerate?.();
+							}}
+						>
+							{t("chat.regenerate")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</section>
 	);
 }

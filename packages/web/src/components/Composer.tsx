@@ -1,5 +1,5 @@
 import type { SessionState } from "@argon/shared";
-import { ArrowUp, Paperclip, Pencil, Square, X } from "lucide-react";
+import { ArrowUp, CornerDownRight, Paperclip, Pencil, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -28,11 +28,13 @@ export function Composer({ session }: { session: SessionState }) {
 	const [initialDraft] = useState(() => loadDraft(environmentId, storedDraftKey));
 	const [text, setText] = useState(initialDraft.text);
 	const [sending, setSending] = useState(false);
+	const [promoting, setPromoting] = useState(false);
 	// Disconnected, or reconnected but this session is still catching up: no writes yet.
 	const connected = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sendPrompt = useApp((s) => s.sendPrompt);
 	const abort = useApp((s) => s.abort);
 	const clearQueue = useApp((s) => s.clearQueue);
+	const steerQueue = useApp((s) => s.steerQueue);
 	const setMcpPanelOpen = useApp((s) => s.setMcpPanelOpen);
 	const compact = useApp((s) => s.compact);
 	const renameSession = useApp((s) => s.renameSession);
@@ -178,6 +180,25 @@ export function Composer({ session }: { session: SessionState }) {
 							</div>
 						))}
 					</div>
+					{session.queue.followUp.length > 0 && (
+						<Button
+							variant="ghost"
+							size="xs"
+							disabled={!connected || promoting}
+							title={t("composer.steerQueueTooltip")}
+							onClick={async () => {
+								setPromoting(true);
+								try {
+									await steerQueue();
+								} finally {
+									setPromoting(false);
+								}
+							}}
+						>
+							<CornerDownRight />
+							{t("composer.steerQueue")}
+						</Button>
+					)}
 					<Button
 						variant="ghost"
 						size="xs"
