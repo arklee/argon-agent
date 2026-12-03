@@ -415,6 +415,8 @@ export const zhCN = {
 		changes: "更改",
 		syncedWith: "{{name}} · 与 {{remote}} 一致",
 		backToList: "返回列表",
+		openCurrentFile: "打开当前文件",
+		fileNotInWorkspace: "该文件在当前工作区中不存在（可能已被删除或重命名）。",
 		previousFile: "上一个文件",
 		nextFile: "下一个文件",
 		diffTruncated: "差异过大，部分改动已省略或截断。",

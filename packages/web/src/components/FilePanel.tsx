@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { VList, type VListHandle } from "virtua";
 import { DiffStat, DiffView } from "@/components/DiffView";
+import { FileIcon } from "@/components/FileIcon";
 import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -72,9 +73,10 @@ export function FilesTab({ cwd }: { cwd: string }) {
 								onAuxClick={(e) => {
 									if (e.button === 1) closeFile(cwd, x.key);
 								}}
-								className="h-full min-w-0 truncate pr-1 pl-3"
+								className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
 							>
-								{name}
+								<FileIcon name={name} className="size-3.5 shrink-0" />
+								<span className="truncate">{name}</span>
 							</button>
 							<button
 								type="button"

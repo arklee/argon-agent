@@ -423,6 +423,8 @@ export const en = {
 		changes: "Changes",
 		syncedWith: "{{name}} · same as {{remote}}",
 		backToList: "Back to list",
+		openCurrentFile: "Open current file",
+		fileNotInWorkspace: "This file no longer exists in the workspace (it may have been deleted or renamed).",
 		previousFile: "Previous file",
 		nextFile: "Next file",
 		diffTruncated: "Some changes were omitted or truncated because the diff is too large.",

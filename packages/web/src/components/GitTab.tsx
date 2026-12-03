@@ -1,11 +1,12 @@
-import type {
-	FileDiff,
-	GitChangeKind,
-	GitCommit,
-	GitFileStatus,
-	GitRepositoryRef,
-	GitStatus,
-	MethodResult,
+import {
+	AgentClientError,
+	type FileDiff,
+	type GitChangeKind,
+	type GitCommit,
+	type GitFileStatus,
+	type GitRepositoryRef,
+	type GitStatus,
+	type MethodResult,
 } from "@argon/shared";
 import {
 	ArrowDown,
@@ -15,15 +16,16 @@ import {
 	ChevronRight,
 	ChevronUp,
 	Cloud,
-	File,
-	FileSearch,
+	ExternalLink,
 	GitBranch,
 	RotateCw,
 	Tag,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { DiffView, diffStats } from "@/components/DiffView";
+import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { basename, relativeTime } from "@/lib/format";
 import { commitFileInfo, type RefBadge, refBadges, remoteNames, splitPath } from "@/lib/git-display";
@@ -169,23 +171,187 @@ export function GitTab({ cwd }: { cwd: string }) {
 						<Note>{t("common.loading")}</Note>
 					) : list.repositories.length === 0 ? (
 						<Note>{t("git.noRepository")}</Note>
+					) : single ? (
+						<RepositorySection
+							key={list.repositories[0]!.root}
+							cwd={cwd}
+							repo={list.repositories[0]!}
+							single
+							actions={rescan}
+							lastKey={lastKey}
+							onSelect={select}
+						/>
 					) : (
 						<>
-							{list.repositories.map((repo) => (
-								<RepositorySection
-									key={repo.root}
-									cwd={cwd}
-									repo={repo}
-									single={single}
-									actions={single ? rescan : undefined}
-									lastKey={lastKey}
-									onSelect={select}
-								/>
-							))}
+							<MultiRepoView cwd={cwd} repositories={list.repositories} lastKey={lastKey} onSelect={select} />
 							{list.truncated && <Note>{t("git.moreRepositories")}</Note>}
 						</>
 					)}
 				</div>
+			</div>
+		</div>
+	);
+}
+
+interface RepoRuntime {
+	status: Load<GitStatus>;
+	logVersion: number;
+}
+
+function RepoStatusWatcher({
+	repoRoot,
+	onUpdate,
+}: {
+	repoRoot: string;
+	onUpdate: (repoRoot: string, next: RepoRuntime) => void;
+}) {
+	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
+	const [logVersion, setLogVersion] = useState(0);
+
+	const refresh = useCallback(async () => {
+		try {
+			setStatus({ status: "ready", value: await getClient().request("git.status", { repoRoot }) });
+		} catch (error) {
+			setStatus({ status: "error", message: errorText(error) });
+		}
+		setLogVersion((v) => v + 1);
+	}, [repoRoot]);
+
+	useEffect(() => {
+		void refresh();
+	}, [refresh]);
+	useGitRefresh(repoRoot, refresh);
+
+	useEffect(() => {
+		onUpdate(repoRoot, { status, logVersion });
+	}, [repoRoot, status, logVersion, onUpdate]);
+
+	return null;
+}
+
+function MultiRepoView({
+	cwd,
+	repositories,
+	lastKey,
+	onSelect,
+}: {
+	cwd: string;
+	repositories: GitRepositoryRef[];
+	lastKey?: string;
+	onSelect: Select;
+}) {
+	const { t } = useTranslation();
+	const gitCollapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed);
+	const setGitCollapsed = useSidePanel((s) => s.setGitCollapsed);
+	const [changesOpen, setChangesOpen] = useState(true);
+	const [historyOpen, setHistoryOpen] = useState(true);
+	const [historyRepos, setHistoryRepos] = useState<Record<string, boolean>>({});
+	const [repoStates, setRepoStates] = useState<Record<string, RepoRuntime>>({});
+
+	const handleUpdate = useCallback((repoRoot: string, next: RepoRuntime) => {
+		setRepoStates((prev) => ({ ...prev, [repoRoot]: next }));
+	}, []);
+
+	const totalChanges = useMemo(
+		() =>
+			repositories.reduce((sum, repo) => {
+				const st = repoStates[repo.root]?.status;
+				return sum + (st?.status === "ready" ? st.value.files.length : 0);
+			}, 0),
+		[repositories, repoStates],
+	);
+
+	return (
+		<div className="pb-2">
+			{repositories.map((repo) => (
+				<RepoStatusWatcher key={repo.root} repoRoot={repo.root} onUpdate={handleUpdate} />
+			))}
+			<div>
+				<SectionHeader
+					title={t("git.changes")}
+					count={totalChanges}
+					open={changesOpen}
+					onToggle={() => setChangesOpen(!changesOpen)}
+				/>
+				{changesOpen &&
+					repositories.map((repo) => {
+						const state = repoStates[repo.root]?.status ?? { status: "loading" as const };
+						const value = state.status === "error" ? undefined : state.value;
+						const name = repo.label || basename(repo.root);
+						const open = !gitCollapsed.includes(repo.root);
+						return (
+							<div key={repo.root} className="border-b border-border/50 last:border-b-0">
+								<button
+									type="button"
+									aria-expanded={open}
+									onClick={() => setGitCollapsed(cwd, repo.root, open)}
+									className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted"
+									title={repo.root}
+								>
+									<ChevronRight
+										className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+									/>
+									<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+									{value && <BranchSummary status={value} compact />}
+									{value && value.files.length > 0 && (
+										<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+											{value.files.length}
+										</span>
+									)}
+								</button>
+								{open &&
+									(state.status === "error" ? (
+										<Note tone="error">{state.message}</Note>
+									) : !value ? (
+										<Note>{t("common.loading")}</Note>
+									) : (
+										<Changes status={value} lastKey={lastKey} onSelect={onSelect} hideHeader />
+									))}
+							</div>
+						);
+					})}
+			</div>
+			<div className="mt-1 border-t pt-1">
+				<SectionHeader
+					title={t("git.recentCommits")}
+					open={historyOpen}
+					onToggle={() => setHistoryOpen(!historyOpen)}
+				/>
+				{historyOpen &&
+					repositories.map((repo) => {
+						const runtime = repoStates[repo.root];
+						const state = runtime?.status;
+						const value = state && state.status !== "error" ? state.value : undefined;
+						const name = repo.label || basename(repo.root);
+						const open = Boolean(historyRepos[repo.root]);
+						return (
+							<div key={repo.root}>
+								<button
+									type="button"
+									aria-expanded={open}
+									onClick={() => setHistoryRepos((prev) => ({ ...prev, [repo.root]: !open }))}
+									className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted"
+									title={repo.root}
+								>
+									<ChevronRight
+										className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+									/>
+									<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+									{value && <BranchSummary status={value} compact />}
+								</button>
+								{open && (
+									<RecentCommits
+										repoRoot={repo.root}
+										upstream={value?.upstream}
+										version={runtime?.logVersion ?? 0}
+										lastKey={lastKey}
+										onSelect={onSelect}
+										hideHeader
+									/>
+								)}
+							</div>
+						);
+					})}
 			</div>
 		</div>
 	);
@@ -360,7 +526,17 @@ function groups(files: GitFileStatus[]): Group[] {
 	return out.filter((g) => g.files.length > 0);
 }
 
-function Changes({ status, lastKey, onSelect }: { status: GitStatus; lastKey?: string; onSelect: Select }) {
+function Changes({
+	status,
+	lastKey,
+	onSelect,
+	hideHeader,
+}: {
+	status: GitStatus;
+	lastKey?: string;
+	onSelect: Select;
+	hideHeader?: boolean;
+}) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(true);
 	const list = useMemo(() => groups(status.files), [status.files]);
@@ -383,10 +559,13 @@ function Changes({ status, lastKey, onSelect }: { status: GitStatus; lastKey?: s
 		[list, status.root],
 	);
 	const total = targets.length;
+	const showBody = hideHeader || open;
 	return (
 		<div>
-			<SectionHeader title={t("git.changes")} count={total} open={open} onToggle={() => setOpen(!open)} />
-			{open &&
+			{!hideHeader && (
+				<SectionHeader title={t("git.changes")} count={total} open={open} onToggle={() => setOpen(!open)} />
+			)}
+			{showBody &&
 				(total === 0 ? (
 					<p className="py-1 pr-3 pl-7 text-xs text-muted-foreground">{t("git.clean")}</p>
 				) : (
@@ -489,7 +668,7 @@ function FileRow({
 				active && "bg-muted/70",
 			)}
 		>
-			<File className="size-3.5 shrink-0 text-muted-foreground" />
+			<FileIcon name={name} className="size-3.5 shrink-0" />
 			<span
 				className={cn("min-w-0 shrink truncate", kind === "deleted" && "line-through decoration-muted-foreground/60")}
 			>
@@ -518,12 +697,14 @@ function RecentCommits({
 	version,
 	lastKey,
 	onSelect,
+	hideHeader,
 }: {
 	repoRoot: string;
 	upstream?: string;
 	version: number;
 	lastKey?: string;
 	onSelect: Select;
+	hideHeader?: boolean;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(true);
@@ -584,8 +765,8 @@ function RecentCommits({
 
 	return (
 		<div>
-			<SectionHeader title={t("git.recentCommits")} open={open} onToggle={() => setOpen(!open)} />
-			{open &&
+			{!hideHeader && <SectionHeader title={t("git.recentCommits")} open={open} onToggle={() => setOpen(!open)} />}
+			{(hideHeader || open) &&
 				(error && !commits ? (
 					<Note tone="error">{error}</Note>
 				) : !commits ? (
@@ -877,11 +1058,28 @@ function DiffDetail({
 
 	const context =
 		target.source === "work" ? t(`git.group.${target.group}`) : `${target.commit.shortHash} · ${target.commit.subject}`;
-	const canOpen = target.source === "work" && target.kind !== "deleted";
+	const [opening, setOpening] = useState(false);
+	const canOpen = target.source === "commit" || (target.source === "work" && target.kind !== "deleted");
 	const openInFiles = async () => {
-		if (target.source !== "work") return;
-		const diffs = diff.status === "ready" ? diff.value.diffs : await loadWork();
-		openFile(cwd, { target: target.file.path, cwd: target.repoRoot, diffs });
+		if (opening || !canOpen) return;
+		if (target.source === "work") {
+			const diffs = diff.status === "ready" ? diff.value.diffs : await loadWork();
+			openFile(cwd, { target: target.file.path, cwd: target.repoRoot, diffs });
+			return;
+		}
+		setOpening(true);
+		try {
+			await getClient().request("fs.readFile", { target: target.diff.path, cwd: target.repoRoot });
+			openFile(cwd, { target: target.diff.path, cwd: target.repoRoot });
+		} catch (error) {
+			if (error instanceof AgentClientError && error.code === "not_found") {
+				toast.error(t("git.fileNotInWorkspace"));
+			} else {
+				toast.error(t("files.error", { error: errorText(error) }));
+			}
+		} finally {
+			setOpening(false);
+		}
 	};
 
 	return (
@@ -947,11 +1145,12 @@ function DiffDetail({
 					<Button
 						variant="ghost"
 						size="icon-xs"
-						aria-label={`${t("files.open")}: ${path}`}
-						title={t("files.open")}
+						disabled={opening}
+						aria-label={`${t("git.openCurrentFile")}: ${path}`}
+						title={t("git.openCurrentFile")}
 						onClick={() => void openInFiles()}
 					>
-						<FileSearch />
+						<ExternalLink />
 					</Button>
 				)}
 			</div>

@@ -1,8 +1,9 @@
 import type { DirEntry } from "@argon/shared";
-import { ChevronRight, File, Folder, FolderOpen, ListCollapse, RotateCw } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, ListCollapse, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { VList } from "virtua";
+import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { setDraggedPath } from "@/lib/file-drag";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
@@ -169,7 +170,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 function TreeRow({ row, onActivate }: { row: Row; onActivate: () => void }) {
 	const { t } = useTranslation();
 	const { entry, depth, expanded, dir } = row;
-	const Icon = entry.isDir ? (expanded ? FolderOpen : Folder) : File;
+	const DirIcon = expanded ? FolderOpen : Folder;
 	return (
 		<>
 			<button
@@ -192,7 +193,11 @@ function TreeRow({ row, onActivate }: { row: Row; onActivate: () => void }) {
 						expanded && "rotate-90",
 					)}
 				/>
-				<Icon className="size-4 shrink-0 text-muted-foreground" />
+				{entry.isDir ? (
+					<DirIcon className="size-4 shrink-0 text-muted-foreground" />
+				) : (
+					<FileIcon name={entry.name} className="size-4 shrink-0" />
+				)}
 				<span className="min-w-0 truncate">{entry.name}</span>
 				{expanded && dir?.status === "loading" && !dir.entries && (
 					<span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("common.loading")}</span>
