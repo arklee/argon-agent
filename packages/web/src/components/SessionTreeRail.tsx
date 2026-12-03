@@ -305,7 +305,7 @@ export function SessionTreeRail({
 						updateViewportMetrics();
 					}}
 					className={cn(
-						"h-full w-full [scrollbar-width:thin]",
+						"h-full w-full",
 						isVertical ? "overflow-y-auto overflow-x-hidden" : "overflow-x-auto overflow-y-hidden",
 					)}
 				>
