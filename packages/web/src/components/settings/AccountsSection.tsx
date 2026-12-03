@@ -19,7 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AuthJsonEditor, ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { ProviderEditor } from "@/components/settings/ProviderEditor";
-import { Group, Loading } from "@/components/settings/parts";
+import { Group, Loading, Row } from "@/components/settings/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -30,6 +30,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -44,6 +45,11 @@ interface RowActions {
 export function AccountsSection() {
 	const { t } = useTranslation();
 	const providers = useSettings((s) => s.providers);
+	const argon = useSettings((s) => s.settings?.argon);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	const supportsAutoCheckin = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.autoCheckin"),
+	);
 	const [query, setQuery] = useState("");
 	// `provider: undefined`: adding a new one. The key remounts the form for each opening.
 	const [editing, setEditing] = useState<{ provider?: ProviderInfo; key: number }>();
@@ -61,6 +67,8 @@ export function AccountsSection() {
 	if (!filtered) return <Loading />;
 	const connected = filtered.filter((p) => p.auth.configured);
 	const others = filtered.filter((p) => !p.auth.configured);
+	const showAutoCheckin =
+		supportsAutoCheckin && (providers?.some((p) => p.accountFeatures?.checkin) || Boolean(argon?.autoCheckin));
 
 	return (
 		<>
@@ -97,6 +105,19 @@ export function AccountsSection() {
 					auth.json
 				</Button>
 			</div>
+			{showAutoCheckin && (
+				<Group>
+					<Row
+						label={t("settings.accounts.account.autoCheckin")}
+						description={t("settings.accounts.account.autoCheckinDesc")}
+					>
+						<Switch
+							checked={Boolean(argon?.autoCheckin)}
+							onCheckedChange={(checked) => void updateArgon({ autoCheckin: checked })}
+						/>
+					</Row>
+				</Group>
+			)}
 			{connected.length > 0 && (
 				<Group title={t("settings.accounts.connected")}>
 					{connected.map((p) => (
@@ -243,6 +264,7 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 	const hasUsage = features?.usage === true;
 	const hasCheckin = features?.checkin === true;
 	const showAccountPanel = Boolean(features && (detailsOpen || accountState?.checkin || accountState?.checkinError));
+	const summaryCheckin = hasCheckin && !accountState?.checkin ? provider.lastCheckin : undefined;
 
 	return (
 		<div className="py-3">
@@ -273,6 +295,23 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 							</>
 						)}
 					</div>
+					{summaryCheckin && (
+						<div
+							className={cn(
+								"mt-0.5 flex items-center gap-1.5 text-xs",
+								summaryCheckin.result.outcome === "failed" || summaryCheckin.result.outcome === "captcha"
+									? "text-destructive"
+									: "text-muted-foreground",
+							)}
+						>
+							{summaryCheckin.source === "auto" && (
+								<Badge variant="outline" className="h-4 px-1 text-[10px]">
+									{t("settings.accounts.account.autoCheckinSource")}
+								</Badge>
+							)}
+							<span className="truncate">{checkinText(summaryCheckin.result)}</span>
+						</div>
+					)}
 				</div>
 				<div className="flex shrink-0 flex-wrap justify-end gap-1.5">
 					{!running && hasUsage && (
@@ -335,7 +374,11 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 				</div>
 			</div>
 			{showAccountPanel && !showFlow && (
-				<AccountDetailsPanel providerId={provider.id} loadUsage={hasUsage && detailsOpen} />
+				<AccountDetailsPanel
+					providerId={provider.id}
+					lastCheckin={provider.lastCheckin?.result}
+					loadUsage={hasUsage && detailsOpen}
+				/>
 			)}
 			{showFlow && <FlowPanel flow={flow} />}
 		</div>
@@ -383,10 +426,19 @@ function checkinText(result: ProviderCheckinResult): string {
 	return [status, bonus && `(${bonus})`, result.message && `— ${result.message}`].filter(Boolean).join(" ");
 }
 
-function AccountDetailsPanel({ providerId, loadUsage }: { providerId: string; loadUsage: boolean }) {
+function AccountDetailsPanel({
+	providerId,
+	lastCheckin,
+	loadUsage,
+}: {
+	providerId: string;
+	lastCheckin?: ProviderCheckinResult;
+	loadUsage: boolean;
+}) {
 	const { t } = useTranslation();
 	const state = useSettings((s) => s.providerAccounts[providerId]);
 	const loadAccountUsage = useSettings((s) => s.loadAccountUsage);
+	const displayCheckin = state?.checkin ?? lastCheckin;
 
 	useEffect(() => {
 		if (loadUsage && !state?.usage && !state?.loading && !state?.error) {
@@ -414,19 +466,19 @@ function AccountDetailsPanel({ providerId, loadUsage }: { providerId: string; lo
 
 	return (
 		<div className="mt-3 ml-5 space-y-2.5 rounded-lg bg-muted/50 p-3 text-xs">
-			{state?.checkin && (
+			{displayCheckin && (
 				<p
 					className={cn(
 						"whitespace-pre-wrap",
-						state.checkin.outcome === "failed" || state.checkin.outcome === "captcha"
+						displayCheckin.outcome === "failed" || displayCheckin.outcome === "captcha"
 							? "text-destructive"
 							: "text-foreground",
 					)}
 				>
-					{checkinText(state.checkin)}
+					{checkinText(displayCheckin)}
 				</p>
 			)}
-			{state?.checkinError && !state.checkin && (
+			{state?.checkinError && !displayCheckin && (
 				<p className="whitespace-pre-wrap text-destructive">{state.checkinError}</p>
 			)}
 

@@ -32,6 +32,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { AuthFlows } from "./auth-flows.ts";
+import { AutoCheckin } from "./auto-checkin.ts";
 import { refreshImagegenExposure } from "./codex-imagegen.ts";
 import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
@@ -172,6 +173,7 @@ export class SessionRegistry {
 	private trustRevision = 0;
 
 	readonly magpie: MagpieHost;
+	readonly autoCheckin: AutoCheckin;
 	readonly globalExtensions: GlobalExtensionHost;
 	readonly extensionConfig: ExtensionConfigStore;
 	readonly packages: PackageManagement;
@@ -258,8 +260,20 @@ export class SessionRegistry {
 			modelRuntime,
 			options.argonHome,
 			(status) => this.broadcast({ type: "plugins_status", status }),
-			() => this.broadcast({ type: "providers_changed" }),
+			() => {
+				this.broadcast({ type: "providers_changed" });
+				this.autoCheckin.triggerSoon(2_000);
+			},
 		);
+		this.autoCheckin = new AutoCheckin({
+			argonHome: options.argonHome,
+			isEnabled: () => options.settings.get().autoCheckin === true,
+			listEligibleProviders: () =>
+				this.magpie.checkinProviderIds().filter((id) => this.modelRuntime.getProviderAuthStatus(id).configured),
+			checkinProvider: (providerId) => this.magpie.checkin(providerId),
+			onChanged: () => this.broadcast({ type: "providers_changed" }),
+		});
+		this.autoCheckin.start();
 		this.mcpConfig = new McpConfigStore(
 			options.agentDir,
 			(cwd) => this.isProjectTrusted(cwd),
@@ -305,6 +319,11 @@ export class SessionRegistry {
 			(providerId) => this.magpie.isPluginProvider(providerId),
 			this.modelsConfig,
 			(providerId) => this.magpie.accountFeatures(providerId),
+			(providerId) => this.autoCheckin.recordFor(providerId),
+			(event) => {
+				if (event.type === "logout") this.autoCheckin.clear(event.providerId);
+				else this.autoCheckin.triggerSoon(2_000);
+			},
 		);
 		// Plugin hosts can take a few seconds; sessions do not wait for them.
 		void this.magpie.start().catch((error) => log.warn(String(error)));
@@ -397,6 +416,7 @@ export class SessionRegistry {
 			update.argon?.presetsEnabled !== undefined
 		)
 			for (const session of this.sessions.values()) session.refreshToolSet();
+		if (update.argon?.autoCheckin === true) this.autoCheckin.triggerSoon(0);
 	}
 
 	listPresets(sessionId?: string): MethodResult<"presets.list"> {
@@ -890,6 +910,7 @@ export class SessionRegistry {
 		this.releasableSubagents.clear();
 		await Promise.allSettled(sessions.map((s) => s.dispose()));
 		this.auth.dispose();
+		this.autoCheckin.dispose();
 		await this.magpie.dispose().catch(() => undefined);
 		await this.modelRuntime.settleCredentialWrites().catch(() => undefined);
 	}

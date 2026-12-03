@@ -37,6 +37,8 @@ export class AuthFlows {
 		private readonly isPluginProvider: (providerId: string) => boolean,
 		private readonly modelsConfig: ModelsConfigStore,
 		private readonly pluginAccountFeatures?: (providerId: string) => ProviderInfo["accountFeatures"],
+		private readonly lastCheckin?: (providerId: string) => ProviderInfo["lastCheckin"],
+		private readonly onAuthChanged?: (event: { type: "login" | "logout"; providerId: string }) => void,
 	) {}
 
 	async listProviders(): Promise<ProviderInfo[]> {
@@ -72,6 +74,7 @@ export class AuthFlows {
 					methods,
 					modelCount: available.filter((model) => model.provider === provider.id).length,
 					accountFeatures: this.pluginAccountFeatures?.(provider.id),
+					lastCheckin: status.configured ? this.lastCheckin?.(provider.id) : undefined,
 				};
 			})
 			.sort((a, b) => Number(b.auth.configured) - Number(a.auth.configured) || a.name.localeCompare(b.name));
@@ -127,6 +130,7 @@ export class AuthFlows {
 
 	async logout(providerId: string): Promise<void> {
 		await this.runtime.logout(providerId);
+		this.onAuthChanged?.({ type: "logout", providerId });
 		this.onProvidersChanged();
 	}
 
@@ -143,6 +147,7 @@ export class AuthFlows {
 		try {
 			await this.runtime.login(entry.flow.providerId, entry.flow.type, interaction);
 			entry.flow = { ...entry.flow, status: "succeeded", prompt: undefined };
+			this.onAuthChanged?.({ type: "login", providerId: entry.flow.providerId });
 			this.onProvidersChanged();
 		} catch (error) {
 			const cancelled = entry.controller.signal.aborted;

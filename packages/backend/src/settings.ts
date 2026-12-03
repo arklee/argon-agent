@@ -403,6 +403,7 @@ const DEFAULT_ARGON: ArgonSettings = {
 	permissions: { defaultMode: "ask", rules: [] },
 	sandbox: { allowedDomains: [] },
 	subagents: { enableExtensions: true, enableMcp: true, enableSkills: true },
+	autoCheckin: false,
 };
 
 function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
@@ -544,6 +545,7 @@ export class ArgonSettingsStore {
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
 				browser: sanitizeBrowserSettings(data.browser),
+				autoCheckin: typeof data.autoCheckin === "boolean" ? data.autoCheckin : false,
 			};
 		} catch {
 			this.current = {
@@ -581,6 +583,8 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid permissions rules");
 		if (patch.sandbox && !validateAllowedDomains(patch.sandbox.allowedDomains))
 			throw new Error("Invalid sandbox allowedDomains");
+		if (patch.autoCheckin !== undefined && typeof patch.autoCheckin !== "boolean")
+			throw new Error("Invalid autoCheckin");
 		this.current = {
 			...this.current,
 			...patch,
@@ -597,6 +601,7 @@ export class ArgonSettingsStore {
 				patch.browser === undefined
 					? this.current.browser
 					: sanitizeBrowserSettings({ ...this.current.browser, ...patch.browser }),
+			autoCheckin: patch.autoCheckin ?? this.current.autoCheckin ?? false,
 		};
 		await this.save();
 	}

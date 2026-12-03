@@ -816,7 +816,11 @@ export const en = {
 			waiting: "Waiting for the provider…",
 			account: {
 				account: "Account: {{user}}",
+				autoCheckin: "Daily auto check-in",
+				autoCheckinDesc: "Automatically check in once a day for signed-in plugin providers that support it.",
+				autoCheckinSource: "Auto",
 				balance: "Balance: {{balance}}",
+				manualCheckinSource: "Manual",
 				checkin: "Check in",
 				checkinCaptcha: "The vendor asks for a captcha — check in in its own app.",
 				checkinClaimed: "Checked in",

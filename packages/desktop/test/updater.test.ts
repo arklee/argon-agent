@@ -527,3 +527,67 @@ it("falls back to manual mode when running from a read-only macOS location", asy
 	expect(checked.readOnlyLocation).toBe(true);
 	expect(checked.asset).toEqual({ name: "Argon-0.1.19-mac-arm64.dmg", size: 2048 });
 });
+
+it("periodic update checks respect cooldown, autoCheck, and active update states", async () => {
+	vi.useFakeTimers();
+	try {
+		const root = await directory();
+		let returnTag = "v0.1.18";
+		const fetchSpy = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						tag_name: returnTag,
+						assets: [{ name: "Argon-0.1.18-mac-arm64.dmg", size: 2048 }],
+					}),
+					{ status: 200 },
+				),
+		);
+		const manager = await createUpdateManager({
+			currentVersion: "0.1.18",
+			preferencesPath: join(root, "updates.json"),
+			downloadsDir: () => root,
+			locale: "en-US",
+			platform: "darwin",
+			arch: "arm64",
+			fetch: fetchSpy,
+			openPath: async () => "",
+			showItemInFolder: () => {},
+			emit: () => {},
+		});
+
+		const stop = manager.startPeriodicChecks({
+			tickMs: 30 * 60 * 1000,
+			intervalMs: 4 * 60 * 60 * 1000,
+		});
+
+		// First tick checks because no check has happened yet.
+		await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+		await vi.waitFor(() => expect(manager.get().status).toBe("up-to-date"));
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		// Within 4h cooldown: subsequent ticks do not check again.
+		await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		// Disable autoCheck: even past cooldown it skips.
+		await manager.setPreferences({ autoCheck: false });
+		await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		// Re-enable autoCheck: next tick checks and finds a new release.
+		returnTag = "v0.1.19";
+		await manager.setPreferences({ autoCheck: true });
+		await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+		await vi.waitFor(() => expect(manager.get().status).toBe("available"));
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+		// Once available, periodic checks stop polling even after cooldown.
+		await vi.advanceTimersByTimeAsync(5 * 60 * 60 * 1000);
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+		stop();
+	} finally {
+		vi.useRealTimers();
+	}
+});

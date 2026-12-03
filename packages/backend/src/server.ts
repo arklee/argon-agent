@@ -489,7 +489,9 @@ export function createHandlers(
 		},
 		"providers.list": async () => ({ providers: await registry.auth.listProviders() }),
 		"providers.accountUsage": async (params) => ({ usage: await registry.magpie.accountUsage(params.providerId) }),
-		"providers.checkin": async (params) => ({ result: await registry.magpie.checkin(params.providerId) }),
+		"providers.checkin": async (params) => ({
+			result: await registry.autoCheckin.checkin(params.providerId, "manual"),
+		}),
 		"auth.login": async (params) => ({ flowId: registry.auth.start(params.providerId, params.type) }),
 		"auth.flows": async () => ({ flows: registry.auth.list() }),
 		"auth.respond": async (params) => ({
@@ -748,6 +750,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents",
 						"subagents.manage",
 						"providers.account",
+						"providers.autoCheckin",
 						"sessions.tree",
 						"sessions.trace",
 						"resources.manage",

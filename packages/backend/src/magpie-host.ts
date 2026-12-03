@@ -288,6 +288,15 @@ export class MagpieHost {
 		return found && (found.usage || found.checkin) ? { usage: found.usage, checkin: found.checkin } : undefined;
 	}
 
+	checkinProviderIds(): string[] {
+		return (
+			this.host
+				?.accounts()
+				.filter((a) => a.checkin && this.providerIds.has(a.providerId))
+				.map((a) => a.providerId) ?? []
+		);
+	}
+
 	private requireAccountHost(providerId: string, feature: "usage" | "checkin"): Host {
 		if (!this.host || !this.providerIds.has(providerId))
 			throw new RequestError("bad_request", `Plugin provider is not active: ${providerId}`);

@@ -48,6 +48,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "subagents.manage": creating, editing, and deleting/resetting user subagent presets (`subagents.save`, `subagents.delete`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
+ * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
+ *   `ProviderInfo.lastCheckin`).
  * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
  *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
  *   specific leaf (`sessions.clone { leafId }`).
@@ -73,6 +75,7 @@ export type Capability =
 	| "subagents"
 	| "subagents.manage"
 	| "providers.account"
+	| "providers.autoCheckin"
 	| "sessions.tree"
 	| "sessions.trace"
 	| "resources.manage";
@@ -689,6 +692,8 @@ export interface ProviderInfo {
 	modelCount: number;
 	/** Optional account hooks a community plugin provider exposes (`auth.usage`, `auth.checkin`). */
 	accountFeatures?: { usage: boolean; checkin: boolean };
+	/** Most recent check-in recorded by the backend (manual or automatic). */
+	lastCheckin?: ProviderCheckinRecord;
 }
 
 /** One quota/allowance window reported by a plugin provider's `auth.usage` hook. */
@@ -751,6 +756,13 @@ export interface ProviderCheckinResult {
 	message: string;
 	/** ISO-8601 timestamp when the vendor's check-in day turns, or `""` when unknown. */
 	until: string;
+}
+
+export interface ProviderCheckinRecord {
+	/** ISO-8601 timestamp when the check-in finished. */
+	at: string;
+	source: "auto" | "manual";
+	result: ProviderCheckinResult;
 }
 
 /** A question a login flow waits on. `select` answers with an option id. */
@@ -1186,6 +1198,8 @@ export interface ArgonSettings {
 	subagents?: SubagentSettings;
 	/** Built-in browser control settings. */
 	browser?: BrowserSettings;
+	/** Automatically run daily check-in for signed-in plugin providers that support it. Default false. */
+	autoCheckin?: boolean;
 }
 
 /**

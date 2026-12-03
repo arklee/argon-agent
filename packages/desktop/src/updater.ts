@@ -547,6 +547,26 @@ export async function createUpdateManager(options: {
 			return updateState({});
 		},
 		check,
+		startPeriodicChecks(checkOptions?: { tickMs?: number; intervalMs?: number; now?: () => number }): () => void {
+			const tickMs = checkOptions?.tickMs ?? 30 * 60 * 1000;
+			const intervalMs = checkOptions?.intervalMs ?? 4 * 60 * 60 * 1000;
+			const now = checkOptions?.now ?? Date.now;
+			const timer = setInterval(() => {
+				if (!prefs.autoCheck) return;
+				if (
+					state.status === "checking" ||
+					state.status === "downloading" ||
+					state.status === "available" ||
+					state.status === "downloaded"
+				) {
+					return;
+				}
+				if (state.checkedAt !== undefined && now() - state.checkedAt < intervalMs) return;
+				void check().catch(() => {});
+			}, tickMs);
+			timer.unref();
+			return () => clearInterval(timer);
+		},
 		download,
 		async installAndRestart(): Promise<void> {
 			if (!options.nativeUpdater || state.mode !== "auto" || state.status !== "downloaded") {

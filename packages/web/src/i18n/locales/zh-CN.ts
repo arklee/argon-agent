@@ -801,7 +801,11 @@ export const zhCN = {
 			waiting: "正在等待提供方响应…",
 			account: {
 				account: "账号：{{user}}",
+				autoCheckin: "每日自动签到",
+				autoCheckinDesc: "每天自动为已登录且支持签到的插件提供方执行一次签到。",
+				autoCheckinSource: "自动",
 				balance: "余额 / 积分：{{balance}}",
+				manualCheckinSource: "手动",
 				checkin: "签到",
 				checkinCaptcha: "服务商要求完成人机验证，请前往其官方应用签到。",
 				checkinClaimed: "签到成功",
