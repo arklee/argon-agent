@@ -27,13 +27,7 @@ npm run dev
 - [docs/decisions.md](docs/decisions.md)：技术选型与架构决策
 - [docs/roadmap.md](docs/roadmap.md)：路线图与 TODO
 
-## Code Signing Policy
-
-Free code signing on Windows is provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Team roles**: Repository commits, code reviews, and release signing approvals are managed by the project maintainer ([@arklee](https://github.com/arklee)).
-- **Build & signing process**: Official Windows release artifacts are built exclusively via public GitHub Actions workflows from tagged commits in this repository (`arklee/argon-agent`).
-- **Privacy**: Argon runs locally on the user's machine (or user-configured SSH/WSL environments) and does not collect telemetry or send personal data to the project maintainers. Network connections are made only to user-configured AI/MCP providers, package registries, and the selected release update source (GitHub or Tencent CNB).
+Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) ([Code Signing Policy](docs/code-signing-policy.md)).
 
 ## License
 
