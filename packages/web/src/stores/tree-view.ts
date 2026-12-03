@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { useApp } from "@/stores/app";
 
 export type TreeInspectorDock = "auto" | "bottom" | "right";
+export type TreeInspectorTab = "overview" | "steps" | "context" | "raw";
 
 export const TREE_INSPECTOR_DEFAULT_WIDTH = 360;
 export const TREE_INSPECTOR_MIN_WIDTH = 260;
@@ -64,14 +65,16 @@ interface TreeViewState extends Stored {
 	loading: boolean;
 	selectedNodeId?: string;
 	selectedStepId?: string;
+	/** A tool call inside the selected node; shows the call and its result together. */
+	selectedToolCallId?: string;
 	expandedNodeIds: Record<string, true>;
-	inspectorTab: "overview" | "request";
+	inspectorTab: TreeInspectorTab;
 
 	ensureSession(sessionId: string): void;
 	loadTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
-	selectNode(nodeId?: string, stepId?: string): void;
+	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
 	toggleNodeExpanded(nodeId: string): void;
-	setInspectorTab(tab: "overview" | "request"): void;
+	setInspectorTab(tab: TreeInspectorTab): void;
 	setInspectorDock(dock: TreeInspectorDock): void;
 	setInspectorWidth(width?: number): void;
 	setInspectorHeight(height?: number): void;
@@ -90,6 +93,7 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		loading: false,
 		selectedNodeId: undefined,
 		selectedStepId: undefined,
+		selectedToolCallId: undefined,
 		expandedNodeIds: {},
 		inspectorTab: "overview",
 
@@ -99,6 +103,7 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 				sessionId,
 				selectedNodeId: undefined,
 				selectedStepId: undefined,
+				selectedToolCallId: undefined,
 				expandedNodeIds: {},
 			});
 		},
@@ -119,8 +124,10 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			return snapshot;
 		},
 
-		selectNode(selectedNodeId, selectedStepId) {
-			set({ selectedNodeId, selectedStepId });
+		selectNode(selectedNodeId, selectedStepId, selectedToolCallId) {
+			// Picking a step or tool call (e.g. on the canvas) shows it, unless a tab that follows the step is open.
+			const showSteps = Boolean(selectedStepId || selectedToolCallId) && get().inspectorTab === "overview";
+			set({ selectedNodeId, selectedStepId, selectedToolCallId, ...(showSteps ? { inspectorTab: "steps" } : {}) });
 		},
 
 		toggleNodeExpanded(nodeId) {

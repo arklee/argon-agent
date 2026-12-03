@@ -1,5 +1,13 @@
-import type { SessionTreeNode, SessionTreeSnapshot, SessionTreeStep, UsageInfo } from "@argon/shared";
+import type {
+	SessionTreeNestedCall,
+	SessionTreeNode,
+	SessionTreeSnapshot,
+	SessionTreeStep,
+	SessionTreeToolCall,
+	UsageInfo,
+} from "@argon/shared";
 import type { SessionTreeNode as PiSessionTreeNode, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { sanitizePayload } from "./trace-store.ts";
 import { contentToText, toUsage } from "./translate.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: structural read of pi AgentMessage union
@@ -124,14 +132,28 @@ function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): Ses
 					const parts = Array.isArray(msg.content) ? (msg.content as AnyMessage[]) : [];
 					const texts: string[] = [];
 					const toolNames: string[] = [];
+					const toolCalls: SessionTreeToolCall[] = [];
+					const thoughts: string[] = [];
 					for (const part of parts) {
 						if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
 							texts.push(part.text);
 						} else if (part?.type === "toolCall" && typeof part.name === "string") {
 							toolNames.push(part.name);
+							toolCalls.push({
+								id: part.id,
+								name: part.name,
+								argsJson: capFullText(JSON.stringify(part.arguments ?? {}, null, 2)) ?? "{}",
+								...(typeof part.argumentsError === "string" ? { argsError: part.argumentsError } : {}),
+								...(typeof part.namespace === "string" ? { namespace: part.namespace } : {}),
+							});
+						} else if (part?.type === "thinking") {
+							if (part.redacted === true) thoughts.push("[redacted]");
+							else if (typeof part.thinking === "string") thoughts.push(part.thinking);
 						}
 					}
 					const combined = texts.join("\n\n");
+					const thinking = capFullText(thoughts.join("\n\n"));
+					const durationMs = timestamp - msg.timestamp;
 					const isError = msg.stopReason === "error" || Boolean(msg.errorMessage);
 					const aborted = msg.stopReason === "aborted";
 					const fallback =
@@ -153,6 +175,10 @@ function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): Ses
 						preview: compactPreview(combined, fallback),
 						...(full ? { fullText: full } : {}),
 						...(model ? { model } : {}),
+						...(toolCalls.length > 0 ? { toolCalls } : {}),
+						...(thinking ? { thinking } : {}),
+						...(typeof msg.stopReason === "string" ? { stopReason: msg.stopReason } : {}),
+						...(Number.isFinite(msg.timestamp) && durationMs > 0 ? { durationMs } : {}),
 						...(toolNames.length > 0 ? { toolNames, toolCallCount: toolNames.length } : {}),
 						...(isError ? { isError: true } : {}),
 						...(aborted ? { aborted: true } : {}),
@@ -163,6 +189,22 @@ function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): Ses
 				case "toolResult": {
 					const { text, imageCount } = contentToText(msg.content);
 					const toolName = typeof msg.toolName === "string" ? msg.toolName : undefined;
+					const detailsJson = msg.details != null ? capFullText(sanitizePayload(msg.details).json) : undefined;
+					const nestedCalls: SessionTreeNestedCall[] = Array.isArray(msg.nestedCalls?.calls)
+						? msg.nestedCalls.calls.map(
+								(call: AnyMessage): SessionTreeNestedCall => ({
+									id: call.id,
+									name: call.name,
+									...(call.arguments !== undefined
+										? { argsJson: capFullText(JSON.stringify(call.arguments, null, 2)) }
+										: {}),
+									...(Number.isFinite(call.argsBytes) ? { argsBytes: call.argsBytes } : {}),
+									status: call.status,
+									...(typeof call.error === "string" ? { error: call.error } : {}),
+									...(Number.isFinite(call.durationMs) ? { durationMs: call.durationMs } : {}),
+								}),
+							)
+						: [];
 					const fallback =
 						imageCount > 0
 							? `[${imageCount} image${imageCount > 1 ? "s" : ""}]`
@@ -177,6 +219,11 @@ function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): Ses
 						preview: compactPreview(text, fallback),
 						...(capFullText(text) ? { fullText: capFullText(text) } : {}),
 						...(toolName ? { toolNames: [toolName] } : {}),
+						...(typeof msg.toolCallId === "string" ? { toolCallId: msg.toolCallId } : {}),
+						...(Number.isFinite(msg.durationMs) ? { durationMs: msg.durationMs } : {}),
+						...(imageCount > 0 ? { imageCount } : {}),
+						...(detailsJson ? { detailsJson } : {}),
+						...(nestedCalls.length > 0 ? { nestedCalls } : {}),
 						...(msg.isError ? { isError: true } : {}),
 					};
 				}

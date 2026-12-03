@@ -45,6 +45,9 @@
 - [x] 会话树：分叉（fork）、在分支间导航（`navigateTree`）、克隆（用户消息可分叉并带入草稿，可切换同级分支或复制当前分支。）
 - [x] 会话树导图（一期）：主内容区自上而下导图（Turn 折叠 + 分叉/里程碑拆开 + 步骤下钻）、路径高亮、右侧详情预览与跳转/分叉/书签/克隆操作，预留 Request Inspector 扩展口，见 [session-tree.md](session-tree.md)
 - [x] 会话树请求检查器（二期）：按 `entryId` 旁路记录 `before_provider_request` / `after_provider_response` 载荷与上下文增量，接入详情面板 Request Tab
+- [x] 会话树详情（三期）：步骤按 LLM 调用分组，工具调用与结果配对展示；工具调用详情含工具描述/参数 schema（优先取该次请求的 trace，缺失时用当前注册信息与注册来源）、调用参数、返回给模型的结果、结构化 details、嵌套调用；LLM 调用详情含思考、停止原因、耗时
+- [x] 会话树详情面板拆为 概览 / 步骤 / 上下文 / 原始请求 四个 tab；上下文页仿 Claude Code：按窗口占比显示用量，分系统提示词、内置/扩展/MCP 工具、消息、本次新增、可用空间，可展开看每个工具和消息的估算 token，并列出未随请求发送的工具（token 按字符比例折算服务商报告的总量）
+- [ ] 会话树上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
 - [ ] 会话树后续增强：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、Trace 多 Provider 实测与磁盘保留/清理策略、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点
 - [x] 支持扩展发起的 `newSession` / `fork` / `switchSession`（当前会话收到扩展请求后自动打开目标会话。）
 - [x] 自动生成会话标题（首轮结束后由后端生成标题。）

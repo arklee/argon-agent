@@ -1401,11 +1401,23 @@ export class ManagedSession {
 			const namespace = tool.namespace?.name;
 			const rawSource = tool.sourceInfo?.source ?? "extension";
 			const source = namespace?.startsWith("mcp__") ? "mcp" : rawSource;
+			let parametersJson: string | undefined;
+			try {
+				if (tool.parameters && typeof tool.parameters === "object") {
+					const json = JSON.stringify(tool.parameters, null, 2);
+					parametersJson = json.length > 16_000 ? `${json.slice(0, 16_000)}\n… [truncated]` : json;
+				}
+			} catch {
+				// Extension schemas may not be JSON-serializable.
+			}
+			const sourcePath = tool.sourceInfo?.path;
 			return {
 				name: tool.name,
 				description: tool.description,
 				source,
 				exposure: tool.exposure,
+				...(parametersJson ? { parametersJson } : {}),
+				...(typeof sourcePath === "string" && sourcePath ? { sourcePath } : {}),
 				...(namespace ? { namespace } : {}),
 			};
 		});

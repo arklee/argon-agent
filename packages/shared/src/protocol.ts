@@ -529,6 +529,31 @@ export interface BranchPoint {
 
 export type SessionTreeStepKind = "user" | "llm_call" | "tool_result" | "compaction" | "branch_summary" | "custom";
 
+/** One tool call issued by an `llm_call` step, as the model sent it. */
+export interface SessionTreeToolCall {
+	/** Provider tool-call id; the matching `tool_result` step carries the same `toolCallId`. */
+	id: string;
+	name: string;
+	/** Arguments as pretty-printed JSON (2-space indent), capped like `fullText`. "{}" when empty. */
+	argsJson: string;
+	/** Set when the model's arguments text was not a valid JSON object (`argsJson` is then "{}"). */
+	argsError?: string;
+	/** Namespace of a namespaced tool (e.g. an MCP server), when the provider reported one. */
+	namespace?: string;
+}
+
+/** A call a tool made to other tools (e.g. codemode), recorded on its `tool_result` step. Results are not kept. */
+export interface SessionTreeNestedCall {
+	id: string;
+	name: string;
+	/** Pretty-printed JSON arguments; absent when pi dropped them for size (see `argsBytes`). */
+	argsJson?: string;
+	argsBytes?: number;
+	status: "ok" | "error" | "unfinished";
+	error?: string;
+	durationMs?: number;
+}
+
 /** One granular entry inside a folded SessionTreeNode (1:1 with a raw session entry). */
 export interface SessionTreeStep {
 	entryId: string;
@@ -543,8 +568,24 @@ export interface SessionTreeStep {
 	isError?: boolean;
 	aborted?: boolean;
 	usage?: UsageInfo;
-	/** Reserved for Phase 2 Request/Trace Inspector. */
+	/** A request/response trace exists for this `llm_call` (`sessions.trace`). */
 	hasTrace?: boolean;
+	/** `llm_call`: tool calls in the order the model sent them. */
+	toolCalls?: SessionTreeToolCall[];
+	/** `llm_call`: reasoning text, capped like `fullText`; "[redacted]" for redacted thinking blocks. */
+	thinking?: string;
+	/** `llm_call`: pi stop reason ("stop", "toolUse", "length", "error", "aborted", ...). */
+	stopReason?: string;
+	/** `llm_call`: request start to message end. `tool_result`: tool execution time. */
+	durationMs?: number;
+	/** `tool_result`: id of the call this result answers. */
+	toolCallId?: string;
+	/** `tool_result`: the tool's structured `details` as pretty JSON (binary strings elided), capped like `fullText`. */
+	detailsJson?: string;
+	/** `tool_result`: number of images in the result content. */
+	imageCount?: number;
+	/** `tool_result`: calls the tool made to other tools. */
+	nestedCalls?: SessionTreeNestedCall[];
 }
 
 export type SessionTreeNodeKind = "turn" | "compaction" | "branch_summary" | "entry";
@@ -596,6 +637,8 @@ export interface TraceToolSummary {
 	name: string;
 	description?: string;
 	schemaChars: number;
+	/** The tool's input JSON schema as sent to the provider, pretty-printed; capped like `fullText`. */
+	parametersJson?: string;
 }
 
 export interface TraceSizeBreakdown {
@@ -1286,6 +1329,10 @@ export interface AvailableToolInfo {
 	exposure?: "direct" | "model-only" | "codemode" | "deferred" | "hidden";
 	namespace?: string;
 	defaultActive?: boolean;
+	/** Input JSON schema, pretty-printed (as registered; may differ from what a provider was sent). */
+	parametersJson?: string;
+	/** File or package that registered the tool, on the backend's machine (display only). */
+	sourcePath?: string;
 }
 
 export interface ToolPresetInfo {

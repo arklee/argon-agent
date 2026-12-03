@@ -200,10 +200,23 @@ function extractSystemPrompt(
 	return undefined;
 }
 
+/** Tool definitions of a request: top-level `tools`, plus Codex Responses `additional_tools` items in `input`. */
+function payloadToolDefinitions(payloadObj: Record<string, unknown>): unknown[] {
+	const defs: unknown[] = Array.isArray(payloadObj.tools) ? [...payloadObj.tools] : [];
+	if (Array.isArray(payloadObj.input)) {
+		for (const item of payloadObj.input) {
+			if (!item || typeof item !== "object") continue;
+			const entry = item as Record<string, unknown>;
+			if (entry.type === "additional_tools" && Array.isArray(entry.tools)) defs.push(...entry.tools);
+		}
+	}
+	return defs;
+}
+
 function extractTools(payloadObj: Record<string, unknown> | undefined): TraceToolSummary[] {
-	if (!payloadObj || !Array.isArray(payloadObj.tools)) return [];
+	if (!payloadObj) return [];
 	const out: TraceToolSummary[] = [];
-	for (const raw of payloadObj.tools) {
+	for (const raw of payloadToolDefinitions(payloadObj)) {
 		if (!raw || typeof raw !== "object") continue;
 		const item = raw as Record<string, unknown>;
 		if (Array.isArray(item.functionDeclarations)) {
@@ -211,8 +224,10 @@ function extractTools(payloadObj: Record<string, unknown> | undefined): TraceToo
 				if (!decl || typeof decl !== "object") continue;
 				const d = decl as Record<string, unknown>;
 				if (typeof d.name !== "string") continue;
+				const parametersJson = capText(JSON.stringify(d.parameters ?? d.parametersJsonSchema, null, 2) ?? "");
 				out.push({
 					name: d.name,
+					...(parametersJson ? { parametersJson } : {}),
 					...(typeof d.description === "string" ? { description: d.description } : {}),
 					schemaChars: JSON.stringify(d).length,
 				});
@@ -224,8 +239,10 @@ function extractTools(payloadObj: Record<string, unknown> | undefined): TraceToo
 				? (item.function as Record<string, unknown>)
 				: item;
 		if (typeof fn.name !== "string") continue;
+		const parametersJson = capText(JSON.stringify(fn.parameters ?? fn.input_schema, null, 2) ?? "");
 		out.push({
 			name: fn.name,
+			...(parametersJson ? { parametersJson } : {}),
 			...(typeof fn.description === "string" ? { description: fn.description } : {}),
 			schemaChars: JSON.stringify(item).length,
 		});

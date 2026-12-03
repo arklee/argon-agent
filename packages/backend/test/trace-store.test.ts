@@ -84,6 +84,10 @@ describe("trace-store", () => {
 
 		expect(trace.systemPrompt).toBe("You are Argon.");
 		expect(trace.tools.map((t) => t.name)).toEqual(["read", "bash"]);
+		expect(trace.tools.map((t) => t.parametersJson)).toEqual([
+			JSON.stringify({ type: "object" }, null, 2),
+			JSON.stringify({ type: "object" }, null, 2),
+		]);
 		expect(trace.contextMessages).toHaveLength(3);
 		expect(trace.contextMessages.map((m) => m.isNew)).toEqual([false, false, true]);
 		expect(trace.breakdown.systemChars).toBe("You are Argon.".length);
@@ -91,6 +95,54 @@ describe("trace-store", () => {
 		expect(trace.breakdown.newMessagesChars).toBe("New question".length);
 		expect(trace.breakdown.toolsChars).toBeGreaterThan(0);
 		expect(trace.responseHeaders).toEqual({ "x-request-id": "r2" });
+	});
+
+	it("extracts Responses and Google schemas, caps them, and omits absent schemas", () => {
+		const schema = { description: "long ".repeat(4000) };
+		const trace = extractTraceFromCapture(
+			"a",
+			{
+				payload: {
+					tools: [
+						{ type: "function", name: "responses", parameters: schema },
+						{
+							functionDeclarations: [
+								{ name: "google", parameters: { type: "OBJECT" } },
+								{ name: "googleJson", parametersJsonSchema: { type: "object" } },
+								{ name: "absent" },
+							],
+						},
+					],
+				},
+			},
+			0,
+		);
+		expect(trace.tools[0]?.parametersJson).toBe(`${JSON.stringify(schema, null, 2).slice(0, 16000)}\n… [truncated]`);
+		expect(trace.tools[1]?.parametersJson).toBe(JSON.stringify({ type: "OBJECT" }, null, 2));
+		expect(trace.tools[2]?.parametersJson).toBe(JSON.stringify({ type: "object" }, null, 2));
+		expect(trace.tools[3]).not.toHaveProperty("parametersJson");
+	});
+
+	it("reads Codex Responses tools sent as additional_tools input items", () => {
+		const trace = extractTraceFromCapture(
+			"a",
+			{
+				payload: {
+					input: [
+						{
+							type: "additional_tools",
+							role: "developer",
+							tools: [{ type: "function", name: "read", description: "Read a file", parameters: { type: "object" } }],
+						},
+						{ role: "user", content: [{ type: "input_text", text: "hi" }] },
+					],
+				},
+			},
+			0,
+		);
+		expect(trace.tools.map((tool) => tool.name)).toEqual(["read"]);
+		expect(trace.tools[0]?.description).toBe("Read a file");
+		expect(trace.breakdown.toolsChars).toBeGreaterThan(0);
 	});
 
 	it("persists and reloads traces from sidecar JSONL files", async () => {

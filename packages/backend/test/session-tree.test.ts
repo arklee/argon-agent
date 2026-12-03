@@ -83,6 +83,66 @@ function toolResultEntry(
 }
 
 describe("projectSessionTree", () => {
+	it("projects assistant and tool result inspection fields", () => {
+		const timestamp = "2026-01-01T00:00:02Z";
+		const assistant = {
+			...assistantEntry("a", null, "", timestamp),
+			message: {
+				role: "assistant",
+				timestamp: Date.parse(timestamp) - 150,
+				stopReason: "toolUse",
+				content: [
+					{ type: "thinking", thinking: "Plan" },
+					{ type: "thinking", thinking: "secret", redacted: true },
+					{ type: "toolCall", id: "tc", name: "read", arguments: { path: "a.ts" }, namespace: "files" },
+					{ type: "toolCall", id: "bad", name: "read", argumentsError: "Invalid JSON" },
+				],
+			},
+		} as SessionEntry;
+		const result = {
+			...toolResultEntry("r", "a", "read", "ok", timestamp),
+			message: {
+				role: "toolResult",
+				toolCallId: "tc",
+				toolName: "read",
+				durationMs: 25,
+				content: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
+				details: { image: `data:image/png;base64,${"A".repeat(2048)}`, note: "kept" },
+				nestedCalls: {
+					calls: [
+						{ id: "n1", name: "ls", arguments: { path: "." }, status: "ok", durationMs: 0 },
+						{ id: "n2", name: "read", argsBytes: 20000, status: "error", error: "failed" },
+					],
+				},
+			},
+		} as unknown as SessionEntry;
+		const steps = projectSessionTree([makeNode(assistant, [makeNode(result)])], "r", "s").nodes[0]!.steps;
+		expect(steps[0]).toMatchObject({
+			thinking: "Plan\n\n[redacted]",
+			stopReason: "toolUse",
+			durationMs: 150,
+			toolNames: ["read", "read"],
+			toolCallCount: 2,
+			toolCalls: [
+				{ id: "tc", name: "read", argsJson: JSON.stringify({ path: "a.ts" }, null, 2), namespace: "files" },
+				{ id: "bad", name: "read", argsJson: "{}", argsError: "Invalid JSON" },
+			],
+		});
+		expect(steps[1]).toMatchObject({
+			toolCallId: "tc",
+			durationMs: 25,
+			imageCount: 1,
+			nestedCalls: [
+				{ id: "n1", name: "ls", argsJson: JSON.stringify({ path: "." }, null, 2), status: "ok", durationMs: 0 },
+				{ id: "n2", name: "read", argsBytes: 20000, status: "error", error: "failed" },
+			],
+		});
+		expect(steps[1]?.detailsJson).toContain("[binary/image omitted:");
+		expect(steps[1]?.detailsJson).toContain('"note": "kept"');
+		expect(steps[1]?.detailsJson).not.toContain("AAAA");
+		expect(steps[1]?.nestedCalls?.[1]).not.toHaveProperty("argsJson");
+	});
+
 	it("folds linear user -> assistant/toolResult chains into single Turn nodes", () => {
 		const tree = [
 			makeNode(userEntry("u1", null, "Inspect repo", "2026-01-01T00:00:01Z"), [
