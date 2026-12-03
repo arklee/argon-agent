@@ -424,10 +424,58 @@ describe("ManagedSession event translation", () => {
 
 		expect(events).toEqual([
 			{ sessionId: managed.sessionId, seq: initial.seq + 1, event: { type: "run_started" } },
-			{ sessionId: managed.sessionId, seq: initial.seq + 2, event: { type: "run_settled", aborted: true } },
+			{
+				sessionId: managed.sessionId,
+				seq: initial.seq + 2,
+				event: { type: "run_settled", aborted: true, outcome: "error" },
+			},
 		]);
 		expect(managed.snapshot().state.status).toBe("idle");
 		expect(managed.eventsSince(initial.seq)).toEqual(events);
+	});
+
+	it("tracks lastRunOutcome for completed and failed runs and clears on next run_started", async () => {
+		const { managed, emit } = await loadSession();
+		const base = {
+			role: "assistant",
+			api: "openai-responses",
+			provider: "openai",
+			model: "test-model",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			timestamp: Date.now(),
+		} as const;
+
+		emit({ type: "agent_start" });
+		const okAssistant = {
+			...base,
+			content: [{ type: "text" as const, text: "Done" }],
+			stopReason: "stop" as const,
+		};
+		emit({ type: "message_start", message: okAssistant });
+		emit({ type: "message_end", message: okAssistant });
+		emit({ type: "agent_settled", aborted: false });
+		expect(managed.lastRunOutcome).toBe("completed");
+
+		emit({ type: "agent_start" });
+		expect(managed.lastRunOutcome).toBeUndefined();
+
+		const failedAssistant = {
+			...base,
+			content: [],
+			stopReason: "error" as const,
+			errorMessage: "API error",
+		};
+		emit({ type: "message_start", message: failedAssistant });
+		emit({ type: "message_end", message: failedAssistant });
+		emit({ type: "agent_settled", aborted: false });
+		expect(managed.lastRunOutcome).toBe("error");
 	});
 
 	it("streams assistant text and replaces the same item on message_end", async () => {

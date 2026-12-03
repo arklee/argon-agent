@@ -144,6 +144,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
 	const activeSessionId = useApp((s) => s.activeSessionId);
+	const unseenOutcome = useApp((s) => s.unseenSessions[session.sessionId]);
 	const openSession = useApp((s) => s.openSession);
 	const projects = useApp((s) => s.projects);
 	const { actions, onCloseAutoFocus, deleteDialog } = useSessionActions(session, () => setEditing(true));
@@ -181,7 +182,28 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 								session.sessionPath && "group-hover/row:invisible group-focus-within/row:invisible",
 							)}
 						>
-							{session.running && <span className="size-2 animate-pulse rounded-full bg-emerald-500" />}
+							{session.running ? (
+								<span
+									role="img"
+									aria-label={t("sidebar.statusRunning")}
+									title={t("sidebar.statusRunning")}
+									className="size-2 animate-pulse rounded-full bg-amber-500"
+								/>
+							) : unseenOutcome === "completed" ? (
+								<span
+									role="img"
+									aria-label={t("sidebar.statusCompleted")}
+									title={t("sidebar.statusCompleted")}
+									className="size-2 rounded-full bg-emerald-500"
+								/>
+							) : unseenOutcome === "error" ? (
+								<span
+									role="img"
+									aria-label={t("sidebar.statusFailed")}
+									title={t("sidebar.statusFailed")}
+									className="size-2 rounded-full bg-red-500"
+								/>
+							) : null}
 						</span>
 					</button>
 				</SessionContextMenu>

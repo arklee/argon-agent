@@ -81,7 +81,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		case "reset":
 			return event.state;
 		case "run_started":
-			return { ...state, status: "running" };
+			return { ...state, status: "running", lastRunOutcome: undefined };
 		case "run_settled": {
 			// Anything still marked streaming/running can no longer progress.
 			let items = state.items;
@@ -98,7 +98,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 					tools[tool.toolCallId] = { ...tool, status: event.aborted ? "error" : tool.status };
 				}
 			}
-			return { ...state, status: "idle", items, tools, retry: undefined };
+			const lastRunOutcome = event.outcome ?? (event.aborted ? "error" : "completed");
+			return { ...state, status: "idle", lastRunOutcome, items, tools, retry: undefined };
 		}
 		case "item_added":
 		case "item_replaced": {

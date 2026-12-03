@@ -137,8 +137,20 @@ describe("applySessionEvent", () => {
 			{ type: "run_settled", aborted: true },
 		]);
 		expect(state.status).toBe("idle");
+		expect(state.lastRunOutcome).toBe("error");
 		expect(state.items[0]).toMatchObject({ streaming: false });
 		expect(state.tools.t1?.status).toBe("error");
+	});
+
+	it("tracks lastRunOutcome across run_settled and clears it on run_started", () => {
+		let state = run([{ type: "run_started" }, { type: "run_settled", aborted: false }]);
+		expect(state.lastRunOutcome).toBe("completed");
+
+		state = run([{ type: "run_started" }], state);
+		expect(state.lastRunOutcome).toBeUndefined();
+
+		state = run([{ type: "run_settled", aborted: false, outcome: "error" }], state);
+		expect(state.lastRunOutcome).toBe("error");
 	});
 
 	it("does not mutate the previous state", () => {

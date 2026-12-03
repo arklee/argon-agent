@@ -196,6 +196,8 @@ export interface SessionSummary {
 	/** True when the session is currently loaded in the backend. */
 	loaded: boolean;
 	running: boolean;
+	/** Outcome of the most recent settled run in this loaded session, cleared while running. */
+	lastRunOutcome?: SessionRunOutcome;
 	/** Archived sessions are listed apart (Argon preference, per environment). */
 	archived?: boolean;
 	/** When the session was pinned (epoch ms); pinned sessions are listed apart, newest pin first (D16). */
@@ -203,6 +205,8 @@ export interface SessionSummary {
 }
 
 export type SessionStatus = "idle" | "running";
+
+export type SessionRunOutcome = "completed" | "error";
 
 /** A batch of questions. IDs are assigned by the backend, independent of display text. */
 export interface AskPrompt {
@@ -1256,6 +1260,8 @@ export interface SessionState {
 	cwd: string;
 	name?: string;
 	status: SessionStatus;
+	/** Outcome of the most recent settled run, cleared when a new run starts. */
+	lastRunOutcome?: SessionRunOutcome;
 	model?: ModelRef;
 	thinkingLevel: ThinkingLevel;
 	availableThinkingLevels: ThinkingLevel[];
@@ -1320,7 +1326,7 @@ export interface SessionSnapshot {
 
 export type SessionEvent =
 	| { type: "run_started" }
-	| { type: "run_settled"; aborted: boolean }
+	| { type: "run_settled"; aborted: boolean; outcome?: SessionRunOutcome }
 	| { type: "item_added"; item: TranscriptItem }
 	/** Authoritative replacement of an item (e.g. message_end). */
 	| { type: "item_replaced"; item: TranscriptItem }

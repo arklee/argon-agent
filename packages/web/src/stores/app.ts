@@ -37,6 +37,12 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
+import {
+	clearUnseenSession,
+	type UnseenSessions,
+	updateUnseenFromState,
+	updateUnseenFromSummaries,
+} from "@/lib/unseen-sessions";
 import { useDesktop } from "@/stores/desktop";
 import { useSettings } from "@/stores/settings";
 
@@ -62,6 +68,8 @@ interface AppState {
 	unloadedSessions: Record<string, true>;
 	/** Sessions catching up after a reconnect; writes wait until they are current (SessionMirror.isSyncing). */
 	syncingSessions: Record<string, true>;
+	/** Background sessions that finished or failed and have not been viewed yet. */
+	unseenSessions: UnseenSessions;
 	modelScopes: Record<string, { scoped: (ModelRef & { thinkingLevel?: ThinkingLevel })[]; warnings: string[] } | null>;
 	refreshModelScope(cwd: string): Promise<void>;
 	/** Archiving shows a toast with an undo action. */
@@ -108,6 +116,8 @@ interface AppState {
 	compact(customInstructions?: string): Promise<void>;
 	/** Clears the queue and returns the removed messages, oldest first. */
 	clearQueue(): Promise<string[]>;
+	/** Promotes all queued messages to steering messages. */
+	steerQueue(): Promise<void>;
 	editMessage(itemId: string, text: string): Promise<void>;
 	renameSession(name: string, summary?: SessionSummary): Promise<void>;
 	sendPrompt(text: string, streamingBehavior?: "steer" | "followUp", images?: ImageData[]): Promise<void>;
@@ -249,6 +259,7 @@ export const useApp = create<AppState>((set, get) => ({
 	showHidden: false,
 	unloadedSessions: {},
 	syncingSessions: {},
+	unseenSessions: {},
 	modelScopes: {},
 	composerDrafts: {},
 	sessionStates: {},
@@ -282,6 +293,14 @@ export const useApp = create<AppState>((set, get) => ({
 					if (state) next[sessionId] = state;
 					else delete next[sessionId];
 					const activeGone = !state && s.activeSessionId === sessionId;
+					const activeSessionId = activeGone ? undefined : s.activeSessionId;
+					const unseenSessions = updateUnseenFromState(
+						s.unseenSessions,
+						sessionId,
+						s.sessionStates[sessionId],
+						state,
+						activeSessionId,
+					);
 					let sendingPrompt = s.sendingPrompt;
 					if (sendingPrompt?.sessionId === sessionId) {
 						const userCount = state ? state.items.reduce((n, item) => n + Number(item.kind === "user"), 0) : -1;
@@ -292,8 +311,9 @@ export const useApp = create<AppState>((set, get) => ({
 					return {
 						unloadedSessions,
 						syncingSessions,
+						unseenSessions,
 						sessionStates: next,
-						activeSessionId: activeGone ? undefined : s.activeSessionId,
+						activeSessionId,
 						sendingPrompt,
 					};
 				});
@@ -376,6 +396,7 @@ export const useApp = create<AppState>((set, get) => ({
 			showHidden: false,
 			unloadedSessions: {},
 			syncingSessions: {},
+			unseenSessions: {},
 			modelScopes: {},
 			composerDrafts: {},
 			sendingPrompt: undefined,
@@ -388,7 +409,16 @@ export const useApp = create<AppState>((set, get) => ({
 			const c = client;
 			const { sessions } = await c.request("sessions.list", {});
 			if (client !== c) return;
-			set({ sessions });
+			set((s) => ({
+				sessions,
+				unseenSessions: updateUnseenFromSummaries(
+					s.unseenSessions,
+					s.sessions,
+					sessions,
+					s.sessionStates,
+					s.activeSessionId,
+				),
+			}));
 			const { activeSessionId, sessionStates, environment } = get();
 			const path = activeSessionId ? sessionStates[activeSessionId]?.sessionPath : undefined;
 			if (
@@ -512,7 +542,10 @@ export const useApp = create<AppState>((set, get) => ({
 				mirror.isUnloaded(summary.sessionId) || summary.loaded || !summary.sessionPath
 					? await mirror.attach(summary.sessionId)
 					: await mirror.open(summary.sessionPath);
-			set({ activeSessionId: state.sessionId });
+			set((s) => ({
+				activeSessionId: state.sessionId,
+				unseenSessions: clearUnseenSession(clearUnseenSession(s.unseenSessions, summary.sessionId), state.sessionId),
+			}));
 			const envId = get().environment?.id;
 			if (envId && state.sessionPath) localStorage.setItem(LAST_SESSION_KEY(envId), state.sessionPath);
 		} catch (error) {
@@ -616,6 +649,25 @@ export const useApp = create<AppState>((set, get) => ({
 		} catch (error) {
 			toast.error(errorMessage(error));
 			return [];
+		}
+	},
+
+	async steerQueue() {
+		const sessionId = await activeLoadedSessionId();
+		if (!client || !sessionId) return;
+		try {
+			const { steering, followUp } = await client.request("sessions.clearQueue", { sessionId });
+			const all = [...steering, ...followUp];
+			for (const text of all) {
+				await client.request("sessions.prompt", {
+					sessionId,
+					clientMessageId: crypto.randomUUID(),
+					text,
+					streamingBehavior: "steer",
+				});
+			}
+		} catch (error) {
+			toast.error(errorMessage(error));
 		}
 	},
 
@@ -900,6 +952,9 @@ useApp.subscribe((state, previous) => {
 	const cwd = state.activeSessionId ? state.sessionStates[state.activeSessionId]?.cwd : undefined;
 	const previousCwd = previous.activeSessionId ? previous.sessionStates[previous.activeSessionId]?.cwd : undefined;
 	if (cwd && cwd !== previousCwd) void state.refreshModelScope(cwd);
+	if (state.activeSessionId && state.activeSessionId in state.unseenSessions) {
+		useApp.setState((s) => ({ unseenSessions: clearUnseenSession(s.unseenSessions, state.activeSessionId) }));
+	}
 });
 
 export function useModelScope(cwd: string | undefined) {

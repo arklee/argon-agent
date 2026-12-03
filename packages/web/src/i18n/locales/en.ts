@@ -78,6 +78,9 @@ export const en = {
 		compactedRemoteDetail:
 			"The provider stored the older messages as an encrypted checkpoint. It is sent back with each request, but it can’t be shown here.",
 		compacting: "Compacting context…",
+		confirmRegenerateDescription:
+			"This will clear the current turn's reply and tool calls and resend your last message. The previous branch stays in the session tree.",
+		confirmRegenerateTitle: "Regenerate this turn?",
 		copyFailed: "Could not copy to the clipboard",
 		editAndResend: "Edit and resend",
 		editHint: "Sends from here; the old reply stays in the session tree",
@@ -154,6 +157,8 @@ export const en = {
 		queuedSteering: "Queued · sent when the agent can take it",
 		queueFollowUp: "Queue a follow-up… (⌥↵ to steer)",
 		restoreQueue: "Move queued messages back into the input",
+		steerQueue: "Steer",
+		steerQueueTooltip: "Convert to steering message (injects after the current step)",
 		stop: "Stop (Esc)",
 		resultUnknown:
 			"The connection dropped while sending. The message may have arrived — check the conversation after reconnecting before sending it again.",
@@ -1508,6 +1513,9 @@ export const en = {
 		showMore_other: "Show {{count, number}} more",
 		updateAvailable: "Update available: Argon {{version}}",
 		updateDownloading: "Downloading Argon {{version}}…",
+		statusRunning: "Running",
+		statusCompleted: "Finished",
+		statusFailed: "Failed or interrupted",
 		updateReady: "Argon {{version}} downloaded — click to install",
 	},
 	terminal: {

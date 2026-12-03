@@ -713,6 +713,7 @@ export class SessionRegistry {
 				modifiedAt: info.modified.getTime(),
 				loaded: Boolean(loaded),
 				running: loaded?.isRunning ?? false,
+				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),
 				pinnedAt: this.prefs.pinnedAt(info.path),
 				...(this.prefs.isArchived(info.path) ? { archived: true } : {}),
 			});
@@ -736,6 +737,7 @@ export class SessionRegistry {
 				modifiedAt: session.createdAt,
 				loaded: true,
 				running: session.isRunning,
+				...(session.lastRunOutcome ? { lastRunOutcome: session.lastRunOutcome } : {}),
 				pinnedAt: session.sessionPath ? this.prefs.pinnedAt(session.sessionPath) : undefined,
 				...(session.sessionPath && this.prefs.isArchived(session.sessionPath) ? { archived: true } : {}),
 			});

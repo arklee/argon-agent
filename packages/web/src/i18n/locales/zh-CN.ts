@@ -80,6 +80,9 @@ export const zhCN = {
 		compactedRemote: "已在服务端压缩上下文",
 		compactedRemoteDetail: "较早的消息已由服务端保存为加密的 checkpoint，每次请求都会带上，但无法在这里显示。",
 		compacting: "正在压缩上下文…",
+		confirmRegenerateDescription:
+			"重新生成会清空本轮已生成的回复和工具调用记录，并从你的上一条消息重新开始（原分支仍保留在会话树中）。",
+		confirmRegenerateTitle: "确认重新生成本轮？",
 		copyFailed: "无法复制到剪贴板",
 		editAndResend: "编辑并重新发送",
 		editHint: "从此处重新发送，原回复会保留在会话树中",
@@ -156,6 +159,8 @@ export const zhCN = {
 		queuedSteering: "已排队 · 将在 Agent 可以接收时发送",
 		queueFollowUp: "排队一条后续消息…（⌥↵ 改为引导）",
 		restoreQueue: "将排队的消息移回输入框",
+		steerQueue: "改为引导",
+		steerQueueTooltip: "转为引导消息，在当前步骤结束后立即发送",
 		stop: "停止（Esc）",
 		resultUnknown: "发送时连接断开，消息可能已经送达。重连后请先查看对话，再决定是否重发。",
 		unsupportedCommand: "/{{command}} 是 pi 终端命令，Argon 暂不支持",
@@ -1472,6 +1477,9 @@ export const zhCN = {
 		updateAvailable: "发现新版本：Argon {{version}}",
 		updateDownloading: "正在下载 Argon {{version}}…",
 		updateReady: "Argon {{version}} 已下载，点击安装",
+		statusRunning: "运行中",
+		statusCompleted: "已完成",
+		statusFailed: "运行失败或中断",
 	},
 	terminal: {
 		new: "新建终端",
