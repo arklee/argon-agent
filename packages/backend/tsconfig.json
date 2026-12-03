@@ -4,5 +4,5 @@
 		"types": ["node"]
 	},
 	"include": ["src", "test", "vendor"],
-	"exclude": ["vendor/codex-compact"]
+	"exclude": ["vendor/codex-compact", "vendor/web-search"]
 }

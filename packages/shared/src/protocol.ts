@@ -1163,6 +1163,18 @@ export interface BrowserSettings {
 	executablePath?: string;
 }
 
+/** Web search settings for the built-in `web-search` extension. */
+export interface WebSearchSettings {
+	/**
+	 * How `web_search` / `url_context` chooses its provider/model:
+	 * - "current" (default): use the session's current model (when its provider supports native search).
+	 * - "model": always use the configured `model` (enables cross-provider search, e.g. chatting with OpenAI while searching via Google).
+	 */
+	mode?: "current" | "model";
+	/** Dedicated search model used when `mode === "model"`. */
+	model?: ModelRef;
+}
+
 /** Argon's own settings, per backend environment ($ARGON_HOME/settings.json). */
 export interface ArgonSettings {
 	/**
@@ -1198,6 +1210,8 @@ export interface ArgonSettings {
 	subagents?: SubagentSettings;
 	/** Built-in browser control settings. */
 	browser?: BrowserSettings;
+	/** Built-in web search settings (`web-search` extension). */
+	webSearch?: WebSearchSettings;
 	/** Automatically run daily check-in for signed-in plugin providers that support it. Default false. */
 	autoCheckin?: boolean;
 }

@@ -1856,6 +1856,8 @@ export class ManagedSession {
 			"ls",
 			"apply_patch",
 			"web_run",
+			"web_search",
+			"url_context",
 			"codex_imagegen",
 			"codemode",
 		]);

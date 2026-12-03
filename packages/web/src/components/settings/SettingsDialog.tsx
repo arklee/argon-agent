@@ -41,6 +41,7 @@ import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
 import { ResourcesSection } from "@/components/settings/ResourcesSection";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
+import { WebSearchSettingsGroup } from "@/components/settings/WebSearchSettingsGroup";
 import { presetLabel } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -691,6 +692,7 @@ function GeneralDefaults() {
 				{global && <AgentEnvironmentRows />}
 			</Group>
 			{global && <SearchToolsSection />}
+			{global && <WebSearchSettingsGroup />}
 			{global && <BrowserSettingsGroup />}
 			{global && <ProxySettingsGroup />}
 			{global && (

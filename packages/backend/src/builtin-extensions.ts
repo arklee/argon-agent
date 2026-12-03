@@ -28,8 +28,8 @@ import { createWebSearchExtension } from "./codex-web-run.ts";
 import { log } from "./log.ts";
 import { piMcp } from "./mcp-config.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
-
 import type { ToolPreset } from "./tool-presets.ts";
+import { createNativeWebSearchExtension } from "./web-search.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
 	try {
@@ -49,6 +49,7 @@ const llamaExtension = await loadLlamaExtension();
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
 	"browser",
+	"web-search",
 	"subagent",
 	"apply-patch",
 	"codex-compact",
@@ -112,6 +113,7 @@ export function createBuiltinExtensions(
 ): InlineExtension[] {
 	return [
 		createBrowserExtension(settings.argonHome, () => settings.get().browser),
+		{ name: "web-search", factory: createNativeWebSearchExtension(settings), builtin: true, replaceable: true },
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
 		{ name: "codex-compact", factory: createCompactExtension(settings), builtin: true, replaceable: true },
 		{ name: "codex-web-run", factory: createWebSearchExtension(settings), builtin: true, replaceable: true },

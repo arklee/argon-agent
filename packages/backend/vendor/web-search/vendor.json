@@ -1,0 +1,19 @@
+{
+	"source": "npm:pi-web-search",
+	"version": "1.7.0",
+	"license": "MIT",
+	"files": {
+		"src/api.ts": "src/api.ts",
+		"src/format.ts": "src/format.ts",
+		"src/providers/anthropic.ts": "src/providers/anthropic.ts",
+		"src/providers/auth.ts": "src/providers/auth.ts",
+		"src/providers/config.ts": "src/providers/config.ts",
+		"src/providers/google.ts": "src/providers/google.ts",
+		"src/providers/ollama.ts": "src/providers/ollama.ts",
+		"src/providers/openai.ts": "src/providers/openai.ts",
+		"src/providers/results.ts": "src/providers/results.ts",
+		"src/providers/sse.ts": "src/providers/sse.ts",
+		"src/providers/types.ts": "src/providers/types.ts"
+	},
+	"notes": "Core provider-native web search, SSE parsing, auth resolution, and result formatting from pi-web-search. Omits TUI renderers, ~/.pi/agent/web-search.json file config, and setActiveTools management; Argon owns extension registration, cross-provider settings, exposure, cancellation, and timeout. Small Argon patch in src/providers/auth.ts strips null entries from pi-ai 1.7.0 ProviderHeaders. Upstream is not written for noUncheckedIndexedAccess: backend code imports entry.js / entry.d.ts (Argon's), the backend tsconfig excludes this folder, and ./tsconfig.json checks src with that flag off; entry.check.ts keeps entry.d.ts in sync."
+}

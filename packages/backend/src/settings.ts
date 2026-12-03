@@ -24,6 +24,7 @@ import type {
 	SettingsConfigTarget,
 	SubagentSettings,
 	ThinkingLevel,
+	WebSearchSettings,
 } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
@@ -492,6 +493,19 @@ function sanitizeBrowserSettings(raw: unknown): BrowserSettings | undefined {
 	}
 	return Object.keys(out).length ? out : undefined;
 }
+function sanitizeWebSearchSettings(raw: unknown): WebSearchSettings | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const data = raw as Record<string, unknown>;
+	const out: WebSearchSettings = {};
+	if (data.mode === "current" || data.mode === "model") out.mode = data.mode;
+	if (data.model && typeof data.model === "object" && !Array.isArray(data.model)) {
+		const ref = data.model as { provider?: unknown; id?: unknown };
+		const provider = typeof ref.provider === "string" ? ref.provider.trim() : "";
+		const id = typeof ref.id === "string" ? ref.id.trim() : "";
+		if (provider && id) out.model = { provider, id };
+	}
+	return Object.keys(out).length ? out : undefined;
+}
 
 export class ArgonSettingsStore {
 	private readonly projects = new Map<string, ArgonProjectSettings>();
@@ -545,6 +559,7 @@ export class ArgonSettingsStore {
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
 				browser: sanitizeBrowserSettings(data.browser),
+				webSearch: sanitizeWebSearchSettings(data.webSearch),
 				autoCheckin: typeof data.autoCheckin === "boolean" ? data.autoCheckin : false,
 			};
 		} catch {
@@ -601,6 +616,10 @@ export class ArgonSettingsStore {
 				patch.browser === undefined
 					? this.current.browser
 					: sanitizeBrowserSettings({ ...this.current.browser, ...patch.browser }),
+			webSearch:
+				patch.webSearch === undefined
+					? this.current.webSearch
+					: sanitizeWebSearchSettings({ ...this.current.webSearch, ...patch.webSearch }),
 			autoCheckin: patch.autoCheckin ?? this.current.autoCheckin ?? false,
 		};
 		await this.save();

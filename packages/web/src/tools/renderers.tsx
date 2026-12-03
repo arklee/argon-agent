@@ -300,10 +300,10 @@ function WebSearchInline({ view }: { view: ToolView }) {
 		</div>
 	);
 }
-registerToolRenderer("web_run", {
+const webSearchRenderer = {
 	Inline: WebSearchInline,
-	Preview: ({ view }) => <ArgsJson args={view.args} />,
-	Body: ({ view }) =>
+	Preview: ({ view }: { view: ToolView }) => <ArgsJson args={view.args} />,
+	Body: ({ view }: { view: ToolView }) =>
 		view.tool?.status === "done" ? (
 			<div className="max-h-96 overflow-auto text-xs">
 				<Markdown text={view.tool.output ?? ""} />
@@ -314,7 +314,10 @@ registerToolRenderer("web_run", {
 				<Output view={view} />
 			</>
 		),
-});
+};
+registerToolRenderer("web_run", webSearchRenderer);
+registerToolRenderer("web_search", webSearchRenderer);
+registerToolRenderer("url_context", webSearchRenderer);
 
 function formatDuration(ms: number): string {
 	if (ms < 1000) return `${ms}ms`;

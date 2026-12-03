@@ -40,6 +40,7 @@ import { GitWatcher } from "./git.ts";
 import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
+import { refreshNativeWebSearchExposure } from "./web-search.ts";
 
 const log = createLogger("registry");
 
@@ -410,9 +411,11 @@ export class SessionRegistry {
 		}
 		if (update.argon?.openaiFeatures !== undefined) refreshWebSearchExposure(this.options.settings);
 		if (update.argon?.openaiFeatures !== undefined) refreshImagegenExposure(this.options.settings);
+		if (update.argon?.webSearch !== undefined) refreshNativeWebSearchExposure(this.options.settings);
 		if (
 			update.argon?.gptApplyPatch !== undefined ||
 			update.argon?.openaiFeatures !== undefined ||
+			update.argon?.webSearch !== undefined ||
 			update.argon?.presetsEnabled !== undefined
 		)
 			for (const session of this.sessions.values()) session.refreshToolSet();

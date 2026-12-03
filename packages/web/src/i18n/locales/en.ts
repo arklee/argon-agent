@@ -1097,6 +1097,17 @@ export const en = {
 			browserCdpEndpoint: "CDP URL",
 			browserCdpEndpointDescription:
 				"Debugging endpoint of an existing browser. Leave blank to use ARGON_BROWSER_CDP_URL or http://127.0.0.1:9222.",
+			webSearch: "Web search",
+			webSearchMode: "Search provider",
+			webSearchModeCurrent: "Follow current model",
+			webSearchModeModel: "Specific model",
+			webSearchModeDescription: {
+				current: "Uses the active session model's native web search when its provider supports it.",
+				model: "Always searches with the selected model below, even when chatting on another provider.",
+			},
+			webSearchModel: "Search model",
+			webSearchModelDescription:
+				"Supports Google Gemini, OpenAI / Codex / Azure / Copilot, Anthropic, DeepSeek, xAI Grok, OpenCode Zen/Go, and Ollama Cloud. Sign in or add credentials under Providers.",
 			proxyStatusEnvironment: "Using {{url}} from environment variables.",
 			proxyStatusHost: "Using {{url}} inherited from the host system.",
 			proxyStatusManual: "Routing through {{url}}.",

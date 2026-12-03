@@ -147,3 +147,23 @@ it("summarizes image generation with a truncated first prompt line", () => {
 		});
 	}
 });
+
+it("summarizes web_search and url_context calls", () => {
+	expect(describeToolCall("web_search", { query: "argon docs" })).toEqual({
+		kind: "generic",
+		title: "web_search",
+		summary: "argon docs",
+	});
+	expect(
+		describeToolCall("web_search", { query: "argon docs", urls: ["https://a.example", "https://b.example"] }),
+	).toEqual({
+		kind: "generic",
+		title: "web_search",
+		summary: "argon docs (+2 URLs)",
+	});
+	expect(describeToolCall("url_context", { query: "summarize", urls: ["https://a.example"] })).toEqual({
+		kind: "generic",
+		title: "url_context",
+		summary: "summarize",
+	});
+});

@@ -47,6 +47,18 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				.join(" · ");
 			return { kind: "generic", title, summary: summary.slice(0, 240) };
 		}
+		case "web_search": {
+			const query = stringArg(args.query) ?? "";
+			const urls = Array.isArray(args.urls) ? args.urls.filter((u) => typeof u === "string") : [];
+			const suffix = urls.length > 0 ? ` (+${urls.length} URLs)` : "";
+			return { kind: "generic", title, summary: `${query}${suffix}`.slice(0, 240) };
+		}
+		case "url_context": {
+			const query = stringArg(args.query);
+			const urls = Array.isArray(args.urls) ? args.urls.filter((u) => typeof u === "string") : [];
+			const summary = query || urls.join(", ");
+			return { kind: "generic", title, summary: summary.slice(0, 240) };
+		}
 		case "codex_imagegen": {
 			const prompt = stringArg(args.prompt);
 			if (prompt !== undefined)

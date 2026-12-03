@@ -215,3 +215,29 @@ it("rejects malformed project policy and ignores invalid lists on load", async (
 		rmSync(cwd, { recursive: true, force: true });
 	}
 });
+
+it("sanitizes and persists webSearch settings across load while preserving selected model", async () => {
+	const settings = await store();
+	try {
+		await settings.update({
+			webSearch: { mode: "model", model: { provider: " google ", id: " gemini-2.5-flash " } },
+		});
+		await settings.update({ webSearch: { mode: "current" } });
+
+		const reloaded = new ArgonSettingsStore(settings.argonHome);
+		await reloaded.load();
+		expect(reloaded.get().webSearch).toEqual({
+			mode: "current",
+			model: { provider: "google", id: "gemini-2.5-flash" },
+		});
+
+		writeFileSync(
+			join(settings.argonHome, "settings.json"),
+			JSON.stringify({ webSearch: { mode: "invalid", model: { provider: " ", id: "x" } } }),
+		);
+		await reloaded.load();
+		expect(reloaded.get().webSearch).toBeUndefined();
+	} finally {
+		rmSync(settings.argonHome, { recursive: true, force: true });
+	}
+});

@@ -230,6 +230,8 @@ function HeaderTarget({
 				(display.kind === "script" && children.length > 0) ||
 				display.kind === "subagent" ||
 				name === "web_run" ||
+				name === "web_search" ||
+				name === "url_context" ||
 				name === "codex_imagegen";
 			return (
 				<>

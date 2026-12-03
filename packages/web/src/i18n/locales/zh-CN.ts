@@ -1072,6 +1072,17 @@ export const zhCN = {
 			browserExecutableDescription: "可选的 Chrome/Chromium 可执行文件路径，留空则自动检测。",
 			browserCdpEndpoint: "CDP 地址",
 			browserCdpEndpointDescription: "已有浏览器的调试地址。留空使用 ARGON_BROWSER_CDP_URL 或 http://127.0.0.1:9222。",
+			webSearch: "联网搜索",
+			webSearchMode: "搜索服务来源",
+			webSearchModeCurrent: "跟随当前对话模型",
+			webSearchModeModel: "指定搜索模型",
+			webSearchModeDescription: {
+				current: "使用当前会话模型所属服务商的原生联网搜索（仅在当前服务商支持时启用）。",
+				model: "始终使用下方指定的模型执行联网搜索，可跨服务商使用（例如用 OpenAI 对话、用 Google 搜索）。",
+			},
+			webSearchModel: "搜索模型",
+			webSearchModelDescription:
+				"支持 Google Gemini、OpenAI / Codex / Azure / Copilot、Anthropic、DeepSeek、xAI Grok、OpenCode Zen/Go 与 Ollama Cloud；需在“服务商”中配置或登录对应凭据。",
 			proxyStatusEnvironment: "当前使用环境变量代理：{{url}}",
 			proxyStatusHost: "当前继承宿主机代理：{{url}}",
 			proxyStatusManual: "当前使用代理：{{url}}",
