@@ -23,6 +23,7 @@ export function ModelCombobox({
 	className,
 	manageProviders = true,
 	cwd,
+	filter,
 }: {
 	value: ModelRef | undefined;
 	/** `thinkingLevel`: set by an enabledModels pattern such as `sonnet:high`. */
@@ -34,9 +35,12 @@ export function ModelCombobox({
 	className?: string;
 	/** Offer "Manage providers…" (opens settings). */
 	manageProviders?: boolean;
+	/** Only offer models it accepts (the current value still shows). Keep it stable (module-level). */
+	filter?: (model: ModelInfo) => boolean;
 }) {
 	const { t } = useTranslation();
-	const models = useApp((s) => s.models);
+	const allModels = useApp((s) => s.models);
+	const models = useMemo(() => (filter ? allModels.filter(filter) : allModels), [allModels, filter]);
 	const providers = useSettings((s) => s.providers);
 	const scope = useModelScope(cwd);
 	const [open, setOpen] = useState(false);
@@ -107,7 +111,7 @@ export function ModelCombobox({
 		}
 	};
 
-	const current = value ? models.find((m) => key(m) === key(value)) : undefined;
+	const current = value ? allModels.find((m) => key(m) === key(value)) : undefined;
 	let index = -1;
 
 	return (

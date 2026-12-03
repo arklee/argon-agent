@@ -40,6 +40,11 @@ export const URL_CONTEXT_PARAMETERS = Type.Object({
 });
 export type UrlContextInput = Static<typeof URL_CONTEXT_PARAMETERS>;
 
+/** Whether `web_search` can run on this model (its provider has a native search tool Argon speaks). */
+export function supportsNativeWebSearch(model: Model<Api>): boolean {
+	return getProviderKind(model) !== "unsupported";
+}
+
 type SearchModelResolution =
 	| { model: Model<Api>; reason?: undefined }
 	| { model: undefined; reason: "missing_configured_model" | "no_current_model" }

@@ -177,6 +177,8 @@ export interface ModelInfo extends ModelRef {
 	name: string;
 	reasoning: boolean;
 	contextWindow?: number;
+	/** Supports provider-native web search (the built-in `web_search` tool). Absent from older backends. */
+	webSearch?: boolean;
 }
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {});

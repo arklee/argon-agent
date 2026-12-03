@@ -1098,16 +1098,18 @@ export const en = {
 			browserCdpEndpointDescription:
 				"Debugging endpoint of an existing browser. Leave blank to use ARGON_BROWSER_CDP_URL or http://127.0.0.1:9222.",
 			webSearch: "Web search",
-			webSearchMode: "Search provider",
-			webSearchModeCurrent: "Follow current model",
-			webSearchModeModel: "Specific model",
+			webSearchMode: "Search with",
+			webSearchModeCurrent: "Current model",
+			webSearchModeModel: "Another model",
 			webSearchModeDescription: {
-				current: "Uses the active session model's native web search when its provider supports it.",
-				model: "Always searches with the selected model below, even when chatting on another provider.",
+				current: "The chat model runs its provider's native search. Unavailable when that model doesn't support it.",
+				model:
+					"The model below runs the search on its provider's side and hands back cited results; usage is billed to that model. Works across providers, e.g. chat with OpenAI and search with Gemini.",
 			},
 			webSearchModel: "Search model",
 			webSearchModelDescription:
-				"Supports Google Gemini, OpenAI / Codex / Azure / Copilot, Anthropic, DeepSeek, xAI Grok, OpenCode Zen/Go, and Ollama Cloud. Sign in or add credentials under Providers.",
+				"Only models with native web search are listed (Google Gemini, OpenAI / Codex / Azure / Copilot, Anthropic, DeepSeek, xAI Grok, OpenCode Zen/Go, Ollama Cloud). A fast, inexpensive model is usually enough.",
+			webSearchModelUnsupported: "The selected model doesn't support web search. Pick another one.",
 			proxyStatusEnvironment: "Using {{url}} from environment variables.",
 			proxyStatusHost: "Using {{url}} inherited from the host system.",
 			proxyStatusManual: "Routing through {{url}}.",

@@ -40,7 +40,7 @@ import { GitWatcher } from "./git.ts";
 import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
-import { refreshNativeWebSearchExposure } from "./web-search.ts";
+import { refreshNativeWebSearchExposure, supportsNativeWebSearch } from "./web-search.ts";
 
 const log = createLogger("registry");
 
@@ -876,6 +876,7 @@ export class SessionRegistry {
 			name: model.name ?? model.id,
 			reasoning: Boolean(model.reasoning),
 			contextWindow: model.contextWindow,
+			webSearch: supportsNativeWebSearch(model),
 		}));
 		if (!cwd) return { models };
 		const settings = SettingsManager.create(cwd, this.options.agentDir, {
