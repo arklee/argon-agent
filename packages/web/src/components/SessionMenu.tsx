@@ -27,26 +27,57 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { sessionTitle } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
-export function SessionNameInput({ session, close }: { session: SessionSummary; close: () => void }) {
+export function SessionNameInput({
+	session,
+	initialName,
+	className,
+	close,
+}: {
+	session?: SessionSummary;
+	initialName?: string;
+	className?: string;
+	close: () => void;
+}) {
 	const { t } = useTranslation();
-	const [name, setName] = useState(session.name || sessionTitle(session));
+	const original = (initialName ?? (session ? session.name || sessionTitle(session) : "")).trim();
+	const [name, setName] = useState(original);
+	const settled = useRef(false);
+
+	const commit = () => {
+		if (settled.current) return;
+		settled.current = true;
+		const trimmed = name.trim();
+		if (trimmed && trimmed !== original) void useApp.getState().renameSession(trimmed, session);
+		close();
+	};
+
+	const cancel = () => {
+		if (settled.current) return;
+		settled.current = true;
+		close();
+	};
+
 	return (
 		<Input
 			aria-label={t("sessionMenu.name")}
-			className="h-7"
+			className={cn("h-7", className)}
 			value={name}
 			autoFocus
 			onFocus={(e) => e.target.select()}
-			onBlur={close}
+			onBlur={commit}
 			onChange={(e) => setName(e.target.value)}
 			onKeyDown={(e) => {
 				if (e.nativeEvent.isComposing) return;
-				if (e.key === "Escape") close();
-				if (e.key === "Enter" && name.trim()) {
-					void useApp.getState().renameSession(name.trim(), session);
-					close();
+				if (e.key === "Escape") {
+					e.preventDefault();
+					cancel();
+				}
+				if (e.key === "Enter") {
+					e.preventDefault();
+					commit();
 				}
 			}}
 		/>

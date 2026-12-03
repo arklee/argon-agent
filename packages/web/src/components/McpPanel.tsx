@@ -6,14 +6,7 @@ import { toolbarButton } from "@/components/SessionControls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
@@ -181,13 +174,14 @@ export function hasMcpPanel(mcp: McpStatus | undefined): mcp is McpStatus {
 	return mcp !== undefined && (mcp.servers.length > 0 || mcp.configErrors.length > 0);
 }
 
+/** Header dropdown + details dialog for the session's MCP servers. Hidden when the session has none. */
 export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
 	const { t } = useTranslation();
 	const open = useApp((s) => s.mcpPanelOpen);
 	const setOpen = useApp((s) => s.setMcpPanelOpen);
+	const mcpAction = useApp((s) => s.mcpAction);
 	if (!hasMcpPanel(mcp)) return null;
 	const tone = overallTone(mcp);
-	const connected = mcp.servers.filter((s) => s.state === "connected").length;
 	const enabled = mcp.servers.filter((s) => s.enabled).length;
 	const notices = [
 		...mcp.configErrors.map((e) => t("mcp.configError", { error: e })),
@@ -195,91 +189,86 @@ export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
 	];
 
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
-			<DialogTrigger asChild>
-				<Button variant="ghost" size="sm" className="text-muted-foreground" title={t("mcp.title")}>
-					<span className="relative">
-						<Plug />
-						<span className={cn("absolute -top-0.5 -right-0.5 size-1.5 rounded-full", DOT[tone])} />
-					</span>
-					{t("mcp.summary", { connected, enabled })}
-				</Button>
-			</DialogTrigger>
-			<DialogContent className="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-2xl">
-				<DialogHeader>
-					<DialogTitle>{t("mcp.title")}</DialogTitle>
-					<DialogDescription>{t("mcp.description")}</DialogDescription>
-				</DialogHeader>
-				{notices.length > 0 && (
-					<pre className="min-w-0 rounded-md bg-destructive/10 p-2 font-mono text-xs break-all whitespace-pre-wrap text-destructive">
-						{notices.join("\n")}
-					</pre>
-				)}
-				<div className="min-w-0 space-y-2">
-					{mcp.servers.map((server) => (
-						<ServerRow key={server.name} server={server} />
-					))}
-				</div>
-			</DialogContent>
-		</Dialog>
-	);
-}
-
-/**
- * Composer-toolbar switches for the session's MCP servers (decisions D16): on/off applies to this
- * session only. Hidden when the session has no servers.
- */
-export function McpPicker({ mcp }: { mcp: McpStatus | undefined }) {
-	const { t } = useTranslation();
-	const mcpAction = useApp((s) => s.mcpAction);
-	const setPanelOpen = useApp((s) => s.setMcpPanelOpen);
-	if (!mcp || mcp.servers.length === 0) return null;
-	const enabled = mcp.servers.filter((s) => s.enabled).length;
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
+		<>
+			{mcp.servers.length === 0 ? (
 				<Button
 					variant="ghost"
 					size="sm"
 					className={toolbarButton}
-					title={t("mcp.pickerTitle", { enabled, total: mcp.servers.length })}
+					title={t("mcp.title")}
+					onClick={() => setOpen(true)}
 				>
 					<span className="relative">
 						<Plug />
-						{enabled > 0 && (
-							<span className={cn("absolute -top-0.5 -right-0.5 size-1.5 rounded-full", DOT[overallTone(mcp)])} />
-						)}
+						{tone !== "off" && <span className={cn("absolute -top-0.5 -right-0.5 size-1.5 rounded-full", DOT[tone])} />}
 					</span>
-					<span className="@max-md/toolbar:hidden">{t("mcp.pickerLabel", { count: enabled })}</span>
+					<span className="@max-xl/header:hidden">{t("mcp.title")}</span>
 				</Button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-72">
-				<DropdownMenuLabel>{t("mcp.pickerHeading")}</DropdownMenuLabel>
-				{mcp.servers.map((server) => {
-					const label = STATE_LABELS.get(server.state);
-					return (
-						<DropdownMenuCheckboxItem
-							key={server.name}
-							checked={server.enabled}
-							// Keep the menu open to switch several servers.
-							onSelect={(e) => {
-								e.preventDefault();
-								void mcpAction(server.name, server.enabled ? "disable" : "enable");
-							}}
+			) : (
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button
+							variant="ghost"
+							size="sm"
+							className={toolbarButton}
+							title={t("mcp.pickerTitle", { enabled, total: mcp.servers.length })}
 						>
-							<span className={cn("size-1.5 shrink-0 rounded-full", DOT[toneOf(server)])} />
-							<span className="min-w-0 flex-1 truncate">{server.name}</span>
-							{server.enabled && label && server.state !== "connected" && (
-								<span className="shrink-0 text-xs text-muted-foreground">{t(label)}</span>
-							)}
-						</DropdownMenuCheckboxItem>
-					);
-				})}
-				<DropdownMenuSeparator />
-				<p className="px-1.5 py-1 text-xs text-muted-foreground">{t("mcp.pickerNote")}</p>
-				<DropdownMenuItem onSelect={() => setPanelOpen(true)}>{t("mcp.details")}</DropdownMenuItem>
-				<DropdownMenuItem onSelect={() => openSettings("mcp")}>{t("mcp.manage")}</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
+							<span className="relative">
+								<Plug />
+								{tone !== "off" && (
+									<span className={cn("absolute -top-0.5 -right-0.5 size-1.5 rounded-full", DOT[tone])} />
+								)}
+							</span>
+							<span className="@max-xl/header:hidden">{t("mcp.pickerLabel", { count: enabled })}</span>
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end" className="w-72">
+						<DropdownMenuLabel>{t("mcp.pickerHeading")}</DropdownMenuLabel>
+						{mcp.servers.map((server) => {
+							const label = STATE_LABELS.get(server.state);
+							return (
+								<DropdownMenuCheckboxItem
+									key={server.name}
+									checked={server.enabled}
+									// Keep the menu open to switch several servers.
+									onSelect={(e) => {
+										e.preventDefault();
+										void mcpAction(server.name, server.enabled ? "disable" : "enable");
+									}}
+								>
+									<span className={cn("size-1.5 shrink-0 rounded-full", DOT[toneOf(server)])} />
+									<span className="min-w-0 flex-1 truncate">{server.name}</span>
+									{server.enabled && label && server.state !== "connected" && (
+										<span className="shrink-0 text-xs text-muted-foreground">{t(label)}</span>
+									)}
+								</DropdownMenuCheckboxItem>
+							);
+						})}
+						<DropdownMenuSeparator />
+						<p className="px-1.5 py-1 text-xs text-muted-foreground">{t("mcp.pickerNote")}</p>
+						<DropdownMenuItem onSelect={() => setOpen(true)}>{t("mcp.details")}</DropdownMenuItem>
+						<DropdownMenuItem onSelect={() => openSettings("mcp")}>{t("mcp.manage")}</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			)}
+			<Dialog open={open} onOpenChange={setOpen}>
+				<DialogContent className="max-h-[85vh] overflow-x-hidden overflow-y-auto sm:max-w-2xl">
+					<DialogHeader>
+						<DialogTitle>{t("mcp.title")}</DialogTitle>
+						<DialogDescription>{t("mcp.description")}</DialogDescription>
+					</DialogHeader>
+					{notices.length > 0 && (
+						<pre className="min-w-0 rounded-md bg-destructive/10 p-2 font-mono text-xs break-all whitespace-pre-wrap text-destructive">
+							{notices.join("\n")}
+						</pre>
+					)}
+					<div className="min-w-0 space-y-2">
+						{mcp.servers.map((server) => (
+							<ServerRow key={server.name} server={server} />
+						))}
+					</div>
+				</DialogContent>
+			</Dialog>
+		</>
 	);
 }

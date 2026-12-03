@@ -72,10 +72,10 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 					) : (
 						<Blocks />
 					)}
-					<span className="@max-md/toolbar:hidden">{presetLabel(session.toolPreset, presets, t)}</span>
+					<span className="@max-xl/header:hidden">{presetLabel(session.toolPreset, presets, t)}</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-80">
+			<DropdownMenuContent align="end" className="w-80">
 				<DropdownMenuLabel>{t("presets.title")}</DropdownMenuLabel>
 				<DropdownMenuSeparator />
 				<DropdownMenuRadioGroup value={session.toolPreset} onValueChange={(v) => void setToolPreset(v)}>

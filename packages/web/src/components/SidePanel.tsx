@@ -115,38 +115,36 @@ export function SidePanel({ cwd }: { cwd: string }) {
 				}}
 			>
 				<div className="sliding-side-panel-content flex h-full flex-col border-l bg-background">
-					<div
-						ref={tabList}
-						className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-1.5"
-						role="tablist"
-					>
-						{tabs.map((x) => {
-							const Icon = x.icon;
-							const selected = x.id === tab.id;
-							return (
-								<button
-									key={x.id}
-									type="button"
-									role="tab"
-									aria-selected={selected}
-									onClick={() => show(x.id)}
-									title={compact ? x.title(t) : undefined}
-									aria-label={compact ? x.title(t) : undefined}
-									className={cn(
-										"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
-										selected && "bg-muted font-medium text-foreground",
-									)}
-								>
-									<Icon className="size-4" />
-									{(!compact || selected) && x.title(t)}
-									{x.badge && <x.badge />}
-								</button>
-							);
-						})}
-						<div className="flex-1" />
+					<div className="window-side-panel-header flex h-12 shrink-0 items-center gap-1 border-b px-2">
+						<div ref={tabList} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
+							{tabs.map((x) => {
+								const Icon = x.icon;
+								const selected = x.id === tab.id;
+								return (
+									<button
+										key={x.id}
+										type="button"
+										role="tab"
+										aria-selected={selected}
+										onClick={() => show(x.id)}
+										title={compact ? x.title(t) : undefined}
+										aria-label={compact ? x.title(t) : undefined}
+										className={cn(
+											"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
+											selected && "bg-muted font-medium text-foreground",
+										)}
+									>
+										<Icon className="size-4" />
+										{(!compact || selected) && x.title(t)}
+										{x.badge && <x.badge />}
+									</button>
+								);
+							})}
+						</div>
 						<Button
 							variant="ghost"
 							size="icon-xs"
+							className="hidden shrink-0 @max-[42.5rem]/panels:inline-flex"
 							aria-label={hideLabel}
 							title={hideLabel}
 							onClick={() => setOpen(false)}

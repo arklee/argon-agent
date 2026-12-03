@@ -638,6 +638,7 @@ export const en = {
 		updateAvailable: "{{name}} runs Argon {{current}}; {{version}} is available.",
 	},
 	sessionMenu: {
+		clickToRename: "Click to rename",
 		confirmDelete: "Delete session?",
 		delete: "Delete",
 		deleteDescription: "This removes the session file.",

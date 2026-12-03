@@ -93,10 +93,10 @@ export function PermissionPicker({ session }: { session: SessionState }) {
 					title={`${t("chat.permissionMode")}: ${ask ? t("chat.askChanges") : t("chat.runEverything")}`}
 				>
 					{ask ? <ShieldQuestion /> : <ShieldCheck className="text-amber-600 dark:text-amber-400" />}
-					<span className="@max-md/toolbar:hidden">{ask ? t("chat.ask") : t("chat.auto")}</span>
+					<span className="@max-xl/header:hidden">{ask ? t("chat.ask") : t("chat.auto")}</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className="w-64">
+			<DropdownMenuContent align="end" className="w-64">
 				<DropdownMenuLabel>{t("chat.permissionMode")}</DropdownMenuLabel>
 				<DropdownMenuSeparator />
 				<DropdownMenuRadioGroup

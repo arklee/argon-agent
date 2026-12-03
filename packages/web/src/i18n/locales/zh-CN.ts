@@ -627,6 +627,7 @@ export const zhCN = {
 		updateAvailable: "{{name}} 上运行的是 Argon {{current}}，可更新到 {{version}}。",
 	},
 	sessionMenu: {
+		clickToRename: "点击重命名",
 		confirmDelete: "删除会话？",
 		delete: "删除",
 		deleteDescription: "这将删除会话文件。",

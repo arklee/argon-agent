@@ -312,9 +312,9 @@ const integratedChrome = process.platform === "darwin" || process.platform === "
 const windowMaterial =
 	process.platform === "darwin" || (process.platform === "win32" && Number(release().split(".")[2] ?? 0) >= 22621);
 const overlayColors = () => ({
-	color: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
+	color: "#00000000",
 	symbolColor: nativeTheme.shouldUseDarkColors ? "#eeeeee" : "#202020",
-	height: 48,
+	height: 47,
 });
 nativeTheme.on("updated", () => {
 	if (process.platform === "win32" && window && !window.isDestroyed()) window.setTitleBarOverlay(overlayColors());
