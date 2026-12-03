@@ -282,11 +282,19 @@ export const useApp = create<AppState>((set, get) => ({
 					if (state) next[sessionId] = state;
 					else delete next[sessionId];
 					const activeGone = !state && s.activeSessionId === sessionId;
+					let sendingPrompt = s.sendingPrompt;
+					if (sendingPrompt?.sessionId === sessionId) {
+						const userCount = state ? state.items.reduce((n, item) => n + Number(item.kind === "user"), 0) : -1;
+						if (!state || state.status === "running" || userCount !== sendingPrompt.userCount) {
+							sendingPrompt = undefined;
+						}
+					}
 					return {
 						unloadedSessions,
 						syncingSessions,
 						sessionStates: next,
 						activeSessionId: activeGone ? undefined : s.activeSessionId,
+						sendingPrompt,
 					};
 				});
 			}),
@@ -370,6 +378,7 @@ export const useApp = create<AppState>((set, get) => ({
 			syncingSessions: {},
 			modelScopes: {},
 			composerDrafts: {},
+			sendingPrompt: undefined,
 		});
 	},
 
@@ -708,9 +717,12 @@ export const useApp = create<AppState>((set, get) => ({
 				sessionId = loaded;
 			}
 			const result = await getClient().request("sessions.navigateTree", { sessionId, ...params });
-			if (!result.cancelled && result.editorText !== undefined) {
+			if (!result.cancelled) {
 				set((s) => ({
-					composerDrafts: { ...s.composerDrafts, [sessionId]: result.editorText! },
+					...(s.sendingPrompt?.sessionId === sessionId ? { sendingPrompt: undefined } : {}),
+					...(result.editorText !== undefined
+						? { composerDrafts: { ...s.composerDrafts, [sessionId]: result.editorText! } }
+						: {}),
 				}));
 			}
 			return result;
