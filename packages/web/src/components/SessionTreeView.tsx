@@ -316,6 +316,11 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 	const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
 
 	const viewportRef = useRef<HTMLDivElement>(null);
+	const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
+	const setViewportRef = useCallback((el: HTMLDivElement | null) => {
+		viewportRef.current = el;
+		setViewportEl(el);
+	}, []);
 	const dragRef = useRef<{
 		pointerId: number;
 		startX: number;
@@ -411,14 +416,14 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 
 	// Native wheel listener: scroll wheel zooms around the pointer; drag pans the canvas.
 	useEffect(() => {
-		const vp = viewportRef.current;
-		if (!vp) return;
+		if (!viewportEl) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
-			const rect = vp.getBoundingClientRect();
+			const deltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+			if (deltaY === 0) return;
+			const rect = viewportEl.getBoundingClientRect();
 			const pointerX = e.clientX - rect.left;
 			const pointerY = e.clientY - rect.top;
-			const deltaY = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
 			const sensitivity = e.ctrlKey || e.metaKey ? 0.008 : 0.002;
 			const factor = Math.exp(-deltaY * sensitivity);
 			setTransform((prev) => {
@@ -431,9 +436,9 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 				};
 			});
 		};
-		vp.addEventListener("wheel", onWheel, { passive: false });
-		return () => vp.removeEventListener("wheel", onWheel);
-	}, []);
+		viewportEl.addEventListener("wheel", onWheel, { passive: false });
+		return () => viewportEl.removeEventListener("wheel", onWheel);
+	}, [viewportEl]);
 
 	// Escape clears selection first, or exits expanded main view.
 	useEffect(() => {
@@ -510,7 +515,7 @@ function SessionTreeCanvas({ session, expanded }: { session: SessionState; expan
 
 	return (
 		<div
-			ref={viewportRef}
+			ref={setViewportRef}
 			className="@container/canvas relative min-h-0 min-w-0 flex-1 select-none overflow-hidden bg-[radial-gradient(color-mix(in_oklch,var(--border),transparent_40%)_1px,transparent_1px)] [background-size:20px_20px]"
 			onPointerDown={(e) => {
 				if (e.button !== 0) return;
