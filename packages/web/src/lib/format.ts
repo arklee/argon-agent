@@ -62,7 +62,11 @@ export function formatCurrency(value: number): string {
 
 export function formatTokens(n: number): string {
 	if (n < 1000) return formatNumber(n);
-	return formatNumber(n, { notation: "compact", maximumFractionDigits: n < 10_000 || n >= 1_000_000 ? 1 : 0 });
+	// Pin to "en" so token counts use K/M across all locales instead of locale units like 万/亿.
+	return new Intl.NumberFormat("en", {
+		notation: "compact",
+		maximumFractionDigits: n < 10_000 || n >= 1_000_000 ? 1 : 0,
+	}).format(n);
 }
 
 export function formatDuration(ms: number): string {

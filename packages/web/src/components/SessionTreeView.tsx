@@ -1,4 +1,11 @@
-import type { EntryTrace, SessionState, SessionTreeNode, SessionTreeStep } from "@argon/shared";
+import type {
+	EntryTrace,
+	SessionState,
+	SessionTreeNode,
+	SessionTreeSnapshot,
+	SessionTreeStep,
+	UsageInfo,
+} from "@argon/shared";
 import {
 	ArrowLeft,
 	Bookmark,
@@ -39,6 +46,7 @@ import {
 	TREE_STEP_ROW_HEIGHT,
 	TREE_TURN_COMPACT_HEIGHT,
 } from "@/lib/tree-layout";
+import { cacheHitPercent, computePathStats, nodeContextTokens } from "@/lib/tree-stats";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
@@ -1074,6 +1082,7 @@ function SessionTreeInspector({
 			<div ref={inspectorScrollRef} className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
 				{inspectorTab === "overview" ? (
 					<TreeOverviewTab
+						snapshot={snapshot}
 						node={selectedNode}
 						step={selectedStep}
 						onSelectStep={(entryId) => {
@@ -1161,6 +1170,7 @@ function TreeNodeCard({
 
 	const title = node.userPreview ?? node.assistantPreview ?? t("tree.emptyTurn");
 	const hasExpandableSteps = node.steps.length > 1;
+	const contextTokens = nodeContextTokens(node);
 
 	return (
 		<div
@@ -1213,14 +1223,10 @@ function TreeNodeCard({
 
 				<div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
 					<div className="flex min-w-0 items-center gap-1.5 truncate">
-						{node.toolCallCount > 0 && (
-							<span className="inline-flex items-center gap-0.5 tabular-nums">
-								<Wrench className="size-2.5" />
-								{node.toolCallCount}
+						{contextTokens !== undefined ? (
+							<span className="tabular-nums" title={t("tree.usage.endContext")}>
+								{formatTokens(contextTokens)}
 							</span>
-						)}
-						{node.totalUsage?.totalTokens ? (
-							<span className="tabular-nums">{formatTokens(node.totalUsage.totalTokens)}</span>
 						) : node.assistantPreview && node.userPreview ? (
 							<span className="truncate">{node.assistantPreview}</span>
 						) : null}
@@ -1236,9 +1242,8 @@ function TreeNodeCard({
 							}}
 							aria-label={expanded ? t("tree.collapseSteps") : t("tree.expandSteps")}
 							title={expanded ? t("tree.collapseSteps") : t("tree.expandSteps")}
-							className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] hover:bg-muted hover:text-foreground"
+							className="inline-flex items-center rounded p-0.5 text-[10px] hover:bg-muted hover:text-foreground"
 						>
-							<span className="tabular-nums">{node.steps.length}</span>
 							{expanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
 						</button>
 					)}
@@ -1298,15 +1303,18 @@ function StepKindIcon({ kind }: { kind: SessionTreeStep["kind"] }) {
 }
 
 function TreeOverviewTab({
+	snapshot,
 	node,
 	step,
 	onSelectStep,
 }: {
+	snapshot?: SessionTreeSnapshot;
 	node: SessionTreeNode;
 	step?: SessionTreeStep;
 	onSelectStep: (entryId?: string) => void;
 }) {
 	const { t } = useTranslation();
+	const pathStats = useMemo(() => (snapshot ? computePathStats(snapshot, node.id) : undefined), [snapshot, node.id]);
 
 	if (step) {
 		const stepText = step.fullText ?? step.preview;
@@ -1353,7 +1361,12 @@ function TreeOverviewTab({
 					</div>
 				)}
 
-				{step.usage && <UsageSummaryGrid usage={step.usage} />}
+				{step.usage && (
+					<UsageSummaryGrid
+						usage={step.usage}
+						contextTokens={step.usage.totalTokens > 0 ? step.usage.totalTokens : undefined}
+					/>
+				)}
 
 				<div className="rounded-lg border bg-muted/20 p-2.5">
 					<pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-foreground">
@@ -1369,6 +1382,19 @@ function TreeOverviewTab({
 	const milestoneStep = node.kind === "compaction" || node.kind === "branch_summary" ? node.steps[0] : undefined;
 	const userText = userStep ? (userStep.fullText ?? userStep.preview) : undefined;
 	const responseText = (milestoneStep ?? lastLlm)?.fullText ?? (milestoneStep ?? lastLlm)?.preview;
+	const contextTokens = nodeContextTokens(node);
+	const contextDelta =
+		contextTokens !== undefined && pathStats?.previousContextTokens !== undefined
+			? contextTokens - pathStats.previousContextTokens
+			: undefined;
+	const showTurnStats = Boolean(
+		node.totalUsage || contextTokens !== undefined || node.llmCallCount > 0 || node.toolCallCount > 0,
+	);
+	const showSessionStats = Boolean(
+		pathStats &&
+			pathStats.nodeCount > 1 &&
+			(pathStats.usage || pathStats.llmCallCount > 0 || pathStats.toolCallCount > 0),
+	);
 
 	return (
 		<div className="space-y-4">
@@ -1407,12 +1433,45 @@ function TreeOverviewTab({
 				</section>
 			)}
 
-			{node.totalUsage && (
+			{showTurnStats && (
 				<section className="space-y-1.5">
-					<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-						{t("tree.inspector.usage")}
-					</h3>
-					<UsageSummaryGrid usage={node.totalUsage} />
+					<div className="flex items-center justify-between gap-2">
+						<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							{t("tree.inspector.turnStats")}
+						</h3>
+						{node.model && (
+							<span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+								{node.model}
+							</span>
+						)}
+					</div>
+					<UsageSummaryGrid
+						usage={node.totalUsage}
+						contextTokens={contextTokens}
+						contextDelta={contextDelta}
+						llmCallCount={node.llmCallCount}
+						toolCallCount={node.toolCallCount}
+					/>
+				</section>
+			)}
+
+			{showSessionStats && pathStats && (
+				<section className="space-y-1.5">
+					<div className="flex items-center justify-between gap-2">
+						<h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+							{t("tree.inspector.sessionStats")}
+						</h3>
+						{pathStats.turnCount > 0 && (
+							<span className="text-[11px] tabular-nums text-muted-foreground">
+								{t("tree.usage.turnsCount", { count: pathStats.turnCount })}
+							</span>
+						)}
+					</div>
+					<UsageSummaryGrid
+						usage={pathStats.usage}
+						llmCallCount={pathStats.llmCallCount}
+						toolCallCount={pathStats.toolCallCount}
+					/>
 				</section>
 			)}
 
@@ -1453,26 +1512,82 @@ function TreeOverviewTab({
 	);
 }
 
-function UsageSummaryGrid({ usage }: { usage: NonNullable<SessionTreeNode["totalUsage"]> }) {
+function UsageSummaryGrid({
+	usage,
+	contextTokens,
+	contextDelta,
+	llmCallCount,
+	toolCallCount,
+}: {
+	usage?: UsageInfo;
+	contextTokens?: number;
+	contextDelta?: number;
+	llmCallCount?: number;
+	toolCallCount?: number;
+}) {
 	const { t } = useTranslation();
+	const hitRate = usage ? cacheHitPercent(usage) : undefined;
 	return (
 		<div className="grid grid-cols-2 gap-1.5 rounded-lg border bg-muted/20 p-2 font-mono text-[11px] tabular-nums">
-			<div>
-				<span className="text-muted-foreground">{t("tree.usage.input")}: </span>
-				<span>{formatTokens(usage.input)}</span>
-			</div>
-			<div>
-				<span className="text-muted-foreground">{t("tree.usage.output")}: </span>
-				<span>{formatTokens(usage.output)}</span>
-			</div>
-			<div>
-				<span className="text-muted-foreground">{t("tree.usage.cacheRead")}: </span>
-				<span>{formatTokens(usage.cacheRead)}</span>
-			</div>
-			<div>
-				<span className="text-muted-foreground">{t("tree.usage.cost")}: </span>
-				<span>{formatCurrency(usage.costTotal)}</span>
-			</div>
+			{contextTokens !== undefined && (
+				<div>
+					<span className="text-muted-foreground">{t("tree.usage.context")}: </span>
+					<span>{formatTokens(contextTokens)}</span>
+					{contextDelta !== undefined && contextDelta !== 0 && (
+						<span
+							className={cn(
+								"ml-1 text-[10px]",
+								contextDelta < 0 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
+							)}
+						>
+							{contextDelta > 0 ? `+${formatTokens(contextDelta)}` : `-${formatTokens(Math.abs(contextDelta))}`}
+						</span>
+					)}
+				</div>
+			)}
+			{usage && (
+				<div>
+					<span className="text-muted-foreground">{t("tree.usage.cost")}: </span>
+					<span>{formatCurrency(usage.costTotal)}</span>
+				</div>
+			)}
+			{llmCallCount !== undefined && llmCallCount > 0 && (
+				<div>
+					<span className="text-muted-foreground">{t("tree.usage.llmCalls")}: </span>
+					<span>{formatNumber(llmCallCount)}</span>
+				</div>
+			)}
+			{toolCallCount !== undefined && toolCallCount > 0 && (
+				<div>
+					<span className="text-muted-foreground">{t("tree.usage.toolCalls")}: </span>
+					<span>{formatNumber(toolCallCount)}</span>
+				</div>
+			)}
+			{usage && (
+				<>
+					<div>
+						<span className="text-muted-foreground">{t("tree.usage.input")}: </span>
+						<span>{formatTokens(usage.input)}</span>
+					</div>
+					<div>
+						<span className="text-muted-foreground">{t("tree.usage.output")}: </span>
+						<span>{formatTokens(usage.output)}</span>
+					</div>
+					<div>
+						<span className="text-muted-foreground">{t("tree.usage.cacheRead")}: </span>
+						<span>
+							{formatTokens(usage.cacheRead)}
+							{hitRate !== undefined ? ` (${hitRate}%)` : ""}
+						</span>
+					</div>
+					{usage.cacheWrite > 0 && (
+						<div>
+							<span className="text-muted-foreground">{t("tree.usage.cacheWrite")}: </span>
+							<span>{formatTokens(usage.cacheWrite)}</span>
+						</div>
+					)}
+				</>
+			)}
 		</div>
 	);
 }
