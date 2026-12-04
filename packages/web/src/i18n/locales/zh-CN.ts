@@ -157,7 +157,7 @@ export const zhCN = {
 		placeholder: "问问 Argon…",
 		queuedFollowUp: "已排队 · 将在 Agent 完成后发送",
 		queuedSteering: "已排队 · 将在 Agent 可以接收时发送",
-		queueFollowUp: "排队一条后续消息…（⌥↵ 改为引导）",
+		queueFollowUp: "排队一条后续消息…（{{shortcut}} 改为引导）",
 		restoreQueue: "将排队的消息移回输入框",
 		steerQueue: "改为引导",
 		steerQueueTooltip: "转为引导消息，在当前步骤结束后立即发送",

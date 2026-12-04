@@ -155,7 +155,7 @@ export const en = {
 		placeholder: "Ask Argon…",
 		queuedFollowUp: "Queued · sent when the agent finishes",
 		queuedSteering: "Queued · sent when the agent can take it",
-		queueFollowUp: "Queue a follow-up… (⌥↵ to steer)",
+		queueFollowUp: "Queue a follow-up… ({{shortcut}} to steer)",
 		restoreQueue: "Move queued messages back into the input",
 		steerQueue: "Steer",
 		steerQueueTooltip: "Convert to steering message (injects after the current step)",

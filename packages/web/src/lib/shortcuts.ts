@@ -15,6 +15,7 @@ export const shortcutLabels = {
 	settings: mac ? "⌘," : "Ctrl+,",
 	toggleSidebar: mac ? "⌘B" : "Ctrl+B",
 	toggleSidePanel: mac ? "⌘⌥B" : "Ctrl+Alt+B",
+	steer: mac ? "⌥↵" : "Alt+Enter",
 };
 
 export function useGlobalShortcuts() {

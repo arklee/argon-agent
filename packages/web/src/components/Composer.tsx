@@ -17,6 +17,7 @@ import { onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
 import { rememberSentFold, usePastes } from "@/lib/pastes";
+import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -321,7 +322,9 @@ export function Composer({ session }: { session: SessionState }) {
 						}
 					}}
 					rows={1}
-					placeholder={running ? t("composer.queueFollowUp") : t("composer.placeholder")}
+					placeholder={
+						running ? t("composer.queueFollowUp", { shortcut: shortcutLabels.steer }) : t("composer.placeholder")
+					}
 					className="field-sizing-content max-h-64 min-h-14 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 font-(family-name:--content-font) text-(length:--content-font-size) outline-none placeholder:text-muted-foreground"
 					autoFocus
 				/>
