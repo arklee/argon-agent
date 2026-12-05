@@ -30,6 +30,7 @@ import { createLogger } from "./log.ts";
 
 const log = createLogger("server");
 
+import { getPackageDetail, searchPackages } from "./package-gallery.ts";
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
 import { listenUnix, removeSocket } from "./remote/socket.ts";
@@ -40,6 +41,8 @@ import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 // Keep every protocol method explicitly classified when Methods grows.
 export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"packages.list": "free",
+	"packages.search": "free",
+	"packages.detail": "free",
 	"packages.change": "free",
 	"extensions.list": "free",
 	"extensions.setEnabled": "exclusive",
@@ -588,6 +591,8 @@ export function createHandlers(
 		},
 		"settings.get": async (params) => registry.readSettings(params.cwd),
 		"packages.list": async () => registry.packages.status(),
+		"packages.search": async (params) => searchPackages(params),
+		"packages.detail": async ({ name }) => getPackageDetail(name),
 		"packages.change": async (params) => registry.packages.start(params),
 		"extensions.list": async ({ includeHidden }) => registry.listExtensions(includeHidden === true),
 		"extensions.setEnabled": async (params) => {
@@ -783,6 +788,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"profiles.templates",
 						"onboarding",
 						"packages.manage",
+						"packages.search",
 						"upload.chunked",
 						"interaction.ask",
 						"interaction.tui",

@@ -1,9 +1,15 @@
 import type { ExtensionInfo, ExtensionsStatus } from "@argon/shared";
-import { RefreshCw } from "lucide-react";
+import { Compass, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { InstallPackage, PackageGroup, usePackages } from "@/components/settings/PackagesSection";
+import { PackageGallery } from "@/components/settings/PackageGallery";
+import {
+	InstallFromSourceDialog,
+	OperationCard,
+	PackageGroup,
+	usePackages,
+} from "@/components/settings/PackagesSection";
 import { Choice, Group, Loading, Row, Segmented } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -19,18 +25,20 @@ const OPENAI_EXTENSIONS = [
 	"builtin:codex-imagegen",
 ];
 
-type Tab = "builtin" | "installed";
+type Tab = "installed" | "discover" | "builtin";
 
 export function ExtensionsSection() {
 	const { t } = useTranslation();
 	const connection = useApp((s) => s.connection);
-	const [tab, setTab] = useState<Tab>("builtin");
+	const [tab, setTab] = useState<Tab>("installed");
+	const [sourceOpen, setSourceOpen] = useState(false);
 	const [status, setStatus] = useState<ExtensionsStatus>();
 	const [error, setError] = useState<string>();
 	const [changing, setChanging] = useState(false);
 	const [revision, setRevision] = useState(0);
 	const packages = usePackages();
 	const busy = changing || packages.busy;
+	const gallery = connection?.status === "connected" && getClient().hasCapability("packages.search");
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Explicit refreshes must restart the request and cancel stale responses.
 	useEffect(() => {
@@ -130,49 +138,44 @@ export function ExtensionsSection() {
 				value={tab}
 				onChange={setTab}
 				options={[
-					{ value: "builtin", label: t("settings.extensions.tabBuiltin") },
 					{
 						value: "installed",
 						label: status
 							? t("settings.extensions.tabInstalledCount", { count: installedCount })
 							: t("settings.extensions.tabInstalled"),
 					},
+					...(gallery ? [{ value: "discover" as const, label: t("settings.extensions.tabDiscover") }] : []),
+					{ value: "builtin", label: t("settings.extensions.tabBuiltin") },
 				]}
 			/>
-			<div className="mb-4 flex items-start gap-2">
-				<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("settings.extensions.scope")}</p>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={busy}
-					onClick={() => void change(() => getClient().request("extensions.reload", {}))}
-				>
-					<RefreshCw />
-					{t("settings.extensions.reload")}
-				</Button>
-				<Button
-					variant="ghost"
-					size="sm"
-					disabled={busy}
-					onClick={() => {
-						setRevision((r) => r + 1);
-						packages.refresh();
-					}}
-				>
-					{t("settings.extensions.refresh")}
-				</Button>
-			</div>
+			{packages.status?.operation && (
+				<div className="mb-4">
+					<OperationCard operation={packages.status.operation} />
+				</div>
+			)}
 			{error && (
 				<p role="alert" className="mb-4 text-sm text-destructive">
 					{error}
 				</p>
 			)}
 			{!!status?.pendingSessions.length && (
-				<p role="status" className="mb-4 text-sm text-muted-foreground">
-					{t("settings.extensions.pending", { count: status.pendingSessions.length })}
-				</p>
+				<div role="status" className="mb-4 flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+					<span className="min-w-0 flex-1 text-muted-foreground">
+						{t("settings.extensions.pending", { count: status.pendingSessions.length })}
+					</span>
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={busy}
+						onClick={() => void change(() => getClient().request("extensions.reload", {}))}
+					>
+						<RefreshCw />
+						{t("settings.extensions.reload")}
+					</Button>
+				</div>
 			)}
-			{!status && !error && <Loading />}
+			{tab === "discover" && gallery && <PackageGallery packages={packages} />}
+			{tab !== "discover" && !status && !error && <Loading />}
 			{status && tab === "builtin" && (
 				<>
 					<Group>{builtins.filter((i) => !OPENAI_EXTENSIONS.includes(i.id)).map((i) => row(i))}</Group>
@@ -211,33 +214,65 @@ export function ExtensionsSection() {
 			)}
 			{status && tab === "installed" && (
 				<>
-					{packages.supported && <InstallPackage packages={packages} />}
-					<ExtensionUiTrust />
+					<div className="mb-3 flex items-center gap-2">
+						<p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("settings.extensions.scope")}</p>
+						{packages.supported && (
+							<Button variant="outline" size="sm" disabled={busy} onClick={() => setSourceOpen(true)}>
+								<Plus />
+								{t("settings.extensions.fromSource")}
+							</Button>
+						)}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							disabled={busy}
+							title={t("settings.extensions.reload")}
+							aria-label={t("settings.extensions.reload")}
+							onClick={() => {
+								packages.refresh();
+								void change(() => getClient().request("extensions.reload", {}));
+							}}
+						>
+							<RefreshCw className={changing ? "animate-spin" : undefined} />
+						</Button>
+					</div>
 					{status.warnings.map((warning) => (
 						<p key={warning} className="mb-2 text-xs text-destructive">
 							{warning}
 						</p>
 					))}
-					{packageItems.length > 0 && (
-						<section className="mb-6">
-							<h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-								{t("settings.extensions.packages")}
-							</h3>
+					{installedCount === 0 ? (
+						<div className="flex flex-col items-center gap-3 rounded-lg border border-dashed py-10 text-center">
+							<p className="text-sm text-muted-foreground">{t("settings.extensions.empty")}</p>
+							{gallery && (
+								<Button size="sm" onClick={() => setTab("discover")}>
+									<Compass />
+									{t("settings.extensions.browse")}
+								</Button>
+							)}
+						</div>
+					) : (
+						<>
 							{packageItems.map((item) => (
 								<PackageGroup key={item.source} item={item} packages={packages} disabled={busy}>
 									{users.filter((i) => i.package === item.source).map((i) => row(i, item.path))}
 								</PackageGroup>
 							))}
-						</section>
+							{standalone.length > 0 && (
+								<div className="mt-6">
+									<Group title={t("settings.extensions.standalone")}>{standalone.map((i) => row(i))}</Group>
+									<p className="-mt-4 mb-6 text-xs text-muted-foreground">
+										{t("settings.extensions.standaloneDescription")}
+									</p>
+								</div>
+							)}
+						</>
 					)}
-					{standalone.length > 0 && (
-						<Group title={t("settings.extensions.standalone")}>{standalone.map((i) => row(i))}</Group>
-					)}
-					{installedCount === 0 && (
-						<p className="py-6 text-center text-sm text-muted-foreground">{t("settings.extensions.empty")}</p>
-					)}
-					{standalone.length > 0 && (
-						<p className="text-xs text-muted-foreground">{t("settings.extensions.standaloneDescription")}</p>
+					<div className="mt-6">
+						<ExtensionUiTrust />
+					</div>
+					{packages.supported && (
+						<InstallFromSourceDialog packages={packages} open={sourceOpen} onOpenChange={setSourceOpen} />
 					)}
 				</>
 			)}

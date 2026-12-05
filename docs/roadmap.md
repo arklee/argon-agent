@@ -81,6 +81,7 @@
 - [x] 没有 npm 时用 Bun 安装 npm 包：优先 pi npmCommand / npm / 已有 Bun，否则自动下载与社区插件共用的托管 Bun；只在内存覆盖 npmCommand。见 D24 增补和 [扩展管理](extensions.md)
 - [ ] 全局包管理后续：可取消任务、失败事务回滚、后端重启后的操作恢复；Windows/SSH/WSL 实机安装 npm/Git 包验收（当前覆盖真实 SDK 本地包、WebSocket 断线查询和已有远程传输测试）。
 - [x] 扩展页按来源合并：“内置 / 已安装”分段切换，包为一级（更新 / 卸载），包内与独立扩展只有开关；取消单扩展“移除”，旧的隐藏条目以停用显示、可恢复
+- [x] 扩展包画廊：设置 → 扩展 → 发现，按 pi.dev 的数据源（npm `pi-package` 关键字）搜索、看 README、一键安装，支持按下载量 / 最近发布 / 名称排序（在 npm 前 1000 个热门包或搜索结果内排序，不做类型筛选，避免后端建索引；`packages.search` / `packages.detail`）
 - [ ] 扩展管理后续：独立扩展的磁盘清理
 - [x] MCP 状态面板：连接状态、工具列表、错误信息；重连、启用/禁用、exposure 切换、OAuth 登录/登出（pi 的 MCP 状态是私有的，靠 `patches/` 里的小补丁经 `pi.events` 暴露，见 decisions D9）
 - [ ] MCP 面板：用真实 OAuth 服务器走一遍登录（目前只验证了 stdio 服务器和失败状态）

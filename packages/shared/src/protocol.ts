@@ -65,11 +65,14 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   specific leaf (`sessions.clone { leafId }`).
  * - "sessions.trace": per-LLM-call HTTP request/response trace inspection (`sessions.getEntryTrace`,
  *   `SessionTreeStep.hasTrace`).
+ * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
+ *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
 export type Capability =
 	| "packages.manage"
+	| "packages.search"
 	| "heartbeat"
 	| "upload.chunked"
 	| "interaction.ask"
@@ -1096,6 +1099,42 @@ export interface PackagesStatus {
 	operation?: PackageOperation;
 }
 
+/** Resource kinds a pi package declares in its `package.json` `pi` manifest. */
+export type PiPackageResourceType = "extension" | "skill" | "prompt" | "theme";
+
+/** Gallery orders, as on pi.dev: most downloads, recently published, A–Z. */
+export type PiPackageSort = "downloads" | "recent" | "name";
+
+/** One package of the public pi gallery (npm, keyword `pi-package`). Install it as `npm:<name>`. */
+export interface PiPackageSummary {
+	name: string;
+	/** Latest published version. */
+	version: string;
+	description?: string;
+	/** npm publisher / author name, for display. */
+	author?: string;
+	keywords?: string[];
+	monthlyDownloads?: number;
+	/** ISO-8601 time of the last publish. */
+	updated?: string;
+	homepage?: string;
+	repository?: string;
+	/**
+	 * Kinds named by the `pi` manifest of the latest version. Absent when unknown (manifest not fetched, or the
+	 * package relies on pi's conventional directories); an empty array means the manifest declares none.
+	 */
+	types?: PiPackageResourceType[];
+}
+
+export interface PiPackageDetail extends PiPackageSummary {
+	license?: string;
+	/** README markdown of the latest version (may be truncated by the backend). */
+	readme?: string;
+	/** Gallery preview URLs from the manifest's `pi.image` / `pi.video` (absolute http(s) only). */
+	image?: string;
+	video?: string;
+}
+
 export interface ResourceSettings {
 	scope: "global" | "project";
 	/** Backend path of the settings file. */
@@ -1914,6 +1953,24 @@ export interface Methods {
 		params: { requestId: string; action: "install" | "update" | "uninstall"; source: string };
 		result: PackageOperation;
 	};
+	/**
+	 * Capability "packages.search". npm packages with the `pi-package` keyword: without `query` the most popular
+	 * ~1000, with `query` npm's best ~250 matches; `sort` orders and `offset` / `limit` page within that set.
+	 * Older backends ignore `sort`.
+	 */
+	"packages.search": {
+		params: {
+			query?: string;
+			offset?: number;
+			/** Default 50, at most 100. */
+			limit?: number;
+			/** Default "downloads". */
+			sort?: PiPackageSort;
+		};
+		result: { total: number; items: PiPackageSummary[] };
+	};
+	/** Capability "packages.search". Fails for a package without the `pi-package` keyword. */
+	"packages.detail": { params: { name: string }; result: PiPackageDetail };
 	/** `includeHidden` also lists extensions hidden by `extensions.remove` (marked `hidden`, always disabled). */
 	"extensions.list": { params: { includeHidden?: boolean }; result: ExtensionsStatus };
 	/** Enabling a hidden extension also un-hides it. */

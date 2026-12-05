@@ -5,11 +5,21 @@ import type {
 	PackageOperation,
 	PackagesStatus,
 } from "@argon/shared";
+import { Check, Copy, ExternalLink, Loader2, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DownloadProgress } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 
 type Action = MethodParams<"packages.change">["action"];
@@ -107,58 +117,107 @@ export function usePackages(): Packages {
 	};
 }
 
-/** Source input, the tools the backend has for installing, and the latest operation. */
-export function InstallPackage({ packages }: { packages: Packages }) {
+/** npm package name of an `npm:` source (version suffix dropped), otherwise undefined. */
+export function npmPackageName(source: string): string | undefined {
+	if (!source.startsWith("npm:")) return undefined;
+	const spec = source.slice(4);
+	const at = spec.indexOf("@", spec.startsWith("@") ? 1 : 0);
+	return at > 0 ? spec.slice(0, at) : spec;
+}
+
+/** Display name of a package source: the npm name, or the repository / directory. */
+export function packageTitle(source: string): string {
+	const npm = npmPackageName(source);
+	if (npm) return npm;
+	return source.replace(/^git:/, "").replace(/\.git$/, "");
+}
+
+/** Install a package by exact source (npm spec, Git URL or backend path), plus what the backend installs with. */
+export function InstallFromSourceDialog({
+	packages,
+	open,
+	onOpenChange,
+}: {
+	packages: Packages;
+	open: boolean;
+	onOpenChange(open: boolean): void;
+}) {
 	const { t } = useTranslation();
 	const [source, setSource] = useState("");
 	const { status, busy } = packages;
 	const value = source.trim();
 	return (
-		<div className="mb-6 space-y-2">
-			<form
-				className="flex gap-2"
-				onSubmit={(event) => {
-					event.preventDefault();
-					if (!busy && status && value) void packages.change("install", value).then((ok) => ok && setSource(""));
-				}}
-			>
-				<Input
-					value={source}
-					disabled={busy}
-					className="h-8 font-mono text-xs"
-					spellCheck={false}
-					aria-label={t("settings.packages.source")}
-					placeholder={t("settings.packages.placeholder")}
-					onChange={(event) => setSource(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-lg">
+				<DialogTitle>{t("settings.packages.fromSourceTitle")}</DialogTitle>
+				<DialogDescription>{t("settings.packages.fromSourceDescription")}</DialogDescription>
+				<form
+					className="space-y-3"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (!busy && status && value)
+							void packages.change("install", value).then((ok) => {
+								if (!ok) return;
+								setSource("");
+								onOpenChange(false);
+							});
 					}}
-				/>
-				<Button type="submit" size="sm" disabled={busy || !status || !value}>
-					{t("settings.packages.install")}
-				</Button>
-			</form>
-			<p className="text-xs text-muted-foreground">
-				{t("settings.packages.requirements")}
-				{status && (
-					<>
-						{" "}
-						{[
-							managerLabel(status.packageManager, t),
-							...status.tools.map((tool) =>
-								t(`settings.packages.${tool.available ? "toolReady" : "toolMissing"}`, { name: tool.name }),
-							),
-						].join(" · ")}
-					</>
-				)}
-			</p>
-			{packages.error && (
-				<p role="alert" className="text-sm text-destructive">
-					{packages.error}
-				</p>
-			)}
-			{status?.operation && <OperationCard operation={status.operation} />}
-		</div>
+				>
+					<Input
+						value={source}
+						autoFocus
+						disabled={busy}
+						className="font-mono text-xs"
+						spellCheck={false}
+						aria-label={t("settings.packages.source")}
+						placeholder={t("settings.packages.placeholder")}
+						onChange={(event) => setSource(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+						}}
+					/>
+					<ul className="space-y-0.5 text-xs text-muted-foreground">
+						<li>
+							<code className="text-foreground/80">npm:name[@version]</code> — {t("settings.packages.exampleNpm")}
+						</li>
+						<li>
+							<code className="text-foreground/80">git:github.com/user/repo[@ref]</code> —{" "}
+							{t("settings.packages.exampleGit")}
+						</li>
+						<li>
+							<code className="text-foreground/80">/path/on/backend</code> — {t("settings.packages.exampleLocal")}
+						</li>
+					</ul>
+					<p className="text-xs text-muted-foreground">
+						{t("settings.packages.requirements")}
+						{status && (
+							<>
+								{" "}
+								{[
+									managerLabel(status.packageManager, t),
+									...status.tools.map((tool) =>
+										t(`settings.packages.${tool.available ? "toolReady" : "toolMissing"}`, { name: tool.name }),
+									),
+								].join(" · ")}
+							</>
+						)}
+					</p>
+					{packages.error && (
+						<p role="alert" className="text-sm text-destructive">
+							{packages.error}
+						</p>
+					)}
+					<DialogFooter>
+						<Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button type="submit" disabled={busy || !status || !value}>
+							{t("settings.packages.install")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
@@ -168,11 +227,21 @@ function managerLabel(manager: PackageManagerInfo, t: (key: string, options?: ob
 	return t(`settings.packages.manager.${manager.kind}`, { name, version: manager.version ?? "" });
 }
 
-function OperationCard({ operation }: { operation: PackageOperation }) {
+export function OperationCard({ operation }: { operation: PackageOperation }) {
 	const { t } = useTranslation();
 	return (
-		<div role="status" className="space-y-1 rounded-md bg-muted/60 p-3 text-xs">
-			<div className="flex gap-1.5">
+		<div
+			role="status"
+			className={cn(
+				"space-y-1 rounded-lg border p-3 text-xs",
+				operation.state === "failed" ? "border-destructive/40 bg-destructive/5" : "bg-muted/40",
+			)}
+		>
+			<div className="flex items-center gap-1.5">
+				{operation.state === "running" && <Loader2 className="size-3.5 shrink-0 animate-spin" />}
+				{operation.state === "succeeded" && !operation.reloadError && (
+					<Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-500" />
+				)}
 				<span className={operation.state === "failed" ? "text-destructive" : undefined}>
 					{operation.state === "running" && operation.phase === "prepare"
 						? t("settings.packages.preparingBun")
@@ -232,34 +301,71 @@ export function PackageGroup({
 	const others = otherContents(item, t);
 	const empty = !children || (Array.isArray(children) && children.length === 0);
 	return (
-		<section className="mb-4 rounded-lg border px-4 last:mb-0">
-			<div className="flex items-center gap-2 py-3">
+		<section className="mb-3 rounded-lg border px-4 last:mb-0">
+			<div className="flex items-center gap-3 py-3">
 				<div className="min-w-0 flex-1">
 					<div className="flex items-center gap-2">
-						<span className="truncate font-mono text-sm" title={item.source}>
-							{item.source}
+						<span className="truncate text-sm font-medium" title={item.source}>
+							{packageTitle(item.source)}
 						</span>
 						<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground uppercase">
 							{t(`settings.packages.kind.${item.kind}`)}
 						</span>
+						{!item.installed && (
+							<span className="shrink-0 rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">
+								{t("settings.packages.notInstalled")}
+							</span>
+						)}
 					</div>
-					<div className="truncate text-xs text-muted-foreground" title={item.path}>
-						{item.installed ? item.path : t("settings.packages.notInstalled")}
-					</div>
+					{(others || item.kind === "local") && (
+						<div className="truncate text-xs text-muted-foreground" title={item.path}>
+							{item.kind === "local" ? item.path : t("settings.packages.alsoProvides", { list: others ?? "" })}
+						</div>
+					)}
 				</div>
-				{item.kind !== "local" && (
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={disabled}
-						onClick={() => void packages.change("update", item.source)}
-					>
-						{t("settings.packages.update")}
-					</Button>
-				)}
-				<Button variant="ghost" size="sm" disabled={disabled || confirming} onClick={() => setConfirming(true)}>
-					{t(item.kind === "local" ? "settings.packages.detach" : "settings.packages.uninstall")}
-				</Button>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							disabled={disabled}
+							aria-label={t("common.actionsFor", { name: packageTitle(item.source) })}
+						>
+							<MoreHorizontal />
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end" className="min-w-40">
+						{item.kind !== "local" && (
+							<DropdownMenuItem onSelect={() => void packages.change("update", item.source)}>
+								<RefreshCw />
+								{t("settings.packages.update")}
+							</DropdownMenuItem>
+						)}
+						{npmPackageName(item.source) && (
+							<DropdownMenuItem asChild>
+								<a
+									href={`https://www.npmjs.com/package/${npmPackageName(item.source)}`}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									<ExternalLink />
+									{t("settings.packages.openNpm")}
+								</a>
+							</DropdownMenuItem>
+						)}
+						{item.path && (
+							<DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(item.path ?? "")}>
+								<Copy />
+								{t("settings.packages.copyPath")}
+							</DropdownMenuItem>
+						)}
+						<DropdownMenuSeparator />
+						<DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}>
+							<Trash2 />
+							{t(item.kind === "local" ? "settings.packages.detach" : "settings.packages.uninstall")}
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
 			</div>
 			{confirming && (
 				<div role="alert" className="mb-3 space-y-2 rounded-md bg-muted/60 p-3">
@@ -288,16 +394,7 @@ export function PackageGroup({
 					</div>
 				</div>
 			)}
-			{(!empty || others) && (
-				<div className="divide-y border-t">
-					{children}
-					{others && (
-						<p className="py-2.5 text-xs text-muted-foreground">
-							{t("settings.packages.alsoProvides", { list: others })}
-						</p>
-					)}
-				</div>
-			)}
+			{!empty && <div className="divide-y border-t">{children}</div>}
 		</section>
 	);
 }
