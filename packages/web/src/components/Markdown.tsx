@@ -5,7 +5,13 @@ import "katex/dist/katex.min.css";
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { type Components, defaultComponents, defaultRehypePlugins, Streamdown } from "streamdown";
+import {
+	type Components,
+	defaultComponents,
+	defaultRehypePlugins,
+	parseMarkdownIntoBlocks,
+	Streamdown,
+} from "streamdown";
 import { openFileInPanel } from "@/components/FileLink";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { t } from "@/i18n";
@@ -22,6 +28,23 @@ const controls = { code: { copy: true, download: false } } as const;
 
 // File links are wrapped before Streamdown's sanitize/harden steps would drop them (see file-links.ts).
 const rehypePlugins = [rehypeFileLinks, ...Object.values(defaultRehypePlugins)];
+
+/**
+ * Streamdown keeps the whole text in one block once it sees a footnote (`[^id]`) or a link reference definition
+ * (`[id]: url`), since those must be parsed together with their references. While streaming that means
+ * re-parsing the entire reply on every commit (quadratic; a 17k-char reply kept the renderer at 60-75% CPU).
+ * So while streaming, split as if they were absent: mask their `[` with a same-length private-use char, split,
+ * then unmask each block. They show as plain text until the reply finishes, when the default splitter renders
+ * them properly.
+ */
+const BRACKET_MASK = "\uE000";
+const LINK_DEFINITION = /^( {0,3})\[(?=[^\]\n]+\]:)/gm;
+const needsMasking = (markdown: string) => markdown.includes("[^") || /^ {0,3}\[[^\]\n]+\]:/m.test(markdown);
+function splitWhileStreaming(markdown: string): string[] {
+	if (markdown.includes(BRACKET_MASK)) return parseMarkdownIntoBlocks(markdown);
+	const masked = markdown.replaceAll("[^", `${BRACKET_MASK}^`).replace(LINK_DEFINITION, `$1${BRACKET_MASK}`);
+	return parseMarkdownIntoBlocks(masked).map((block) => block.replaceAll(BRACKET_MASK, "["));
+}
 
 /**
  * Streamdown's link, except file links (decisions D22): those open in the file panel, resolved
@@ -120,11 +143,13 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 	const remoteName = useRemoteEnvironmentName();
 	const shikiTheme = useShikiThemes();
 	const components = useMemo(() => linkComponents(cwd, remoteName), [cwd, remoteName]);
+	const animating = Boolean(streaming) || smooth.pending;
 	return (
 		<Streamdown
 			plugins={plugins}
 			// Keep the incomplete-markdown handling on while the paced text is still catching up.
-			isAnimating={Boolean(streaming) || smooth.pending}
+			isAnimating={animating}
+			parseMarkdownIntoBlocksFn={animating && needsMasking(source) ? splitWhileStreaming : parseMarkdownIntoBlocks}
 			className="argon-markdown"
 			shikiTheme={shikiTheme}
 			translations={translations}
