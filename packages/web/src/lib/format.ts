@@ -43,8 +43,18 @@ export function relativeTime(epochMs: number, now = Date.now()): string {
 	return new Intl.DateTimeFormat(getLanguage()).format(epochMs);
 }
 
+// Constructing Intl.NumberFormat is expensive and these run on every render of usage meters.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-	return new Intl.NumberFormat(getLanguage(), options).format(value);
+	const language = getLanguage();
+	const key = `${language}|${options ? JSON.stringify(options) : ""}`;
+	let format = numberFormats.get(key);
+	if (!format) {
+		format = new Intl.NumberFormat(language, options);
+		numberFormats.set(key, format);
+	}
+	return format.format(value);
 }
 
 export function formatPercent(percent: number): string {
@@ -60,13 +70,13 @@ export function formatCurrency(value: number): string {
 	});
 }
 
+const compactTokens0 = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 0 });
+const compactTokens1 = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
 export function formatTokens(n: number): string {
 	if (n < 1000) return formatNumber(n);
 	// Pin to "en" so token counts use K/M across all locales instead of locale units like 万/亿.
-	return new Intl.NumberFormat("en", {
-		notation: "compact",
-		maximumFractionDigits: n < 10_000 || n >= 1_000_000 ? 1 : 0,
-	}).format(n);
+	return (n < 10_000 || n >= 1_000_000 ? compactTokens1 : compactTokens0).format(n);
 }
 
 export function formatDuration(ms: number): string {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { getClient, useActiveSession, useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 import { useGlobalExtensionUi } from "./global-ui";
 
 /**
@@ -15,7 +15,9 @@ export function useExtensionChannel(): boolean {
 
 /** The state an extension published for `namespace` (session in view first, then global host). */
 export function useExtensionState<T = unknown>(namespace: string): T | undefined {
-	const sessionState = useActiveSession()?.extensionStates?.[namespace];
+	const sessionState = useApp((s) =>
+		s.activeSessionId ? s.sessionStates[s.activeSessionId]?.extensionStates?.[namespace] : undefined,
+	);
 	const globalState = useGlobalExtensionUi((s) => s.states[namespace]);
 	return (sessionState !== undefined ? sessionState : globalState) as T | undefined;
 }

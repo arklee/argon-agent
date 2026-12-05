@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { getClient, useActiveSession, useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 import {
 	isOwnerAvailable,
 	type SlotEntry,
@@ -21,8 +21,10 @@ export function useSlot<K extends SlotName>(slot: K, scope: "session" | "global"
 	const capabilities = useApp((s) =>
 		s.connection?.status === "connected" ? s.connection.capabilities : noCapabilities,
 	);
-	const session = useActiveSession();
-	const loaded = scope === "session" ? session?.loadedExtensions : undefined;
+	// Only `loadedExtensions`: subscribing to the whole session re-renders every slot host on each streamed event.
+	const loaded = useApp((s) =>
+		scope === "session" && s.activeSessionId ? s.sessionStates[s.activeSessionId]?.loadedExtensions : undefined,
+	);
 	return useMemo(
 		() =>
 			sortedEntries(list).filter((entry) =>

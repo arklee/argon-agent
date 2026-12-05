@@ -21,7 +21,7 @@ import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useActiveSession, useApp } from "@/stores/app";
+import { useApp } from "@/stores/app";
 import {
 	SUBAGENT_DETAIL_DEFAULT_HEIGHT,
 	SUBAGENT_DETAIL_MIN_HEIGHT,
@@ -68,25 +68,46 @@ function collectSessionSubagents(session: SessionState | undefined): SessionSuba
  * Resolve the owning parent session when the user is currently inspecting a read-only subagent,
  * so the side panel stays populated and lets them jump between sibling subagents.
  */
-function useSubagentOwnerSession(): { owner: SessionState | undefined; viewingChildId?: string } {
-	const active = useActiveSession();
-	const parentId = useApp((s) =>
-		active?.readOnly ? (s.subagentParents[active.sessionId]?.sessionId ?? active.parentSessionId) : undefined,
+function sameEntries(a: SessionSubagentEntry[], b: SessionSubagentEntry[]): boolean {
+	return a.length === b.length && a.every((e, i) => e.key === b[i]?.key && e.run === b[i]?.run);
+}
+
+/**
+ * Subscribes to the owner's subagent runs only: the result keeps its identity while the runs are unchanged,
+ * so per-event changes elsewhere in a streaming session do not re-render the panel or its badge.
+ */
+function useSubagentOwnerSession(): {
+	ownerId: string | undefined;
+	entries: SessionSubagentEntry[];
+	viewingChildId?: string;
+} {
+	const activeId = useApp((s) =>
+		s.activeSessionId && s.sessionStates[s.activeSessionId] ? s.activeSessionId : undefined,
 	);
-	const parent = useApp((s) => (parentId ? s.sessionStates[parentId] : undefined));
-	if (active?.readOnly && parent) {
-		return { owner: parent, viewingChildId: active.sessionId };
-	}
-	return { owner: active, viewingChildId: undefined };
+	const readOnly = useApp((s) => Boolean(activeId && s.sessionStates[activeId]?.readOnly));
+	const parentId = useApp((s) =>
+		activeId && readOnly
+			? (s.subagentParents[activeId]?.sessionId ?? s.sessionStates[activeId]?.parentSessionId)
+			: undefined,
+	);
+	const hasParent = useApp((s) => Boolean(parentId && s.sessionStates[parentId]));
+	const viewingChild = readOnly && hasParent;
+	const ownerId = viewingChild ? parentId : activeId;
+	const cached = useRef<SessionSubagentEntry[]>([]);
+	const entries = useApp((s) => {
+		const next = collectSessionSubagents(ownerId ? s.sessionStates[ownerId] : undefined);
+		if (!sameEntries(cached.current, next)) cached.current = next;
+		return cached.current;
+	});
+	return { ownerId, entries, viewingChildId: viewingChild ? activeId : undefined };
 }
 
 export function useSessionSubagentsSummary(): { activeCount: number; totalCount: number } {
-	const { owner } = useSubagentOwnerSession();
+	const { entries } = useSubagentOwnerSession();
 	return useMemo(() => {
-		const all = collectSessionSubagents(owner);
-		const activeCount = all.filter((e) => e.run.status === "running" || e.run.status === "queued").length;
-		return { activeCount, totalCount: all.length };
-	}, [owner]);
+		const activeCount = entries.filter((e) => e.run.status === "running" || e.run.status === "queued").length;
+		return { activeCount, totalCount: entries.length };
+	}, [entries]);
 }
 
 function shortModelName(model: string): string {
@@ -481,9 +502,9 @@ export function SubagentsTab(_props: { cwd: string }) {
 	const { t } = useTranslation();
 	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
 	const openSubagentSession = useApp((s) => s.openSubagentSession);
-	const { owner, viewingChildId } = useSubagentOwnerSession();
+	const { ownerId, entries: ownerEntries, viewingChildId } = useSubagentOwnerSession();
 
-	const inspectedChildId = useSidePanel((s) => (owner ? s.subagentDetailByParent[owner.sessionId] : undefined));
+	const inspectedChildId = useSidePanel((s) => (ownerId ? s.subagentDetailByParent[ownerId] : undefined));
 	const setSubagentDetail = useSidePanel((s) => s.setSubagentDetail);
 	const detailHeight = useSidePanel((s) => s.subagentDetailHeight);
 	const setDetailHeight = useSidePanel((s) => s.setSubagentDetailHeight);
@@ -496,7 +517,7 @@ export function SubagentsTab(_props: { cwd: string }) {
 	const [loadingKey, setLoadingKey] = useState<string>();
 
 	const { all, active, finished, total } = useMemo(() => {
-		const entries = collectSessionSubagents(owner);
+		const entries = ownerEntries;
 		const activeList: SessionSubagentEntry[] = [];
 		const finishedList: SessionSubagentEntry[] = [];
 		for (const entry of entries) {
@@ -504,7 +525,7 @@ export function SubagentsTab(_props: { cwd: string }) {
 			else finishedList.push(entry);
 		}
 		return { all: entries, active: activeList, finished: finishedList.reverse(), total: entries.length };
-	}, [owner]);
+	}, [ownerEntries]);
 
 	const inspectedEntry = useMemo(
 		() =>
@@ -514,7 +535,7 @@ export function SubagentsTab(_props: { cwd: string }) {
 		[all, inspectedChildId, loadingKey],
 	);
 
-	const showDetail = !viewingChildId && Boolean((owner && inspectedSession) || loadingKey);
+	const showDetail = !viewingChildId && Boolean((ownerId && inspectedSession) || loadingKey);
 
 	useEffect(() => {
 		if (!showDetail) {
@@ -554,11 +575,11 @@ export function SubagentsTab(_props: { cwd: string }) {
 
 	const handleInspect = async (entry: SessionSubagentEntry) => {
 		const path = entry.run.sessionPath;
-		if (!path || !owner) return;
+		if (!path || !ownerId) return;
 		setLoadingKey(entry.key);
 		try {
 			const state = await inspectSubagentSession(path);
-			if (state) setSubagentDetail(owner.sessionId, state.sessionId);
+			if (state) setSubagentDetail(ownerId, state.sessionId);
 		} finally {
 			setLoadingKey((current) => (current === entry.key ? undefined : current));
 		}
@@ -665,7 +686,7 @@ export function SubagentsTab(_props: { cwd: string }) {
 					}}
 					onClose={() => {
 						setLoadingKey(undefined);
-						if (owner) setSubagentDetail(owner.sessionId, undefined);
+						if (ownerId) setSubagentDetail(ownerId, undefined);
 					}}
 				/>
 			</div>

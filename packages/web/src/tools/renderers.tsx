@@ -15,7 +15,7 @@ import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useActiveSession, useApp } from "@/stores/app";
+import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import {
 	baseRendererFor,
@@ -346,16 +346,17 @@ function SubagentStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 
 function SubagentRunsInline({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
-	const active = useActiveSession();
+	const activeId = useApp((s) => s.activeSessionId);
+	const activeReadOnly = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.readOnly : undefined));
 	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
 	const openSubagentSession = useApp((s) => s.openSubagentSession);
 	const inspectSubagentInPanel = useSidePanel((s) => s.inspectSubagentInPanel);
 	if (view.display.kind !== "subagent" || view.display.runs.length === 0) return null;
 
 	const handleOpen = async (sessionPath: string) => {
-		if (active && !active.readOnly) {
+		if (activeId && !activeReadOnly) {
 			const state = await inspectSubagentSession(sessionPath);
-			if (state) inspectSubagentInPanel(active.sessionId, state.sessionId);
+			if (state) inspectSubagentInPanel(activeId, state.sessionId);
 			return;
 		}
 		await openSubagentSession(sessionPath);

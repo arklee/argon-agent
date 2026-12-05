@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { callExtension, useExtensionState } from "@/slots/extension";
-import { useActiveSession } from "@/stores/app";
+import { useApp } from "@/stores/app";
 
 interface TodoItem {
 	step: string;
@@ -19,7 +19,9 @@ interface TodoState {
 export function TodoBar() {
 	const { t } = useTranslation();
 	const state = useExtensionState<TodoState>("builtin:todo");
-	const running = useActiveSession()?.status === "running";
+	const running = useApp(
+		(s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.status : undefined) === "running",
+	);
 	const [expanded, setExpanded] = useState(false);
 
 	if (!state || !Array.isArray(state.items) || state.items.length === 0) return null;

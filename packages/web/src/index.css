@@ -178,35 +178,29 @@ body {
 	animation: argon-breathe 2s ease-in-out infinite;
 }
 
+/*
+ * "Working" text pulses its opacity. A moving text-clipped gradient looked nicer but repaints the text every
+ * frame (background-position cannot be composited) and kept the renderer + GPU at ~25% extra CPU while tools ran.
+ * Opacity runs on the compositor, so this costs almost nothing.
+ */
 @keyframes argon-shimmer {
-	0% {
-		background-position: 100% 50%;
-	}
+	0%,
 	100% {
-		background-position: -100% 50%;
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.45;
 	}
 }
 
 .argon-shimmer {
-	background-image: linear-gradient(
-		90deg,
-		var(--color-muted-foreground) 0%,
-		var(--color-muted-foreground) 35%,
-		var(--color-foreground) 50%,
-		var(--color-muted-foreground) 65%,
-		var(--color-muted-foreground) 100%
-	);
-	background-size: 220% 100%;
-	-webkit-background-clip: text;
-	background-clip: text;
-	color: transparent;
-	animation: argon-shimmer 2.2s linear infinite;
+	color: var(--color-muted-foreground);
+	animation: argon-shimmer 1.6s ease-in-out infinite;
+	will-change: opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.argon-shimmer {
-		background: none;
-		color: var(--color-muted-foreground);
 		animation: none;
 	}
 	.argon-breathe {

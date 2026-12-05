@@ -21,7 +21,7 @@ import {
 	ZoomIn,
 	ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "@/components/MessageActions";
 import { TreeContextTab, TreeRawTab } from "@/components/SessionTreeContext";
@@ -71,10 +71,31 @@ function clampScale(scale: number): number {
 	return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 }
 
+/**
+ * The tree reads only these session fields (it reloads its own snapshot from the backend), so a streaming
+ * session's per-event state changes should not re-render it. Keep in sync with what the tree components read.
+ */
+function sameTreeSession(a: SessionState | undefined, b: SessionState | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		a.sessionId === b.sessionId &&
+		a.status === b.status &&
+		a.readOnly === b.readOnly &&
+		a.items.length === b.items.length &&
+		a.contextUsage?.contextWindow === b.contextUsage?.contextWindow
+	);
+}
+
 export function SessionTreeTab(_props: { cwd: string }) {
 	const { t } = useTranslation();
 	const activeSessionId = useApp((s) => s.activeSessionId);
-	const session = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined));
+	const cached = useRef<SessionState | undefined>(undefined);
+	const session = useApp((s) => {
+		const next = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
+		if (!sameTreeSession(cached.current, next)) cached.current = next;
+		return cached.current;
+	});
 	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
 
 	if (!activeSessionId || !session) {
@@ -92,9 +113,12 @@ export function SessionTreeTab(_props: { cwd: string }) {
 	return <SessionTreeView session={session} />;
 }
 
-export function SessionTreeMainView({ session }: { session: SessionState }) {
-	return <SessionTreeCanvas session={session} expanded />;
-}
+export const SessionTreeMainView = memo(
+	function SessionTreeMainView({ session }: { session: SessionState }) {
+		return <SessionTreeCanvas session={session} expanded />;
+	},
+	(a, b) => sameTreeSession(a.session, b.session),
+);
 
 export function SessionTreeView({ session }: { session: SessionState }) {
 	const { t } = useTranslation();

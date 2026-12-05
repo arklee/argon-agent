@@ -344,43 +344,84 @@ export const useApp = create<AppState>((set, get) => ({
 		const c = client;
 		const m = mirror;
 
+		const pendingStates = new Map<string, SessionState | undefined>();
+		let flushHandle: { raf: number; timer: ReturnType<typeof setTimeout> } | undefined;
+		const applyMirrorState = (sessionId: string, state: SessionState | undefined) => {
+			set((s) => {
+				const next = { ...s.sessionStates };
+				const unloadedSessions = { ...s.unloadedSessions };
+				if (m.isUnloaded(sessionId)) unloadedSessions[sessionId] = true;
+				else delete unloadedSessions[sessionId];
+				const syncingSessions = { ...s.syncingSessions };
+				if (state && m.isSyncing(sessionId)) syncingSessions[sessionId] = true;
+				else delete syncingSessions[sessionId];
+				if (state) next[sessionId] = state;
+				else delete next[sessionId];
+				const activeGone = !state && s.activeSessionId === sessionId;
+				const activeSessionId = activeGone ? undefined : s.activeSessionId;
+				const unseenSessions = updateUnseenFromState(
+					s.unseenSessions,
+					sessionId,
+					s.sessionStates[sessionId],
+					state,
+					activeSessionId,
+				);
+				let sendingPrompt = s.sendingPrompt;
+				if (sendingPrompt?.sessionId === sessionId) {
+					const userCount = state ? state.items.reduce((n, item) => n + Number(item.kind === "user"), 0) : -1;
+					if (!state || state.status === "running" || userCount !== sendingPrompt.userCount) {
+						sendingPrompt = undefined;
+					}
+				}
+				return {
+					unloadedSessions,
+					syncingSessions,
+					unseenSessions,
+					sessionStates: next,
+					activeSessionId,
+					sendingPrompt,
+				};
+			});
+		};
+		const flushPendingStates = () => {
+			if (flushHandle) {
+				cancelAnimationFrame(flushHandle.raf);
+				clearTimeout(flushHandle.timer);
+				flushHandle = undefined;
+			}
+			if (pendingStates.size === 0) return;
+			const entries = [...pendingStates];
+			pendingStates.clear();
+			for (const [id, st] of entries) applyMirrorState(id, st);
+		};
+		// rAF pauses in hidden windows; the timer keeps unread markers and status current there.
+		const schedulePendingFlush = () => {
+			if (flushHandle) return;
+			flushHandle = { raf: requestAnimationFrame(flushPendingStates), timer: setTimeout(flushPendingStates, 100) };
+		};
+		disposers.push(() => {
+			pendingStates.clear();
+			if (flushHandle) {
+				cancelAnimationFrame(flushHandle.raf);
+				clearTimeout(flushHandle.timer);
+				flushHandle = undefined;
+			}
+		});
+
 		disposers.push(
 			m.subscribe((sessionId, state) => {
-				set((s) => {
-					const next = { ...s.sessionStates };
-					const unloadedSessions = { ...s.unloadedSessions };
-					if (m.isUnloaded(sessionId)) unloadedSessions[sessionId] = true;
-					else delete unloadedSessions[sessionId];
-					const syncingSessions = { ...s.syncingSessions };
-					if (state && m.isSyncing(sessionId)) syncingSessions[sessionId] = true;
-					else delete syncingSessions[sessionId];
-					if (state) next[sessionId] = state;
-					else delete next[sessionId];
-					const activeGone = !state && s.activeSessionId === sessionId;
-					const activeSessionId = activeGone ? undefined : s.activeSessionId;
-					const unseenSessions = updateUnseenFromState(
-						s.unseenSessions,
-						sessionId,
-						s.sessionStates[sessionId],
-						state,
-						activeSessionId,
-					);
-					let sendingPrompt = s.sendingPrompt;
-					if (sendingPrompt?.sessionId === sessionId) {
-						const userCount = state ? state.items.reduce((n, item) => n + Number(item.kind === "user"), 0) : -1;
-						if (!state || state.status === "running" || userCount !== sendingPrompt.userCount) {
-							sendingPrompt = undefined;
-						}
-					}
-					return {
-						unloadedSessions,
-						syncingSessions,
-						unseenSessions,
-						sessionStates: next,
-						activeSessionId,
-						sendingPrompt,
-					};
-				});
+				// A running session can emit dozens of events per frame (tool output, text deltas). The mirror still
+				// reduces every event; only the store update is coalesced to one per frame. New, removed and
+				// non-running states apply at once so code awaiting attach/open sees them synchronously.
+				const previous = get().sessionStates[sessionId];
+				if (state && previous && state.status === "running") {
+					pendingStates.set(sessionId, state);
+					schedulePendingFlush();
+					return;
+				}
+				pendingStates.delete(sessionId);
+				flushPendingStates();
+				applyMirrorState(sessionId, state);
 			}),
 			m.onNotification((_sessionId, event) => {
 				const show = event.level === "error" ? toast.error : event.level === "warning" ? toast.warning : toast;

@@ -81,7 +81,7 @@ function Shell() {
 	const connect = useApp((s) => s.connect);
 	const disconnect = useApp((s) => s.disconnect);
 	const connection = useApp((s) => s.connection);
-	const active = useActiveSession();
+	const hasActive = useApp((s) => Boolean(s.activeSessionId && s.sessionStates[s.activeSessionId]));
 	const { t } = useTranslation();
 	const desktopConnections = useDesktop((s) => s.available);
 	const link = useDesktop((s) => s.link);
@@ -150,17 +150,22 @@ function Shell() {
 					</div>
 				)}
 				{connection?.status === "connected" && <RuntimeUpdateBanner />}
-				{active ? (
-					<RenderBoundary resetKey={active.sessionId} fallback={(error) => <AppCrashFallback error={error} />}>
-						<ChatView session={active} />
-					</RenderBoundary>
-				) : (
-					<Welcome />
-				)}
+				{hasActive ? <ActiveChat /> : <Welcome />}
 			</main>
 			{/* Last in the DOM: Electron resolves app-region overlaps in document order, not by z-index. */}
 			<SidebarToggle />
 		</div>
+	);
+}
+
+// Owns the active-session subscription so per-event state changes re-render only the chat, not the whole shell.
+function ActiveChat() {
+	const active = useActiveSession();
+	if (!active) return null;
+	return (
+		<RenderBoundary resetKey={active.sessionId} fallback={(error) => <AppCrashFallback error={error} />}>
+			<ChatView session={active} />
+		</RenderBoundary>
 	);
 }
 

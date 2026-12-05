@@ -27,7 +27,12 @@ vi.mock("@/slots/extension", () => ({
 }));
 
 vi.mock("@/stores/app", () => ({
-	useActiveSession: () => (mocks.status === undefined ? undefined : { status: mocks.status }),
+	useApp: (selector: (s: unknown) => unknown) =>
+		selector(
+			mocks.status === undefined
+				? { activeSessionId: undefined, sessionStates: {} }
+				: { activeSessionId: "s", sessionStates: { s: { status: mocks.status } } },
+		),
 }));
 
 describe.each([false, true])("TodoBar (expanded: %s)", (expanded) => {
