@@ -143,6 +143,16 @@ function ProjectNameInput({ cwd, initialName, close }: { cwd: string; initialNam
 	);
 }
 
+/**
+ * A session list whose rows grow in when they appear after the first paint, e.g. the next session moving up into
+ * the five visible ones when a row above is archived. Rows present at mount appear without animation.
+ */
+function SessionList({ children }: { children: React.ReactNode }) {
+	const [ready, setReady] = useState(false);
+	useEffect(() => setReady(true), []);
+	return <ul data-ready={ready || undefined}>{children}</ul>;
+}
+
 function SessionRow({ session, showProject = false }: { session: SessionSummary; showProject?: boolean }) {
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
@@ -154,75 +164,93 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	const title = sessionTitle(session);
 	const archiveLabel = t("sessionMenu.archive");
 	const projectLabel = showProject ? projectTitle(session.cwd, projects) : undefined;
+	// Archiving collapses the row first, then asks the backend; siblings slide up as the height animates to 0.
+	const [leaving, setLeaving] = useState(false);
+	const archive = async () => {
+		setLeaving(true);
+		const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (!reduceMotion) await new Promise((resolve) => setTimeout(resolve, 220));
+		await useApp.getState().setArchived(session, true);
+		// Still mounted means the request failed (the store already toasted): bring the row back.
+		setLeaving(false);
+	};
 
 	return (
-		<li className="group/row relative">
-			{editing ? (
-				<SessionNameInput session={session} close={() => setEditing(false)} />
-			) : (
-				<SessionContextMenu actions={actions} onCloseAutoFocus={onCloseAutoFocus}>
-					<button
-						type="button"
-						onClick={() => void openSession(session)}
-						title={[title, showProject && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
-						className={cn(
-							"flex w-full min-w-0 items-center gap-2 rounded-lg py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
-							// Rows under a project line up with its name, past the folder icon.
-							showProject ? "pl-2" : "pl-7.5",
-							session.sessionId === activeSessionId &&
-								"bg-sidebar-accent/90 font-medium text-sidebar-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-sidebar-accent/90 dark:shadow-none",
-						)}
-					>
-						<span className="min-w-0 flex-1 truncate">{title}</span>
-						{projectLabel && (
-							<span className="max-w-24 shrink-0 truncate text-xs font-normal text-muted-foreground">
-								{projectLabel}
-							</span>
-						)}
-						<span
+		<li
+			inert={leaving}
+			className={cn(
+				"grid grid-rows-[1fr] transition-[grid-template-rows,opacity,translate] duration-200 ease-out motion-reduce:transition-none",
+				"in-data-ready:starting:grid-rows-[0fr] in-data-ready:starting:opacity-0",
+				leaving && "grid-rows-[0fr] -translate-x-3 opacity-0",
+			)}
+		>
+			<div className="group/row relative min-h-0 overflow-hidden">
+				{editing ? (
+					<SessionNameInput session={session} close={() => setEditing(false)} />
+				) : (
+					<SessionContextMenu actions={actions} onCloseAutoFocus={onCloseAutoFocus}>
+						<button
+							type="button"
+							onClick={() => void openSession(session)}
+							title={[title, showProject && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
 							className={cn(
-								"flex min-w-6 shrink-0 justify-end",
-								session.sessionPath && "group-hover/row:invisible group-focus-within/row:invisible",
+								"flex w-full min-w-0 items-center gap-2 rounded-lg py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
+								// Rows under a project line up with its name, past the folder icon.
+								showProject ? "pl-2" : "pl-7.5",
+								session.sessionId === activeSessionId &&
+									"bg-sidebar-accent/90 font-medium text-sidebar-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-sidebar-accent/90 dark:shadow-none",
 							)}
 						>
-							{session.running ? (
-								<span
-									role="img"
-									aria-label={t("sidebar.statusRunning")}
-									title={t("sidebar.statusRunning")}
-									className="argon-breathe size-2 rounded-full bg-muted-foreground"
-								/>
-							) : unseenOutcome === "completed" ? (
-								<span
-									role="img"
-									aria-label={t("sidebar.statusCompleted")}
-									title={t("sidebar.statusCompleted")}
-									className="size-2 rounded-full bg-blue-500 dark:bg-blue-400"
-								/>
-							) : unseenOutcome === "error" ? (
-								<span
-									role="img"
-									aria-label={t("sidebar.statusFailed")}
-									title={t("sidebar.statusFailed")}
-									className="size-2 rounded-full bg-red-500"
-								/>
-							) : null}
-						</span>
+							<span className="min-w-0 flex-1 truncate">{title}</span>
+							{projectLabel && (
+								<span className="max-w-24 shrink-0 truncate text-xs font-normal text-muted-foreground">
+									{projectLabel}
+								</span>
+							)}
+							<span
+								className={cn(
+									"flex min-w-6 shrink-0 justify-end",
+									session.sessionPath && "group-hover/row:invisible group-focus-within/row:invisible",
+								)}
+							>
+								{session.running ? (
+									<span
+										role="img"
+										aria-label={t("sidebar.statusRunning")}
+										title={t("sidebar.statusRunning")}
+										className="argon-breathe size-2 rounded-full bg-muted-foreground"
+									/>
+								) : unseenOutcome === "completed" ? (
+									<span
+										role="img"
+										aria-label={t("sidebar.statusCompleted")}
+										title={t("sidebar.statusCompleted")}
+										className="size-2 rounded-full bg-blue-500 dark:bg-blue-400"
+									/>
+								) : unseenOutcome === "error" ? (
+									<span
+										role="img"
+										aria-label={t("sidebar.statusFailed")}
+										title={t("sidebar.statusFailed")}
+										className="size-2 rounded-full bg-red-500"
+									/>
+								) : null}
+							</span>
+						</button>
+					</SessionContextMenu>
+				)}
+				{!editing && session.sessionPath && (
+					<button
+						type="button"
+						aria-label={`${archiveLabel}: ${title}`}
+						title={archiveLabel}
+						onClick={() => void archive()}
+						className="absolute inset-y-0 right-1.5 my-auto flex size-6 items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-sidebar-foreground/8 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+					>
+						<Archive className="size-3.5" />
 					</button>
-				</SessionContextMenu>
-			)}
-			{!editing && session.sessionPath && (
-				<Button
-					variant="ghost"
-					size="icon"
-					aria-label={`${archiveLabel}: ${title}`}
-					title={archiveLabel}
-					onClick={() => void useApp.getState().setArchived(session, true)}
-					className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100"
-				>
-					<Archive />
-				</Button>
-			)}
+				)}
+			</div>
 			{deleteDialog}
 		</li>
 	);
@@ -366,11 +394,11 @@ export function Sidebar() {
 						{pinned.length > 0 && (
 							<section className="mb-3" aria-label={t("sidebar.pinnedTitle")}>
 								<h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("sidebar.pinnedTitle")}</h3>
-								<ul>
+								<SessionList>
 									{pinned.map((session) => (
 										<SessionRow key={session.sessionId} session={session} showProject />
 									))}
-								</ul>
+								</SessionList>
 							</section>
 						)}
 						{pinned.length > 0 && groups.length > 0 && (
@@ -461,26 +489,26 @@ export function Sidebar() {
 									{group.sessions.length === 0 && !pinned.some((session) => session.cwd === group.cwd) && (
 										<p className="py-1 pr-2 pl-7.5 text-xs text-muted-foreground/70">{t("sidebar.noSessions")}</p>
 									)}
-									<ul>
+									<SessionList>
 										{head.map((session) => (
 											<SessionRow key={session.sessionId} session={session} />
 										))}
-									</ul>
+									</SessionList>
 									{rest.length > 0 && (
 										<Collapse open={open}>
-											<ul>
+											<SessionList>
 												{rest
 													.filter((session) => session !== activeInRest)
 													.map((session) => (
 														<SessionRow key={session.sessionId} session={session} />
 													))}
-											</ul>
+											</SessionList>
 										</Collapse>
 									)}
 									{activeInRest && (
-										<ul>
+										<SessionList>
 											<SessionRow session={activeInRest} />
-										</ul>
+										</SessionList>
 									)}
 									{collapsible && (
 										<button
