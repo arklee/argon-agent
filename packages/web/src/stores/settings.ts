@@ -90,6 +90,8 @@ interface SettingsState {
 	providers: ProviderInfo[] | undefined;
 	providerAccounts: Record<string, ProviderAccountState>;
 	flows: Record<string, AuthFlow>;
+	/** Accounts added with `accounts.add`, by account provider id → base provider id, while their sign-in shows. */
+	pendingAccounts: Record<string, string>;
 	settings: SettingsData | undefined;
 	plugins: PluginsData | undefined;
 	/** rg / fd on the backend machine; kept current by `tools_status` events once fetched. */
@@ -123,6 +125,10 @@ interface SettingsState {
 	cancelFlow(flowId: string): Promise<void>;
 	dismissFlow(flowId: string): void;
 	logout(providerId: string): Promise<void>;
+	/** Add an account to a provider and start its sign-in (`providers.multiAccount`). */
+	addAccount(baseProvider: string, type: AuthType, label?: string): Promise<void>;
+	renameAccount(providerId: string, label: string): Promise<void>;
+	removeAccount(providerId: string): Promise<boolean>;
 	loadAccountUsage(providerId: string): Promise<void>;
 	checkinProvider(providerId: string): Promise<ProviderCheckinResult | undefined>;
 
@@ -154,6 +160,7 @@ const initial = {
 	providers: undefined,
 	providerAccounts: {},
 	flows: {},
+	pendingAccounts: {},
 	settings: undefined,
 	plugins: undefined,
 	mcp: undefined,
@@ -195,6 +202,17 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			set((s) => ({ flows: { ...s.flows, [event.flow.flowId]: event.flow } }));
 			if (event.flow.status === "succeeded")
 				toast.success(t("notifications.signedIn", { provider: event.flow.providerName }));
+			// An account whose sign-in did not succeed is not kept: list the providers again.
+			if (event.flow.status !== "running" && event.flow.providerId in get().pendingAccounts) {
+				if (event.flow.status === "succeeded") {
+					set((s) => {
+						const pendingAccounts = { ...s.pendingAccounts };
+						delete pendingAccounts[event.flow.providerId];
+						return { pendingAccounts };
+					});
+				}
+				void get().refreshProviders();
+			}
 		}
 		if (event.type === "plugins_status") {
 			const plugins = get().plugins;
@@ -376,8 +394,12 @@ export const useSettings = create<SettingsState>((set, get) => ({
 	dismissFlow(flowId) {
 		set((s) => {
 			const flows = { ...s.flows };
+			const providerId = flows[flowId]?.providerId;
 			delete flows[flowId];
-			return { flows };
+			if (providerId === undefined || !(providerId in s.pendingAccounts)) return { flows };
+			const pendingAccounts = { ...s.pendingAccounts };
+			delete pendingAccounts[providerId];
+			return { flows, pendingAccounts };
 		});
 	},
 	async logout(providerId) {
@@ -390,6 +412,38 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			});
 		} catch (e) {
 			toast.error(errorMessage(e));
+		}
+	},
+	async addAccount(baseProvider, type, label) {
+		try {
+			const { providerId } = await getClient().request("accounts.add", { baseProvider, type, label });
+			set((s) => ({ pendingAccounts: { ...s.pendingAccounts, [providerId]: baseProvider } }));
+			await get().refreshProviders();
+		} catch (e) {
+			toast.error(errorMessage(e));
+		}
+	},
+	async renameAccount(providerId, label) {
+		try {
+			await getClient().request("accounts.rename", { providerId, label });
+			await get().refreshProviders();
+		} catch (e) {
+			toast.error(errorMessage(e));
+		}
+	},
+	async removeAccount(providerId) {
+		try {
+			await getClient().request("accounts.remove", { providerId });
+			set((s) => {
+				const providerAccounts = { ...s.providerAccounts };
+				delete providerAccounts[providerId];
+				return { providerAccounts };
+			});
+			await get().refreshProviders();
+			return true;
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return false;
 		}
 	},
 	async loadAccountUsage(providerId) {

@@ -554,6 +554,9 @@ export const en = {
 		enabled: "Enabled models",
 		showAll: "Show all models",
 		showEnabled: "Show enabled models only",
+		account: "Account",
+		providers: "Providers",
+		backToProviders: "Back to providers",
 	},
 	notifications: {
 		backendError: "The backend hit an unexpected error and kept running: {{error}}",
@@ -765,6 +768,22 @@ export const en = {
 		},
 		accounts: {
 			addProvider: "Add provider",
+			multi: {
+				add: "Add account…",
+				addTitle: "Add a {{name}} account",
+				addBody:
+					"Each account is listed as its own provider in the model picker, so sessions can use different accounts.",
+				label: "Account name",
+				labelPlaceholder: "e.g. Work, Personal",
+				method: "Sign in with",
+				rename: "Rename account…",
+				renameBody: "Leave it empty to show what the sign-in reports.",
+				remove: "Remove account",
+				removeTitle: "Remove the account {{name}}?",
+				removeBody: "It is signed out and removed. Sessions using its models need another model.",
+				default: "Default account",
+				unnamed: "Unnamed account",
+			},
 			confirmDelete: "Delete {{name}}?",
 			confirmDeleteBody:
 				"Its entry, models and API key are removed from models.json. Sessions using its models need another model.",

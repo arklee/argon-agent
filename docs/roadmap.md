@@ -70,6 +70,8 @@
 - [x] 权限设置持久化：默认权限模式、"总是允许"的规则（`$ARGON_HOME/settings.json`；bash 规则按命令前缀，含管道/重定向等的命令永远询问），审批卡片上可直接添加，设置页里可删除
 - [x] 每个会话的模型、思考级别、权限模式，重新打开会话时恢复（模型和思考级别由 pi 从会话文件恢复，权限模式存为 `argon.permission_mode` 自定义条目；恢复失败时作为 model 诊断显示；`npm run smoke` 覆盖）
 - [x] 模型选择器支持输入搜索模型和 provider
+- [ ] 同一供应商多账号（设计见 decisions D30）：内置 / 自定义供应商用别名包装（`AccountRegistry`、`accounts.json`），magpie 插件靠 magpie-pi 0.4.0 原生多账号；`accounts.add / rename / remove`；设置页账号嵌在供应商下面。待办：发布 magpie-pi 0.4.0 并升级依赖；真实登录验收（API key、OAuth、magpie 插件各一个）
+- [x] 模型选择器两层浏览：不搜索时先选供应商 / 账号，右侧显示其模型（悬停 120ms 切换，← → 键在两栏间移动）；输入文字仍是扁平搜索
 
 ### pi 能力接入
 

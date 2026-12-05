@@ -1,4 +1,11 @@
-import type { AuthFlow, AuthPromptInfo, ProviderCheckinResult, ProviderInfo, ProviderUsageWindow } from "@argon/shared";
+import type {
+	AuthFlow,
+	AuthPromptInfo,
+	AuthType,
+	ProviderCheckinResult,
+	ProviderInfo,
+	ProviderUsageWindow,
+} from "@argon/shared";
 import {
 	Braces,
 	CalendarCheck,
@@ -27,6 +34,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -40,6 +48,21 @@ import { latestFlow, useSettings } from "@/stores/settings";
 interface RowActions {
 	edit(provider: ProviderInfo): void;
 	remove(provider: ProviderInfo): void;
+	addAccount(provider: ProviderInfo): void;
+	renameAccount(provider: ProviderInfo): void;
+	removeAccount(provider: ProviderInfo): void;
+}
+
+/** A provider with the extra accounts added to it (`providers.multiAccount`). */
+interface ProviderTree {
+	base: ProviderInfo;
+	accounts: ProviderInfo[];
+}
+
+function useMultiAccount() {
+	return useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.multiAccount"),
+	);
 }
 
 export function AccountsSection() {
@@ -55,18 +78,35 @@ export function AccountsSection() {
 	const [editing, setEditing] = useState<{ provider?: ProviderInfo; key: number }>();
 	const [jsonEditor, setJsonEditor] = useState<"models" | "auth">();
 	const [removing, setRemoving] = useState<ProviderInfo>();
+	const [accountDialog, setAccountDialog] = useState<{ kind: "add" | "rename" | "remove"; provider: ProviderInfo }>();
 	const actions: RowActions = {
 		edit: (provider) => setEditing({ provider, key: Date.now() }),
 		remove: setRemoving,
+		addAccount: (provider) => setAccountDialog({ kind: "add", provider }),
+		renameAccount: (provider) => setAccountDialog({ kind: "rename", provider }),
+		removeAccount: (provider) => setAccountDialog({ kind: "remove", provider }),
 	};
-	const filtered = useMemo(() => {
-		const q = query.trim().toLowerCase();
+	const filtered = useMemo((): ProviderTree[] | undefined => {
 		if (!providers) return undefined;
-		return q ? providers.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)) : providers;
+		const ids = new Set(providers.map((p) => p.id));
+		const trees = new Map<string, ProviderTree>();
+		// An account whose base is not listed shows as a provider of its own.
+		for (const p of providers)
+			if (!p.baseProvider || !ids.has(p.baseProvider)) trees.set(p.id, { base: p, accounts: [] });
+		for (const p of providers)
+			if (p.baseProvider && ids.has(p.baseProvider)) trees.get(p.baseProvider)?.accounts.push(p);
+		const q = query.trim().toLowerCase();
+		const matches = (p: ProviderInfo) =>
+			p.name.toLowerCase().includes(q) ||
+			p.id.toLowerCase().includes(q) ||
+			Boolean(p.accountLabel?.toLowerCase().includes(q));
+		const all = [...trees.values()];
+		return q ? all.filter((tree) => matches(tree.base) || tree.accounts.some(matches)) : all;
 	}, [providers, query]);
 	if (!filtered) return <Loading />;
-	const connected = filtered.filter((p) => p.auth.configured);
-	const others = filtered.filter((p) => !p.auth.configured);
+	const signedIn = (tree: ProviderTree) => tree.base.auth.configured || tree.accounts.some((p) => p.auth.configured);
+	const connected = filtered.filter(signedIn);
+	const others = filtered.filter((tree) => !signedIn(tree));
 	const showAutoCheckin =
 		supportsAutoCheckin && (providers?.some((p) => p.accountFeatures?.checkin) || Boolean(argon?.autoCheckin));
 
@@ -120,15 +160,15 @@ export function AccountsSection() {
 			)}
 			{connected.length > 0 && (
 				<Group title={t("settings.accounts.connected")}>
-					{connected.map((p) => (
-						<ProviderRow key={p.id} provider={p} actions={actions} />
+					{connected.map((tree) => (
+						<ProviderBlock key={tree.base.id} tree={tree} actions={actions} />
 					))}
 				</Group>
 			)}
 			{others.length > 0 && (
 				<Group title={connected.length > 0 ? t("settings.accounts.otherProviders") : t("settings.accounts.providers")}>
-					{others.map((p) => (
-						<ProviderRow key={p.id} provider={p} actions={actions} />
+					{others.map((tree) => (
+						<ProviderBlock key={tree.base.id} tree={tree} actions={actions} />
 					))}
 				</Group>
 			)}
@@ -150,6 +190,18 @@ export function AccountsSection() {
 			<ModelsJsonEditor open={jsonEditor === "models"} onOpenChange={(open) => !open && setJsonEditor(undefined)} />
 			<AuthJsonEditor open={jsonEditor === "auth"} onOpenChange={(open) => !open && setJsonEditor(undefined)} />
 			<RemoveDialog provider={removing} onClose={() => setRemoving(undefined)} />
+			<AddAccountDialog
+				provider={accountDialog?.kind === "add" ? accountDialog.provider : undefined}
+				onClose={() => setAccountDialog(undefined)}
+			/>
+			<RenameAccountDialog
+				provider={accountDialog?.kind === "rename" ? accountDialog.provider : undefined}
+				onClose={() => setAccountDialog(undefined)}
+			/>
+			<RemoveAccountDialog
+				provider={accountDialog?.kind === "remove" ? accountDialog.provider : undefined}
+				onClose={() => setAccountDialog(undefined)}
+			/>
 		</>
 	);
 }
@@ -219,11 +271,200 @@ function RemoveDialog({ provider, onClose }: { provider: ProviderInfo | undefine
 	);
 }
 
-function ProviderMenu({ provider, actions }: { provider: ProviderInfo; actions: RowActions }) {
+/** Name the new account and pick how it signs in; the sign-in then shows under the provider. */
+function AddAccountDialog({ provider, onClose }: { provider: ProviderInfo | undefined; onClose(): void }) {
 	const { t } = useTranslation();
+	const addAccount = useSettings((s) => s.addAccount);
+	const [label, setLabel] = useState("");
+	const [method, setMethod] = useState<AuthType>();
+	const [busy, setBusy] = useState(false);
+	const methods = provider?.methods ?? [];
+	const chosen = method ?? (methods.length === 1 ? methods[0]?.type : undefined);
+	const close = () => {
+		setLabel("");
+		setMethod(undefined);
+		onClose();
+	};
+	const submit = async () => {
+		if (!provider || !chosen) return;
+		setBusy(true);
+		await addAccount(provider.id, chosen, label.trim() || undefined);
+		setBusy(false);
+		close();
+	};
+	return (
+		<Dialog open={provider !== undefined} onOpenChange={(open) => !open && close()}>
+			<DialogContent className="sm:max-w-md">
+				<DialogTitle>{t("settings.accounts.multi.addTitle", { name: provider?.name ?? "" })}</DialogTitle>
+				<DialogDescription>{t("settings.accounts.multi.addBody")}</DialogDescription>
+				<form
+					className="space-y-4"
+					onSubmit={(e) => {
+						e.preventDefault();
+						void submit();
+					}}
+				>
+					<div className="space-y-1.5">
+						<label htmlFor="account-label" className="text-sm font-medium">
+							{t("settings.accounts.multi.label")}
+						</label>
+						<Input
+							id="account-label"
+							value={label}
+							onChange={(e) => setLabel(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+							}}
+							placeholder={t("settings.accounts.multi.labelPlaceholder")}
+							className="h-8"
+							autoFocus
+						/>
+					</div>
+					{methods.length > 1 && (
+						<div className="space-y-1.5">
+							<p className="text-sm font-medium">{t("settings.accounts.multi.method")}</p>
+							<div className="space-y-1">
+								{methods.map((m) => (
+									<button
+										key={m.type}
+										type="button"
+										onClick={() => setMethod(m.type)}
+										className={cn(
+											"flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm hover:bg-muted",
+											chosen === m.type && "border-primary bg-muted",
+										)}
+									>
+										<span className="flex-1">
+											{m.type === "api_key"
+												? t("settings.accounts.addKey")
+												: (m.label ?? t("settings.accounts.signInWith", { name: m.name }))}
+										</span>
+										{chosen === m.type && <Check className="size-4" />}
+									</button>
+								))}
+							</div>
+						</div>
+					)}
+					<DialogFooter>
+						<Button type="button" variant="ghost" onClick={close}>
+							{t("common.cancel")}
+						</Button>
+						<Button type="submit" disabled={!chosen || busy}>
+							{busy && <Loader2 className="animate-spin" />}
+							{t("settings.accounts.continue")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function RenameAccountDialog({ provider, onClose }: { provider: ProviderInfo | undefined; onClose(): void }) {
+	const { t } = useTranslation();
+	const renameAccount = useSettings((s) => s.renameAccount);
+	const [label, setLabel] = useState<string>();
+	const [busy, setBusy] = useState(false);
+	const value = label ?? provider?.accountLabel ?? "";
+	const close = () => {
+		setLabel(undefined);
+		onClose();
+	};
+	return (
+		<Dialog open={provider !== undefined} onOpenChange={(open) => !open && close()}>
+			<DialogContent className="sm:max-w-md">
+				<DialogTitle>{t("settings.accounts.multi.rename")}</DialogTitle>
+				<DialogDescription>{t("settings.accounts.multi.renameBody")}</DialogDescription>
+				<form
+					className="space-y-4"
+					onSubmit={async (e) => {
+						e.preventDefault();
+						if (!provider) return;
+						setBusy(true);
+						await renameAccount(provider.id, value.trim());
+						setBusy(false);
+						close();
+					}}
+				>
+					<Input
+						value={value}
+						onChange={(e) => setLabel(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
+						}}
+						placeholder={t("settings.accounts.multi.labelPlaceholder")}
+						aria-label={t("settings.accounts.multi.label")}
+						className="h-8"
+						autoFocus
+					/>
+					<DialogFooter>
+						<Button type="button" variant="ghost" onClick={close}>
+							{t("common.cancel")}
+						</Button>
+						<Button type="submit" disabled={busy}>
+							{busy && <Loader2 className="animate-spin" />}
+							{t("common.save")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function RemoveAccountDialog({ provider, onClose }: { provider: ProviderInfo | undefined; onClose(): void }) {
+	const { t } = useTranslation();
+	const removeAccount = useSettings((s) => s.removeAccount);
+	const [busy, setBusy] = useState(false);
+	const name = provider?.accountLabel || t("settings.accounts.multi.unnamed");
+	return (
+		<Dialog open={provider !== undefined} onOpenChange={(open) => !open && onClose()}>
+			<DialogContent className="sm:max-w-md">
+				<DialogTitle>{t("settings.accounts.multi.removeTitle", { name })}</DialogTitle>
+				<DialogDescription>{t("settings.accounts.multi.removeBody")}</DialogDescription>
+				<DialogFooter>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						variant="destructive"
+						disabled={busy}
+						onClick={async () => {
+							if (!provider) return;
+							setBusy(true);
+							const removed = await removeAccount(provider.id);
+							setBusy(false);
+							if (removed) onClose();
+						}}
+					>
+						{busy && <Loader2 className="animate-spin" />}
+						{t("settings.accounts.multi.remove")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function ProviderMenu({
+	provider,
+	actions,
+	hasAccounts,
+}: {
+	provider: ProviderInfo;
+	actions: RowActions;
+	/** The provider has extra accounts (its own row is then its default account). */
+	hasAccounts: boolean;
+}) {
+	const { t } = useTranslation();
+	const multiAccount = useMultiAccount();
 	const custom = provider.origin === "custom";
-	// Plugin providers are defined by their plugin; models.json cannot redirect them.
-	if (provider.origin === "plugin") return null;
+	const extra = provider.baseProvider !== undefined;
+	const canAdd = multiAccount && !extra && provider.multiAccount === true;
+	const canRename = multiAccount && (extra || hasAccounts || canAdd);
+	// Plugin providers are defined by their plugin; models.json cannot redirect them. Accounts share the base's endpoint.
+	const endpoint = provider.origin !== "plugin" && !extra;
+	if (!endpoint && !canAdd && !canRename) return null;
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
@@ -231,11 +472,29 @@ function ProviderMenu({ provider, actions }: { provider: ProviderInfo; actions: 
 					<MoreHorizontal />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end">
-				<DropdownMenuItem onSelect={() => actions.edit(provider)}>
-					{custom ? t("settings.accounts.editProvider") : t("settings.accounts.editEndpoint")}
-				</DropdownMenuItem>
-				{(custom || provider.config) && (
+			<DropdownMenuContent align="end" className="min-w-44">
+				{canAdd && (
+					<DropdownMenuItem onSelect={() => actions.addAccount(provider)}>
+						{t("settings.accounts.multi.add")}
+					</DropdownMenuItem>
+				)}
+				{canRename && (
+					<DropdownMenuItem onSelect={() => actions.renameAccount(provider)}>
+						{t("settings.accounts.multi.rename")}
+					</DropdownMenuItem>
+				)}
+				{extra && multiAccount && (
+					<DropdownMenuItem variant="destructive" onSelect={() => actions.removeAccount(provider)}>
+						{t("settings.accounts.multi.remove")}
+					</DropdownMenuItem>
+				)}
+				{(canAdd || canRename) && endpoint && <DropdownMenuSeparator />}
+				{endpoint && (
+					<DropdownMenuItem onSelect={() => actions.edit(provider)}>
+						{custom ? t("settings.accounts.editProvider") : t("settings.accounts.editEndpoint")}
+					</DropdownMenuItem>
+				)}
+				{endpoint && (custom || provider.config) && (
 					<DropdownMenuItem variant="destructive" onSelect={() => actions.remove(provider)}>
 						{custom ? t("settings.accounts.deleteProvider") : t("settings.accounts.resetEndpoint")}
 					</DropdownMenuItem>
@@ -245,8 +504,47 @@ function ProviderMenu({ provider, actions }: { provider: ProviderInfo; actions: 
 	);
 }
 
-function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: RowActions }) {
+/** A provider's row, then a row for each extra account, indented under it. */
+function ProviderBlock({ tree, actions }: { tree: ProviderTree; actions: RowActions }) {
+	const flows = useSettings((s) => s.flows);
+	const pending = useSettings((s) => s.pendingAccounts);
+	const hasAccounts = tree.accounts.length > 0;
+	// The sign-in of an account that is not listed (yet, or no longer: it failed) shows under its base.
+	const listed = new Set(tree.accounts.map((p) => p.id));
+	const orphanFlows = Object.entries(pending)
+		.filter(([id, base]) => base === tree.base.id && !listed.has(id))
+		.flatMap(([id]) => latestFlow(flows, id) ?? [])
+		.filter((flow) => flow.status === "running" || flow.status === "failed");
+	return (
+		<div>
+			<ProviderRow provider={tree.base} actions={actions} hasAccounts={hasAccounts} />
+			{tree.accounts.map((account) => (
+				<div key={account.id} className="ml-5 border-l pl-4">
+					<ProviderRow provider={account} actions={actions} hasAccounts={false} />
+				</div>
+			))}
+			{orphanFlows.map((flow) => (
+				<div key={flow.flowId} className="ml-5 border-l pb-3 pl-4">
+					<FlowPanel flow={flow} />
+				</div>
+			))}
+		</div>
+	);
+}
+
+function ProviderRow({
+	provider,
+	actions,
+	hasAccounts,
+}: {
+	provider: ProviderInfo;
+	actions: RowActions;
+	hasAccounts: boolean;
+}) {
+	const extra = provider.baseProvider !== undefined;
+	/** Shown beside the provider name: its account, or "Default account" once it has others. */
 	const { t } = useTranslation();
+	const accountName = provider.accountLabel || (hasAccounts ? t("settings.accounts.multi.default") : undefined);
 	const flows = useSettings((s) => s.flows);
 	const login = useSettings((s) => s.login);
 	const logout = useSettings((s) => s.logout);
@@ -277,10 +575,17 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 				/>
 				<div className="min-w-0 flex-1">
 					<div className="flex items-center gap-2">
-						<span className="truncate text-sm font-medium">{provider.name}</span>
-						{provider.origin === "plugin" && <Badge variant="secondary">{t("settings.accounts.plugin")}</Badge>}
-						{provider.origin === "custom" && <Badge variant="secondary">{t("settings.accounts.custom")}</Badge>}
-						{provider.origin === "builtin" && provider.config?.baseUrl && (
+						<span className="truncate text-sm font-medium">
+							{extra ? provider.accountLabel || t("settings.accounts.multi.unnamed") : provider.name}
+						</span>
+						{!extra && accountName && <span className="truncate text-sm text-muted-foreground">{accountName}</span>}
+						{!extra && provider.origin === "plugin" && (
+							<Badge variant="secondary">{t("settings.accounts.plugin")}</Badge>
+						)}
+						{!extra && provider.origin === "custom" && (
+							<Badge variant="secondary">{t("settings.accounts.custom")}</Badge>
+						)}
+						{!extra && provider.origin === "builtin" && provider.config?.baseUrl && (
 							<Badge variant="outline" title={provider.config.baseUrl}>
 								{t("settings.accounts.customEndpoint")}
 							</Badge>
@@ -370,7 +675,7 @@ function ProviderRow({ provider, actions }: { provider: ProviderInfo; actions: R
 					{!provider.auth.configured && provider.methods.length === 0 && provider.origin !== "custom" && (
 						<span className="text-xs text-muted-foreground">{t("settings.accounts.setupEnvironment")}</span>
 					)}
-					<ProviderMenu provider={provider} actions={actions} />
+					<ProviderMenu provider={provider} actions={actions} hasAccounts={hasAccounts} />
 				</div>
 			</div>
 			{showAccountPanel && !showFlow && (

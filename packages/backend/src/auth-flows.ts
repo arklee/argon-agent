@@ -39,6 +39,7 @@ export class AuthFlows {
 		private readonly pluginAccountFeatures?: (providerId: string) => ProviderInfo["accountFeatures"],
 		private readonly lastCheckin?: (providerId: string) => ProviderInfo["lastCheckin"],
 		private readonly onAuthChanged?: (event: { type: "login" | "logout"; providerId: string }) => void,
+		private readonly accountInfo?: (id: string) => Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount">,
 	) {}
 
 	async listProviders(): Promise<ProviderInfo[]> {
@@ -47,24 +48,28 @@ export class AuthFlows {
 		return this.runtime
 			.getProviders()
 			.map((provider): ProviderInfo => {
-				const config = configs.get(provider.id);
+				const account = this.accountInfo?.(provider.id);
+				const config = configs.get(account?.baseProvider ?? provider.id);
 				const status = this.runtime.getProviderAuthStatus(provider.id);
+				const auth =
+					(account?.baseProvider ? this.runtime.getProvider(account.baseProvider)?.auth : undefined) ?? provider.auth;
 				const methods: ProviderInfo["methods"] = [];
-				if (provider.auth.oauth) {
+				if (auth.oauth) {
 					methods.push({
 						type: "oauth",
-						name: provider.auth.oauth.name,
-						label: provider.auth.oauth.loginLabel,
-						subscription: provider.auth.oauth.isSubscription,
+						name: auth.oauth.name,
+						label: auth.oauth.loginLabel,
+						subscription: auth.oauth.isSubscription,
 					});
 				}
-				if (provider.auth.apiKey?.login) methods.push({ type: "api_key", name: provider.auth.apiKey.name });
+				if (auth.apiKey?.login) methods.push({ type: "api_key", name: auth.apiKey.name });
 				return {
+					...account,
 					id: provider.id,
 					name: provider.name,
 					origin: this.isPluginProvider(provider.id)
 						? "plugin"
-						: config && !isBuiltinProvider(provider.id)
+						: config && !isBuiltinProvider(account?.baseProvider ?? provider.id)
 							? "custom"
 							: "builtin",
 					config,

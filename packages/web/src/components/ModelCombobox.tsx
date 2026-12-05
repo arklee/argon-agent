@@ -1,6 +1,6 @@
-import type { ModelInfo, ModelRef, ThinkingLevel } from "@argon/shared";
-import { Check, ChevronDown, Search } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel } from "@argon/shared";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Search } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -8,12 +8,41 @@ import { useApp, useModelScope } from "@/stores/app";
 import { openSettings, useSettings } from "@/stores/settings";
 
 const key = (m: ModelRef) => `${m.provider}/${m.id}`;
-/** Group id of the project's enabled models (pi's enabledModels), listed first. */
-const ENABLED = "\0enabled";
+/** Hovering a provider row this long switches the model column (moving diagonally to it doesn't). */
+const HOVER_DELAY = 120;
 
 /**
- * Model picker with type-to-search. Every whitespace-separated term has to match the provider
- * (id or display name), the model name or the model id: "openai luna", "codex", "sonnet".
+ * "enabled": the project's enabled models (pi's enabledModels), flat.
+ * "browse": providers / accounts on the left, the hovered one's models on the right.
+ * "search": every model matching the query, flat, grouped by provider.
+ */
+type View = "enabled" | "browse" | "search";
+
+interface ProviderGroup {
+	id: string;
+	name: string;
+	/** Account label, or a generic "Account" for an unnamed extra account. */
+	account?: string;
+	models: ModelInfo[];
+}
+
+/** Display name and account of a provider id; extra accounts take their base provider's name. */
+function describe(id: string, providers: ProviderInfo[] | undefined, unnamed: string): Omit<ProviderGroup, "models"> {
+	const info = providers?.find((p) => p.id === id);
+	const base = info?.baseProvider ? providers?.find((p) => p.id === info.baseProvider) : undefined;
+	const name = base?.name ?? info?.name ?? info?.baseProvider ?? id;
+	const account = info?.accountLabel || (info?.baseProvider ? unnamed : undefined);
+	return { id, name, account };
+}
+
+/** Order key that keeps a provider's accounts right after it. */
+const groupOrder = (id: string, providers: ProviderInfo[] | undefined) =>
+	providers?.find((p) => p.id === id)?.baseProvider ?? id;
+
+/**
+ * Model picker. With no query it browses providers (each account its own row) and shows the hovered
+ * one's models beside them, so a long catalog needs no scrolling; typing searches every model: each
+ * whitespace-separated term has to match the provider (id, name or account), the model name or id.
  */
 export function ModelCombobox({
 	value,
@@ -46,41 +75,82 @@ export function ModelCombobox({
 	const [open, setOpen] = useState(false);
 	const [showAll, setShowAll] = useState(false);
 	const [query, setQuery] = useState("");
+	/** Highlighted row of the flat list (enabled / search) or of the model column (browse). */
 	const [active, setActive] = useState(0);
+	/** Browse: the provider whose models show, and whether the keyboard is in the model column. */
+	const [activeProvider, setActiveProvider] = useState<string | undefined>();
+	const [inModels, setInModels] = useState(false);
 	const listRef = useRef<HTMLDivElement>(null);
+	const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-	// Display names ("OpenAI Codex") come from providers.list; loaded once, on first open.
+	// Display names ("OpenAI Codex") and accounts come from providers.list; loaded once, on first open.
 	useEffect(() => {
 		if (open && !providers) void useSettings.getState().refreshProviders();
 	}, [open, providers]);
-	const providerName = (id: string) => providers?.find((p) => p.id === id)?.name ?? id;
+	useEffect(() => () => clearTimeout(hoverTimer.current), []);
+
+	const unnamed = t("models.account");
+	const label = (id: string) => {
+		const d = describe(id, providers, unnamed);
+		return d.account ? `${d.name} · ${d.account}` : d.name;
+	};
 
 	const enabled = useMemo(() => {
 		if (!scope?.scoped.length) return [];
 		const byKey = new Map(models.map((m) => [key(m), m]));
 		return scope.scoped.flatMap((ref) => byKey.get(key(ref)) ?? []);
 	}, [models, scope]);
-	const listAll = showAll || query.trim() !== "" || enabled.length === 0;
+	const view: View = query.trim() ? "search" : showAll || enabled.length === 0 ? "browse" : "enabled";
 
-	const groups = useMemo((): [string, ModelInfo[]][] => {
-		if (!listAll) return [[ENABLED, enabled]];
-		const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-		const names = new Map(providers?.map((p) => [p.id, p.name]));
+	// Every provider with models, accounts after their base provider.
+	const browseGroups = useMemo((): ProviderGroup[] => {
 		const map = new Map<string, ModelInfo[]>();
-		for (const m of models) {
-			const haystack = `${m.provider} ${names.get(m.provider) ?? ""} ${m.name} ${m.id}`.toLowerCase();
-			if (terms.every((t) => haystack.includes(t))) map.set(m.provider, [...(map.get(m.provider) ?? []), m]);
+		for (const m of models) map.set(m.provider, [...(map.get(m.provider) ?? []), m]);
+		const ids = [...map.keys()];
+		const firstSeen = new Map(ids.map((id, i) => [id, i]));
+		const order = (id: string) => firstSeen.get(groupOrder(id, providers)) ?? firstSeen.get(id) ?? 0;
+		ids.sort((a, b) => {
+			const byBase = order(a) - order(b);
+			if (byBase) return byBase;
+			// Within one provider: the base (default account) first, then accounts in listing order.
+			const aExtra = groupOrder(a, providers) !== a;
+			const bExtra = groupOrder(b, providers) !== b;
+			return Number(aExtra) - Number(bExtra) || (firstSeen.get(a) ?? 0) - (firstSeen.get(b) ?? 0);
+		});
+		return ids.map((id) => ({ ...describe(id, providers, unnamed), models: map.get(id) ?? [] }));
+	}, [models, providers, unnamed]);
+
+	// The flat list of the enabled / search views, grouped under headings.
+	const flatGroups = useMemo((): [string | undefined, ModelInfo[]][] => {
+		if (view === "enabled") return [[undefined, enabled]];
+		if (view !== "search") return [];
+		const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+		const out: [string, ModelInfo[]][] = [];
+		for (const group of browseGroups) {
+			const provider = `${group.id} ${group.name} ${group.account ?? ""}`.toLowerCase();
+			const hits = group.models.filter((m) => {
+				const haystack = `${provider} ${m.name} ${m.id}`.toLowerCase();
+				return terms.every((term) => haystack.includes(term));
+			});
+			if (hits.length) out.push([group.id, hits]);
 		}
-		return [...map.entries()];
-	}, [models, providers, query, listAll, enabled]);
-	const flat = useMemo(() => groups.flatMap(([, list]) => list), [groups]);
+		return out;
+	}, [view, enabled, query, browseGroups]);
+
+	const providerGroup = browseGroups.find((g) => g.id === activeProvider) ?? browseGroups[0];
+	/** Rows the arrow keys move through and Enter picks from. */
+	const rows = useMemo(
+		() => (view === "browse" ? (providerGroup?.models ?? []) : flatGroups.flatMap(([, list]) => list)),
+		[view, providerGroup, flatGroups],
+	);
 
 	// On open and on each new query: highlight the current model (no query) or the first match.
 	useEffect(() => {
 		if (!open) return;
-		const current = value ? flat.findIndex((m) => key(m) === key(value)) : -1;
-		setActive(query ? 0 : Math.max(current, 0));
-	}, [open, flat, query, value]);
+		const current = value ? rows.findIndex((m) => key(m) === key(value)) : -1;
+		setActive(view === "search" ? 0 : Math.max(current, 0));
+	}, [open, view, rows, value]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: rows: re-scroll when another provider's models show
 	useEffect(() => {
 		if (!open) return;
 		// The list mounts with the popover: wait a frame before scrolling.
@@ -88,7 +158,7 @@ export function ModelCombobox({
 			listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" }),
 		);
 		return () => cancelAnimationFrame(frame);
-	}, [open, active]);
+	}, [open, active, rows]);
 
 	const choose = (model: ModelInfo) => {
 		setOpen(false);
@@ -97,22 +167,81 @@ export function ModelCombobox({
 			onChange({ provider: model.provider, id: model.id }, thinkingLevel);
 		}
 	};
+	const showProvider = (id: string, delay = 0) => {
+		clearTimeout(hoverTimer.current);
+		if (delay) hoverTimer.current = setTimeout(() => setActiveProvider(id), delay);
+		else setActiveProvider(id);
+	};
+	const moveProvider = (step: number) => {
+		const count = browseGroups.length;
+		if (!count) return;
+		const at = Math.max(
+			browseGroups.findIndex((g) => g.id === providerGroup?.id),
+			0,
+		);
+		const next = browseGroups[(at + step + count) % count];
+		if (next) showProvider(next.id);
+	};
 	const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
 		if (e.nativeEvent.isComposing) return;
+		const browsing = view === "browse";
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
-			if (flat.length === 0) return;
 			const step = e.key === "ArrowDown" ? 1 : -1;
-			setActive((i) => (i + step + flat.length) % flat.length);
+			if (browsing && !inModels) return moveProvider(step);
+			if (rows.length) setActive((i) => (i + step + rows.length) % rows.length);
+		} else if (browsing && e.key === "ArrowRight" && !inModels && (e.currentTarget.value === "" || e.altKey)) {
+			e.preventDefault();
+			setInModels(true);
+		} else if (browsing && e.key === "ArrowLeft" && inModels && e.currentTarget.value === "") {
+			e.preventDefault();
+			setInModels(false);
 		} else if (e.key === "Enter") {
 			e.preventDefault();
-			const model = flat[active];
+			if (browsing && !inModels) return setInModels(true);
+			const model = rows[active];
 			if (model) choose(model);
 		}
 	};
 
 	const current = value ? allModels.find((m) => key(m) === key(value)) : undefined;
+	const optionRow = (m: ModelInfo, i: number, caption?: ReactNode) => {
+		const selected = value !== undefined && key(m) === key(value);
+		const highlighted = i === active && (view !== "browse" || inModels);
+		return (
+			<div
+				key={key(m)}
+				id={`model-option-${i}`}
+				data-index={i}
+				role="option"
+				aria-selected={selected}
+				tabIndex={-1}
+				onMouseMove={() => {
+					setActive(i);
+					if (view === "browse") setInModels(true);
+				}}
+				onClick={() => choose(m)}
+				onKeyDown={() => undefined}
+				className={cn(
+					"flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+					highlighted && "bg-accent text-accent-foreground",
+				)}
+			>
+				<span className="min-w-0 flex-1 truncate" title={m.id}>
+					{m.name}
+				</span>
+				{caption && <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{caption}</span>}
+				{selected && <Check className="size-4 shrink-0" />}
+			</div>
+		);
+	};
+
 	let index = -1;
+	const empty = (
+		<p className="px-2 py-6 text-center text-sm text-muted-foreground">
+			{models.length === 0 ? t("models.empty") : t("models.noMatch")}
+		</p>
+	);
 
 	return (
 		<Popover
@@ -121,6 +250,8 @@ export function ModelCombobox({
 				setOpen(next);
 				if (next) {
 					setQuery("");
+					setInModels(false);
+					setActiveProvider(value?.provider);
 					// Start with the enabled models, unless the current model is not one of them.
 					setShowAll(value !== undefined && !enabled.some((m) => key(m) === key(value)));
 				}
@@ -137,7 +268,7 @@ export function ModelCombobox({
 				</span>
 				<ChevronDown className="size-4 shrink-0 opacity-50" />
 			</PopoverTrigger>
-			<PopoverContent align={align} className="w-80 p-0">
+			<PopoverContent align={align} className={cn("p-0", view === "browse" ? "w-[36rem] max-w-[95vw]" : "w-80")}>
 				<div className="flex items-center gap-2 border-b px-3">
 					<Search className="size-4 shrink-0 text-muted-foreground" />
 					<input
@@ -149,57 +280,87 @@ export function ModelCombobox({
 						role="combobox"
 						aria-expanded
 						aria-controls="model-combobox-list"
-						aria-activedescendant={flat[active] ? `model-option-${active}` : undefined}
+						aria-activedescendant={rows[active] ? `model-option-${active}` : undefined}
 						className="h-10 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
 						autoFocus
 					/>
 				</div>
-				<div ref={listRef} id="model-combobox-list" role="listbox" className="max-h-80 overflow-y-auto p-1">
-					{flat.length === 0 && (
-						<p className="px-2 py-6 text-center text-sm text-muted-foreground">
-							{models.length === 0 ? t("models.empty") : t("models.noMatch")}
-						</p>
-					)}
-					{groups.map(([provider, list]) => (
-						<div key={provider}>
-							<div className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
-								{provider === ENABLED ? t("models.enabled") : providerName(provider)}
-							</div>
-							{list.map((m) => {
-								index += 1;
-								const i = index;
-								const selected = value !== undefined && key(m) === key(value);
+				{view === "browse" ? (
+					<div className="flex h-80">
+						<div
+							role="listbox"
+							aria-label={t("models.providers")}
+							className="w-56 shrink-0 overflow-y-auto border-r p-1"
+							onMouseLeave={() => clearTimeout(hoverTimer.current)}
+						>
+							{browseGroups.length === 0 && empty}
+							{browseGroups.map((group) => {
+								const shown = group.id === providerGroup?.id;
+								const holdsValue = value?.provider === group.id;
 								return (
 									<div
-										key={key(m)}
-										id={`model-option-${i}`}
-										data-index={i}
+										key={group.id}
 										role="option"
-										aria-selected={selected}
+										aria-selected={shown}
 										tabIndex={-1}
-										onMouseMove={() => setActive(i)}
-										onClick={() => choose(m)}
+										onMouseEnter={() => showProvider(group.id, HOVER_DELAY)}
+										onClick={() => {
+											showProvider(group.id);
+											setInModels(true);
+										}}
 										onKeyDown={() => undefined}
 										className={cn(
 											"flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-											i === active && "bg-accent text-accent-foreground",
+											shown && (inModels ? "bg-muted" : "bg-accent text-accent-foreground"),
 										)}
 									>
-										<span className="min-w-0 flex-1 truncate" title={m.id}>
-											{m.name}
+										<span className="min-w-0 flex-1">
+											<span className={cn("block truncate", holdsValue && "font-medium")}>{group.name}</span>
+											{group.account && (
+												<span className="block truncate text-xs text-muted-foreground">{group.account}</span>
+											)}
 										</span>
-										{provider === ENABLED && (
-											<span className="max-w-28 shrink-0 truncate text-xs text-muted-foreground">
-												{providerName(m.provider)}
-											</span>
-										)}
-										{selected && <Check className="size-4 shrink-0" />}
+										<span className="shrink-0 text-xs text-muted-foreground tabular-nums">{group.models.length}</span>
+										<ChevronRight className="size-3.5 shrink-0 opacity-50" />
 									</div>
 								);
 							})}
 						</div>
-					))}
-				</div>
+						<div ref={listRef} id="model-combobox-list" role="listbox" className="min-w-0 flex-1 overflow-y-auto p-1">
+							{providerGroup && (
+								<div className="flex items-center gap-1 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
+									{inModels && (
+										<button
+											type="button"
+											onClick={() => setInModels(false)}
+											aria-label={t("models.backToProviders")}
+											className="-ml-1 rounded p-0.5 hover:bg-accent hover:text-accent-foreground"
+										>
+											<ArrowLeft className="size-3" />
+										</button>
+									)}
+									<span className="truncate">{label(providerGroup.id)}</span>
+								</div>
+							)}
+							{providerGroup?.models.map((m, i) => optionRow(m, i))}
+						</div>
+					</div>
+				) : (
+					<div ref={listRef} id="model-combobox-list" role="listbox" className="max-h-80 overflow-y-auto p-1">
+						{rows.length === 0 && empty}
+						{flatGroups.map(([provider, list]) => (
+							<div key={provider ?? "enabled"}>
+								<div className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+									{provider === undefined ? t("models.enabled") : label(provider)}
+								</div>
+								{list.map((m) => {
+									index += 1;
+									return optionRow(m, index, provider === undefined ? label(m.provider) : undefined);
+								})}
+							</div>
+						))}
+					</div>
+				)}
 				{enabled.length > 0 && !query.trim() && (
 					<div className="border-t p-1">
 						<button

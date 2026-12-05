@@ -36,6 +36,15 @@ import { log } from "./log.ts";
 import { checkPluginUpdates, getPluginDetail, getPluginMarketCatalog } from "./plugin-market.ts";
 import { RequestError } from "./request-error.ts";
 
+type NativeProvider = Parameters<ModelRuntime["registerNativeProvider"]>[0];
+type AccountHost = Host & {
+	multiAccount?: boolean;
+	accountProvider?(id: string): NativeProvider | Promise<NativeProvider>;
+	listProviders?(): Promise<NativeProvider[]>;
+	signOut?(id: string): Promise<void>;
+};
+type AccountMetadata = { base: string; account: string; label?: string; multiAccount?: boolean };
+
 const defaults = {
 	findBun,
 	startMagpie,
@@ -48,7 +57,9 @@ const defaults = {
 };
 
 export class MagpieHost {
-	private host: Host | undefined;
+	private host: AccountHost | undefined;
+	private accountSyncVersion = 0;
+	private metadata = new Map<string, AccountMetadata>();
 	private providerIds = new Set<string>();
 	private readonly state: string;
 	private readonly file: string;
@@ -282,6 +293,58 @@ export class MagpieHost {
 		return this.providerIds.has(providerId);
 	}
 
+	accountMetadata(id: string): { base?: string; label?: string } | undefined {
+		const m = this.metadata.get(id);
+		return m
+			? { base: m.account !== m.base && id.includes("@") ? basePluginId(id) : undefined, label: m.label || undefined }
+			: undefined;
+	}
+	supportsMultiAccount(id: string): boolean {
+		return this.host?.multiAccount === true && this.metadata.get(id)?.multiAccount === true;
+	}
+	async addAccount(id: string) {
+		const host = this.host;
+		if (!host?.multiAccount || !host.accountProvider)
+			throw new RequestError("bad_request", "Plugin does not support additional accounts");
+		++this.accountSyncVersion;
+		const p = await host.accountProvider(id);
+		if (this.host !== host) throw new Error("Plugin host changed during account creation");
+		this.registerAccountProviders([p], false);
+	}
+	async removeAccount(id: string) {
+		const host = this.host;
+		if (!host?.multiAccount || !host.signOut)
+			throw new RequestError("bad_request", "Plugin does not support additional accounts");
+		++this.accountSyncVersion;
+		await host.signOut(id);
+	}
+	async syncAccounts() {
+		const host = this.host;
+		if (!host?.multiAccount || !host.listProviders) return;
+		const version = ++this.accountSyncVersion;
+		const providers = await host.listProviders();
+		if (this.host !== host || version !== this.accountSyncVersion) return;
+		this.registerAccountProviders(providers, true);
+		this.providersChanged();
+	}
+	private registerAccountProviders(providers: NativeProvider[], replace: boolean) {
+		const ids = new Set(providers.map((p) => p.id));
+		if (replace)
+			for (const id of this.providerIds)
+				if (!ids.has(id)) {
+					this.runtime.unregisterProvider(id);
+					this.providerIds.delete(id);
+					this.metadata.delete(id);
+				}
+		for (const p of providers) {
+			this.runtime.registerNativeProvider(p);
+			this.providerIds.add(p.id);
+			const m = (p as NativeProvider & { magpie?: AccountMetadata }).magpie;
+			if (m) this.metadata.set(p.id, m);
+			else this.metadata.delete(p.id);
+		}
+	}
+
 	accountFeatures(providerId: string): { usage: boolean; checkin: boolean } | undefined {
 		if (!this.providerIds.has(providerId)) return undefined;
 		const found = this.host?.accounts().find((a) => a.providerId === providerId);
@@ -402,6 +465,8 @@ export class MagpieHost {
 						// biome-ignore lint/suspicious/noExplicitAny: magpie returns pi provider definitions untyped
 						this.runtime.registerNativeProvider(provider as any);
 						this.providerIds.add(provider.id);
+						const metadata = (provider as unknown as { magpie?: AccountMetadata }).magpie;
+						if (metadata) this.metadata.set(provider.id, metadata);
 					} catch (error) {
 						log.warn(`[magpie] could not register ${provider.id}: ${String(error)}`);
 					}
@@ -465,9 +530,14 @@ export class MagpieHost {
 	private async stopHost(): Promise<void> {
 		for (const id of this.providerIds) this.runtime.unregisterProvider(id);
 		this.providerIds.clear();
+		this.metadata.clear();
 		const host = this.host;
 		this.host = undefined;
 		await host?.close().catch(() => undefined);
 		if (host) this.providersChanged();
 	}
+}
+
+function basePluginId(id: string): string {
+	return id.slice(0, id.lastIndexOf("@"));
 }

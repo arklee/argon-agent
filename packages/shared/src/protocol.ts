@@ -50,6 +50,9 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
  *   `ProviderInfo.lastCheckin`).
+ * - "providers.multiAccount": several accounts per provider (decisions D30): `accounts.add / rename /
+ *   remove`, `ProviderInfo.baseProvider / accountLabel / multiAccount`. Each extra account is a provider of
+ *   its own whose models are `<account provider id>/<model id>`.
  * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
  *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
  *   specific leaf (`sessions.clone { leafId }`).
@@ -76,6 +79,7 @@ export type Capability =
 	| "subagents.manage"
 	| "providers.account"
 	| "providers.autoCheckin"
+	| "providers.multiAccount"
 	| "sessions.tree"
 	| "sessions.trace"
 	| "resources.manage";
@@ -739,6 +743,15 @@ export interface ProviderInfo {
 	accountFeatures?: { usage: boolean; checkin: boolean };
 	/** Most recent check-in recorded by the backend (manual or automatic). */
 	lastCheckin?: ProviderCheckinRecord;
+	/**
+	 * Set on an extra account: the provider whose models and sign-in methods it shares
+	 * (`providers.multiAccount`). Absent on the provider itself, which is its default account.
+	 */
+	baseProvider?: string;
+	/** The account's name: set with `accounts.rename`, else what the sign-in reports (email, account id). */
+	accountLabel?: string;
+	/** On a base provider: `accounts.add` can add another account to it. */
+	multiAccount?: boolean;
 }
 
 /** One quota/allowance window reported by a plugin provider's `auth.usage` hook. */
@@ -2059,6 +2072,22 @@ export interface Methods {
 	"auth.respond": { params: { flowId: string; promptId: string; value: string }; result: { accepted: boolean } };
 	"auth.cancel": { params: { flowId: string }; result: Record<string, never> };
 	"auth.logout": { params: { providerId: string }; result: Record<string, never> };
+	/**
+	 * Add an account to `baseProvider` (`providers.multiAccount`) and start its sign-in, as `auth.login`
+	 * does. `providerId` is the new account's provider id. An account whose sign-in fails, is cancelled
+	 * or turns out to be one already signed in is not kept: read `providers.list` after the flow ends.
+	 */
+	"accounts.add": {
+		params: { baseProvider: string; type: AuthType; label?: string };
+		result: { providerId: string; flowId: string };
+	};
+	/** Name an account (a base provider too). An empty label goes back to what the sign-in reports. */
+	"accounts.rename": { params: { providerId: string; label: string }; result: Record<string, never> };
+	/**
+	 * Sign an extra account out and remove it. Sessions on its models keep their model reference, which
+	 * no longer resolves. A base provider is refused (bad_request): use `auth.logout`.
+	 */
+	"accounts.remove": { params: { providerId: string }; result: Record<string, never> };
 	/**
 	 * auth.json as text, for the raw editor (`text` is "" when the file does not exist).
 	 * `version` identifies the content (pass it back to `auth.config.set`).

@@ -118,6 +118,9 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"auth.respond": "free",
 	"auth.cancel": "free",
 	"auth.logout": "free",
+	"accounts.add": "free",
+	"accounts.rename": "free",
+	"accounts.remove": "free",
 	"auth.config.get": "free",
 	"auth.config.set": "free",
 	"models.config.get": "free",
@@ -492,6 +495,15 @@ export function createHandlers(
 		"providers.checkin": async (params) => ({
 			result: await registry.autoCheckin.checkin(params.providerId, "manual"),
 		}),
+		"accounts.add": (params) => registry.accounts.add(params.baseProvider, params.type, params.label, registry.auth),
+		"accounts.rename": async (params) => {
+			registry.accounts.rename(params.providerId, params.label);
+			return {};
+		},
+		"accounts.remove": async (params) => {
+			await registry.accounts.remove(params.providerId);
+			return {};
+		},
 		"auth.login": async (params) => ({ flowId: registry.auth.start(params.providerId, params.type) }),
 		"auth.flows": async () => ({ flows: registry.auth.list() }),
 		"auth.respond": async (params) => ({
@@ -750,6 +762,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents",
 						"subagents.manage",
 						"providers.account",
+						"providers.multiAccount",
 						"providers.autoCheckin",
 						"sessions.tree",
 						"sessions.trace",

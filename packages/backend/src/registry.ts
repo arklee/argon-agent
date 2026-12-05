@@ -31,6 +31,7 @@ import {
 	resolveModelScopeWithDiagnostics,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { AccountRegistry } from "./accounts.ts";
 import { AuthFlows } from "./auth-flows.ts";
 import { AutoCheckin } from "./auto-checkin.ts";
 import { refreshImagegenExposure } from "./codex-imagegen.ts";
@@ -186,6 +187,7 @@ export class SessionRegistry {
 	readonly modelsConfig: ModelsConfigStore;
 	readonly presetStore: PresetStore;
 	readonly auth: AuthFlows;
+	readonly accounts: AccountRegistry;
 
 	private constructor(
 		private readonly options: RegistryOptions,
@@ -262,6 +264,7 @@ export class SessionRegistry {
 			options.argonHome,
 			(status) => this.broadcast({ type: "plugins_status", status }),
 			() => {
+				this.accounts?.sync();
 				this.broadcast({ type: "providers_changed" });
 				this.autoCheckin.triggerSoon(2_000);
 			},
@@ -310,12 +313,27 @@ export class SessionRegistry {
 				}
 			},
 		);
-		this.modelsConfig = new ModelsConfigStore(join(options.agentDir, "models.json"), modelRuntime, () =>
+		this.accounts = new AccountRegistry(modelRuntime, options.agentDir, this.magpie, () =>
 			this.broadcast({ type: "providers_changed" }),
 		);
+		this.modelsConfig = new ModelsConfigStore(join(options.agentDir, "models.json"), modelRuntime, () => {
+			this.accounts.sync();
+			this.broadcast({ type: "providers_changed" });
+		});
 		this.auth = new AuthFlows(
 			modelRuntime,
-			(flow) => this.broadcast({ type: "auth_flow", flow }),
+			(flow) => {
+				this.broadcast({ type: "auth_flow", flow });
+				if (flow.status !== "running" && this.magpie.isPluginProvider(flow.providerId))
+					void this.magpie.syncAccounts().catch((error) => log.warn(String(error)));
+				if (flow.status === "failed" || flow.status === "cancelled") {
+					try {
+						this.accounts.discardUnsignedAlias(flow.providerId);
+					} catch (error) {
+						log.warn(`Discarding account ${flow.providerId}: ${String(error)}`);
+					}
+				}
+			},
 			() => this.broadcast({ type: "providers_changed" }),
 			(providerId) => this.magpie.isPluginProvider(providerId),
 			this.modelsConfig,
@@ -325,6 +343,7 @@ export class SessionRegistry {
 				if (event.type === "logout") this.autoCheckin.clear(event.providerId);
 				else this.autoCheckin.triggerSoon(2_000);
 			},
+			(id) => this.accounts.info(id),
 		);
 		// Plugin hosts can take a few seconds; sessions do not wait for them.
 		void this.magpie.start().catch((error) => log.warn(String(error)));
