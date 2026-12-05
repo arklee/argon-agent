@@ -116,6 +116,20 @@ describe("searchPackages", () => {
 		expect((await gallery.searchPackages({ query: "x", limit: 0, offset: -5 })).items[0]?.name).toBe("p0");
 	});
 
+	it("keeps only packages matching every query term", async () => {
+		fetchMock.mockResolvedValueOnce(
+			page([
+				{ ...row("pi-mcp-adapter"), downloads: { monthly: 9_000_000 } },
+				row("@earendil-works/pi-voice"),
+				row("speech", { description: "PI-Voice input" }),
+				row("other", { keywords: ["pi-package", "pi-voice"] }),
+			]),
+		);
+		const result = await gallery.searchPackages({ query: "Pi-Voice" });
+		expect(result.items.map((i) => i.name).sort()).toEqual(["@earendil-works/pi-voice", "other", "speech"]);
+		expect(result.total).toBe(3);
+	});
+
 	it("caches each query for an hour", async () => {
 		vi.useFakeTimers();
 		fetchMock.mockImplementation(async () => page([row()]));

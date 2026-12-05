@@ -110,9 +110,19 @@ async function candidates(query: string): Promise<PiPackageSummary[]> {
 		for (const item of items) if (item.name && !seen.has(item.name)) seen.set(item.name, item);
 		if (items.length < NPM_PAGE || (page + 1) * NPM_PAGE >= total) break;
 	}
-	const data = [...seen.values()];
+	// npm matches loosely (and pads results with popular packages); keep only real matches, as pi.dev does.
+	const data = query ? [...seen.values()].filter((item) => matches(item, query)) : [...seen.values()];
 	cacheSet(searchCache, query, { at: Date.now(), data });
 	return data;
+}
+
+/** Every whitespace-separated term occurs in the name, description, author or keywords (case-insensitive). */
+function matches(item: PiPackageSummary, query: string): boolean {
+	const haystack = [item.name, item.description, item.author, ...(item.keywords ?? [])].join(" ").toLowerCase();
+	return query
+		.toLowerCase()
+		.split(/\s+/)
+		.every((term) => haystack.includes(term));
 }
 
 async function searchNpm(
