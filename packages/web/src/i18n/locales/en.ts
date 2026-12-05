@@ -673,34 +673,20 @@ export const en = {
 		next: "Next",
 		templateUpdated: "Template updated",
 		templates: {
-			claude: {
-				bestFor: "Best for Anthropic models",
-				description: "edit + write, task list, plan mode and subagents, with a prompt tuned for Claude.",
-				label: "Claude style",
-			},
-			codemode: {
-				bestFor: "Best for models that script well, and long multi-step work",
-				description: "The model calls tools by writing short scripts.",
-				label: "Codemode",
-			},
 			codex: {
-				bestFor: "Best for OpenAI GPT models",
-				description: "apply_patch for edits, Codex web search, image generation and remote compaction.",
+				bestFor: "OpenAI / patch-based workflow",
+				description: "OpenAI features, apply_patch instead of edit/write, and codemode enabled by default.",
 				label: "Codex style",
 			},
-			light: {
-				bestFor: "Best for reading code and questions",
-				description: "Read-only tools and web search. Never changes files or runs commands.",
-				label: "Read-only Q&A",
-			},
-			passthrough: {
-				bestFor: "For third-party harness extensions",
-				description: "Argon leaves tools and the system prompt to your installed extensions. Not sandboxed.",
-				label: "Managed by extensions",
+			minimal: {
+				bestFor: "Bare pi / custom extensions",
+				description: "No Argon presets or built-in extensions. Leaves tools and prompts to pi and your own extensions.",
+				label: "Minimal",
 			},
 			standard: {
-				bestFor: "Works with most models",
-				description: "bash, read, edit and write with Argon's default prompt.",
+				bestFor: "General-purpose default",
+				description:
+					"Built-in tools (read, write, edit, bash) with subagents, web search, task list, browser, and ask.",
 				label: "Standard",
 			},
 		},
@@ -743,10 +729,6 @@ export const en = {
 		},
 		extensions: {
 			more: "Built-in extensions, MCP servers and packages are in Settings → Extensions.",
-			plugins: "Community plugins",
-			pluginsDescription:
-				"Add model providers and tools from the community plugin catalog. Downloads Bun on first use.",
-			pluginsWarning: "Plugins come from the community and run with your user's permissions on the backend.",
 			subtitle: "Optional add-ons. You can change these later.",
 			title: "Extensions",
 		},
@@ -782,8 +764,7 @@ export const en = {
 			contentTitle: "Based on {{template}}",
 			moreLater: "Create more profiles, or adjust the prompt and individual tools, in Settings → Profiles later.",
 			existing: "You already have {{count}} profiles. Pick a template to create a new default, or skip.",
-			subtitle:
-				"A profile decides how the agent works. Pick one or more templates; we pre-selected the ones that suit your models.",
+			subtitle: "A profile decides how the agent works. Pick a template to create your default profile.",
 			title: "Choose your profiles",
 		},
 		project: {

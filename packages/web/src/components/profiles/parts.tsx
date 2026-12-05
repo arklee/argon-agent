@@ -109,7 +109,9 @@ export function TemplateCards({
 	};
 	return (
 		<div className="space-y-3">
-			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{main.map(card)}</div>
+			<div className={cn("grid grid-cols-1 gap-2", main.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+				{main.map(card)}
+			</div>
 			{showAdvanced && advanced.length > 0 && (
 				<details className="group/adv">
 					<summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">

@@ -149,11 +149,12 @@ export function useProviderDialogs(): { actions: RowActions; dialogs: ReactNode 
  * Built-in providers and custom endpoints (plugin providers live under magpie plugins): the ones set
  * up as one row each, the rest behind "Add provider". A row opens the provider's page.
  */
-export function AccountsSection() {
+export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) {
 	const { t } = useTranslation();
 	const providers = useSettings((s) => s.providers);
 	const flows = useSettings((s) => s.flows);
 	const setSection = useSettings((s) => s.setSection);
+	const openPlugins = onPlugins ?? (() => setSection("plugins"));
 	const login = useSettings((s) => s.login);
 	const { actions, dialogs } = useProviderDialogs();
 	const [adding, setAdding] = useState(false);
@@ -228,7 +229,7 @@ export function AccountsSection() {
 			{hasPluginProviders && (
 				<button
 					type="button"
-					onClick={() => setSection("plugins")}
+					onClick={openPlugins}
 					className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
 				>
 					{t("settings.accounts.pluginProvidersHint")}
@@ -251,7 +252,7 @@ export function AccountsSection() {
 				}}
 				onPlugins={() => {
 					setAdding(false);
-					setSection("plugins");
+					openPlugins();
 				}}
 			/>
 			{dialogs}

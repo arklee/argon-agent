@@ -662,34 +662,19 @@ export const zhCN = {
 		next: "下一步",
 		templateUpdated: "模板有更新",
 		templates: {
-			claude: {
-				bestFor: "适合 Anthropic 模型",
-				description: "edit + write、任务清单、plan mode 和子代理，提示词按 Claude 调整。",
-				label: "Claude 风格",
-			},
-			codemode: {
-				bestFor: "适合擅长写脚本的模型和长流程任务",
-				description: "模型通过编写短脚本调用工具。",
-				label: "Codemode",
-			},
 			codex: {
-				bestFor: "适合 OpenAI GPT 模型",
-				description: "apply_patch 编辑，Codex 联网搜索、生图和远程压缩。",
+				bestFor: "OpenAI / 补丁编辑风格",
+				description: "启用 OpenAI 专属功能，用 apply_patch 替换 edit 和 write，并默认开启 codemode。",
 				label: "Codex 风格",
 			},
-			light: {
-				bestFor: "适合读代码和问答",
-				description: "只读工具加联网搜索，不改文件、不执行命令。",
-				label: "只读问答",
-			},
-			passthrough: {
-				bestFor: "用于第三方 harness 扩展",
-				description: "工具和系统提示词交给你安装的扩展，不受沙箱保护。",
-				label: "由扩展接管",
+			minimal: {
+				bestFor: "原生精简 / 第三方扩展",
+				description: "不注入预设系统，也不启用子代理、浏览器等内置扩展，完全交给 pi 原生工具和第三方扩展。",
+				label: "精简模式",
 			},
 			standard: {
-				bestFor: "适用于大多数模型",
-				description: "bash、read、edit、write，使用 Argon 默认提示词。",
+				bestFor: "通用默认配置",
+				description: "read、write、edit、bash 等基础工具，加上子代理、联网搜索、任务清单、浏览器控制和提问。",
 				label: "标准",
 			},
 		},
@@ -732,9 +717,6 @@ export const zhCN = {
 		},
 		extensions: {
 			more: "内置扩展、MCP 服务器和包在 设置 → 扩展 中。",
-			plugins: "社区插件",
-			pluginsDescription: "从社区插件目录添加模型供应商和工具。首次使用时会下载 Bun。",
-			pluginsWarning: "插件来自社区，在 backend 上以当前用户的权限运行。",
 			subtitle: "可选的附加功能，之后可以修改。",
 			title: "扩展",
 		},
@@ -769,7 +751,7 @@ export const zhCN = {
 			contentTitle: "基于“{{template}}”",
 			moreLater: "之后可以在 设置 → Profile 中新建更多 Profile，或调整提示词、单个工具等细节。",
 			existing: "你已经有 {{count}} 个 Profile。可以再选一个模板新建并设为默认，或者跳过。",
-			subtitle: "Profile 决定 agent 的工作方式。选一个模板作为默认 Profile，已按你的模型预先选好推荐项。",
+			subtitle: "Profile 决定 agent 的工作方式。选择一个模板作为默认 Profile。",
 			title: "选择 Profile",
 		},
 		project: {

@@ -30,7 +30,7 @@ afterEach(async () => {
 	await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-it("copies all six templates, validates modes, generates unique ids, and preserves template provenance", async () => {
+it("copies all three templates, validates modes, generates unique ids, and preserves template provenance", async () => {
 	const path = await home();
 	const store = new PresetStore(path);
 	await store.load();
@@ -45,7 +45,7 @@ it("copies all six templates, validates modes, generates unique ids, and preserv
 		expect(created.id).not.toBe("classic");
 	}
 	const first = await store.createFromTemplate({
-		templateId: "codemode",
+		templateId: "codex",
 		name: "My Scripts",
 		overrides: {
 			mode: "codemode_only",
@@ -75,7 +75,7 @@ it("copies all six templates, validates modes, generates unique ids, and preserv
 	expect(reloaded.find(first.id)).toMatchObject({
 		shellTool: "none",
 		editTool: "none",
-		templateId: "codemode",
+		templateId: "codex",
 		templateVersion: 1,
 	});
 	await reloaded.save({ id: first.id, name: "Reset", mode: "classic", shellTool: "bash", editTool: "auto" });
@@ -103,16 +103,20 @@ it("folds core tool include/exclude, with explicit feature choices winning", () 
 	});
 });
 
-it("sets the global default and applies light/core controls to a real session, then restores shells", async () => {
+it("sets the global default and applies minimal/core controls to a real session, then restores shells", async () => {
 	const path = await home();
 	const settings = new ArgonSettingsStore(path);
 	await settings.load();
 	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
 	registries.push(registry);
-	const { preset } = await registry.createPresetFromTemplate({ templateId: "light", setDefault: true });
+	const { preset } = await registry.createPresetFromTemplate({
+		templateId: "standard",
+		overrides: { shellTool: "none", editTool: "none", features: { subagents: false, todo: false, "plan-mode": false } },
+		setDefault: true,
+	});
 	expect(settings.get().defaultToolPreset).toBe(preset.id);
 	expect(JSON.parse(await readFile(join(path, "settings.json"), "utf8")).defaultToolPreset).toBe(preset.id);
-	expect(registry.listPresets().templates).toHaveLength(6);
+	expect(registry.listPresets().templates).toHaveLength(3);
 	expect(registry.listPresets().features?.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;
@@ -152,13 +156,11 @@ it("sets the global default and applies light/core controls to a real session, t
 	expect(session.getActiveToolNames()).toContain("bash");
 	expect(session.getActiveToolNames()).toContain("subagent");
 	expect(session.getActiveToolNames()).toContain("edit");
-	const pass = await registry.createPresetFromTemplate({
-		templateId: "passthrough",
-		overrides: { features: { subagents: false, ask: false } },
-	});
-	managed.setToolPreset(registry.presetStore.find(pass.preset.id)!);
-	expect(session.getActiveToolNames()).not.toContain("subagent");
-	expect(session.getActiveToolNames()).not.toContain("ask");
+	const minimal = await registry.createPresetFromTemplate({ templateId: "minimal" });
+	managed.setToolPreset(registry.presetStore.find(minimal.preset.id)!);
+	for (const name of ["bash", "edit", "write", "read"]) expect(session.getActiveToolNames()).toContain(name);
+	for (const name of ["subagent", "update_plan", "propose_plan", "ask", "browser"])
+		expect(session.getActiveToolNames()).not.toContain(name);
 	expect(managed.getAvailableTools().find((tool) => tool.name === "subagent")?.feature).toBe("subagents");
 });
 

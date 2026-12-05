@@ -2,21 +2,15 @@ import type { PermissionMode, ProfileTemplateInfo } from "@argon/shared";
 import { FolderPlus, Sparkles } from "lucide-react";
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	draftFields,
-	draftFromDefaults,
-	type ProfileDraft,
-	recommendedTemplates,
-	templateLabel,
-} from "@/components/profiles/meta";
+import { draftFields, draftFromDefaults, type ProfileDraft, templateLabel } from "@/components/profiles/meta";
 import { PromptTab } from "@/components/profiles/ProfileEditor";
 import { KeyFeatureSwitches, Segmented, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
+import { PluginsSection } from "@/components/settings/PluginsSection";
 import { FontInput } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from "@/i18n";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -46,9 +40,9 @@ export function resetAppearanceOnboarding(): void {
 	window.dispatchEvent(new Event(RERUN_EVENT));
 }
 
-type StepId = "welcome" | "appearance" | "models" | "profiles" | "permissions" | "extensions" | "project" | "done";
+type StepId = "welcome" | "appearance" | "profiles" | "permissions" | "extensions" | "models" | "project" | "done";
 const CLIENT_STEPS: StepId[] = ["welcome", "appearance"];
-const BACKEND_STEPS: StepId[] = ["models", "profiles", "permissions", "extensions", "project"];
+const BACKEND_STEPS: StepId[] = ["profiles", "permissions", "extensions", "models", "project"];
 
 /**
  * First-run onboarding (D35 item 5). Client steps run once per device; backend steps run while the backend's
@@ -126,6 +120,10 @@ function OnboardingFlow({
 	const step = steps[index] ?? "done";
 	const [busy, setBusy] = useState(false);
 	const profileCommit = useRef<(() => Promise<boolean>) | undefined>(undefined);
+	const goToStep = (id: StepId) => {
+		const next = steps.indexOf(id);
+		if (next >= 0) setIndex(next);
+	};
 
 	const advance = async (skip = false) => {
 		const commit = profileCommit.current;
@@ -233,10 +231,10 @@ function OnboardingFlow({
 								</h1>
 								<p className="mt-1 mb-5 text-sm text-muted-foreground">{t(`onboarding.${step}.subtitle`)}</p>
 								{step === "appearance" && <AppearanceStep />}
-								{step === "models" && <ModelsStep />}
 								{step === "profiles" && <ProfilesStep commitRef={profileCommit} />}
 								{step === "permissions" && <PermissionsStep />}
 								{step === "extensions" && <ExtensionsStep />}
+								{step === "models" && <ModelsStep onPlugins={() => goToStep("extensions")} />}
 								{step === "project" && <ProjectStep />}
 								{step === "done" && <DoneStep includeBackend={includeBackend} />}
 							</div>
@@ -358,7 +356,7 @@ function AppearancePreview() {
 	);
 }
 
-function ModelsStep() {
+function ModelsStep({ onPlugins }: { onPlugins: () => void }) {
 	const { t } = useTranslation();
 	const providers = useSettings((s) => s.providers);
 	const signedIn = providers?.filter((p) => p.auth.configured) ?? [];
@@ -377,7 +375,7 @@ function ModelsStep() {
 					: t("onboarding.models.none")}
 			</div>
 			<div className="rounded-lg border px-4">
-				<AccountsSection />
+				<AccountsSection onPlugins={onPlugins} />
 			</div>
 		</div>
 	);
@@ -391,16 +389,14 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	const presets = useApp((s) => s.toolPresets);
 	const existing = useMemo(() => presets.filter((p) => !p.builtin), [presets]);
 	const create = useApp((s) => s.createProfileFromTemplate);
-	const providers = useSettings((s) => s.providers);
 
-	const signedIn = useMemo(() => providers?.filter((p) => p.auth.configured).map((p) => p.id) ?? [], [providers]);
 	const build = (tpl: ProfileTemplateInfo): ProfileDraft =>
 		draftFromDefaults(tpl.defaults, {
 			name: templateLabel(tpl, t),
 			...(tpl.modeChoices?.[0] ? { mode: tpl.modeChoices[0] } : {}),
 		});
 	const [templateId, setTemplateId] = useState<string | undefined>(() =>
-		existing.length > 0 ? undefined : recommendedTemplates(templates, signedIn)[0],
+		existing.length > 0 ? undefined : (templates.find((tpl) => tpl.id === "standard")?.id ?? templates[0]?.id),
 	);
 	const template = templates.find((tpl) => tpl.id === templateId);
 	const [draft, setDraft] = useState<ProfileDraft | undefined>(() => (template ? build(template) : undefined));
@@ -566,30 +562,13 @@ function PermissionsStep() {
 
 function ExtensionsStep() {
 	const { t } = useTranslation();
-	const plugins = useSettings((s) => s.plugins);
 	const refreshPlugins = useSettings((s) => s.refreshPlugins);
-	const enablePlugins = useSettings((s) => s.enablePlugins);
-	const disablePlugins = useSettings((s) => s.disablePlugins);
 	useEffect(() => {
 		void refreshPlugins();
 	}, [refreshPlugins]);
-	const available = plugins?.available !== false;
-	const enabled = plugins?.status?.enabled ?? false;
 	return (
-		<div className="space-y-3">
-			<div className="flex items-start justify-between gap-4 rounded-lg border px-4 py-3">
-				<div className="min-w-0">
-					<div className="text-sm font-medium">{t("onboarding.extensions.plugins")}</div>
-					<p className="mt-0.5 text-xs text-muted-foreground">{t("onboarding.extensions.pluginsDescription")}</p>
-					<p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{t("onboarding.extensions.pluginsWarning")}</p>
-				</div>
-				<Switch
-					disabled={!plugins || !available}
-					checked={enabled}
-					onCheckedChange={(on) => void (on ? enablePlugins({}) : disablePlugins())}
-					aria-label={t("onboarding.extensions.plugins")}
-				/>
-			</div>
+		<div className="space-y-4">
+			<PluginsSection />
 			<p className="text-xs text-muted-foreground">{t("onboarding.extensions.more")}</p>
 		</div>
 	);
