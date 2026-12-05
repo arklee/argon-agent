@@ -9,12 +9,13 @@ export const CODEX_PREAMBLE_TEXT =
 export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 	{
 		id: "standard",
-		version: 1,
+		version: 2,
 		label: "Standard",
-		description: "Default coding tools with subagents, web search, task list, browser, and ask.",
+		description:
+			"Codemode scripts alongside the built-in tools, with subagents, web search, task list, browser, and ask.",
 		defaults: {
 			name: "Standard",
-			mode: "classic",
+			mode: "codemode",
 			editTool: "edit",
 			shellTool: "bash",
 			features: {

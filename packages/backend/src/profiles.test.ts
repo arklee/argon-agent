@@ -40,7 +40,7 @@ it("copies all three templates, validates modes, generates unique ids, and prese
 			mode: template.defaults.mode,
 			label: template.label,
 			templateId: template.id,
-			templateVersion: 1,
+			templateVersion: template.version,
 		});
 		expect(created.id).not.toBe("classic");
 	}

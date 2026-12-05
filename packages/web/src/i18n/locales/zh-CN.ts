@@ -678,7 +678,7 @@ export const zhCN = {
 			},
 			standard: {
 				bestFor: "通用默认配置",
-				description: "read、write、edit、bash 等基础工具，加上子代理、联网搜索、任务清单、浏览器控制和提问。",
+				description: "codemode 脚本配合基础工具，加上子代理、联网搜索、任务清单、浏览器控制和提问。",
 				label: "标准",
 			},
 		},

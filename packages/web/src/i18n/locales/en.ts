@@ -690,7 +690,7 @@ export const en = {
 			standard: {
 				bestFor: "General-purpose default",
 				description:
-					"Built-in tools (read, write, edit, bash) with subagents, web search, task list, browser, and ask.",
+					"Codemode scripts alongside the built-in tools, with subagents, web search, task list, browser, and ask.",
 				label: "Standard",
 			},
 		},

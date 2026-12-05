@@ -39,7 +39,7 @@
 
 | 模板                   | mode                                     | shell                         | 编辑         | 功能默认                                                 | 提示词                     | 适合                                                |
 | ---------------------- | ---------------------------------------- | ----------------------------- | ------------ | -------------------------------------------------------- | -------------------------- | --------------------------------------------------- |
-| **标准**               | 传统                                     | bash                          | edit + write | 子代理、todo、plan、ask 开                               | Argon 默认开头             | 大多数模型，默认推荐                                |
+| **标准**               | codemode                                 | bash                          | edit + write | 子代理、todo、plan、ask 开                               | Argon 默认开头             | 大多数模型，默认推荐                                |
 | **Codex 风格**         | 传统                                     | exec_command（恢复前为 bash） | apply_patch  | 联网搜索用 web_run、codex 压缩、生图开；子代理可选       | Codex 风格开头             | GPT 系列，`match` 预填 OpenAI                       |
 | **Claude 风格**        | 传统                                     | bash                          | edit + write | 子代理、todo、plan mode、ask 开                          | Claude 风格开头            | Anthropic 模型，`match` 预填 Anthropic              |
 | **Codemode**           | codemode / codemode only（创建时二选一） | bash                          | 自动         | 同标准                                                   | Argon 默认 + codemode 说明 | 擅长写脚本的模型、长流程                            |
@@ -49,7 +49,7 @@
 说明：
 
 - 模板只是数据（字段组合 + 默认提示词），不写死行为；新增模板不改调和逻辑。
-- "标准"取代现在的 classic 作为默认，因为 pi 原始开头过于简陋（D29 背景）。
+- "标准"取代现在的 classic 作为默认，因为 pi 原始开头过于简陋（D29 背景）；其默认 mode 已改为 codemode（保留独立工具，加 codemode 脚本）。
 - 名称里出现 Codex 是因为它描述的是工具风格，且代码里已有 codex 压缩等同名功能；如需更中性的名字可改为"GPT 风格"。
 
 ## 3. 首次启动引导
