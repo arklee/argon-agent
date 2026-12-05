@@ -327,6 +327,8 @@ export class SessionRegistry {
 					if (result.status === "rejected") log.warn("Failed to reload session after resource change", result.reason);
 				}
 			},
+			this.extensionConfig,
+			() => options.settings.get().subagents ?? {},
 		);
 		this.accounts = new AccountRegistry(modelRuntime, options.agentDir, this.magpie, () =>
 			this.broadcast({ type: "providers_changed" }),

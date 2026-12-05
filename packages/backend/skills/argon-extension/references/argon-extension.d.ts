@@ -1,0 +1,135 @@
+/**
+ * Types for Argon's GUI extension API (protocol version 1, host API version 1).
+ * Reference only: copy what you need into your extension, or `/// <reference path="…" />` this file.
+ * Argon only adds to these; a breaking change bumps `ArgonUiHello.version` / `ExtensionHost.version`.
+ *
+ * The backend half talks over pi's event bus (`pi.events`); every channel starts with `argon:ui:`.
+ * Register only after `argon:ui:hello`: outside Argon nobody sends it, so the extension still works in the pi CLI.
+ */
+
+// ── Backend: pi.events channels ─────────────────────────────────────────────
+
+/** Argon → extension, after the session binds extensions and again after every reload. */
+export interface ArgonUiHello {
+	version: 1;
+}
+
+/** 1–128 chars, chosen by the extension; recommended `author.extension`. */
+export type Namespace = string;
+
+/** `argon:ui:serve`: methods the frontend reaches with `call()`. Later registrations replace earlier ones. */
+export interface ArgonUiServe {
+	namespace: Namespace;
+	/** Must resolve to a JSON value. A thrown error's message goes back to the caller. Times out after 60 s. */
+	handle(method: string, params: unknown): unknown | Promise<unknown>;
+}
+
+/** `argon:ui:state`: kept in the session state, restored on reconnect. Omit `state` to delete. */
+export interface ArgonUiState {
+	namespace: Namespace;
+	state?: unknown;
+}
+
+/** `argon:ui:event`: transient push, not replayed after a disconnect. */
+export interface ArgonUiEvent {
+	namespace: Namespace;
+	name: string;
+	data?: unknown;
+}
+
+/** Slots a sandboxed script can declare. Trusted modules register in code instead. */
+export type ContributedSlot =
+	| { slot: "sidePanel.tab"; id: string; title: string }
+	| { slot: "settings.section"; id: string; title: string; description?: string };
+
+/** `argon:ui:client`: declares the frontend. Give `module`, `path`, or both. */
+export interface ArgonUiClient {
+	namespace: Namespace;
+	/** Absolute path on the backend machine to a trusted ES module (`export default activate`). UTF-8, ≤ 2 MiB, no imports. */
+	module?: string;
+	/** Absolute path on the backend machine to a sandboxed browser script. UTF-8, ≤ 2 MiB, no imports. */
+	path?: string;
+	/** Only used for `path`. At most 16; `id` matches /^[a-z0-9][a-z0-9._-]{0,63}$/i, title ≤ 80, description ≤ 200. */
+	contributes?: ContributedSlot[];
+}
+
+export interface ArgonUiChannels {
+	"argon:ui:hello": ArgonUiHello;
+	"argon:ui:serve": ArgonUiServe;
+	"argon:ui:state": ArgonUiState;
+	"argon:ui:event": ArgonUiEvent;
+	"argon:ui:client": ArgonUiClient;
+}
+
+// ── Frontend: trusted module ────────────────────────────────────────────────
+
+/** The host's React. Use it; never bundle your own. Typed loosely so this file needs no @types/react. */
+// biome-ignore lint/suspicious/noExplicitAny: reference typing without a React dependency
+type ReactLike = any;
+// biome-ignore lint/suspicious/noExplicitAny: component type without a React dependency
+type Component<P = Record<string, never>> = (props: P) => any;
+
+export interface SidePanelTabEntry {
+	id: string;
+	title: string;
+	/** Default 100: after the built-in tabs. */
+	order?: number;
+	component: Component<{ cwd: string }>;
+}
+
+export interface SettingsSectionEntry {
+	id: string;
+	title: string;
+	description?: string;
+	/** Default 1000: end of the settings sidebar. */
+	order?: number;
+	component: Component;
+}
+
+/** Shown only in sessions that loaded this extension. */
+export interface ComposerEntry {
+	id: string;
+	/** Default 100: after the built-in entries. */
+	order?: number;
+	component: Component<{ sessionId: string }>;
+}
+
+export interface ExtensionHost {
+	version: 1;
+	namespace: Namespace;
+	React: ReactLike;
+	/** App components: Button, Input, Textarea, Switch, Badge, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue. */
+	ui: Record<string, Component<Record<string, unknown>>>;
+	/** Ids get the prefix `ext:<namespace>:`. Returns an unregister function; all entries unregister on unload. */
+	registerSlot(slot: "sidePanel.tab", entry: SidePanelTabEntry): () => void;
+	registerSlot(slot: "settings.section", entry: SettingsSectionEntry): () => void;
+	/** Button in the composer's left toolbar. Suggested: ui.Button variant "ghost", size "xs". */
+	registerSlot(slot: "composer.action", entry: ComposerEntry): () => void;
+	/** Bar or card right above the composer; return null when there is nothing to show. */
+	registerSlot(slot: "composer.status", entry: ComposerEntry): () => void;
+	/** Calls this extension's `argon:ui:serve` handler. */
+	call<T = unknown>(method: string, params?: unknown): Promise<T>;
+	/** Hook: this extension's `argon:ui:state`. */
+	useExtensionState<T = unknown>(): T | undefined;
+	/** Hook: this extension's `argon:ui:event`s; `name` undefined subscribes to all. */
+	useExtensionEvent(name: string | undefined, listener: (data: unknown, name: string) => void): void;
+	/** Hook. */
+	useHostContext(): { sessionId?: string; cwd?: string; language: string };
+	notify(level: "info" | "success" | "warning" | "error", message: string): void;
+}
+
+/** The trusted module's default export. May return a cleanup function. */
+export type Activate = (host: ExtensionHost) => undefined | (() => void);
+
+// ── Frontend: sandboxed script (`window.argon`) ─────────────────────────────
+
+export interface SandboxArgon {
+	version: 1;
+	context: { namespace: Namespace; slot: ContributedSlot["slot"]; id: string; cwd?: string; language: string };
+	call<T = unknown>(method: string, params?: unknown): Promise<T>;
+	getState<T = unknown>(): T | undefined;
+	/** Each `on*` returns an unsubscribe function. */
+	onState(cb: (state: unknown) => void): () => void;
+	onEvent(name: string | undefined, cb: (data: unknown, name: string) => void): () => void;
+	onTheme(cb: () => void): () => void;
+}

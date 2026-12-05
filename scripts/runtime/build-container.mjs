@@ -58,6 +58,7 @@ await build({
 		},
 	],
 });
+await cp("/src/packages/backend/skills", join(destination, "app/skills"), { recursive: true });
 await build({
 	entryPoints: ["packages/backend/src/remote/install/installer.ts"],
 	outfile: join(destination, "installer.mjs"),

@@ -9,6 +9,7 @@
 			"!packages/web/src/components/ui",
 			"!packages/desktop/build",
 			"!packages/backend/vendor/**/src",
+			"!packages/backend/skills/**/*.md",
 			"!!**/.claude"
 		]
 	},

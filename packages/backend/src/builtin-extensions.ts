@@ -21,6 +21,7 @@ import {
 	type SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { applyPatchExtension } from "./apply-patch.ts";
+import { createAuthoringSkillExtensions } from "./authoring-skills.ts";
 import { createBrowserExtension } from "./browser/index.ts";
 import { createCompactExtension } from "./codex-compact.ts";
 import { createImagegenExtension } from "./codex-imagegen.ts";
@@ -54,6 +55,9 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"browser",
 	"web-search",
 	"subagent",
+	"extension-authoring",
+	"subagent-authoring",
+	"extension-adapting",
 	"apply-patch",
 	"codex-compact",
 	"codex-web-run",
@@ -116,6 +120,7 @@ export function createBuiltinExtensions(
 	featureEnabled: (id: string) => boolean = () => false,
 ): InlineExtension[] {
 	return [
+		...createAuthoringSkillExtensions(() => settings.get().subagents ?? {}),
 		createTodoExtension(),
 		createBrowserExtension(settings.argonHome, () => settings.get().browser),
 		{

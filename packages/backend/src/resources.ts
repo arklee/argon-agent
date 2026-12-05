@@ -21,6 +21,7 @@ import type {
 	ResourceOrigin,
 	ResourceScope,
 	ResourceTextResult,
+	SubagentSettings,
 } from "@argon/shared";
 import {
 	DefaultPackageManager,
@@ -29,7 +30,9 @@ import {
 	parseFrontmatter,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { listBuiltinSkills } from "./authoring-skills.ts";
 import { BUILTIN_EXTENSION_NAMES } from "./builtin-extensions.ts";
+import type { ExtensionConfigStore } from "./extension-config.ts";
 import { configVersion } from "./models-config.ts";
 import { canonicalProjectPath } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
@@ -348,6 +351,8 @@ export class ResourcesStore {
 		private readonly isProjectTrusted: (cwd: string) => boolean,
 		private readonly pendingSessions: () => string[],
 		private readonly onChanged: (target: ResourceChangedTarget) => Promise<void>,
+		private readonly extensionConfig: Pick<ExtensionConfigStore, "list">,
+		private readonly getSubagentSettings: () => SubagentSettings,
 	) {}
 
 	private globalRoot(): string {
@@ -627,6 +632,7 @@ export class ResourcesStore {
 				: {}),
 			contextFiles,
 			skills,
+			builtinSkills: listBuiltinSkills((await this.extensionConfig.list()).items, this.getSubagentSettings()),
 			prompts,
 			warnings,
 			pendingSessions: this.pendingSessions(),
@@ -663,6 +669,17 @@ export class ResourcesStore {
 			};
 		}
 		if (kind === "skill") {
+			const builtin = matchResourcePath(snapshot.builtinSkills ?? [], rawPath);
+			if (builtin) {
+				return {
+					snapshot,
+					path: builtin.path,
+					exists: true,
+					editable: false,
+					deletable: false,
+					scope: "global",
+				};
+			}
 			const match = matchResourcePath(snapshot.skills, rawPath);
 			if (!match) throw new RequestError("not_found", `Unknown skill: ${rawPath}`);
 			return {

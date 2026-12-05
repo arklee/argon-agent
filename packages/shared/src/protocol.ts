@@ -1153,12 +1153,31 @@ export interface ManagedPromptInfo {
 	diagnostics?: string[];
 }
 
+/**
+ * A skill Argon ships with the backend (decisions D36). Contributed by a built-in extension at runtime, not a
+ * file in a skills directory: read-only, switched on and off with its extension in the extension settings.
+ */
+export interface BuiltinSkillInfo {
+	name: string;
+	description: string;
+	/** Backend path of SKILL.md. */
+	path: string;
+	/** The extension that contributes it, e.g. `builtin:extension-authoring`. */
+	extensionId: string;
+	/** Whether sessions get it now. */
+	enabled: boolean;
+	/** Why it is not enabled: its extension is off, or (subagent skill) subagent customization is off. */
+	disabledReason?: "extension-disabled" | "subagent-customize-off";
+}
+
 export interface ManagedResourcesSnapshot {
 	globalDir: string;
 	projectDir?: string;
 	projectTrusted?: boolean;
 	contextFiles: ContextFileInfo[];
 	skills: ManagedSkillInfo[];
+	/** Skills shipped with the backend. Absent from older backends. */
+	builtinSkills?: BuiltinSkillInfo[];
 	prompts: ManagedPromptInfo[];
 	warnings: string[];
 	pendingSessions: string[];

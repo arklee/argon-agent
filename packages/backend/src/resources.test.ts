@@ -12,7 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SubagentSettings } from "@argon/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ExtensionConfigStore } from "./extension-config.ts";
 import { ResourcesStore } from "./resources.ts";
 
 function setup() {
@@ -28,6 +30,8 @@ function setup() {
 	mkdirSync(outsideDir, { recursive: true });
 
 	const changes: Array<{ scope: string; cwd?: string }> = [];
+	const extensionConfig = new ExtensionConfigStore(agentDir);
+	const subagentSettings: SubagentSettings = {};
 	const store = new ResourcesStore(
 		agentDir,
 		() => true,
@@ -35,8 +39,21 @@ function setup() {
 		async (target) => {
 			changes.push(target);
 		},
+		extensionConfig,
+		() => subagentSettings,
 	);
-	return { root, homeDir, agentDir, parentDir, projectDir, outsideDir, store, changes };
+	return {
+		root,
+		homeDir,
+		agentDir,
+		parentDir,
+		projectDir,
+		outsideDir,
+		store,
+		changes,
+		extensionConfig,
+		subagentSettings,
+	};
 }
 
 describe("ResourcesStore", () => {
@@ -54,6 +71,60 @@ describe("ResourcesStore", () => {
 		for (const dir of cleanupDirs) {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	it("lists global built-in skills independently of cwd and reads current settings and policy", async () => {
+		const env = setup();
+		cleanupDirs.push(env.root);
+		process.env.HOME = env.homeDir;
+		mkdirSync(join(env.projectDir, ".argon"));
+		writeFileSync(
+			join(env.projectDir, ".argon/settings.json"),
+			JSON.stringify({ extensions: ["-builtin:extension-authoring", "-builtin:subagent"] }),
+		);
+		const global = await env.store.list();
+		expect(global.builtinSkills).toHaveLength(3);
+		expect((await env.store.list(env.projectDir)).builtinSkills).toEqual(global.builtinSkills);
+		expect(global.builtinSkills?.[1]?.disabledReason).toBe("subagent-customize-off");
+		env.subagentSettings.customize = true;
+		expect((await env.store.list()).builtinSkills?.[1]).toMatchObject({ enabled: true });
+		await env.extensionConfig.change("builtin:subagent-authoring", { enabled: false });
+		expect((await env.store.list()).builtinSkills?.[1]).toMatchObject({
+			enabled: false,
+			disabledReason: "extension-disabled",
+		});
+	});
+
+	it("reads listed built-in skill files as read-only and rejects mutations and unlisted paths", async () => {
+		const env = setup();
+		cleanupDirs.push(env.root);
+		process.env.HOME = env.homeDir;
+		const snapshot = await env.store.list();
+		expect(snapshot.builtinSkills).toHaveLength(3);
+		for (const skill of snapshot.builtinSkills!) {
+			for (const cwd of [undefined, env.projectDir]) {
+				const params = { kind: "skill" as const, path: skill.path, cwd };
+				const read = await env.store.readText(params);
+				expect(read).toMatchObject({
+					path: skill.path,
+					text: readFileSync(skill.path, "utf8"),
+					exists: true,
+					editable: false,
+				});
+				expect(read.version).toBeTruthy();
+				await expect(env.store.writeText({ ...params, text: read.text, version: read.version })).rejects.toMatchObject({
+					code: "bad_request",
+				});
+				await expect(env.store.delete(params)).rejects.toMatchObject({ code: "bad_request" });
+				await expect(env.store.setEnabled({ ...params, scope: "global", enabled: false })).rejects.toMatchObject({
+					code: "not_found",
+				});
+			}
+			await expect(
+				env.store.readText({ kind: "skill", path: join(skill.path, "../references/unlisted.md") }),
+			).rejects.toMatchObject({ code: "not_found" });
+		}
+		expect(env.changes).toEqual([]);
 	});
 
 	it("manages global, project, and read-only ancestor context files", async () => {

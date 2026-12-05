@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -8,6 +9,14 @@ const path = (value: string) => fileURLToPath(new URL(value, import.meta.url));
 
 export default defineConfig({
 	main: {
+		plugins: [
+			{
+				name: "backend-skills",
+				async writeBundle() {
+					await cp(path("../backend/skills"), path("./out/main/skills"), { recursive: true });
+				},
+			},
+		],
 		define: {
 			__ARGON_VERSION__: JSON.stringify(JSON.parse(readFileSync(path("./package.json"), "utf8")).version),
 		},

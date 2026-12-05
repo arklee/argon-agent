@@ -1,4 +1,5 @@
 import type {
+	BuiltinSkillInfo,
 	ContextFileInfo,
 	ManagedPromptInfo,
 	ManagedResourceKind,
@@ -276,6 +277,42 @@ function SkillRow({
 						<Trash2 />
 					</Button>
 				)}
+			</div>
+		</div>
+	);
+}
+
+/** A skill shipped with the backend: read-only, switched with its built-in extension (D36). */
+function BuiltinSkillRow({ skill, onOpen }: { skill: BuiltinSkillInfo; onOpen(target: EditorTarget): void }) {
+	const { t } = useTranslation();
+	return (
+		<div className="flex items-start gap-3 py-3">
+			<div className="min-w-0 flex-1">
+				<div className="flex flex-wrap items-center gap-1.5 text-sm">
+					<span className="font-mono">{skill.name}</span>
+					<Badge variant="secondary" className="text-[10px]">
+						{skill.enabled ? t("settings.resources.enabled") : t("settings.resources.disabled")}
+					</Badge>
+				</div>
+				{skill.description && <p className="mt-0.5 text-xs text-muted-foreground">{skill.description}</p>}
+				{skill.disabledReason && (
+					<p className="mt-0.5 text-xs text-muted-foreground">
+						{skill.disabledReason === "subagent-customize-off"
+							? t("settings.resources.builtinNeedsSubagentCustomize")
+							: t("settings.resources.builtinExtensionOff")}
+					</p>
+				)}
+				<div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{skill.extensionId}</div>
+			</div>
+			<div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("settings.resources.viewItem", { name: skill.name })}
+					onClick={() => onOpen({ kind: "skill", path: skill.path, title: skill.name, forceReadOnly: true })}
+				>
+					<Eye />
+				</Button>
 			</div>
 		</div>
 	);
@@ -1213,6 +1250,16 @@ export function ResourcesSection() {
 						<div className="divide-y rounded-lg border px-4">
 							{inheritedSkills.map((skill) => (
 								<SkillRow key={skill.path} skill={skill} homeDir={homeDir} inherited onOpen={setEditor} />
+							))}
+						</div>
+					</div>
+				)}
+				{!!snapshot.builtinSkills?.length && (
+					<div className="mt-3">
+						<div className="mb-1.5 text-xs text-muted-foreground">{t("settings.resources.builtinSkills")}</div>
+						<div className="divide-y rounded-lg border px-4">
+							{snapshot.builtinSkills.map((skill) => (
+								<BuiltinSkillRow key={skill.path} skill={skill} onOpen={setEditor} />
 							))}
 						</div>
 					</div>

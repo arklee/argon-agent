@@ -530,7 +530,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - `argon:ui:state { namespace, state? }`：写入 `SessionState.extensionStates[namespace]`，断线后可以恢复。
 - `argon:ui:event { namespace, name, data? }`：瞬时的 `extension_event`，不进入会话状态。
 
-会话重载前清空处理函数和状态，由扩展重新发布。只读会话拒绝 `extensions.call`。前端辅助函数在 `web/src/slots/extension.ts`，示例扩展见 `docs/examples/argon-ui-counter/`。namespace 由扩展自己取，和 slot 的 `owner.extension` 不是同一个东西，S5 时再把两者关联起来。
+会话重载前清空处理函数和状态，由扩展重新发布。只读会话拒绝 `extensions.call`。前端辅助函数在 `web/src/slots/extension.ts`，示例扩展见 `packages/backend/skills/argon-extension/references/argon-ui-counter/`。namespace 由扩展自己取，和 slot 的 `owner.extension` 不是同一个东西，S5 时再把两者关联起来。
 
 **2026-12-01 增补：S5 已实现，扩展的前端代码在 sandbox iframe 里运行。** 原计划用 `package.json` 的 `argon.client` 声明，最后改成通过事件总线声明，这样单文件扩展也能用，扩展禁用后入口也会跟着消失：
 
@@ -540,7 +540,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 - iframe 只给 `sandbox="allow-scripts"`（opaque origin），CSP 禁止一切网络请求。宿主注入主题 CSS 变量和一份基础样式，主题变化时同步更新。`window.argon` 提供 `context`、`call`、`getState` / `onState`、`onEvent`、`onTheme`。宿主只把调用转发给扩展自己的 namespace。设置页里的 iframe 高度跟随内容。
 - 已知限制：扩展的设置分节来自会话，所以只在有会话时出现；可信扩展进入主 React 树（共享组件）留到 S6。
 
-示例见 `docs/examples/argon-ui-counter/`。示例要放成目录（`index.ts` 加 `client.js`），因为 pi 会把扩展目录下的每个 .js / .ts 文件都当作扩展加载。
+示例见 `packages/backend/skills/argon-extension/references/argon-ui-counter/`。示例要放成目录（`index.ts` 加 `client.js`），因为 pi 会把扩展目录下的每个 .js / .ts 文件都当作扩展加载。
 
 **2026-12-01 增补：S6 受信扩展界面，按连接决定是否信任，默认信任。** 扩展本来就在 backend 进程里运行，可以执行 shell、读写文件。本机和 WSL 的 backend 就在用户自己的电脑上，前端再隔离一层也挡不住什么。实际使用中，SSH 连的大多也是用户自己的算力服务器。因此改为：
 
@@ -852,6 +852,8 @@ Terminal 面板（用户自己开的 PTY）不受影响。以后若重新提供 
    - 宿主 API 新增 `composer.insertText` / `setText` / `getText`（pi 的 `ctx.ui.getEditorText` 等在 Argon 里目前是空操作）；
    - `extensions.call` 规定大小上限，大的二进制（音频）复用分块上传；
    - 桌面版在权限处理里放行麦克风。沙箱 iframe 拿不到麦克风，这类扩展只能以受信模块运行，不受信的连接下不显示入口。
+
+**2026-12-05 增补：skill 内容与位置。** 三个 skill 放在 `packages/backend/skills/`（`argon-extension`、`argon-subagent`、`argon-adapt-extension`），分别对应内置扩展 `builtin:extension-authoring`、`builtin:subagent-authoring`、`builtin:extension-adapting`，经 `resources_discover` 提供 skill 路径。原来的 `docs/extension-ui.md` 和计数器示例移到 `argon-extension/references/`，与新增的 `argon-extension.d.ts` 放在一起，作为扩展作者文档的唯一来源；改造类 skill 附一份面向模型的兼容清单 `references/compat.md`。skill 的 Markdown 不参与 Biome 格式化（它会改坏 frontmatter）。
 
 **理由与取舍**：
 

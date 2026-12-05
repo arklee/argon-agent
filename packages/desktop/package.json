@@ -48,6 +48,7 @@
 		],
 		"asar": true,
 		"asarUnpack": [
+			"out/main/skills/**/*",
 			"node_modules/**/*.node",
 			"node_modules/**/*.wasm",
 			"node_modules/**/*.so",
