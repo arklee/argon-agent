@@ -17,6 +17,7 @@ import {
 	type InteractionResponse,
 	type McpAction,
 	type McpExposure,
+	type ModelFeatureInfo,
 	type ModelInfo,
 	type ModelRef,
 	type PermissionMode,
@@ -95,6 +96,8 @@ interface AppState {
 	toolPresets: ToolPresetInfo[];
 	agentModes: AgentModeInfo[];
 	availableTools: AvailableToolInfo[];
+	/** Model-specific features presets can override (D29 revision); empty on older backends. */
+	presetFeatures: ModelFeatureInfo[];
 	presetsEnabled: boolean;
 	openingSession: boolean;
 	mcpPanelOpen: boolean;
@@ -269,6 +272,7 @@ export const useApp = create<AppState>((set, get) => ({
 	toolPresets: [],
 	agentModes: [],
 	availableTools: [],
+	presetFeatures: [],
 	presetsEnabled: true,
 	openingSession: false,
 	mcpPanelOpen: false,
@@ -444,6 +448,7 @@ export const useApp = create<AppState>((set, get) => ({
 				toolPresets: res.presets,
 				agentModes: res.modes,
 				availableTools: res.tools,
+				presetFeatures: res.features ?? [],
 				presetsEnabled: res.enabled,
 			});
 		} catch {

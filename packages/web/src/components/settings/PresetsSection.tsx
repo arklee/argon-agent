@@ -1,4 +1,12 @@
-import type { AgentModeInfo, AgentPreset, AvailableToolInfo, ModePromptSlot, ToolPresetInfo } from "@argon/shared";
+import type {
+	AgentModeInfo,
+	AgentPreset,
+	AvailableToolInfo,
+	ModelFeatureInfo,
+	ModePromptSlot,
+	PresetEditTool,
+	ToolPresetInfo,
+} from "@argon/shared";
 import { ChevronDown, ChevronRight, Copy, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,6 +47,58 @@ function splitCsv(raw: string): string[] | undefined {
 }
 
 type ToolOverrideState = "default" | "include" | "exclude";
+type FeatureOverrideState = "auto" | "on" | "off";
+
+const KNOWN_FEATURES = ["codex-compact", "codex-web-run", "codex-imagegen", "web-search"] as const;
+type KnownFeature = (typeof KNOWN_FEATURES)[number];
+
+function isKnownFeature(id: string): id is KnownFeature {
+	return (KNOWN_FEATURES as readonly string[]).includes(id);
+}
+
+function featureLabel(feature: ModelFeatureInfo, t: typeof translate): string {
+	return isKnownFeature(feature.id) ? t(`settings.presets.featureLabels.${feature.id}`) : feature.label;
+}
+
+function featureDescription(feature: ModelFeatureInfo, t: typeof translate): string | undefined {
+	return isKnownFeature(feature.id) ? t(`settings.presets.featureDescriptions.${feature.id}`) : feature.description;
+}
+
+/** Small segmented control shared by tool and feature overrides. */
+function Segmented<T extends string>({
+	value,
+	options,
+	onChange,
+}: {
+	value: T;
+	options: { value: T; label: string; disabled?: boolean; tone?: "on" | "off" }[];
+	onChange: (value: T) => void;
+}) {
+	return (
+		<div className="flex shrink-0 items-center rounded-md border p-0.5 text-[11px]">
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					disabled={option.disabled}
+					onClick={() => onChange(option.value)}
+					className={cn(
+						"rounded px-2 py-0.5 transition-colors disabled:opacity-40",
+						value === option.value
+							? option.tone === "on"
+								? "bg-primary text-primary-foreground"
+								: option.tone === "off"
+									? "bg-destructive text-destructive-foreground"
+									: "bg-muted font-medium text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{option.label}
+				</button>
+			))}
+		</div>
+	);
+}
 
 function modeLabel(mode: AgentModeInfo, t: typeof translate): string {
 	switch (mode.id) {
@@ -74,6 +134,7 @@ export function PresetsSection() {
 	const presets = useApp((s) => s.toolPresets);
 	const modes = useApp((s) => s.agentModes);
 	const tools = useApp((s) => s.availableTools);
+	const features = useApp((s) => s.presetFeatures);
 	const refreshToolPresets = useApp((s) => s.refreshToolPresets);
 	const savePreset = useApp((s) => s.savePreset);
 	const deletePreset = useApp((s) => s.deletePreset);
@@ -109,6 +170,8 @@ export function PresetsSection() {
 				...(source.prompt ? { prompt: structuredClone(source.prompt) } : {}),
 				...(source.tools ? { tools: structuredClone(source.tools) } : {}),
 				...(source.match ? { match: structuredClone(source.match) } : {}),
+				...(source.editTool ? { editTool: source.editTool } : {}),
+				...(source.features ? { features: { ...source.features } } : {}),
 			},
 		});
 	};
@@ -124,6 +187,8 @@ export function PresetsSection() {
 				...(source.prompt ? { prompt: structuredClone(source.prompt) } : {}),
 				...(source.tools ? { tools: structuredClone(source.tools) } : {}),
 				...(source.match ? { match: structuredClone(source.match) } : {}),
+				...(source.editTool ? { editTool: source.editTool } : {}),
+				...(source.features ? { features: { ...source.features } } : {}),
 			},
 		});
 	};
@@ -231,6 +296,7 @@ export function PresetsSection() {
 					initial={editing.initial}
 					modes={modes}
 					tools={tools}
+					features={features}
 					onOpenChange={(open) => !open && setEditing(undefined)}
 					onSave={async (preset) => {
 						const ok = await savePreset(preset);
@@ -248,6 +314,7 @@ function PresetEditorDialog({
 	initial,
 	modes,
 	tools,
+	features,
 	onOpenChange,
 	onSave,
 }: {
@@ -256,6 +323,7 @@ function PresetEditorDialog({
 	initial?: AgentPreset;
 	modes: readonly AgentModeInfo[];
 	tools: readonly AvailableToolInfo[];
+	features: readonly ModelFeatureInfo[];
 	onOpenChange: (open: boolean) => void;
 	onSave: (preset: AgentPreset) => Promise<void>;
 }) {
@@ -270,6 +338,8 @@ function PresetEditorDialog({
 	const [showAdvancedPrompt, setShowAdvancedPrompt] = useState(Boolean(initial?.prompt?.force));
 	const [included, setIncluded] = useState<string[]>(initial?.tools?.include ?? []);
 	const [excluded, setExcluded] = useState<string[]>(initial?.tools?.exclude ?? []);
+	const [editTool, setEditTool] = useState<PresetEditTool>(initial?.editTool ?? "auto");
+	const [featureOverrides, setFeatureOverrides] = useState<Record<string, boolean>>(initial?.features ?? {});
 	const [providersText, setProvidersText] = useState(initial?.match?.providers?.join(", ") ?? "");
 	const [modelsText, setModelsText] = useState(initial?.match?.models?.join(", ") ?? "");
 	const [saving, setSaving] = useState(false);
@@ -281,6 +351,8 @@ function PresetEditorDialog({
 		const knownNames = new Set(tools.map((tool) => tool.name));
 		const groups = new Map<string, AvailableToolInfo[]>();
 		for (const tool of tools) {
+			// Edit tools and model-specific feature tools have their own controls (D29 revision).
+			if (tool.feature) continue;
 			const groupKey = tool.source || "extension";
 			const list = groups.get(groupKey) ?? [];
 			list.push(tool);
@@ -310,6 +382,18 @@ function PresetEditorDialog({
 		setExcluded((prev) =>
 			state === "exclude" ? [...new Set([...prev, toolName])] : prev.filter((x) => x !== toolName),
 		);
+	};
+
+	const hasEditChoice = tools.some((tool) => tool.feature === "edit");
+	const featureState = (featureId: string): FeatureOverrideState =>
+		featureId in featureOverrides ? (featureOverrides[featureId] ? "on" : "off") : "auto";
+	const setFeatureState = (featureId: string, state: FeatureOverrideState) => {
+		setFeatureOverrides((prev) => {
+			const next = { ...prev };
+			if (state === "auto") delete next[featureId];
+			else next[featureId] = state === "on";
+			return next;
+		});
 	};
 
 	const handleNameChange = (next: string) => {
@@ -354,6 +438,9 @@ function PresetEditorDialog({
 					}
 				: {}),
 			...(providers || models ? { match: { ...(providers ? { providers } : {}), ...(models ? { models } : {}) } } : {}),
+			// Always sent explicitly: a missing key means "keep the stored value" on the backend.
+			...(hasEditChoice ? { editTool } : {}),
+			...(features.length > 0 ? { features: featureOverrides } : {}),
 		};
 		setSaving(true);
 		try {
@@ -532,6 +619,23 @@ function PresetEditorDialog({
 								</div>
 								<p className="mt-0.5 text-xs text-muted-foreground">{t("settings.presets.toolsDescription")}</p>
 							</div>
+							{hasEditChoice && (
+								<div className="flex items-center justify-between gap-4 rounded-md border px-3 py-2">
+									<div className="min-w-0">
+										<div className="text-xs font-medium">{t("settings.presets.editTool")}</div>
+										<p className="text-[11px] text-muted-foreground">{t("settings.presets.editToolDescription")}</p>
+									</div>
+									<Segmented
+										value={editTool}
+										onChange={setEditTool}
+										options={[
+											{ value: "auto", label: t("settings.presets.editToolAuto") },
+											{ value: "edit", label: "edit + write" },
+											{ value: "apply_patch", label: "apply_patch" },
+										]}
+									/>
+								</div>
+							)}
 							<div className="space-y-3">
 								{groupedTools.map(([source, list]) => (
 									<div key={source} className="space-y-1.5">
@@ -568,34 +672,82 @@ function PresetEditorDialog({
 																<p className="truncate text-[11px] text-muted-foreground">{tool.description}</p>
 															)}
 														</div>
-														<div className="flex shrink-0 items-center rounded-md border p-0.5 text-[11px]">
-															{(["default", "include", "exclude"] as const).map((option) => (
-																<button
-																	key={option}
-																	type="button"
-																	disabled={isRequired && option === "exclude"}
-																	onClick={() => setToolState(tool.name, option)}
-																	className={cn(
-																		"rounded px-2 py-0.5 transition-colors disabled:opacity-40",
-																		state === option
-																			? option === "include"
-																				? "bg-primary text-primary-foreground"
-																				: option === "exclude"
-																					? "bg-destructive text-destructive-foreground"
-																					: "bg-muted font-medium text-foreground"
-																			: "text-muted-foreground hover:text-foreground",
-																	)}
-																>
-																	{t(`settings.presets.toolState.${option}`)}
-																</button>
-															))}
-														</div>
+														<Segmented
+															value={state}
+															onChange={(option) => setToolState(tool.name, option)}
+															options={[
+																{ value: "default", label: t("settings.presets.toolState.default") },
+																{ value: "include", label: t("settings.presets.toolState.include"), tone: "on" },
+																{
+																	value: "exclude",
+																	label: t("settings.presets.toolState.exclude"),
+																	tone: "off",
+																	disabled: isRequired,
+																},
+															]}
+														/>
 													</div>
 												);
 											})}
 										</div>
 									</div>
 								))}
+							</div>
+						</div>
+					)}
+
+					{/* Model-specific features (D29 revision) */}
+					{features.length > 0 && (
+						<div className="space-y-3 border-t pt-4">
+							<div>
+								<div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+									{t("settings.presets.featuresSection")}
+								</div>
+								<p className="mt-0.5 text-xs text-muted-foreground">{t("settings.presets.featuresDescription")}</p>
+							</div>
+							<div className="divide-y rounded-md border">
+								{features.map((feature) => {
+									const yielded = Boolean(selectedMode?.ownsTools) && feature.kind === "replacement";
+									const description = featureDescription(feature, t);
+									return (
+										<div key={feature.id} className="flex items-center justify-between gap-3 px-3 py-2">
+											<div className={cn("min-w-0", yielded && "opacity-60")}>
+												<div className="flex items-center gap-1.5">
+													<span className="text-xs font-medium">{featureLabel(feature, t)}</span>
+													{feature.tools.map((name) => (
+														<code key={name} className="text-[10px] text-muted-foreground">
+															{name}
+														</code>
+													))}
+												</div>
+												{description && <p className="text-[11px] text-muted-foreground">{description}</p>}
+												<p className="text-[11px] text-muted-foreground">
+													{yielded
+														? t("settings.presets.featureYielded")
+														: feature.inScope === undefined
+															? t("settings.presets.featureAutoHint")
+															: feature.inScope
+																? t("settings.presets.featureAutoOn")
+																: t("settings.presets.featureAutoOff")}
+												</p>
+											</div>
+											<Segmented
+												value={yielded ? "off" : featureState(feature.id)}
+												onChange={(state) => setFeatureState(feature.id, state)}
+												options={[
+													{ value: "auto", label: t("settings.presets.featureState.auto"), disabled: yielded },
+													{ value: "on", label: t("settings.presets.featureState.on"), tone: "on", disabled: yielded },
+													{
+														value: "off",
+														label: t("settings.presets.featureState.off"),
+														tone: "off",
+														disabled: yielded,
+													},
+												]}
+											/>
+										</div>
+									);
+								})}
 							</div>
 						</div>
 					)}

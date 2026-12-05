@@ -263,7 +263,12 @@
 - [x] 4. 单一所有者：模式声明 `ownsTools`（或 `promptSlots` 为空）时，跳过预设校正和 apply-patch 切换；"由扩展接管"选项供未声明约定的扩展使用
 - [x] 5. 提示词：Argon inline extension 在 `before_agent_start` 按模式声明的 `promptSlots` 修改 `systemPromptOptions`（`customPrompt` / `appendSystemPrompt` / `sections`）；高级模式用 `forceSystemPrompt` 加模板变量
 - [x] 6. 工具选择与设置页：按来源分组选工具（替代型工具 `defaultActive: false`，无会话时兜底并保留未加载工具名），按模式渲染提示词槽位，扩展接管的模式标"未隔离"
-- [ ] 7. 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）；D17 的 apply-patch 切换改成内置 GPT 预设的 `match` 规则（仅新建会话自动匹配，中途切模型只提示）
+- [ ] 7. 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）
+- [x] 8. 编辑工具二选一（D29 修订第 1 条）：预设 `editTool`，backend 强制 `apply_patch` 与 edit / write 互斥，旧 `include` / `exclude` 折算；子代理白名单按“编辑工具”理解；设置页改成单选
+- [x] 9. 模型专属功能统一调和（D29 修订第 2–6 条）：codex-* 扩展不再自己读 `openaiFeatures` / 改 `exposure`，由 `applyToolSet` 统一启用、本轮结束后生效；预设 `features` 逐项覆盖；`web_search` 与 `web_run` 去重；接管模式让出替代型功能；不再运行时读 `gptApplyPatch`
+- [x] 10. 会话加载时对初始模式调用 `activate`（D29 修订第 7 条）
+- [x] 顶栏的预设切换器和设置页在接管模式下注明编辑工具、上下文压缩已交给扩展（D29 修订第 6 条）；关闭预设系统时不调用初始模式的 `activate`
+- [ ] 子代理与预设的关系（D29 修订末尾“待定”，暂不做）：agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；子代理自己的模式；接管模式下的行为
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 
 ## 对话界面打磨（设计见 decisions D21）

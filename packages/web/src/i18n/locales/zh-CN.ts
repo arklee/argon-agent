@@ -589,6 +589,7 @@ export const zhCN = {
 		pending: "本轮结束后生效",
 		title: "工具预设",
 		unsandboxed: "未隔离",
+		yielded: "编辑工具和上下文压缩已交给扩展",
 	},
 	runtime: {
 		backendVersion: "远端 backend：{{version}}",
@@ -1236,10 +1237,37 @@ export const zhCN = {
 			duplicate: "复制",
 			edit: "编辑预设",
 			editTitle: "编辑预设",
+			editTool: "编辑工具",
+			editToolAuto: "自动",
+			editToolDescription:
+				"两者同时只启用一个。“自动”在 OpenAI 范围内的模型上用 apply_patch，其他模型用 edit + write。",
 			editorDescription: "配置该预设使用的模式、可定制提示词槽位和启用的工具。",
 			enable: "启用预设系统",
 			enableDescription:
 				"关闭后，Argon 不再介入工具集与系统提示词，并隐藏输入框中的预设切换器，完全交给 pi 与第三方扩展。",
+			featureAutoHint: "“自动”按扩展设置里“OpenAI 专属”的生效范围决定。",
+			featureAutoOff: "自动：当前模型下关闭",
+			featureAutoOn: "自动：当前模型下开启",
+			featureDescriptions: {
+				"codex-compact": "长对话在 OpenAI 服务端压缩，而不是用 pi 的摘要。",
+				"codex-imagegen": "让模型用你的 Codex 登录生成图片。",
+				"codex-web-run": "让模型用你的 Codex 登录搜索和打开网页。",
+				"web-search": "通过模型自己的供应商联网搜索。Codex 联网搜索开启时默认关闭。",
+			},
+			featureLabels: {
+				"codex-compact": "服务端压缩",
+				"codex-imagegen": "Codex 生图",
+				"codex-web-run": "Codex 联网搜索",
+				"web-search": "原生联网搜索",
+			},
+			featureState: {
+				auto: "自动",
+				off: "关闭",
+				on: "开启",
+			},
+			featureYielded: "此模式下交给扩展",
+			featuresDescription: "和模型相关的功能。修改在当前这一轮结束后生效。",
+			featuresSection: "模型专属功能",
 			forcePromptHint:
 				"替换整条系统提示词（会重置提示词缓存）。可用模板变量：{{tools}}、{{skills}}、{{contextFiles}}、{{cwd}}、{{date}}、{{model}}。",
 			id: "ID",

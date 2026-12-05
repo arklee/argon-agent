@@ -51,11 +51,15 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const presetsEnabled = useApp((s) => s.presetsEnabled);
 	const presets = useApp((s) => s.toolPresets);
+	const modes = useApp((s) => s.agentModes);
 	const setToolPreset = useApp((s) => s.setToolPreset);
 	if (!presetsEnabled || presets.length === 0 || !session.toolPreset) return null;
 	const pending = Boolean(session.toolPresetPending);
 	const current = presets.find((p) => p.id === session.toolPreset);
 	const unsandboxed = Boolean(current?.unsandboxed);
+	// Modes that own the tools take over editing tools and compaction from Argon (D29 revision, item 6).
+	const yieldsTools = (preset: ToolPresetInfo | undefined) =>
+		Boolean(preset && modes.find((m) => m.id === (preset.mode ?? preset.id))?.ownsTools);
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
@@ -63,7 +67,7 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 					variant="ghost"
 					size="sm"
 					className={toolbarButton}
-					title={`${t("presets.title")}: ${presetLabel(session.toolPreset, presets, t)}${unsandboxed ? ` (${t("presets.unsandboxed")})` : ""}${pending ? ` (${t("presets.pending")})` : ""}`}
+					title={`${t("presets.title")}: ${presetLabel(session.toolPreset, presets, t)}${unsandboxed ? ` (${t("presets.unsandboxed")})` : ""}${yieldsTools(current) ? ` (${t("presets.yielded")})` : ""}${pending ? ` (${t("presets.pending")})` : ""}`}
 				>
 					{pending ? (
 						<Clock className="text-amber-600 dark:text-amber-400" />
@@ -91,6 +95,9 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 									)}
 								</div>
 								<div className="text-xs text-muted-foreground">{presetDescription(preset, t)}</div>
+								{yieldsTools(preset) && (
+									<div className="text-xs text-amber-700 dark:text-amber-300">{t("presets.yielded")}</div>
+								)}
 							</div>
 						</DropdownMenuRadioItem>
 					))}

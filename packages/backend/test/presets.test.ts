@@ -39,7 +39,8 @@ describe("PresetStore", () => {
 
 		const reloaded = new PresetStore(home);
 		await reloaded.load();
-		expect(reloaded.find("gpt-patch")?.tools).toEqual({ include: ["apply_patch"], exclude: ["edit", "write"] });
+		expect(reloaded.find("gpt-patch")?.tools).toBeUndefined();
+		expect(reloaded.find("gpt-patch")?.editTool).toBe("apply_patch");
 		expect(reloaded.matchForModel("openai", "gpt-5.2")?.id).toBe("gpt-patch");
 		expect(reloaded.matchForModel("anthropic", "claude-sonnet")?.id).toBeUndefined();
 
@@ -145,7 +146,6 @@ describe("activeToolNames with custom presets", () => {
 	it("applies include/exclude and restores previous preset overrides on switch", () => {
 		const first = activeToolNames(["read", "edit", "write", "bash", "browser"], {
 			codemode: false,
-			patchMode: false,
 			registered,
 			include: ["apply_patch"],
 			exclude: ["edit", "write"],
@@ -154,7 +154,6 @@ describe("activeToolNames with custom presets", () => {
 
 		const second = activeToolNames(first, {
 			codemode: false,
-			patchMode: false,
 			registered,
 			previousAdded: ["apply_patch"],
 			previousRemoved: ["edit", "write"],

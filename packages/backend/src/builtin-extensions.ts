@@ -110,14 +110,35 @@ export function createBuiltinExtensions(
 	settings: ArgonSettingsStore,
 	codemodeMode: () => ToolPreset["codemodeMode"],
 	mcpOptions: Parameters<typeof createMcpExtension>[0] = {},
+	featureEnabled: (id: string) => boolean = () => false,
 ): InlineExtension[] {
 	return [
 		createBrowserExtension(settings.argonHome, () => settings.get().browser),
-		{ name: "web-search", factory: createNativeWebSearchExtension(settings), builtin: true, replaceable: true },
+		{
+			name: "web-search",
+			factory: createNativeWebSearchExtension(settings, featureEnabled),
+			builtin: true,
+			replaceable: true,
+		},
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
-		{ name: "codex-compact", factory: createCompactExtension(settings), builtin: true, replaceable: true },
-		{ name: "codex-web-run", factory: createWebSearchExtension(settings), builtin: true, replaceable: true },
-		{ name: "codex-imagegen", factory: createImagegenExtension(settings), builtin: true, replaceable: true },
+		{
+			name: "codex-compact",
+			factory: createCompactExtension(settings, featureEnabled),
+			builtin: true,
+			replaceable: true,
+		},
+		{
+			name: "codex-web-run",
+			factory: createWebSearchExtension(settings, featureEnabled),
+			builtin: true,
+			replaceable: true,
+		},
+		{
+			name: "codex-imagegen",
+			factory: createImagegenExtension(settings, featureEnabled),
+			builtin: true,
+			replaceable: true,
+		},
 		// Same order and flags as pi's builtInExtensions (dist/extensions/index.js).
 		...(llamaExtension ? [{ name: "llama.cpp", factory: llamaExtension, builtin: true } as InlineExtension] : []),
 		{

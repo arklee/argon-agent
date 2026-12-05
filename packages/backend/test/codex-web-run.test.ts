@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { beforeEach, expect, it, vi } from "vitest";
-import { createWebSearchExtension, refreshWebSearchExposure } from "../src/codex-web-run.ts";
+import { createWebSearchExtension } from "../src/codex-web-run.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { projectHistory } from "../src/translate.ts";
 import { fetchCodexTool } from "../vendor/codex-web-run/src/codex-runtime/http.ts";
@@ -16,7 +16,7 @@ function setup() {
 	vi.spyOn(settings, "get").mockImplementation(() => ({ ...defaults, openaiFeatures: mode }));
 	const registerTool = vi.fn();
 	const on = vi.fn();
-	const factory = createWebSearchExtension(settings);
+	const factory = createWebSearchExtension(settings, () => mode !== "off");
 	factory({ registerTool, on } as unknown as ExtensionAPI);
 	const tool = () => registerTool.mock.lastCall?.[0] as ToolDefinition;
 	const model = {
@@ -35,10 +35,7 @@ function setup() {
 	return {
 		setMode: (v: typeof mode) => {
 			mode = v;
-			refreshWebSearchExposure(settings);
 		},
-		select: (provider: string) =>
-			on.mock.calls.find(([event]) => event === "model_select")?.[1]({ model: { provider } }),
 		tool,
 		ctx,
 		getApiKeyAndHeaders,
@@ -47,7 +44,6 @@ function setup() {
 		settings,
 		setEnabled: (v: boolean) => {
 			mode = v ? "on" : "off";
-			refreshWebSearchExposure(settings);
 		},
 		shutdown: () => on.mock.calls.find(([event]) => event === "session_shutdown")?.[1](),
 	};
@@ -91,19 +87,17 @@ it("uses Argon's registry Codex credentials from another model and keeps navigat
 	await s.shutdown();
 });
 
-it("hides immediately, blocks stale tool calls, and removes refresh handlers on shutdown", async () => {
+it("keeps fixed registration, follows the applied getter, and cancels calls on shutdown", async () => {
 	const s = setup();
 	const old = s.tool();
 	s.setEnabled(false);
-	expect(s.tool().exposure).toBe("hidden");
+	expect(s.tool().exposure).toBe("direct");
 	await expect(old.execute("call", {}, undefined, undefined, s.ctx)).rejects.toThrow("disabled");
 	expect(http).not.toHaveBeenCalled();
 	s.setEnabled(true);
 	expect(s.tool().exposure).toBe("direct");
 	await s.shutdown();
-	s.registerTool.mockClear();
-	refreshWebSearchExposure(s.settings);
-	expect(s.registerTool).not.toHaveBeenCalled();
+	expect(s.registerTool).toHaveBeenCalledTimes(1);
 	await expect(old.execute("call", {}, undefined, undefined, s.ctx)).rejects.toThrow();
 	expect(http).not.toHaveBeenCalled();
 });
@@ -118,15 +112,9 @@ it("passes cancellation and reports rejected login without exposing the response
 	expect(signal?.aborted).toBe(true);
 });
 
-it("updates exposure on model selection and blocks stale calls on other providers", async () => {
+it("registers once with fixed exposure and inactive by default", () => {
 	const s = setup();
-	s.setMode("openai");
-	expect(s.tool().exposure).toBe("hidden");
-	for (const provider of ["openai", "openai-codex", "azure", "anthropic"]) {
-		await s.select(provider);
-		expect(s.tool().exposure).toBe(provider === "openai" || provider === "openai-codex" ? "direct" : "hidden");
-	}
-	await expect(s.tool().execute("id", {}, undefined, undefined, s.ctx)).rejects.toThrow("disabled");
-	expect(http).not.toHaveBeenCalled();
-	await s.shutdown();
+	expect(s.tool()).toMatchObject({ exposure: "direct", defaultActive: false });
+	s.setMode("off");
+	expect(s.registerTool).toHaveBeenCalledTimes(1);
 });

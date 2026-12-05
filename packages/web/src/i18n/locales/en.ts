@@ -599,6 +599,7 @@ export const en = {
 		pending: "Applies after this turn",
 		title: "Tool preset",
 		unsandboxed: "Unsandboxed",
+		yielded: "Editing tools and context compaction are left to extensions",
 	},
 	runtime: {
 		backendVersion: "Remote backend: {{version}}",
@@ -1263,10 +1264,37 @@ export const en = {
 			duplicate: "Duplicate",
 			edit: "Edit preset",
 			editTitle: "Edit preset",
+			editTool: "Edit tool",
+			editToolAuto: "Auto",
+			editToolDescription:
+				"Only one is active at a time. Auto uses apply_patch for models in the OpenAI scope and edit + write for others.",
 			editorDescription: "Configure how this preset sets up the mode, prompt slots, and active tools.",
 			enable: "Enable preset system",
 			enableDescription:
 				"When turned off, Argon does not manage tools or system prompts and hides the preset picker so pi and third-party extensions have full control.",
+			featureAutoHint: "Auto follows the OpenAI-only scope set in Extensions.",
+			featureAutoOff: "Auto: off for the current model",
+			featureAutoOn: "Auto: on for the current model",
+			featureDescriptions: {
+				"codex-compact": "Compacts long conversations on OpenAI's servers instead of with pi's summary.",
+				"codex-imagegen": "Lets the model generate images with your Codex sign-in.",
+				"codex-web-run": "Lets the model search and open web pages with your Codex sign-in.",
+				"web-search": "Web search through the model's own provider. Off by default when Codex web search is on.",
+			},
+			featureLabels: {
+				"codex-compact": "Remote compaction",
+				"codex-imagegen": "Codex image generation",
+				"codex-web-run": "Codex web search",
+				"web-search": "Native web search",
+			},
+			featureState: {
+				auto: "Auto",
+				off: "Off",
+				on: "On",
+			},
+			featureYielded: "Handed over to extensions in this mode",
+			featuresDescription: "Model-specific features. Changes take effect after the current turn.",
+			featuresSection: "Model-specific features",
 			forcePromptHint:
 				"Replaces the entire system prompt (resets prompt cache). Supported variables: {{tools}}, {{skills}}, {{contextFiles}}, {{cwd}}, {{date}}, {{model}}.",
 			id: "ID",

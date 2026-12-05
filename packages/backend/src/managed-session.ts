@@ -78,6 +78,7 @@ const log = createLogger("session");
 
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames } from "./model-family.ts";
+import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
 import { openaiFeaturesEnabled } from "./openai-features.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
@@ -116,6 +117,7 @@ import {
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
+import { nativeSearchAvailability } from "./web-search.ts";
 import { createWriteDiffExtension } from "./write-diff.ts";
 
 type RenderComponent = import("@earendil-works/pi-tui").Component;
@@ -243,7 +245,9 @@ export class ManagedSession {
 	private readonly networkAllowedDomains = new Set<string>();
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
-	private readonly patchRemovedTools = new Set<string>();
+	private featureState: Record<string, boolean> = {};
+	private readonly editFallbackWarnings = new Set<string>();
+	private resolvedEditTools: string[] = [];
 	private readonly presetAddedTools = new Set<string>();
 	private readonly presetRemovedTools = new Set<string>();
 	private readonly modeRegistry: ModeRegistry;
@@ -442,6 +446,7 @@ export class ManagedSession {
 						deps.settings,
 						() => (self?.appliedToolPreset ?? initialPreset).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
+						(id) => self?.featureState[id] ?? false,
 					).filter((ext) => {
 						if (ext.name === "mcp") return subagentConfig.enableMcp;
 						return true;
@@ -450,6 +455,7 @@ export class ManagedSession {
 						deps.settings,
 						() => (self?.appliedToolPreset ?? initialPreset).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
+						(id) => self?.featureState[id] ?? false,
 					);
 
 			const parentSubagentExtension = deps.sessionHost?.spawnSubagent
@@ -668,9 +674,26 @@ export class ManagedSession {
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
 		await managed.bind();
 		managed.applyToolSet(initialPreset);
+		// With the preset system off Argon stays out of the way, so it does not activate modes either.
+		if (!subagentConfig && deps.settings.get().presetsEnabled !== false) {
+			const mode = modeRegistry.get(initialPreset.mode ?? "classic");
+			const ctx = managed.session.extensionRunner?.createCommandContext?.();
+			if (mode?.activate && ctx) {
+				try {
+					await mode.activate(ctx);
+				} catch (error) {
+					log.warn(`mode "${mode.id}" activate failed: ${error}`);
+				}
+			}
+		}
 		if (subagentConfig) {
 			if (subagentConfig.agent.tools) {
 				const allowed = new Set(subagentConfig.agent.tools);
+				const reconciled = new Set(managed.session.getActiveToolNames());
+				if (EDIT_TOOLS.some((name) => allowed.has(name))) {
+					for (const name of EDIT_TOOLS) allowed.delete(name);
+					for (const name of managed.resolvedEditTools) allowed.add(name);
+				}
 				// Preserve codemode when the session uses codemode / codemode_only so pi's
 				// prepareCodemodeLoadout exposes only the allowlisted tools to scripts.
 				if (initialPreset.codemodeMode !== undefined) allowed.add("codemode");
@@ -678,7 +701,11 @@ export class ManagedSession {
 					managed.session
 						.getAllTools()
 						.map((tool) => tool.name)
-						.filter((name) => allowed.has(name)),
+						.filter((name) => {
+							const feature = toolFeature(name);
+							// An allowlist may narrow capabilities, but cannot reactivate a feature the reconciler disabled.
+							return allowed.has(name) && (!feature || feature === "edit" || reconciled.has(name));
+						}),
 				);
 			}
 		}
@@ -1341,54 +1368,89 @@ export class ManagedSession {
 			}
 		}
 
-		// When preset management is disabled globally or the mode owns its own tools, do not touch active tools.
-		if (!enabled || nextMode?.ownsTools) {
-			return;
-		}
-
 		const active = this.session.getActiveToolNames();
 		const registered = this.session.getAllTools().map(({ name }) => name);
+		const owned = nextMode?.ownsTools ?? false;
+		const openai = openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider);
+		const availability = this.settings
+			? nativeSearchAvailability(
+					this.settings,
+					this.session.model,
+					this.session.extensionRunner?.createCommandContext?.()?.modelRegistry,
+				)
+			: { search: false, urlContext: false };
+		const features = reconcileFeatures({
+			openai,
+			search: availability.search,
+			dedicatedSearch: settings?.webSearch?.mode === "model",
+			enabled,
+			owned,
+			overrides: preset.features,
+			registered,
+			compactRegistered: this.state.loadedExtensions?.includes("builtin:codex-compact") ?? false,
+		});
+		this.featureState = features.state;
+		const managed = enabled && !owned;
 		const include = preset.tools?.include ?? [];
 		const exclude = preset.tools?.exclude ?? [];
-		const presetTouchesPatch =
-			include.includes("apply_patch") ||
-			exclude.includes("apply_patch") ||
-			include.includes("edit") ||
-			exclude.includes("edit") ||
-			include.includes("write") ||
-			exclude.includes("write");
-		const patchMode =
-			!presetTouchesPatch &&
-			(settings?.gptApplyPatch ?? true) &&
-			openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider) &&
-			registered.includes("apply_patch");
-		if (patchMode) for (const name of ["edit", "write"]) if (active.includes(name)) this.patchRemovedTools.add(name);
+		const editTool = preset.editTool && preset.editTool !== "auto" ? preset.editTool : openai ? "apply_patch" : "edit";
+		if (managed) {
+			const chosenAvailable =
+				editTool === "apply_patch"
+					? registered.includes("apply_patch")
+					: registered.includes("edit") || registered.includes("write");
+			const otherAvailable =
+				editTool === "apply_patch"
+					? registered.includes("edit") || registered.includes("write")
+					: registered.includes("apply_patch");
+			if (!chosenAvailable && otherAvailable && !this.editFallbackWarnings.has(editTool)) {
+				this.editFallbackWarnings.add(editTool);
+				this.appendDiagnostic({
+					level: "warning",
+					source: "extension",
+					message: `Editing tool ${editTool} is not registered; falling back to ${editTool === "apply_patch" ? "edit / write" : "apply_patch"}.`,
+				});
+			}
+		}
 
 		const baselineActive = new Set(active);
 		for (const name of this.presetRemovedTools) if (registered.includes(name)) baselineActive.add(name);
 		for (const name of this.presetAddedTools) baselineActive.delete(name);
 
-		const next = activeToolNames(active, {
-			codemode: preset.codemodeMode !== undefined,
-			patchMode,
-			registered,
-			removed: [...this.patchRemovedTools],
-			requiredTools: nextMode?.requiredTools,
-			include,
-			exclude,
-			previousAdded: [...this.presetAddedTools],
-			previousRemoved: [...this.presetRemovedTools],
-		});
-
-		this.presetAddedTools.clear();
-		this.presetRemovedTools.clear();
-		for (const name of include)
-			if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
-		for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
-
+		const next = managed
+			? activeToolNames(active, {
+					codemode: preset.codemodeMode !== undefined,
+					editTool,
+					registered,
+					requiredTools: nextMode?.requiredTools,
+					include,
+					exclude,
+					previousAdded: [...this.presetAddedTools],
+					previousRemoved: [...this.presetRemovedTools],
+				})
+			: [...active];
+		this.resolvedEditTools = next.filter((name) => EDIT_TOOLS.some((tool) => tool === name));
+		const nextSet = new Set(next);
+		for (const feature of MODEL_FEATURES)
+			for (const name of feature.tools) {
+				if (
+					this.featureState[feature.id] &&
+					registered.includes(name) &&
+					(name !== "url_context" || availability.urlContext)
+				)
+					nextSet.add(name);
+				else nextSet.delete(name);
+			}
+		next.splice(0, next.length, ...nextSet);
+		if (managed) {
+			this.presetAddedTools.clear();
+			this.presetRemovedTools.clear();
+			for (const name of include)
+				if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
+			for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
+		}
 		if (next.length !== active.length || next.some((name, index) => name !== active[index]))
 			this.session.setActiveToolsByName(next);
-		if (!patchMode) this.patchRemovedTools.clear();
 	}
 
 	refreshToolSet(): void {
@@ -1426,6 +1488,7 @@ export class ManagedSession {
 			const sourcePath = tool.sourceInfo?.path;
 			return {
 				name: tool.name,
+				feature: toolFeature(tool.name),
 				description: tool.description,
 				source,
 				exposure: tool.exposure,
@@ -1434,6 +1497,28 @@ export class ManagedSession {
 				...(namespace ? { namespace } : {}),
 			};
 		});
+	}
+
+	getModelFeatures() {
+		const settings = this.settings?.get();
+		const availability = this.settings
+			? nativeSearchAvailability(
+					this.settings,
+					this.session.model,
+					this.session.extensionRunner?.createCommandContext?.()?.modelRegistry,
+				)
+			: { search: false };
+		const { scope } = reconcileFeatures({
+			openai: openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider),
+			search: availability.search,
+			dedicatedSearch: settings?.webSearch?.mode === "model",
+			enabled: settings?.presetsEnabled !== false,
+			owned: this.modeRegistry.get(this.appliedToolPreset.mode ?? "classic")?.ownsTools ?? false,
+			overrides: this.appliedToolPreset.features,
+			registered: this.session.getAllTools().map((tool) => tool.name),
+			compactRegistered: true,
+		});
+		return MODEL_FEATURES.map((feature) => ({ ...feature, inScope: scope[feature.id] }));
 	}
 
 	getRegisteredModes(): AgentModeInfo[] {

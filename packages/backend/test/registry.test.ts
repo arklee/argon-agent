@@ -308,3 +308,27 @@ it("never records read-only sessions", async () => {
 	await registry!.recordLastUsed({ isReadOnly: true, snapshot } as unknown as ManagedSession);
 	expect(snapshot).not.toHaveBeenCalled();
 });
+
+it("lists feature metadata and marks fallback edit tools without a session", async () => {
+	await setup();
+	const result = registry!.listPresets();
+	expect(result.features).toHaveLength(4);
+	expect(result.features?.every((feature) => feature.inScope === undefined)).toBe(true);
+	for (const name of ["edit", "write", "apply_patch"])
+		expect(result.tools?.find((tool) => tool.name === name)?.feature).toBe("edit");
+});
+it("refreshes tool sets for search and preset changes but ignores the migrated legacy flag", async () => {
+	await setup();
+	const refreshToolSet = vi.fn();
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	sessions.set("session", { refreshToolSet });
+	try {
+		await registry!.updateSettings({ argon: { webSearch: { mode: "current" } } });
+		await registry!.updateSettings({ argon: { presetsEnabled: false } });
+		expect(refreshToolSet).toHaveBeenCalledTimes(2);
+		await registry!.updateSettings({ argon: { gptApplyPatch: false } });
+		expect(refreshToolSet).toHaveBeenCalledTimes(2);
+	} finally {
+		sessions.clear();
+	}
+});

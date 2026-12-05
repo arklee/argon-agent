@@ -2,7 +2,7 @@ import type { WebSearchSettings } from "@argon/shared";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ArgonSettingsStore } from "../src/settings.ts";
-import { createNativeWebSearchExtension, refreshNativeWebSearchExposure } from "../src/web-search.ts";
+import { createNativeWebSearchExtension, nativeSearchAvailability } from "../src/web-search.ts";
 
 const originalFetch = globalThis.fetch;
 const fetchMock = vi.fn<typeof globalThis.fetch>();
@@ -82,7 +82,8 @@ function setup(initialWebSearch?: WebSearchSettings) {
 	});
 	const on = vi.fn();
 	const getThinkingLevel = vi.fn(() => "off" as const);
-	const factory = createNativeWebSearchExtension(settings);
+	let enabled = true;
+	const factory = createNativeWebSearchExtension(settings, () => enabled);
 	factory({ registerTool, on, getThinkingLevel } as unknown as ExtensionAPI);
 
 	const getApiKeyAndHeaders = vi.fn(async (model: { provider: string }) => {
@@ -115,6 +116,9 @@ function setup(initialWebSearch?: WebSearchSettings) {
 	};
 
 	return {
+		setFeatureEnabled: (value: boolean) => {
+			enabled = value;
+		},
 		models,
 		ctx,
 		registered,
@@ -123,7 +127,6 @@ function setup(initialWebSearch?: WebSearchSettings) {
 		tool: (name: "web_search" | "url_context") => registered.get(name)!,
 		setWebSearch: (next: WebSearchSettings | undefined) => {
 			webSearch = next;
-			refreshNativeWebSearchExposure(settings);
 		},
 		start: async (model: unknown) => {
 			currentModel = model;
@@ -145,16 +148,18 @@ function sseResponse(events: unknown[]): Response {
 	});
 }
 
-it("controls web_search and url_context exposure by current model in current mode", async () => {
+it("registers fixed direct tools regardless of model", async () => {
 	const s = setup({ mode: "current" });
+	expect(s.tool("web_search").defaultActive).toBe(false);
+	expect(s.tool("url_context").defaultActive).toBe(false);
 	await s.start(s.models.unsupported);
-	expect(s.tool("web_search").exposure).toBe("hidden");
-	expect(s.tool("url_context").exposure).toBe("hidden");
+	expect(s.tool("web_search").exposure).toBe("direct");
+	expect(s.tool("url_context").exposure).toBe("direct");
 
 	for (const model of [s.models.openai, s.models.anthropic, s.models.deepseek, s.models.xai, s.models.codex]) {
 		await s.select(model);
 		expect(s.tool("web_search").exposure).toBe("direct");
-		expect(s.tool("url_context").exposure).toBe("hidden");
+		expect(s.tool("url_context").exposure).toBe("direct");
 	}
 
 	for (const model of [s.models.google, s.models.ollama]) {
@@ -209,10 +214,10 @@ it("supports cross-provider search in model mode (OpenAI chat -> Google search)"
 	await s.shutdown();
 });
 
-it("refreshes exposure live and aborts in-flight fetch on session_shutdown", async () => {
+it("resolves the search model at execution and aborts in-flight fetch on session_shutdown", async () => {
 	const s = setup({ mode: "current" });
 	await s.start(s.models.unsupported);
-	expect(s.tool("web_search").exposure).toBe("hidden");
+	expect(s.tool("web_search").exposure).toBe("direct");
 
 	s.setWebSearch({ mode: "model", model: { provider: "google", id: "gemini-2.5-flash" } });
 	expect(s.tool("web_search").exposure).toBe("direct");
@@ -229,15 +234,13 @@ it("refreshes exposure live and aborts in-flight fetch on session_shutdown", asy
 	await s.shutdown();
 	expect(capturedSignal?.aborted).toBe(true);
 
-	s.registerTool.mockClear();
-	refreshNativeWebSearchExposure(new ArgonSettingsStore("/unused"));
-	expect(s.registerTool).not.toHaveBeenCalled();
+	expect(s.registerTool).toHaveBeenCalledTimes(2);
 });
 
 it("rejects missing, unknown, or unsupported dedicated search models without calling fetch", async () => {
 	const s = setup({ mode: "model" });
 	await s.start(s.models.openai);
-	expect(s.tool("web_search").exposure).toBe("hidden");
+	expect(s.tool("web_search").exposure).toBe("direct");
 	await expect(
 		s.tool("web_search").execute("call-missing", { query: "q" }, undefined, undefined, s.ctx),
 	).rejects.toThrow("Web Search");
@@ -253,4 +256,40 @@ it("rejects missing, unknown, or unsupported dedicated search models without cal
 	).rejects.toThrow("does not support native web search");
 	expect(fetchMock).not.toHaveBeenCalled();
 	await s.shutdown();
+});
+
+it("guards native search using applied feature state without re-registering", async () => {
+	const s = setup();
+	s.setFeatureEnabled(false);
+	await expect(s.tool("web_search").execute("id", { query: "q" }, undefined, undefined, s.ctx)).rejects.toThrow(
+		"disabled",
+	);
+	await expect(
+		s.tool("url_context").execute("id", { query: "q", urls: ["https://example.com"] }, undefined, undefined, s.ctx),
+	).rejects.toThrow("disabled");
+	expect(s.registerTool).toHaveBeenCalledTimes(2);
+	expect(fetchMock).not.toHaveBeenCalled();
+	await s.shutdown();
+});
+
+it("reports pure native search availability, including dedicated model and URL support", () => {
+	const settings = new ArgonSettingsStore("/unused");
+	const models = makeModels();
+	type Model = Parameters<typeof nativeSearchAvailability>[1];
+	const registry = {
+		find: (_provider: string, id: string) => Object.values(models).find((model) => model.id === id),
+	} as Parameters<typeof nativeSearchAvailability>[2];
+	for (const model of Object.values(models)) {
+		const result = nativeSearchAvailability(settings, model as Model, registry);
+		expect(result.search).toBe(model !== models.unsupported);
+		expect(result.urlContext).toBe(model === models.google || model === models.ollama);
+	}
+	vi.spyOn(settings, "get").mockReturnValue({
+		...settings.get(),
+		webSearch: { mode: "model", model: { provider: "google", id: models.google.id } },
+	});
+	expect(nativeSearchAvailability(settings, models.unsupported as Model, registry)).toMatchObject({
+		search: true,
+		urlContext: true,
+	});
 });

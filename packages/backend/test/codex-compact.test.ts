@@ -17,10 +17,10 @@ vi.mock("../vendor/codex-compact/entry.js", async (importOriginal) => {
 	};
 });
 
-it("drops only the compact command and reads fresh live Argon settings", async () => {
+it("drops only the compact command and follows the applied session getter", async () => {
 	const defaults = new ArgonSettingsStore("/unused").get();
 	let mode: "on" | "off" | "openai" = "on";
-	const factory = createCompactExtension({ get: () => ({ ...defaults, openaiFeatures: mode }) });
+	const factory = createCompactExtension({ get: () => ({ ...defaults, openaiFeatures: mode }) }, () => mode === "on");
 	const registerCommand = vi.fn();
 	const on = vi.fn();
 	await factory({ registerCommand, on } as unknown as ExtensionAPI);
@@ -40,17 +40,6 @@ it("drops only the compact command and reads fresh live Argon settings", async (
 		expect(runtime.get().settings).not.toBe(initial.settings);
 	}
 
-	mode = "openai";
-	for (const provider of ["openai", "openai-codex", "anthropic"]) {
-		await on.mock.calls.find(([event]) => event === "model_select")?.[1]({ model: { provider } });
-		expect(runtime.get().settings.enabled).toBe(provider !== "anthropic");
-	}
-	const otherOn = vi.fn();
-	await factory({ registerCommand: vi.fn(), on: otherOn } as unknown as ExtensionAPI);
-	const other = vi.mocked(createCodexCompactExtension).mock.calls.at(-1)?.[0]?.settingsRuntime;
-	await otherOn.mock.calls.find(([event]) => event === "session_start")?.[1]({}, { model: { provider: "openai" } });
-	expect(other?.get().settings.enabled).toBe(true);
-	expect(runtime.get().settings.enabled).toBe(false);
 	await expect(runtime.update({ enabled: false })).rejects.toThrow("managed in Argon");
 	await expect(runtime.flush()).resolves.toBeUndefined();
 });

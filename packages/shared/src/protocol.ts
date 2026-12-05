@@ -1345,6 +1345,28 @@ export interface AgentPresetMatch {
 	models?: string[];
 }
 
+/**
+ * File editing tool choice (D29 revision, item 1). `apply_patch` and `edit` + `write` are never active together.
+ * "auto" uses `apply_patch` when the session model is in the OpenAI scope (`openaiFeatures`), otherwise `edit`.
+ */
+export type PresetEditTool = "auto" | "edit" | "apply_patch";
+
+/** Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more. */
+export type ModelFeatureId = "codex-compact" | "codex-web-run" | "codex-imagegen" | "web-search" | (string & {});
+
+/** A model-specific feature the preset reconciler controls (D29 revision, items 3–6). */
+export interface ModelFeatureInfo {
+	id: ModelFeatureId;
+	label: string;
+	description?: string;
+	/** Replacement features are yielded when a mode owns the tools; capability features keep following their scope. */
+	kind: "replacement" | "capability";
+	/** Tool names that belong to this feature (empty for non-tool features such as compaction). */
+	tools: string[];
+	/** Whether "auto" would turn it on for the session named in `presets.list` (absent without a session). */
+	inScope?: boolean;
+}
+
 /** Stored / editable user preset definition (decisions D29). */
 export interface AgentPreset {
 	id: ToolPresetId;
@@ -1352,8 +1374,13 @@ export interface AgentPreset {
 	description?: string;
 	mode: string;
 	prompt?: AgentPresetPrompt;
+	/** Tool include/exclude. Names owned by `editTool` or a feature are folded into those fields by the backend. */
 	tools?: AgentPresetTools;
 	match?: AgentPresetMatch;
+	/** Default "auto". On save, a missing key keeps the stored value; send "auto" to reset. */
+	editTool?: PresetEditTool;
+	/** Per-feature override; a missing id means "auto" (follow its scope). On save, a missing key keeps the stored value; send `{}` to reset. */
+	features?: Record<string, boolean>;
 }
 
 /** Metadata of a tool registered in the backend, used by the preset editor's tool picker. */
@@ -1369,6 +1396,8 @@ export interface AvailableToolInfo {
 	parametersJson?: string;
 	/** File or package that registered the tool, on the backend's machine (display only). */
 	sourcePath?: string;
+	/** Model-specific feature this tool belongs to (`ModelFeatureInfo.id`), or "edit" for edit / write / apply_patch. */
+	feature?: string;
 }
 
 export interface ToolPresetInfo {
@@ -1383,6 +1412,8 @@ export interface ToolPresetInfo {
 	prompt?: AgentPresetPrompt;
 	tools?: AgentPresetTools;
 	match?: AgentPresetMatch;
+	editTool?: PresetEditTool;
+	features?: Record<string, boolean>;
 }
 
 export interface StatusEntry {
@@ -2014,6 +2045,8 @@ export interface Methods {
 			modes: AgentModeInfo[];
 			tools: AvailableToolInfo[];
 			enabled: boolean;
+			/** Model-specific features presets can override (D29 revision). Absent on older backends. */
+			features?: ModelFeatureInfo[];
 		};
 	};
 	"presets.save": { params: { preset: AgentPreset }; result: { preset: ToolPresetInfo } };

@@ -54,7 +54,15 @@ export function subagentBoundaryViolation(
 	toolName: string,
 	input: unknown,
 ): string | undefined {
-	if (policy.allowedTools && toolName !== "codemode" && !policy.allowedTools.includes(toolName)) {
+	if (
+		policy.allowedTools &&
+		toolName !== "codemode" &&
+		!policy.allowedTools.includes(toolName) &&
+		!(
+			["edit", "write", "apply_patch"].includes(toolName) &&
+			policy.allowedTools.some((name) => ["edit", "write", "apply_patch"].includes(name))
+		)
+	) {
 		return `tool "${toolName}" is not in allowed tools`;
 	}
 	const text = extractTargetText(toolName, input);

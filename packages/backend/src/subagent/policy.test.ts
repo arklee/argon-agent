@@ -41,3 +41,14 @@ describe("subagent policy", () => {
 		expect(subagentPermissionMode("auto")).toBe("auto");
 	});
 });
+
+it("groups editing allowlist entries while retaining per-name deny rules", () => {
+	for (const allowed of ["edit", "write", "apply_patch"])
+		for (const tool of ["edit", "write", "apply_patch"]) {
+			expect(subagentBoundaryViolation({ allowedTools: [allowed], deny: [] }, tool, {})).toBeUndefined();
+		}
+	expect(subagentBoundaryViolation({ allowedTools: ["edit"], deny: ["apply_patch"] }, "apply_patch", {})).toContain(
+		"deny",
+	);
+	expect(subagentBoundaryViolation({ allowedTools: ["edit"], deny: ["apply_patch"] }, "write", {})).toBeUndefined();
+});

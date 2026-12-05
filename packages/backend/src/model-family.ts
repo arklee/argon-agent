@@ -3,9 +3,8 @@ export function activeToolNames(
 	current: string[],
 	options: {
 		codemode: boolean;
-		patchMode: boolean;
+		editTool?: "edit" | "apply_patch";
 		registered: string[];
-		removed?: readonly string[];
 		requiredTools?: readonly string[];
 		include?: readonly string[];
 		exclude?: readonly string[];
@@ -29,27 +28,20 @@ export function activeToolNames(
 	else active.delete("codemode");
 	for (const name of required) if (registered.has(name)) active.add(name);
 
-	// Apply D17 patchMode only if the preset did not explicitly configure apply_patch / edit / write.
-	const presetTouchesPatch =
-		include.has("apply_patch") ||
-		exclude.has("apply_patch") ||
-		include.has("edit") ||
-		exclude.has("edit") ||
-		include.has("write") ||
-		exclude.has("write");
-	const patchMode = !presetTouchesPatch && options.patchMode && registered.has("apply_patch");
-	if (patchMode) {
-		active.add("apply_patch");
-		active.delete("edit");
-		active.delete("write");
-	} else if (!presetTouchesPatch) {
-		active.delete("apply_patch");
-		for (const name of options.removed ?? []) if (registered.has(name)) active.add(name);
-	}
-
 	// Explicit preset include / exclude (requiredTools cannot be excluded).
 	for (const name of include) if (registered.has(name)) active.add(name);
 	for (const name of exclude) if (!required.has(name)) active.delete(name);
+
+	if (options.editTool) {
+		const patch =
+			options.editTool === "apply_patch"
+				? registered.has("apply_patch")
+				: !registered.has("edit") && !registered.has("write");
+		for (const name of ["edit", "write", "apply_patch"]) {
+			if (registered.has(name) && (name === "apply_patch" ? patch : !patch)) active.add(name);
+			else active.delete(name);
+		}
+	}
 
 	return [...active];
 }

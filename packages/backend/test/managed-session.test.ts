@@ -11,7 +11,9 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ExtensionSessionHost, ManagedSession } from "../src/managed-session.ts";
+import { InteractionBroker } from "../src/interactions.ts";
+import { type ExtensionSessionHost, ManagedSession, type SubagentRuntimeOptions } from "../src/managed-session.ts";
+import { ModeRegistry } from "../src/preset-extension.ts";
 import type { ProjectLastUsed } from "../src/session-prefs.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { type PresetStore, resolveToolPreset } from "../src/tool-presets.ts";
@@ -28,6 +30,7 @@ const cwd = "/project";
 async function loadSession(
 	options: {
 		modelFallbackMessage?: string;
+		subagent?: SubagentRuntimeOptions;
 		sessionHost?: ExtensionSessionHost;
 		shutdownDuringBind?: boolean;
 		diagnostics?: AgentSessionRuntimeDiagnostic[];
@@ -85,6 +88,7 @@ async function loadSession(
 			},
 			getToolDefinition: () => undefined,
 			extensionRunner: {
+				createCommandContext: () => ({}),
 				resolveToolRenderers: () => undefined,
 				getMessageRenderer: () => undefined,
 				getEntryRenderer: () => undefined,
@@ -119,7 +123,9 @@ async function loadSession(
 	if (options.defaultPreset)
 		vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), defaultToolPreset: options.defaultPreset });
 	const managed = await ManagedSession.load(
-		{ kind: "new", cwd, lastUsed: options.lastUsed },
+		options.subagent
+			? { kind: "subagent", config: options.subagent }
+			: { kind: "new", cwd, lastUsed: options.lastUsed },
 		{
 			presetStore: options.presetStore,
 			agentDir: "/agent",
@@ -819,7 +825,7 @@ it("loads stored ask as auto on unsupported platforms and rejects switching back
 	expect(() => managed.setPermissionMode("ask")).toThrow("not available");
 });
 
-it("reconciles model/settings changes only when idle and remembers disabled edits", async () => {
+it("reconciles model/settings changes only when idle and restores the edit group", async () => {
 	const { managed, emit, settings, setActiveToolsByName } = await loadSession({
 		activeTools: ["read", "edit"],
 		model: { provider: "openai", id: "gpt-4o" },
@@ -827,12 +833,12 @@ it("reconciles model/settings changes only when idle and remembers disabled edit
 	});
 	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
 	emit({ type: "agent_start" });
-	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), gptApplyPatch: false });
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "off" });
 	setActiveToolsByName.mockClear();
 	managed.refreshToolSet();
 	expect(setActiveToolsByName).not.toHaveBeenCalled();
 	emit({ type: "agent_settled", aborted: false });
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit"]);
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
 });
 
 it("defers model-driven switching until agent_settled", async () => {
@@ -961,4 +967,104 @@ it("uses remembered presets before model match rules, but falls back to matching
 	const second = await loadSession({ lastUsed: { toolPreset: "unknown", at: 1 }, presetStore });
 	expect(second.managed.snapshot().state.toolPreset).toBe("codemode_only");
 	expect(matchForModel).toHaveBeenCalledOnce();
+});
+
+it("warns once per fallback direction across repeated reconciliations", async () => {
+	const { managed } = await loadSession({
+		model: { provider: "openai", id: "test" },
+		activeTools: ["edit", "write"],
+		toolSources: { edit: "builtin", write: "builtin" },
+	});
+	managed.refreshToolSet();
+	managed.refreshToolSet();
+	expect(managed.snapshot().state.diagnostics?.filter((item) => item.message.includes("falling back"))).toHaveLength(1);
+	expect(managed.snapshot().state.diagnostics).toContainEqual(expect.objectContaining({ level: "warning" }));
+});
+it("activates the initial mode once after the first reconciliation", async () => {
+	const activate = vi.fn();
+	const original = ModeRegistry.prototype.get;
+	vi.spyOn(ModeRegistry.prototype, "get").mockImplementation(function (this: ModeRegistry, id) {
+		const mode = original.call(this, id);
+		return mode ? { ...mode, activate } : undefined;
+	});
+	const { managed } = await loadSession({ activeTools: ["edit"], toolSources: { edit: "builtin" } });
+	expect(activate).toHaveBeenCalledTimes(1);
+	managed.refreshToolSet();
+	expect(activate).toHaveBeenCalledTimes(1);
+});
+
+it("does not activate the initial mode when the preset system is off", async () => {
+	const activate = vi.fn();
+	const original = ModeRegistry.prototype.get;
+	vi.spyOn(ModeRegistry.prototype, "get").mockImplementation(function (this: ModeRegistry, id) {
+		const mode = original.call(this, id);
+		return mode ? { ...mode, activate } : undefined;
+	});
+	await loadSession({ activeTools: ["edit"], toolSources: { edit: "builtin" }, presetsEnabled: false });
+	expect(activate).not.toHaveBeenCalled();
+});
+
+it("maps an edit allowlist to the reconciled patch tool for OpenAI subagents", async () => {
+	const activate = vi.fn();
+	const original = ModeRegistry.prototype.get;
+	vi.spyOn(ModeRegistry.prototype, "get").mockImplementation(function (this: ModeRegistry, id) {
+		const mode = original.call(this, id);
+		return mode ? { ...mode, activate } : undefined;
+	});
+	const { setActiveToolsByName } = await loadSession({
+		model: { provider: "openai", id: "test" },
+		activeTools: ["read", "edit", "write"],
+		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
+		subagent: {
+			cwd,
+			sessionDir: "/unused",
+			parentSessionId: "parent",
+			task: "test",
+			agent: { name: "test", description: "", tools: ["read", "edit"], systemPrompt: "", source: "builtin" },
+			projectTrusted: false,
+			permissionMode: "ask",
+			policy: { deny: [] },
+			systemPromptAppendices: [],
+			enableExtensions: true,
+			enableMcp: false,
+			enableSkills: false,
+			parentBroker: new InteractionBroker({ onRequested() {}, onResolved() {} }),
+			parentAllowedDomains: new Set(),
+		},
+	});
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
+	expect(activate).not.toHaveBeenCalled();
+});
+it("holds applied capability policy until settle and preserves it through reload", async () => {
+	const { managed, emit, settings, setActiveToolsByName } = await loadSession({
+		model: { provider: "openai", id: "test" },
+		activeTools: ["read"],
+		toolSources: { read: "builtin", web_run: "builtin", codex_imagegen: "builtin" },
+	});
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_run", "codex_imagegen"]);
+	const state = () => (managed as unknown as { featureState: Record<string, boolean> }).featureState;
+	emit({ type: "agent_start" });
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "off" });
+	managed.refreshToolSet();
+	expect(state()["codex-web-run"]).toBe(true);
+	emit({ type: "agent_settled", aborted: false });
+	expect(state()["codex-web-run"]).toBe(false);
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read"]);
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "on" });
+	managed.refreshToolSet();
+	await managed.refreshProjectTrust(true);
+	expect(state()["codex-web-run"]).toBe(true);
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_run", "codex_imagegen"]);
+});
+
+it("warns once when edit falls back to the only registered patch tool", async () => {
+	const { managed, setActiveToolsByName } = await loadSession({
+		model: { provider: "anthropic", id: "test" },
+		activeTools: [],
+		toolSources: { apply_patch: "builtin" },
+	});
+	managed.refreshToolSet();
+	managed.refreshToolSet();
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["apply_patch"]);
+	expect(managed.snapshot().state.diagnostics?.filter((item) => item.message.includes("falling back"))).toHaveLength(1);
 });

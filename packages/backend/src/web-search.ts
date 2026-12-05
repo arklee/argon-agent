@@ -13,7 +13,6 @@ import {
 import type { ArgonSettingsStore } from "./settings.ts";
 
 type Settings = Pick<ArgonSettingsStore, "get">;
-const extensions = new WeakMap<Settings, { factory: ExtensionFactory; apply: Set<() => void> }>();
 
 const WEB_SEARCH_TIMEOUT_MS = 120_000;
 const YOUTUBE_REGEX =
@@ -108,16 +107,22 @@ function buildGoogleUrlContextContents(model: Model<Api>, query: string, urls: s
 	return [{ role: "user", parts: [{ text: `${query}\n\nURLs:\n${urls.join("\n")}` }] }];
 }
 
-export function createNativeWebSearchExtension(settings: Settings): ExtensionFactory {
-	const existing = extensions.get(settings);
-	if (existing) return existing.factory;
-	const apply = new Set<() => void>();
+export function nativeSearchAvailability(
+	settings: Settings,
+	model: ExtensionContext["model"],
+	registry: Pick<ExtensionContext["modelRegistry"], "find"> | undefined,
+) {
+	const resolution = resolveSearchModel(settings, model, registry);
+	const kind = resolution.model ? getProviderKind(resolution.model) : "unsupported";
+	return { search: kind !== "unsupported", urlContext: kind === "google" || kind === "ollama", resolution, kind };
+}
 
-	const factory: ExtensionFactory = (pi) => {
+export function createNativeWebSearchExtension(
+	settings: Settings,
+	featureEnabled: (id: string) => boolean = () => false,
+): ExtensionFactory {
+	return (pi) => {
 		const lifetime = new AbortController();
-		let currentModel: ExtensionContext["model"];
-		let registry: ExtensionContext["modelRegistry"] | undefined;
-
 		const combineSignal = (signal: AbortSignal | undefined): AbortSignal => {
 			const combined = AbortSignal.any([
 				lifetime.signal,
@@ -128,136 +133,114 @@ export function createNativeWebSearchExtension(settings: Settings): ExtensionFac
 			return combined;
 		};
 
-		const refresh = () => {
-			const resolution = resolveSearchModel(settings, currentModel, registry);
-			const kind = resolution.model ? getProviderKind(resolution.model) : "unsupported";
-			const searchExposed = kind !== "unsupported";
-			const urlContextExposed = kind === "google" || kind === "ollama";
+		pi.registerTool({
+			name: "web_search",
+			label: "Web Search",
+			description:
+				"Search the web using a supported provider (Google Gemini, xAI Grok, OpenAI, Anthropic, DeepSeek, Ollama Cloud, or OpenCode Zen/Go). Optionally include URLs to analyze alongside search results.",
+			parameters: WEB_SEARCH_PARAMETERS,
+			exposure: "direct",
+			defaultActive: false,
+			async execute(_id, rawParams, signal, onUpdate, ctx) {
+				if (!featureEnabled("web-search")) throw new Error("Native web search is disabled for this session.");
+				const params = rawParams as WebSearchInput;
+				const availability = nativeSearchAvailability(settings, ctx.model, ctx.modelRegistry);
+				const resolved = availability.resolution;
+				const target = resolved.model;
+				const targetKind = availability.kind;
+				if (!target || !availability.search) {
+					throw new Error(unsupportedModelMessage(resolved, targetKind, "web_search"));
+				}
 
-			pi.registerTool({
-				name: "web_search",
-				label: "Web Search",
-				description:
-					"Search the web using a supported provider (Google Gemini, xAI Grok, OpenAI, Anthropic, DeepSeek, Ollama Cloud, or OpenCode Zen/Go). Optionally include URLs to analyze alongside search results.",
-				parameters: WEB_SEARCH_PARAMETERS,
-				exposure: searchExposed ? "direct" : "hidden",
-				async execute(_id, rawParams, signal, onUpdate, ctx) {
-					const params = rawParams as WebSearchInput;
-					const resolved = resolveSearchModel(settings, ctx.model, ctx.modelRegistry);
-					const target = resolved.model;
-					const targetKind = target ? getProviderKind(target) : "unsupported";
-					if (!target || targetKind === "unsupported") {
-						throw new Error(unsupportedModelMessage(resolved, targetKind, "web_search"));
-					}
-
-					const combined = combineSignal(signal);
-					const urls = params.urls?.length ? params.urls : undefined;
-					onUpdate?.({
-						content: [
-							{
-								type: "text",
-								text: urls ? `Searching and analyzing ${urls.length} URL(s)...` : `Searching for "${params.query}"...`,
-							},
-						],
-						details: {},
-					});
-
-					const config = getConfig(target);
-					const prompt =
-						urls && config.kind !== "ollama"
-							? `${params.query}\n\nAlso analyze these URLs:\n${urls.join("\n")}`
-							: params.query;
-					const tools =
-						config.kind === "google"
-							? urls && config.urlContextTool
-								? [{ [config.searchTool!]: {} }, { [config.urlContextTool]: {} }]
-								: [{ [config.searchTool!]: {} }]
-							: undefined;
-
-					const result = await callApiStream(
-						ctx,
-						target,
+				const combined = combineSignal(signal);
+				const urls = params.urls?.length ? params.urls : undefined;
+				onUpdate?.({
+					content: [
 						{
-							contents: [{ role: "user", parts: [{ text: prompt }] }],
-							...(tools ? { tools } : {}),
+							type: "text",
+							text: urls ? `Searching and analyzing ${urls.length} URL(s)...` : `Searching for "${params.query}"...`,
 						},
-						onUpdate,
-						combined,
-						pi.getThinkingLevel?.(),
-						urls,
-					);
-					return formatWebSearchResult(result, { modelId: target.id });
-				},
-			});
+					],
+					details: {},
+				});
 
-			pi.registerTool({
-				name: "url_context",
-				label: "URL Context",
-				description:
-					"Analyze the content of up to 20 public URLs using provider-native URL retrieval (Gemini URL Context or Ollama web fetch). Supports web pages and documents; images and YouTube videos need Gemini.",
-				parameters: URL_CONTEXT_PARAMETERS,
-				exposure: urlContextExposed ? "direct" : "hidden",
-				async execute(_id, rawParams, signal, onUpdate, ctx) {
-					const params = rawParams as UrlContextInput;
-					const resolved = resolveSearchModel(settings, ctx.model, ctx.modelRegistry);
-					const target = resolved.model;
-					const targetKind = target ? getProviderKind(target) : "unsupported";
-					if (!target || (targetKind !== "google" && targetKind !== "ollama")) {
-						throw new Error(unsupportedModelMessage(resolved, targetKind, "url_context"));
-					}
+				const config = getConfig(target);
+				const prompt =
+					urls && config.kind !== "ollama"
+						? `${params.query}\n\nAlso analyze these URLs:\n${urls.join("\n")}`
+						: params.query;
+				const tools =
+					config.kind === "google"
+						? urls && config.urlContextTool
+							? [{ [config.searchTool!]: {} }, { [config.urlContextTool]: {} }]
+							: [{ [config.searchTool!]: {} }]
+						: undefined;
 
-					const combined = combineSignal(signal);
-					const count = params.urls.length;
-					onUpdate?.({
-						content: [{ type: "text", text: `Analyzing ${count} URL${count > 1 ? "s" : ""}...` }],
-						details: {},
-					});
+				const result = await callApiStream(
+					ctx,
+					target,
+					{
+						contents: [{ role: "user", parts: [{ text: prompt }] }],
+						...(tools ? { tools } : {}),
+					},
+					onUpdate,
+					combined,
+					pi.getThinkingLevel?.(),
+					urls,
+				);
+				return formatWebSearchResult(result, { modelId: target.id });
+			},
+		});
 
-					const config = getConfig(target);
-					if (config.kind === "ollama") {
-						const result = await callOllamaUrlContext(ctx, target, params.query, params.urls, combined);
-						return formatUrlContextResult(result, { modelId: target.id });
-					}
+		pi.registerTool({
+			name: "url_context",
+			label: "URL Context",
+			description:
+				"Analyze the content of up to 20 public URLs using provider-native URL retrieval (Gemini URL Context or Ollama web fetch). Supports web pages and documents; images and YouTube videos need Gemini.",
+			parameters: URL_CONTEXT_PARAMETERS,
+			exposure: "direct",
+			defaultActive: false,
+			async execute(_id, rawParams, signal, onUpdate, ctx) {
+				if (!featureEnabled("web-search")) throw new Error("Native web search is disabled for this session.");
+				const params = rawParams as UrlContextInput;
+				const availability = nativeSearchAvailability(settings, ctx.model, ctx.modelRegistry);
+				const resolved = availability.resolution;
+				const target = resolved.model;
+				const targetKind = availability.kind;
+				if (!target || !availability.urlContext) {
+					throw new Error(unsupportedModelMessage(resolved, targetKind, "url_context"));
+				}
 
-					const contents = buildGoogleUrlContextContents(target, params.query, params.urls);
-					const tools = config.urlContextTool ? [{ [config.urlContextTool]: {} }] : undefined;
-					const result = await callApiStream(
-						ctx,
-						target,
-						{
-							contents,
-							...(tools ? { tools } : {}),
-						},
-						onUpdate,
-						combined,
-					);
+				const combined = combineSignal(signal);
+				const count = params.urls.length;
+				onUpdate?.({
+					content: [{ type: "text", text: `Analyzing ${count} URL${count > 1 ? "s" : ""}...` }],
+					details: {},
+				});
+
+				const config = getConfig(target);
+				if (config.kind === "ollama") {
+					const result = await callOllamaUrlContext(ctx, target, params.query, params.urls, combined);
 					return formatUrlContextResult(result, { modelId: target.id });
-				},
-			});
-		};
+				}
 
-		pi.on("session_start", async (_event, ctx) => {
-			currentModel = ctx.model;
-			registry = ctx.modelRegistry;
-			refresh();
+				const contents = buildGoogleUrlContextContents(target, params.query, params.urls);
+				const tools = config.urlContextTool ? [{ [config.urlContextTool]: {} }] : undefined;
+				const result = await callApiStream(
+					ctx,
+					target,
+					{
+						contents,
+						...(tools ? { tools } : {}),
+					},
+					onUpdate,
+					combined,
+				);
+				return formatUrlContextResult(result, { modelId: target.id });
+			},
 		});
-		pi.on("model_select", async (event, ctx) => {
-			currentModel = event.model;
-			registry = ctx.modelRegistry;
-			refresh();
-		});
-		refresh();
-		apply.add(refresh);
 		pi.on("session_shutdown", async () => {
 			lifetime.abort();
-			apply.delete(refresh);
 		});
 	};
-
-	extensions.set(settings, { factory, apply });
-	return factory;
-}
-
-export function refreshNativeWebSearchExposure(settings: Settings): void {
-	for (const refresh of extensions.get(settings)?.apply ?? []) refresh();
 }

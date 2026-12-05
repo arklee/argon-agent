@@ -35,14 +35,13 @@ import { AccountPoolPicker } from "./account-pool.ts";
 import { AccountRegistry, baseProviderOf } from "./accounts.ts";
 import { AuthFlows } from "./auth-flows.ts";
 import { AutoCheckin } from "./auto-checkin.ts";
-import { refreshImagegenExposure } from "./codex-imagegen.ts";
-import { refreshWebSearchExposure } from "./codex-web-run.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
 import { GitWatcher } from "./git.ts";
 import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
-import { refreshNativeWebSearchExposure, supportsNativeWebSearch } from "./web-search.ts";
+import { MODEL_FEATURES } from "./model-features.ts";
+import { supportsNativeWebSearch } from "./web-search.ts";
 
 const log = createLogger("registry");
 
@@ -93,9 +92,17 @@ import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 /** Fallback tool list used when editing presets before any session is open (D29). */
 const FALLBACK_TOOLS: readonly AvailableToolInfo[] = [
 	{ name: "read", description: "Read file contents", source: "builtin", exposure: "direct", defaultActive: true },
-	{ name: "edit", description: "Edit an existing file", source: "builtin", exposure: "direct", defaultActive: true },
+	{
+		name: "edit",
+		feature: "edit",
+		description: "Edit an existing file",
+		source: "builtin",
+		exposure: "direct",
+		defaultActive: true,
+	},
 	{
 		name: "write",
+		feature: "edit",
 		description: "Create or overwrite a file",
 		source: "builtin",
 		exposure: "direct",
@@ -107,6 +114,7 @@ const FALLBACK_TOOLS: readonly AvailableToolInfo[] = [
 	{ name: "ls", description: "List directory contents", source: "builtin", exposure: "direct", defaultActive: true },
 	{
 		name: "apply_patch",
+		feature: "edit",
 		description: "Apply unified file patches",
 		source: "builtin",
 		exposure: "direct",
@@ -443,11 +451,7 @@ export class SessionRegistry {
 			configureHttpDispatcher(this.options.settings.get().proxy);
 			sandboxFor(this.options.settings).invalidateProxy();
 		}
-		if (update.argon?.openaiFeatures !== undefined) refreshWebSearchExposure(this.options.settings);
-		if (update.argon?.openaiFeatures !== undefined) refreshImagegenExposure(this.options.settings);
-		if (update.argon?.webSearch !== undefined) refreshNativeWebSearchExposure(this.options.settings);
 		if (
-			update.argon?.gptApplyPatch !== undefined ||
 			update.argon?.openaiFeatures !== undefined ||
 			update.argon?.webSearch !== undefined ||
 			update.argon?.presetsEnabled !== undefined
@@ -486,6 +490,7 @@ export class SessionRegistry {
 		const tools = session ? session.getAvailableTools() : [...FALLBACK_TOOLS];
 		return {
 			presets: this.presetStore.list(modes),
+			features: session ? session.getModelFeatures() : [...MODEL_FEATURES],
 			modes,
 			tools,
 			enabled: this.options.settings.get().presetsEnabled !== false,

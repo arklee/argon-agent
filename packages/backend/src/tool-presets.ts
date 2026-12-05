@@ -9,6 +9,7 @@ import type {
 	ModePromptSlot,
 	ToolPresetInfo,
 } from "@argon/shared";
+import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
 import { RequestError } from "./request-error.ts";
 
 export interface ToolPreset extends ToolPresetInfo {
@@ -136,6 +137,8 @@ function toPresetInfo(preset: ToolPreset): ToolPresetInfo {
 		...(preset.unsandboxed !== undefined ? { unsandboxed: preset.unsandboxed } : {}),
 		...(preset.prompt !== undefined ? { prompt: preset.prompt } : {}),
 		...(preset.tools !== undefined ? { tools: preset.tools } : {}),
+		...(preset.editTool ? { editTool: preset.editTool } : {}),
+		...(preset.features ? { features: preset.features } : {}),
 		...(preset.match !== undefined ? { match: preset.match } : {}),
 	};
 	return info;
@@ -204,7 +207,27 @@ export function sanitizeAgentPreset(raw: unknown): AgentPreset | undefined {
 	const prompt = sanitizePrompt(obj.prompt);
 	if (prompt) preset.prompt = prompt;
 	const tools = sanitizeTools(obj.tools);
-	if (tools) preset.tools = tools;
+	const include = tools?.include ?? [];
+	const exclude = tools?.exclude ?? [];
+	if (obj.editTool === "edit" || obj.editTool === "apply_patch") preset.editTool = obj.editTool;
+	else if (!("editTool" in obj)) {
+		if (include.includes("apply_patch")) preset.editTool = "apply_patch";
+		else if (exclude.includes("apply_patch") || include.some((name) => name === "edit" || name === "write"))
+			preset.editTool = "edit";
+	}
+	const features: Record<string, boolean> = {};
+	for (const feature of MODEL_FEATURES) {
+		if (feature.tools.some((name) => include.includes(name))) features[feature.id] = true;
+		if (feature.tools.some((name) => exclude.includes(name))) features[feature.id] = false;
+	}
+	if (obj.features && typeof obj.features === "object" && !Array.isArray(obj.features))
+		for (const [id, value] of Object.entries(obj.features)) if (typeof value === "boolean") features[id] = value;
+	if (Object.keys(features).length) preset.features = features;
+	const filtered = sanitizeTools({
+		include: include.filter((name) => !toolFeature(name)),
+		exclude: exclude.filter((name) => !toolFeature(name)),
+	});
+	if (filtered) preset.tools = filtered;
 	const match = sanitizeMatch(obj.match);
 	if (match) preset.match = match;
 	return preset;
@@ -225,6 +248,8 @@ export function presetToToolPreset(preset: AgentPreset, modes: readonly AgentMod
 		...(codemodeMode ? { codemodeMode } : {}),
 		...(preset.prompt ? { prompt: preset.prompt } : {}),
 		...(preset.tools ? { tools: preset.tools } : {}),
+		...(preset.editTool ? { editTool: preset.editTool } : {}),
+		...(preset.features ? { features: preset.features } : {}),
 		...(preset.match ? { match: preset.match } : {}),
 	};
 }
@@ -311,7 +336,12 @@ export class PresetStore {
 		if (BUILTIN_IDS.has(id)) {
 			throw new RequestError("bad_request", `Built-in preset "${id}" cannot be modified`);
 		}
-		const preset = sanitizeAgentPreset(input);
+		const stored = this.userPresets.get(id);
+		const preset = sanitizeAgentPreset({
+			...input,
+			...(!Object.hasOwn(input, "editTool") && stored?.editTool ? { editTool: stored.editTool } : {}),
+			...(!Object.hasOwn(input, "features") && stored?.features ? { features: stored.features } : {}),
+		});
 		if (!preset) throw new RequestError("bad_request", "Preset requires a valid id, name, and mode");
 		this.userPresets.set(preset.id, preset);
 		await this.persist();
