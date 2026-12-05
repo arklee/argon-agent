@@ -203,7 +203,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 ## D13. 工具预设与工具显示
 
-**背景**：pi 的工具体系可能大改。Argon 要支持多套“工具预设”：传统模式（read / write / edit / bash 等分开的工具）、pi 的 codemode、codemode only，以后还可能参考 pi-codex-conversion 的几种模式（Structured、Code、TS Notebook、VM Code，工具是 `exec_command`、`apply_patch`、`exec`、`notebook` 等）。每种预设有自己的工具，也要能控制这些工具怎么显示。此前 Argon 对工具的假设是写死的：前端按工具名写摘要、只有 edit/write 有 diff、`READ_ONLY_TOOLS` 固定、“始终允许”规则只认 bash、嵌套调用一律丢掉。
+**背景**：pi 的工具体系可能大改。Argon 要支持多套“工具预设”：传统模式（read / write / edit / bash 等分开的工具）、pi 的 codemode、codemode only，以后还可能参考第三方 Codex 风格扩展的几种模式（Structured、Code、TS Notebook、VM Code，工具是 `exec_command`、`apply_patch`、`exec`、`notebook` 等）。每种预设有自己的工具，也要能控制这些工具怎么显示。此前 Argon 对工具的假设是写死的：前端按工具名写摘要、只有 edit/write 有 diff、`READ_ONLY_TOOLS` 固定、“始终允许”规则只认 bash、嵌套调用一律丢掉。
 
 **决定**（2026-12-02：预设扩充为用户自定义的"模式 + 提示词 + 工具"，模式可由扩展提供，见 D29）：
 
@@ -312,7 +312,7 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 **状态**：设计于 2026-11-28。调研见 [tool-modes-comparison.md](tool-modes-comparison.md)。
 
-**背景**：GPT-5 及以上的模型是用 Codex 的 `apply_patch` 格式训练的，用它改文件比用 pi 的 edit / write 更稳定。pi-codex-conversion 提供的 `apply_patch` 是独立的 Rust 程序，不经过 Argon 的审批预览和沙箱检查。
+**背景**：GPT-5 及以上的模型是用 Codex 的 `apply_patch` 格式训练的，用它改文件比用 pi 的 edit / write 更稳定。第三方 Codex 风格扩展提供的 `apply_patch` 是独立的 Rust 程序，不经过 Argon 的审批预览和沙箱检查。
 
 **决定**：
 
@@ -328,14 +328,14 @@ SDK 参数无法统一修改项目资源、MCP、信任记录的 CONFIG_DIR_NAME
 
 **考虑过的方案**：
 
-- 直接用 pi-codex-conversion 的 Rust `apply_patch`：不经过沙箱，也没有审批预览，否决。
+- 直接用第三方扩展的 Rust `apply_patch`：不经过沙箱，也没有审批预览，否决。
 - 接管 provider，由 Argon 发送 custom tool：pi 的 `constrainedSampling` 已经能做到，没必要。
 
 ## D18. 部分引入第三方代码（vendor）
 
 **状态**：设计于 2026-11-28。
 
-**背景**：经常只需要某个包或项目里的一部分功能（例如 opencode 的补丁解析、narumitw 扩展里的生图请求），或者只需要很小的改动。整包安装会带上用不到的依赖（终端 UI、effect、pi-codex-conversion 等），桌面打包版也没有 npm，用户装不了 pi 包；fork 整个项目维护成本又太高。
+**背景**：经常只需要某个包或项目里的一部分功能（例如 opencode 的补丁解析、narumitw 扩展里的生图请求），或者只需要很小的改动。整包安装会带上用不到的依赖（终端 UI、effect、其他第三方扩展等），桌面打包版也没有 npm，用户装不了 pi 包；fork 整个项目维护成本又太高。
 
 **决定**：
 
@@ -563,9 +563,9 @@ S6 实现时补充两条：受信模块只要有任一已加载会话声明了�
 
 - **工具：** 除了 read / edit / write / bash，Argon 还提供子代理、浏览器等工具，以后会更多。read / edit / write 只是 pi 的默认组合，并不适合所有模型：GPT 用自己的 `apply_patch` 和 `exec_command`（目前靠 D17 按 provider 自动切换），也有模型更适合基于 hash line 的编辑工具。
 - **提示词：** pi 的默认提示词很简陋，很多模型要在自己的提示词下才能正常工作。
-- **模式：** 现在只有传统、codemode、codemode only 三种，以后可能实现 pi-codex-conversion 那样的 Code、TS Notebook、VM Code 等模式。
+- **模式：** 现在只有传统、codemode、codemode only 三种，以后可能实现 Code、TS Notebook、VM Code 等模式。
 
-现有预设（`tool-presets.ts`）只是三个写死的 codemode 开关。用户希望在应用里自己创建预设：选一个模式，写提示词，挑工具；需要额外工具就通过扩展提供。也有用户只想用自己装的 pi-codex-conversion 之类的扩展，整套替换掉 Argon 的做法。
+现有预设（`tool-presets.ts`）只是三个写死的 codemode 开关。用户希望在应用里自己创建预设：选一个模式，写提示词，挑工具；需要额外工具就通过扩展提供。也有用户只想用自己装的第三方扩展，整套替换掉 Argon 的做法。
 
 **pi 1.7.0 提供的定制点**（预设全部映射到这些公开接口上，不需要改 pi）：
 
@@ -582,7 +582,7 @@ S6 实现时补充两条：受信模块只要有任一已加载会话声明了�
   - 扩展用 `registerTool` 注册工具，注册同名工具即可覆盖内置工具；
   - `defaultActive: false` 只注册不启用，`setActiveTools()` 在运行时切换，提示词里的工具规则随之更新；
   - `exposure`（`direct` / `model-only` / `codemode` / `deferred` / `hidden`）和 `namespace` 控制模型怎么看到工具。
-- **模式：** pi 没有"模式"这个概念。codemode 只是一个扩展，用到的是 `exposure`、`prepareLoadout`（改写声明的工具描述、隐藏其他工具的声明）、`reachesTools` 和 `executeTool`。pi-codex-conversion 也一样：自己注册 `exec` / `wait` / `notebook` / `apply_patch`，自己决定接管哪些模型，还可以替换开头那段提示词。
+- **模式：** pi 没有"模式"这个概念。codemode 只是一个扩展，用到的是 `exposure`、`prepareLoadout`（改写声明的工具描述、隐藏其他工具的声明）、`reachesTools` 和 `executeTool`。第三方 Codex 风格扩展也一样：自己注册 `exec` / `wait` / `notebook` / `apply_patch`，自己决定接管哪些模型，还可以替换开头那段提示词。
 
 **决定**：
 
@@ -615,7 +615,7 @@ S6 实现时补充两条：受信模块只要有任一已加载会话声明了�
 4. **模式可插拔，内置模式和第三方模式一视同仁。** 参照 `argon:mcp:*`，约定一条 `pi.events` 通道：扩展发送 `argon:mode:register { id, label, description, requiredTools, ownsTools, promptSlots, allowForcePrompt? }`，并实现 `activate` / `deactivate`。Argon 自带的传统模式和 codemode 也走这个接口注册。新模式（例如以后的 Code / Notebook）作为独立的 inline extension 实现，不改预设框架。
 5. **每个会话只有一个工具和提示词的"所有者"。** 现在 Argon 自己会改启用的工具：codemode 预设的 `setActiveToolsByName` 校正，以及 D17 的 apply-patch 切换。第三方扩展也会改，两者在同一会话里会互相抢。模式声明了 `ownsTools`（或 `promptSlots` 为空）时，Argon 不再插手对应部分：不做预设校正，不做 apply-patch 切换，也不注入预设提示词。审批、`InteractionBroker`、工具显示（D13，不认识的工具退回通用卡片或 `script` 卡片）和会话状态仍由 Argon 负责。
 6. **整套预设系统可开关，并保留"交给扩展"模式。**
-   - **总开关**：用户可在全局设置里直接关闭内置预设系统（关闭后 Argon 不介入工具集与系统提示词，不触发 apply-patch 切换，前端隐藏预设切换器），彻底让位给 pi 原生配置与用户自装的第三方扩展（如 pi-codex-conversion / PCC）。
+   - **总开关**：用户可在全局设置里直接关闭内置预设系统（关闭后 Argon 不介入工具集与系统提示词，不触发 apply-patch 切换，前端隐藏预设切换器），彻底让位给 pi 原生配置与用户自装的第三方扩展。
    - **按会话/项目让权**：开启预设系统时，仍提供"由扩展接管"模式（效果等同于 `ownsTools: true` + `promptSlots: []`），方便在部分会话或项目里交给不认识这套约定的第三方扩展。扩展自己的细节设置（如 `/codex`）不由 Argon 代理，仍通过 D27 的 TUI 兼容层在扩展自己的界面里修改。
 7. **说明能力边界。** 第三方执行类工具不在 `argon-sandbox` 内（D15）。选择由扩展接管的模式时，设置页和顶栏要明确标出"未隔离"，ask 模式下这类工具每次调用都会询问。
 8. **与现有机制合并。**

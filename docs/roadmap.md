@@ -97,7 +97,7 @@
 
 - [x] backend 测试：用 fake session 测 `translate.ts` 和 `managed-session.ts` 的事件转换
 - [x] `SessionMirror` 测试：缺口、重复事件、重连、后端重启
-- [x] 带真实会话的端到端冒烟脚本：`npm run smoke`（自带 backend，默认 openai/gpt-6-luna，可用 `ARGON_SMOKE_MODEL=provider/id` 换模型；覆盖发消息、幂等、bash 审批、sinceSeq 重连、重新打开后设置恢复）。注意：冒烟读取 `ARGON_HOME` 的全部配置，装了改变工具集的包（如 pi-codex-conversion）时 bash 审批一步会失败，可另建只含 `agent/auth.json` 和 `environment.json` 的 `ARGON_HOME` 来跑
+- [x] 带真实会话的端到端冒烟脚本：`npm run smoke`（自带 backend，默认 openai/gpt-6-luna，可用 `ARGON_SMOKE_MODEL=provider/id` 换模型；覆盖发消息、幂等、bash 审批、sinceSeq 重连、重新打开后设置恢复）。注意：冒烟读取 `ARGON_HOME` 的全部配置，装了改变工具集的第三方包时 bash 审批一步会失败，可另建只含 `agent/auth.json` 和 `environment.json` 的 `ARGON_HOME` 来跑
 - [x] CI：typecheck、test、lint
 - [x] i18n（中文 / 英文）：内置简体中文和英文，可在通用设置中即时切换。
 
@@ -218,7 +218,7 @@
 
 ## 工具预设与工具显示（设计见 decisions D13）
 
-本轮只实现传统模式、codemode、codemode only 三个预设，pi-codex-conversion 的模式只在设计上预留。
+本轮只实现传统模式、codemode、codemode only 三个预设，第三方 Codex 风格扩展的模式只在设计上预留。
 
 - [x] 1. 显示层：协议加 `ToolDisplay` 和 `source`；backend presenter（`backend/src/tool-display.ts`，pi 内置工具名和参数结构只在这里出现）；前端 `web/src/tools/` 按类型划分的渲染器，查找顺序为“来源 + 工具名”覆盖 → 工具名覆盖 → 类型 → 通用；审批卡片使用渲染器的预览
 - [x] 2. 嵌套调用：嵌套事件带上父 id、显示描述和来源，`script` 卡片在源码（语法高亮）和输出之间列出子调用，折叠时显示调用次数；嵌套调用仍随父调用审批，但有 diff 预览；pi 不记录嵌套结果，独立的 inline extension `argon-nested-diffs` 把子调用的 diff 存进父结果的 details，重新打开时从 pi 的 `nestedCalls` 记录恢复子调用（输出不可恢复，状态、参数、错误、耗时、diff 可以）
@@ -239,7 +239,7 @@
   - presenter 把它映射为 `file_change`，子调用（codemode 里调用）同样显示 diff
   - 待补：Codex `codex-rs/apply-patch` 的场景用例只移植了一个（当时连不上 GitHub），其余用例待补
   - [x] opencode 的解析器改为 vendor（D18），只改一行 import，可用 `npm run vendor -- sync opencode-patch` 跟随上游
-  - 已知：用户装的扩展若注册同名 `apply_patch`（如 magpie 的 codex-exec-pi、pi-codex-conversion），会替换内置实现，两阶段、审批预览和沙箱检查都不再适用
+  - 已知：用户装的扩展若注册同名 `apply_patch`，会替换内置实现，两阶段、审批预览和沙箱检查都不再适用
 - [x] 生图：vendor `@narumitw/pi-codex-imagegen`（D18，上游文件不改），工具 `codex_imagegen`；去掉终端菜单和 `/codex-imagegen` 命令，由统一的“OpenAI 专属功能”三态设置控制；输出路径按 write 走沙箱写检查；卡片在标题下直接显示生成的图片。需要 ChatGPT 登录并消耗额度；已用 GPT-6 Astra 在干净的 `ARGON_HOME` 实测（生成、自动放行、重新加载后图片仍在）
 - [x] Codex 远程压缩：vendor `@narumitw/pi-codex-compact`（D18，上游文件不改）；去掉 `settings-menu.ts`、pi-tui-kit 和 `/codex-compact` 命令，经工厂的 `settingsRuntime` 读取统一的“OpenAI 专属功能”三态设置；上游未按 `noUncheckedIndexedAccess` 写，backend 经 `entry.js` / `entry.d.ts` 引用，单独的 tsconfig 检查上游代码；压缩卡片对服务端 checkpoint 显示"已在服务端压缩上下文"和说明。已用 GPT-6 Astra 实测：两次连续远程压缩、压缩掉的内容能被模型回忆、重新加载后卡片正确
   - 已知（上游设计）：已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（避免丢失 checkpoint）；上下文仍会经签发方转换为明文 checkpoint
@@ -250,9 +250,9 @@
 - [ ] GPT 专用提示词：等工具模式对比（[tool-modes-comparison.md](tool-modes-comparison.md)）做完再定
 - [ ] 语音输入：放在最后
 - [ ] 第三方扩展注册同名 `apply_patch` 替换内置实现时，在界面上标"未隔离"
-- [ ] 已知风险：pi-codex-conversion 的 `exec_command` / `write_stdin` / `apply_patch` 是独立 Rust 程序，不经过 `argon-sandbox`；用户在 `ARGON_HOME` 装了它时沙箱失效。至少要检测到不受沙箱覆盖的工具并在界面上标"未隔离"
+- [ ] 已知风险：第三方 Codex 风格扩展的 `exec_command` / `write_stdin` / `apply_patch` 是独立 Rust 程序，不经过 `argon-sandbox`；用户在 `ARGON_HOME` 装了它时沙箱失效。至少要检测到不受沙箱覆盖的工具并在界面上标"未隔离"
 - [ ] 各类型的显示细节（按需）：read 内容语法高亮；search 结果做成列表；MCP 工具标题带上服务器名（可用 `source` 或命名空间）；按需注册第一个“来源 + 工具名”覆盖渲染器
-- [ ] pi-codex-conversion 的预设（Structured、Code、TS Notebook、VM Code）：设计上已预留，暂不实现；先按 [tool-modes-comparison.md](tool-modes-comparison.md) 的计划与 pi 传统模式、codemode 做对比
+- [ ] Codex 风格模式的预设（Structured、Code、TS Notebook、VM Code）：设计上已预留，暂不实现；先按 [tool-modes-comparison.md](tool-modes-comparison.md) 的计划与 pi 传统模式、codemode 做对比
 - 已知限制：重新打开会话后看不到子调用的输出（pi 只记录名字、参数、状态、耗时，不记录结果）；diff 已由 `argon-nested-diffs` 保存
 
 ## 用户自定义预设（设计见 decisions D29）
@@ -283,7 +283,7 @@
 - [x] 运行状态合并成一行（`lib/activity.ts`）：整轮常驻，只换文字（等待模型 / 思考中 + 思考摘要标题 / 写工具参数 / 执行工具 / 回复中 / 压缩），带计时；轮次标题不再计时。发送后立即显示用户消息和状态（`sendingPrompt`），不等 backend 回包；流式工具参数从不完整 JSON 里取出命令/路径，不再显示原始 JSON
 - [x] 流式正文平滑延迟降到 0.5s，流结束后 0.2s 内补完；Markdown 和每一行转录加 error boundary（懒加载 chunk 失败不再整页白屏）
 - [ ] 运行中说明文字先显示在回答位置、模型接着调用工具时又挪进过程区，布局会跳；考虑流式中的尾部文字先留在原位，确认是最终回答再归位
-- [ ] pi-codex-conversion 的 `exec` / `wait`（旧会话里有）目前按通用工具显示；做那个预设时在 presenter 里映射成 `script`
+- [ ] 第三方 Codex 风格扩展的 `exec` / `wait`（旧会话里有）目前按通用工具显示；做那个预设时在 presenter 里映射成 `script`
 
 ## 右侧面板（设计见 decisions D26；当前优先）
 
@@ -319,9 +319,8 @@
 - [x] T1 backend `tui-host.ts`：抓取式渲染识别 SettingsList / SelectList，动作翻译，终端视图兜底，活交互与 `interactions.tuiAction`、`interaction_updated`
 - [x] T2 前端 `TuiCard`：设置面板 / 选择列表 / 面包屑返回，xterm 终端视图（2026-11-29 浏览器实测：开关、分段、下拉、子菜单、选择、关闭、终端按键与宽度）
 - [x] `ctx.mode` 改报 `"tui"`：pi 文档让扩展用 `ctx.mode === "tui"` 守卫自定义组件，报 `"rpc"` 时 pi 示例 `tools.ts` / `todo.ts` / `qna.ts` 直接拒绝运行；集成测试改用未修改的 `tools.ts`。项目信任阶段（无 UI）仍报 `"rpc"`
-- [x] 用已安装的 pi-codex-conversion（`/codex`）和 billion-context 实测（2026-11-29）。修复：根标题在子菜单中保持不变、去掉框线和重复的子菜单标题、单值条目作为可点击的操作行（新增 `activate` 动作）、pi-tui 光标标记（APC 序列）转成反显（否则 xterm 会吞掉整行，输入框的值不可见）、xterm 在 resize 后写入时崩溃并拖垮整个页面
+- [x] 用已安装的第三方扩展实测（2026-11-29）。修复：根标题在子菜单中保持不变、去掉框线和重复的子菜单标题、单值条目作为可点击的操作行（新增 `activate` 动作）、pi-tui 光标标记（APC 序列）转成反显（否则 xterm 会吞掉整行，输入框的值不可见）、xterm 在 resize 后写入时崩溃并拖垮整个页面
 - [ ] 语义视图里用不了的扩展自有交互（如 `/codex` 用 Tab 切换标签页）：不为单个扩展的画法做专门组件（2026-11-29 决定，已撤回标签页识别），改用通用的 TUI 兼容手段，候选：语义视图的说明文字保留 ANSI 样式、卡片获得焦点时把控件不处理的按键转发给扩展
-- [ ] billion-context 的 `/acp-fleet` 未实测：默认配置下它走原生通道，子代理部分让位，命令不注册。它的检查器是自写组件（`ui.custom` + overlay），预计落到终端视图；启用 delegate 后再测
 - [x] T3 backend 显示类：工具 `renderCall` / `renderResult`（含 `registerToolRenderer`，内置工具除非被扩展覆盖否则不走）、消息与条目渲染器、footer / header，历史投影缓存；新增 `tool_view`、`extension_chrome_changed` 事件
 - [x] T4 前端 `AnsiBlock`：工具卡片扩展视图（可切回原始输出）、notice、header / footer（2026-11-29 用 pi-ai 的 faux 模型 + 测试扩展实测，含 backend 重启后的历史投影）
 - [x] T5 用 pi 自带的 12 个示例扩展冒烟（结果见 tui-compat.md“冒烟”）；CLAUDE.md 的 pi 升级检查清单加上 pi-tui 私有字段、keybinding id、主题模块、光标标记和 ToolRenderContext 的核对

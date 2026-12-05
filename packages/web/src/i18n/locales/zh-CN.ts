@@ -1239,7 +1239,7 @@ export const zhCN = {
 			editorDescription: "配置该预设使用的模式、可定制提示词槽位和启用的工具。",
 			enable: "启用预设系统",
 			enableDescription:
-				"关闭后，Argon 不再介入工具集与系统提示词，并隐藏输入框中的预设切换器，完全交给 pi 与第三方扩展（如 PCC）。",
+				"关闭后，Argon 不再介入工具集与系统提示词，并隐藏输入框中的预设切换器，完全交给 pi 与第三方扩展。",
 			forcePromptHint:
 				"替换整条系统提示词（会重置提示词缓存）。可用模板变量：{{tools}}、{{skills}}、{{contextFiles}}、{{cwd}}、{{date}}、{{model}}。",
 			id: "ID",
