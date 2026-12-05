@@ -319,7 +319,7 @@ export function StepList({
 
 /** The switches people look for first (D35): each row is one feature or a group of related features. */
 const KEY_FEATURES: {
-	id: "subagents" | "webSearch" | "openai" | "planMode" | "todo" | "browser";
+	id: "subagents" | "webSearch" | "openai" | "planMode" | "todo" | "browser" | "ask";
 	features: string[];
 }[] = [
 	{ id: "subagents", features: ["subagents"] },
@@ -328,6 +328,7 @@ const KEY_FEATURES: {
 	{ id: "planMode", features: ["plan-mode"] },
 	{ id: "todo", features: ["todo"] },
 	{ id: "browser", features: ["browser"] },
+	{ id: "ask", features: ["ask"] },
 ];
 
 /** Plain on/off switches for the key features; the Features tab keeps the full three-state list. */
@@ -336,19 +337,24 @@ export function KeyFeatureSwitches({
 	onChange,
 	features,
 	ownsTools,
+	withAsk,
 }: {
 	draft: ProfileDraft;
 	onChange: (patch: Partial<ProfileDraft>) => void;
 	features: readonly ModelFeatureInfo[];
 	ownsTools?: boolean;
+	/** Also list "ask" (onboarding shows every built-in extension). */
+	withAsk?: boolean;
 }) {
 	const { t } = useTranslation();
-	const rows = KEY_FEATURES.map((row) => ({
-		...row,
-		members: row.features
-			.map((id) => features.find((f) => f.id === id))
-			.filter((f): f is ModelFeatureInfo => Boolean(f) && !(ownsTools && f?.kind === "replacement")),
-	})).filter((row) => row.members.length > 0);
+	const rows = KEY_FEATURES.filter((row) => withAsk || row.id !== "ask")
+		.map((row) => ({
+			...row,
+			members: row.features
+				.map((id) => features.find((f) => f.id === id))
+				.filter((f): f is ModelFeatureInfo => Boolean(f) && !(ownsTools && f?.kind === "replacement")),
+		}))
+		.filter((row) => row.members.length > 0);
 	if (rows.length === 0) return null;
 	return (
 		<div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">

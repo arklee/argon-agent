@@ -9,15 +9,8 @@ import {
 	recommendedTemplates,
 	templateLabel,
 } from "@/components/profiles/meta";
-import { PromptTab, ToolsTab } from "@/components/profiles/ProfileEditor";
-import {
-	FeatureToggles,
-	KeyFeatureSwitches,
-	Segmented,
-	StepList,
-	TemplateCards,
-	WorkModeFields,
-} from "@/components/profiles/parts";
+import { PromptTab } from "@/components/profiles/ProfileEditor";
+import { KeyFeatureSwitches, Segmented, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
 import { FontInput } from "@/components/settings/SettingsDialog";
@@ -462,7 +455,7 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	);
 }
 
-const CONTENT_TABS = ["workMode", "features", "tools", "prompt"] as const;
+const CONTENT_TABS = ["workMode", "extensions", "prompt"] as const;
 type ContentTab = (typeof CONTENT_TABS)[number];
 
 /** Everything the chosen template sets, shown in full and editable before the profile is created. */
@@ -499,10 +492,6 @@ function TemplateContent({
 					className="h-8 w-48 text-sm"
 				/>
 			</div>
-			<div className="border-b px-4 py-2">
-				<div className="pt-1 text-xs font-medium text-muted-foreground">{t("profiles.keyFeatures.title")}</div>
-				<KeyFeatureSwitches draft={draft} onChange={onChange} features={features} ownsTools={mode?.ownsTools} />
-			</div>
 			<div className="flex gap-4 border-b px-4 text-sm" role="tablist">
 				{CONTENT_TABS.map((key) => (
 					<button
@@ -518,7 +507,7 @@ function TemplateContent({
 								: "border-transparent text-muted-foreground hover:text-foreground",
 						)}
 					>
-						{t(`profiles.editor.tabs.${key}`)}
+						{key === "extensions" ? t("onboarding.profiles.extensionsTab") : t(`profiles.editor.tabs.${key}`)}
 					</button>
 				))}
 			</div>
@@ -526,16 +515,17 @@ function TemplateContent({
 				{tab === "workMode" && (
 					<WorkModeFields draft={draft} onChange={onChange} modes={modes} allowedModes={allowedModes} tools={tools} />
 				)}
-				{tab === "features" && (
-					<FeatureToggles draft={draft} onChange={onChange} features={features} ownsTools={mode?.ownsTools} />
-				)}
-				{tab === "tools" && (
-					<ToolsTab
-						draft={draft}
-						onChange={onChange}
-						tools={tools}
-						onGoTo={(key) => key !== "overview" && setTab(key)}
-					/>
+				{tab === "extensions" && (
+					<div className="space-y-2">
+						<p className="text-xs text-muted-foreground">{t("onboarding.profiles.extensionsHint")}</p>
+						<KeyFeatureSwitches
+							draft={draft}
+							onChange={onChange}
+							features={features}
+							ownsTools={mode?.ownsTools}
+							withAsk
+						/>
+					</div>
 				)}
 				{tab === "prompt" && <PromptTab draft={draft} onChange={onChange} />}
 			</div>

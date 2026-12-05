@@ -645,6 +645,7 @@ export const en = {
 			shellDescription: "How the model runs commands.",
 		},
 		keyFeatures: {
+			ask: { description: "Ask you questions with choices", label: "Questions" },
 			all: "All features (Auto follows the template and model)",
 			browser: { description: "Control the built-in browser", label: "Browser control" },
 			openai: { description: "Codex web search, images, remote compaction", label: "OpenAI features" },
@@ -774,6 +775,9 @@ export const en = {
 			user: "Why does sum(2, 3) return -1?",
 		},
 		profiles: {
+			extensionsHint:
+				"Choose which extensions this profile uses. OpenAI features (Codex web search, images, remote compaction) are one option.",
+			extensionsTab: "Extensions",
 			contentHint: "Everything the template sets. Change anything here; rename on the right.",
 			contentTitle: "Based on {{template}}",
 			moreLater: "Create more profiles, or adjust the prompt and individual tools, in Settings → Profiles later.",

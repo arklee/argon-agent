@@ -634,6 +634,7 @@ export const zhCN = {
 			shellDescription: "模型执行命令的方式。",
 		},
 		keyFeatures: {
+			ask: { description: "用选项向你提问", label: "提问" },
 			all: "全部功能（自动 = 跟随模板与模型）",
 			browser: { description: "控制内置浏览器", label: "浏览器控制" },
 			openai: { description: "Codex 联网搜索、生图、远程压缩", label: "OpenAI 专属功能" },
@@ -762,6 +763,8 @@ export const zhCN = {
 			user: "为什么 sum(2, 3) 返回 -1？",
 		},
 		profiles: {
+			extensionsHint: "选择这个 Profile 启用哪些扩展。OpenAI 专属功能（Codex 联网搜索、生图、远程压缩）合为一项。",
+			extensionsTab: "扩展",
 			contentHint: "以下是模板的全部设置，可以直接修改；右侧可改名称。",
 			contentTitle: "基于“{{template}}”",
 			moreLater: "之后可以在 设置 → Profile 中新建更多 Profile，或调整提示词、单个工具等细节。",
