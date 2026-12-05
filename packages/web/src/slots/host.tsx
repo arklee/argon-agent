@@ -1,3 +1,4 @@
+import type { SessionState } from "@argon/shared";
 import { Puzzle } from "lucide-react";
 import * as React from "react";
 import { useEffect, useRef } from "react";
@@ -65,6 +66,16 @@ interface SectionEntry {
 	order?: number;
 }
 
+/** Props of composer entries: the session the composer belongs to. */
+export interface ComposerSlotProps {
+	sessionId: string;
+}
+interface ComposerEntry {
+	id: string;
+	component: React.ComponentType<ComposerSlotProps>;
+	order?: number;
+}
+
 export interface ExtensionHost {
 	version: 1;
 	namespace: string;
@@ -72,6 +83,10 @@ export interface ExtensionHost {
 	ui: typeof ui;
 	registerSlot(slot: "sidePanel.tab", entry: TabEntry): () => void;
 	registerSlot(slot: "settings.section", entry: SectionEntry): () => void;
+	/** A button in the composer's left toolbar; shown only in sessions that loaded this extension. */
+	registerSlot(slot: "composer.action", entry: ComposerEntry): () => void;
+	/** A bar or card right above the composer; shown only in sessions that loaded this extension. */
+	registerSlot(slot: "composer.status", entry: ComposerEntry): () => void;
 	call<T = unknown>(method: string, params?: unknown): Promise<T>;
 	useExtensionState<T = unknown>(): T | undefined;
 	useExtensionEvent(name: string | undefined, listener: (data: unknown, name: string) => void): void;
@@ -86,24 +101,45 @@ export function createExtensionHost(namespace: string, track: (dispose: () => vo
 		if (!validId.test(id)) throw new Error(`Invalid slot entry id: ${id}`);
 		return `ext:${namespace}:${id}`;
 	};
-	const register = (slot: "sidePanel.tab" | "settings.section", entry: TabEntry | SectionEntry) => {
-		const dispose =
-			slot === "sidePanel.tab"
-				? registerSlot("sidePanel.tab", {
-						id: prefixed(entry.id),
-						order: entry.order ?? 100,
-						icon: Puzzle,
-						title: () => entry.title,
-						component: (entry as TabEntry).component,
-					})
-				: registerSlot("settings.section", {
-						id: prefixed(entry.id),
-						order: entry.order ?? 1000,
-						icon: Puzzle,
-						title: () => entry.title,
-						description: () => (entry as SectionEntry).description ?? "",
-						component: (entry as SectionEntry).component,
-					});
+	/** Composer entries render only where the composer's session declared this extension's client. */
+	const composerComponent = (Component: React.ComponentType<ComposerSlotProps>) =>
+		function ExtensionComposerEntry({ session }: { session: SessionState }) {
+			if (!session.extensionClients?.[namespace]) return null;
+			return React.createElement(Component, { sessionId: session.sessionId });
+		};
+	const register = (slot: string, entry: TabEntry | SectionEntry | ComposerEntry) => {
+		let dispose: () => void;
+		switch (slot) {
+			case "sidePanel.tab":
+				dispose = registerSlot("sidePanel.tab", {
+					id: prefixed(entry.id),
+					order: entry.order ?? 100,
+					icon: Puzzle,
+					title: () => (entry as TabEntry).title,
+					component: (entry as TabEntry).component,
+				});
+				break;
+			case "settings.section":
+				dispose = registerSlot("settings.section", {
+					id: prefixed(entry.id),
+					order: entry.order ?? 1000,
+					icon: Puzzle,
+					title: () => (entry as SectionEntry).title,
+					description: () => (entry as SectionEntry).description ?? "",
+					component: (entry as SectionEntry).component,
+				});
+				break;
+			case "composer.action":
+			case "composer.status":
+				dispose = registerSlot(slot, {
+					id: prefixed(entry.id),
+					order: entry.order ?? 100,
+					component: composerComponent((entry as ComposerEntry).component),
+				});
+				break;
+			default:
+				throw new Error(`Unknown slot: ${slot}`);
+		}
 		track(dispose);
 		return dispose;
 	};

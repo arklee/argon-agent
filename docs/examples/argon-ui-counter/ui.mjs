@@ -51,6 +51,29 @@ export default function activate(host) {
 		);
 	}
 
+	// Composer entries get { sessionId } and appear only in sessions that loaded this extension.
+	function CounterButton() {
+		const state = host.useExtensionState();
+		const increment = () => host.call("increment").catch((error) => host.notify("error", error.message));
+		return h(
+			ui.Button,
+			{ variant: "ghost", size: "xs", className: "h-7 rounded-full px-2.5 text-xs", onClick: increment },
+			`+1 (${state?.count ?? 0})`,
+		);
+	}
+
+	function CounterStatus() {
+		const state = host.useExtensionState();
+		if (!state?.count) return null;
+		return h(
+			"div",
+			{ className: "rounded-lg border px-3 py-1.5 text-xs text-muted-foreground" },
+			`Counter is at ${state.count}`,
+		);
+	}
+
+	host.registerSlot("composer.action", { id: "counter", component: CounterButton });
+	host.registerSlot("composer.status", { id: "counter", component: CounterStatus });
 	host.registerSlot("sidePanel.tab", { id: "counter", title: "Counter", component: CounterTab });
 	host.registerSlot("settings.section", {
 		id: "counter",

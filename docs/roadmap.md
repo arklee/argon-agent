@@ -335,7 +335,8 @@
 
 ## 扩展的 GUI 插槽（设计见 decisions D28，作者文档见 extension-ui.md）
 
-- [x] S1 前端 slot 注册表（`packages/web/src/slots/`）与第一批 slot：`settings.section`、`sidePanel.tab`、`composer.status`、`composer.action`、`chat.header.action`、`tool.renderer`
+- [x] S1 前端 slot 注册表（`packages/web/src/slots/`）。已实现 `sidePanel.tab`、`settings.section`、`composer.status`、`composer.action`；D28 规划的 `chat.header.action`、`tool.renderer` 还没做
+- [x] `composer.action` / `composer.status` 开放给受信模块（宿主 API v1 新增，组件收到 `{ sessionId }`，只在加载了该扩展的会话里显示）
 - [x] S2 backend 在会话状态里报告已加载的扩展 id（`loadedExtensions` / `extensions_loaded`，经 reducer 同步）
 - [x] S3 内置功能迁移为内置 client 模块并绑定归属：右侧面板四个 tab、设置页 MCP / Subagents 分节（`web/src/slots/builtin.tsx`）；2026-12-01 浏览器实测隐藏与排序。目前只实现了 `sidePanel.tab` / `settings.section` 两个 slot，其余随 S4 按需加
 - [x] S4 扩展通道：`extensions.call`、`extension_event`、`extensionStates`、能力 `ui.extensions`
@@ -345,6 +346,20 @@
 - [ ] 扩展只能使用应用已用到的 Tailwind 类；以后考虑给宿主 API 提供样式原语或允许扩展注入 CSS
 - [x] 侧栏 tab 栏放不下时切换为紧凑模式（只显示图标，选中的 tab 保留标题，悬停显示名称）
 - [x] 扩展的设置页由任一已加载会话提供（优先当前会话）；完全没有已加载会话时仍不显示，以后考虑全局声明
+
+## 扩展编写 skill（设计见 decisions D36）
+
+- [x] `composer.action` / `composer.status` 开放给第三方扩展（见上一节）
+- [ ] 宿主 API `composer.insertText` / `setText` / `getText`
+- [ ] `extensions.call` 大小上限，大的二进制复用分块上传
+- [ ] 桌面版放行麦克风权限；iframe 模式下不显示需要麦克风的入口
+- [ ] `argon-extension.d.ts`（`argon:ui:*` payload 与宿主 API 类型），随 backend 发布
+- [ ] 重载扩展并返回结果的工具：加载错误、`loadedExtensions` / `extensionClients` 登记情况、前端激活与渲染报错回传
+- [ ] 子代理预设校验（frontmatter、模型名、工具名）
+- [ ] 写入扩展 / agent 目录时单独审批（auto 模式下也一样），重载需用户同意
+- [ ] 三个内置 skill（扩展编写、子代理预设、改造现有扩展），接入全局扩展开关；子代理预设 skill 按 `subagents.customize` 注册
+- [ ] 验收冒烟：写一个计数器侧栏 tab；给一个用 SettingsList 的示例扩展加设置页；写一个只读审查子代理；给语音输入扩展加输入框按钮（含远程 backend）
+- [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
 
 ## 阶段 4：对 pi 的深度定制（按需）
 

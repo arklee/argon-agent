@@ -148,8 +148,12 @@ export default function activate(host) {
 | ------------------ | ---------------------------------------------------- | ----------------------------- |
 | `sidePanel.tab`    | `id`、`title`、`component`、`order?`                 | `{ cwd }`：当前会话的项目路径 |
 | `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无                            |
+| `composer.action`  | `id`、`component`、`order?`                          | `{ sessionId }`               |
+| `composer.status`  | `id`、`component`、`order?`                          | `{ sessionId }`               |
 
-`id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在左栏“能力”分组的末尾（内置分节的 order 决定分组，见 `SettingsDialog.tsx` 的 `groupOf`）。
+`composer.action` 是输入框左侧工具栏里的按钮，建议用 `ui.Button` 的 `variant: "ghost"`、`size: "xs"`，和内置的 plan mode 开关保持一致。`composer.status` 显示在输入框正上方，适合状态条或待处理的卡片，没有内容时返回 `null`。这两个 slot 只在输入框所属的会话加载了这个扩展时才显示，并且只在受信模块里提供，沙箱脚本的 `contributes` 不支持。
+
+`id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：输入框的两个 slot 默认 100，排在内置条目之后；侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在左栏“能力”分组的末尾（内置分节的 order 决定分组，见 `SettingsDialog.tsx` 的 `groupOf`）。
 
 已知限制：受信模块只要被任一会话加载就会注册，所以它的侧栏 tab 不会随当前会话切换。没有任何已加载会话时，设置页里不会出现扩展的分节。
 
