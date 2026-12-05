@@ -190,14 +190,14 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 									role="img"
 									aria-label={t("sidebar.statusRunning")}
 									title={t("sidebar.statusRunning")}
-									className="size-2 animate-pulse rounded-full bg-amber-500"
+									className="argon-breathe size-2 rounded-full bg-muted-foreground"
 								/>
 							) : unseenOutcome === "completed" ? (
 								<span
 									role="img"
 									aria-label={t("sidebar.statusCompleted")}
 									title={t("sidebar.statusCompleted")}
-									className="size-2 rounded-full bg-emerald-500"
+									className="size-2 rounded-full bg-blue-500 dark:bg-blue-400"
 								/>
 							) : unseenOutcome === "error" ? (
 								<span

@@ -161,6 +161,23 @@ body {
 	font-family: var(--code-font);
 }
 
+/* Running sessions breathe slowly: dim and small, then bright and full size. */
+@keyframes argon-breathe {
+	0%,
+	100% {
+		opacity: 0.35;
+		transform: scale(0.8);
+	}
+	50% {
+		opacity: 1;
+		transform: scale(1.15);
+	}
+}
+
+.argon-breathe {
+	animation: argon-breathe 2s ease-in-out infinite;
+}
+
 @keyframes argon-shimmer {
 	0% {
 		background-position: 100% 50%;
@@ -191,6 +208,10 @@ body {
 		background: none;
 		color: var(--color-muted-foreground);
 		animation: none;
+	}
+	.argon-breathe {
+		animation: none;
+		opacity: 0.7;
 	}
 }
 /* Reply headings stay close to the body size, as in chat apps (not document-sized). */
