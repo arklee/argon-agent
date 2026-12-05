@@ -2,6 +2,7 @@ import type { ModelFeatureInfo } from "@argon/shared";
 
 export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 	{
+		category: "model",
 		id: "codex-compact",
 		label: "Remote compaction",
 		description: "Compact context using Codex.",
@@ -9,6 +10,7 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		tools: [],
 	},
 	{
+		category: "model",
 		id: "codex-web-run",
 		label: "Codex web search",
 		description: "Research the web using Codex.",
@@ -16,6 +18,7 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		tools: ["web_run"],
 	},
 	{
+		category: "model",
 		id: "codex-imagegen",
 		label: "Codex image generation",
 		description: "Generate images using Codex.",
@@ -23,12 +26,22 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		tools: ["codex_imagegen"],
 	},
 	{
+		category: "model",
 		id: "web-search",
 		label: "Native web search",
 		description: "Search using a supported search model.",
 		kind: "capability",
 		tools: ["web_search", "url_context"],
 	},
+	...(
+		[
+			["subagents", "Subagents", "subagent"],
+			["todo", "Task tracking", "update_plan"],
+			["plan-mode", "Plan mode", "propose_plan"],
+			["ask", "Ask the user", "ask"],
+			["browser", "Browser", "browser"],
+		] as const
+	).map(([id, label, tool]): ModelFeatureInfo => ({ id, label, category: "core", kind: "capability", tools: [tool] })),
 ];
 export const EDIT_TOOLS = ["edit", "write", "apply_patch"] as const;
 export function toolFeature(name: string): string | undefined {
@@ -52,9 +65,11 @@ export function reconcileFeatures(options: {
 	const scope: Record<string, boolean> = {};
 	for (const feature of MODEL_FEATURES) {
 		const auto =
-			feature.id === "web-search"
-				? options.search && !(state["codex-web-run"] && !options.dedicatedSearch)
-				: options.openai;
+			feature.category === "core"
+				? feature.tools.some((name) => options.registered.includes(name))
+				: feature.id === "web-search"
+					? options.search && !(state["codex-web-run"] && !options.dedicatedSearch)
+					: options.openai;
 		scope[feature.id] = auto;
 		const registered = feature.tools.length
 			? feature.tools.some((name) => options.registered.includes(name))

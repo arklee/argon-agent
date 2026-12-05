@@ -93,7 +93,9 @@ export type Capability =
 	| "providers.accountPool"
 	| "sessions.tree"
 	| "sessions.trace"
-	| "resources.manage";
+	| "resources.manage"
+	| "profiles.templates"
+	| "onboarding";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -1378,14 +1380,22 @@ export interface AgentPresetMatch {
  * File editing tool choice (D29 revision, item 1). `apply_patch` and `edit` + `write` are never active together.
  * "auto" uses `apply_patch` when the session model is in the OpenAI scope (`openaiFeatures`), otherwise `edit`.
  */
-export type PresetEditTool = "auto" | "edit" | "apply_patch";
+export type PresetEditTool = "auto" | "edit" | "apply_patch" | "none";
+
+/**
+ * Shell tool choice (onboarding-profiles.md). Only "bash" today; open string so a later backend can offer
+ * more (D34). "none" removes the shell tool. Older backends ignore the field.
+ */
+export type PresetShellTool = "bash" | "none" | (string & {});
 
 /** Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more. */
 export type ModelFeatureId = "codex-compact" | "codex-web-run" | "codex-imagegen" | "web-search" | (string & {});
 
-/** A model-specific feature the preset reconciler controls (D29 revision, items 3–6). */
+/** A feature the preset reconciler controls (D29 revision, items 3–6; core features: onboarding-profiles.md). */
 export interface ModelFeatureInfo {
 	id: ModelFeatureId;
+	/** "model": model-specific, "auto" follows a model scope. "core": Argon built-in capability, "auto" means on. Absent = "model". */
+	category?: "model" | "core";
 	label: string;
 	description?: string;
 	/** Replacement features are yielded when a mode owns the tools; capability features keep following their scope. */
@@ -1410,6 +1420,42 @@ export interface AgentPreset {
 	editTool?: PresetEditTool;
 	/** Per-feature override; a missing id means "auto" (follow its scope). On save, a missing key keeps the stored value; send `{}` to reset. */
 	features?: Record<string, boolean>;
+	/** Default "bash". On save, a missing key keeps the stored value. */
+	shellTool?: PresetShellTool;
+	/** Template this profile was created from, and that template's version at the time (or at the last merge). */
+	templateId?: string;
+	templateVersion?: number;
+}
+
+/**
+ * A read-only starting point for creating a profile (onboarding-profiles.md). Templates are never selected by
+ * sessions directly; `presets.createFromTemplate` copies one into a user profile.
+ */
+export interface ProfileTemplateInfo {
+	id: string;
+	/** Bumped when the template's defaults change; profiles compare it with their `templateVersion`. */
+	version: number;
+	/** English fallback; the client localizes known ids. */
+	label: string;
+	description: string;
+	/** Defaults copied into the new profile (`id`, `templateId`, `templateVersion` are filled by the backend). */
+	defaults: Omit<AgentPreset, "id" | "templateId" | "templateVersion">;
+	/** Modes the user may choose when creating from this template; the first is the default. Absent = `defaults.mode` only. */
+	modeChoices?: string[];
+	/** Providers / models this template suits; onboarding pre-selects it when one of them is signed in. */
+	recommendedFor?: AgentPresetMatch;
+	/** Shown under "Advanced" (e.g. managed by extensions). */
+	advanced?: boolean;
+}
+
+/** First-run onboarding progress stored on the backend (backend-owned steps only; appearance is per client). */
+export interface OnboardingState {
+	/** Onboarding content version the user last completed or dismissed; 0 = never. */
+	version: number;
+	/** Step ids completed or skipped at the current version, e.g. "models", "profiles", "permissions", "extensions", "project". */
+	completedSteps: string[];
+	/** True once the user finished or dismissed onboarding at `version`. */
+	done: boolean;
 }
 
 /** Metadata of a tool registered in the backend, used by the preset editor's tool picker. */
@@ -1443,6 +1489,9 @@ export interface ToolPresetInfo {
 	match?: AgentPresetMatch;
 	editTool?: PresetEditTool;
 	features?: Record<string, boolean>;
+	shellTool?: PresetShellTool;
+	templateId?: string;
+	templateVersion?: number;
 }
 
 export interface StatusEntry {
@@ -1828,10 +1877,6 @@ export interface TerminalInfo {
 	rows: number;
 	/** ms since the epoch. */
 	createdAt: number;
-	owner?: "user" | "agent";
-	sessionId?: string;
-	busy?: boolean;
-	sandboxed?: boolean;
 }
 
 /**
@@ -2104,7 +2149,31 @@ export interface Methods {
 			enabled: boolean;
 			/** Model-specific features presets can override (D29 revision). Absent on older backends. */
 			features?: ModelFeatureInfo[];
+			/** Profile templates (capability "profiles.templates"). */
+			templates?: ProfileTemplateInfo[];
 		};
+	};
+	/**
+	 * Create a user profile from a template (capability "profiles.templates"). `overrides` are applied on top of the
+	 * template defaults (same merge rules as `presets.save`). The id is generated unless given and unused.
+	 * `setDefault` also makes it the global default profile (`defaultToolPreset`).
+	 */
+	"presets.createFromTemplate": {
+		params: {
+			templateId: string;
+			id?: ToolPresetId;
+			name?: string;
+			overrides?: Partial<Omit<AgentPreset, "id" | "templateId" | "templateVersion">>;
+			setDefault?: boolean;
+		};
+		result: { preset: ToolPresetInfo };
+	};
+	/** Capability "onboarding". `currentVersion` is the backend's onboarding content version. */
+	"onboarding.get": { params: Record<string, never>; result: { state: OnboardingState; currentVersion: number } };
+	/** Marks steps completed and/or finishes; `reset` starts over (used by "Run onboarding again"). */
+	"onboarding.update": {
+		params: { completeSteps?: string[]; done?: boolean; reset?: boolean };
+		result: { state: OnboardingState };
 	};
 	"presets.save": { params: { preset: AgentPreset }; result: { preset: ToolPresetInfo } };
 	"presets.delete": { params: { id: ToolPresetId }; result: Record<string, never> };

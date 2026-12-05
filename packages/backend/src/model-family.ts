@@ -3,7 +3,8 @@ export function activeToolNames(
 	current: string[],
 	options: {
 		codemode: boolean;
-		editTool?: "edit" | "apply_patch";
+		editTool?: "edit" | "apply_patch" | "none";
+		shellTool?: string;
 		registered: string[];
 		requiredTools?: readonly string[];
 		include?: readonly string[];
@@ -38,9 +39,15 @@ export function activeToolNames(
 				? registered.has("apply_patch")
 				: !registered.has("edit") && !registered.has("write");
 		for (const name of ["edit", "write", "apply_patch"]) {
-			if (registered.has(name) && (name === "apply_patch" ? patch : !patch)) active.add(name);
+			if (options.editTool !== "none" && registered.has(name) && (name === "apply_patch" ? patch : !patch))
+				active.add(name);
 			else active.delete(name);
 		}
+	}
+
+	if (options.shellTool === "none") {
+		active.delete("bash");
+		active.delete("powershell");
 	}
 
 	return [...active];

@@ -71,6 +71,9 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"toolPresets.list": "free",
 	"presets.list": "free",
 	"presets.save": "free",
+	"presets.createFromTemplate": "free",
+	"onboarding.get": "free",
+	"onboarding.update": "free",
 	"presets.delete": "free",
 	"tools.status": "free",
 	"tools.install": "free",
@@ -404,6 +407,9 @@ export function createHandlers(
 		}),
 		"presets.list": async (params) => registry.listPresets(params.sessionId),
 		"presets.save": async (params) => registry.savePreset(params.preset),
+		"presets.createFromTemplate": async (params) => registry.createPresetFromTemplate(params),
+		"onboarding.get": async () => registry.onboarding.get(),
+		"onboarding.update": async (params) => registry.onboarding.update(params),
 		"presets.delete": async (params) => {
 			await registry.deletePreset(params.id);
 			return empty;
@@ -689,7 +695,6 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	await uploads.start();
 	const instanceId = randomUUID();
 	const terminals = new TerminalManager(config.argonHome, await loadTerminalSpawn());
-	registry.setTerminals?.(terminals);
 	const handlers = createHandlers(registry, config, uploads, terminals);
 	const connections = new Set<Connection>();
 	let nextConnectionId = 1;
@@ -775,6 +780,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					instanceId,
 					capabilities: [
 						"heartbeat",
+						"profiles.templates",
+						"onboarding",
 						"packages.manage",
 						"upload.chunked",
 						"interaction.ask",

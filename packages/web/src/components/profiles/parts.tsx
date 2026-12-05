@@ -1,0 +1,316 @@
+import type { AgentModeInfo, AvailableToolInfo, ModelFeatureInfo, ProfileTemplateInfo } from "@argon/shared";
+import { Check, ShieldAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import {
+	type FeatureState,
+	featureDescription,
+	featureLabel,
+	featureState,
+	modeDescription,
+	modeLabel,
+	type ProfileDraft,
+	templateBestFor,
+	templateDescription,
+	templateLabel,
+	withFeatureState,
+} from "@/components/profiles/meta";
+import { cn } from "@/lib/utils";
+
+/** Small segmented control used by profile choices and three-state overrides. */
+export function Segmented<T extends string>({
+	value,
+	options,
+	onChange,
+	ariaLabel,
+	size = "sm",
+}: {
+	value: T;
+	options: { value: T; label: string; disabled?: boolean; tone?: "on" | "off" }[];
+	onChange: (value: T) => void;
+	ariaLabel?: string;
+	size?: "sm" | "md";
+}) {
+	return (
+		<fieldset
+			aria-label={ariaLabel}
+			className={cn("flex shrink-0 items-center rounded-md border p-0.5", size === "sm" ? "text-[11px]" : "text-xs")}
+		>
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					aria-pressed={value === option.value}
+					disabled={option.disabled}
+					onClick={() => onChange(option.value)}
+					className={cn(
+						"rounded transition-colors disabled:opacity-40",
+						size === "sm" ? "px-2 py-0.5" : "px-2.5 py-1",
+						value === option.value
+							? option.tone === "on"
+								? "bg-primary text-primary-foreground"
+								: option.tone === "off"
+									? "bg-destructive text-destructive-foreground"
+									: "bg-muted font-medium text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{option.label}
+				</button>
+			))}
+		</fieldset>
+	);
+}
+
+/** Template cards. `selected` drives checkmarks; multi-select in onboarding, single in the wizard. */
+export function TemplateCards({
+	templates,
+	selected,
+	onToggle,
+	showAdvanced = true,
+}: {
+	templates: readonly ProfileTemplateInfo[];
+	selected: readonly string[];
+	onToggle: (id: string) => void;
+	showAdvanced?: boolean;
+}) {
+	const { t } = useTranslation();
+	const main = templates.filter((tpl) => !tpl.advanced);
+	const advanced = templates.filter((tpl) => tpl.advanced);
+	const card = (tpl: ProfileTemplateInfo) => {
+		const on = selected.includes(tpl.id);
+		const bestFor = templateBestFor(tpl, t);
+		return (
+			<button
+				key={tpl.id}
+				type="button"
+				aria-pressed={on}
+				onClick={() => onToggle(tpl.id)}
+				className={cn(
+					"group relative flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors",
+					on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-foreground/30 hover:bg-muted/40",
+				)}
+			>
+				<span
+					className={cn(
+						"absolute top-3 right-3 flex size-4 items-center justify-center rounded-full border",
+						on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+					)}
+				>
+					{on && <Check className="size-3" />}
+				</span>
+				<span className="pr-6 text-sm font-medium">{templateLabel(tpl, t)}</span>
+				<span className="text-xs text-muted-foreground">{templateDescription(tpl, t)}</span>
+				{bestFor && <span className="mt-1 text-[11px] text-muted-foreground/80">{bestFor}</span>}
+			</button>
+		);
+	};
+	return (
+		<div className="space-y-3">
+			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{main.map(card)}</div>
+			{showAdvanced && advanced.length > 0 && (
+				<details className="group/adv">
+					<summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+						{t("profiles.advancedTemplates")}
+					</summary>
+					<div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">{advanced.map(card)}</div>
+				</details>
+			)}
+		</div>
+	);
+}
+
+function FieldRow({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
+	return (
+		<div className="flex items-center justify-between gap-4 py-2.5">
+			<div className="min-w-0">
+				<div className="text-sm">{label}</div>
+				{description && <div className="text-xs text-muted-foreground">{description}</div>}
+			</div>
+			{children}
+		</div>
+	);
+}
+
+/** Mode, shell tool and edit tool: the "how it works" choices (D35 item 3). */
+export function WorkModeFields({
+	draft,
+	onChange,
+	modes,
+	allowedModes,
+	tools,
+}: {
+	draft: ProfileDraft;
+	onChange: (patch: Partial<ProfileDraft>) => void;
+	modes: readonly AgentModeInfo[];
+	/** Restricts the mode choice (a template's `modeChoices`); absent = all modes. */
+	allowedModes?: readonly string[];
+	tools: readonly AvailableToolInfo[];
+}) {
+	const { t } = useTranslation();
+	const choices = allowedModes ? modes.filter((m) => allowedModes.includes(m.id)) : modes;
+	const mode = modes.find((m) => m.id === draft.mode);
+	const owns = Boolean(mode?.ownsTools);
+	const hasPatch = tools.some((tool) => tool.name === "apply_patch");
+	return (
+		<div className="divide-y">
+			{choices.length > 1 && (
+				<FieldRow label={t("profiles.fields.mode")} description={mode ? modeDescription(mode, t) : undefined}>
+					<Segmented
+						size="md"
+						ariaLabel={t("profiles.fields.mode")}
+						value={draft.mode}
+						options={choices.map((m) => ({ value: m.id, label: modeLabel(m, t) }))}
+						onChange={(value) => onChange({ mode: value })}
+					/>
+				</FieldRow>
+			)}
+			{mode?.unsandboxed && (
+				<div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+					<ShieldAlert className="mt-0.5 size-4 shrink-0" />
+					<span>{t("settings.presets.unsandboxedWarning")}</span>
+				</div>
+			)}
+			{!owns && (
+				<>
+					<FieldRow label={t("profiles.fields.shell")} description={t("profiles.fields.shellDescription")}>
+						<Segmented
+							size="md"
+							ariaLabel={t("profiles.fields.shell")}
+							value={draft.shellTool === "none" ? "none" : "bash"}
+							options={[
+								{ value: "bash", label: "bash" },
+								{ value: "none", label: t("profiles.fields.none") },
+							]}
+							onChange={(value) => onChange({ shellTool: value })}
+						/>
+					</FieldRow>
+					<FieldRow label={t("profiles.fields.editTool")} description={t("profiles.fields.editToolDescription")}>
+						<Segmented
+							size="md"
+							ariaLabel={t("profiles.fields.editTool")}
+							value={draft.editTool}
+							options={[
+								{ value: "auto", label: t("profiles.fields.auto") },
+								{ value: "edit", label: "edit + write" },
+								{ value: "apply_patch", label: "apply_patch", disabled: !hasPatch && draft.editTool !== "apply_patch" },
+								{ value: "none", label: t("profiles.fields.none") },
+							]}
+							onChange={(value) => onChange({ editTool: value })}
+						/>
+					</FieldRow>
+				</>
+			)}
+		</div>
+	);
+}
+
+/** Three-state feature overrides. `only` limits and orders the rows (e.g. the headline core features). */
+export function FeatureToggles({
+	draft,
+	onChange,
+	features,
+	only,
+	ownsTools,
+	compact,
+}: {
+	draft: ProfileDraft;
+	onChange: (patch: Partial<ProfileDraft>) => void;
+	features: readonly ModelFeatureInfo[];
+	only?: readonly string[];
+	ownsTools?: boolean;
+	compact?: boolean;
+}) {
+	const { t } = useTranslation();
+	const list = only
+		? only.map((id) => features.find((f) => f.id === id)).filter((f): f is ModelFeatureInfo => Boolean(f))
+		: features;
+	if (list.length === 0) return null;
+	return (
+		<div className="divide-y rounded-md border">
+			{list.map((feature) => {
+				const yielded = Boolean(ownsTools) && feature.kind === "replacement";
+				const description = featureDescription(feature, t);
+				const state = featureState(draft.features, feature.id);
+				const autoHint =
+					feature.category === "core"
+						? t("profiles.features.autoCore")
+						: feature.inScope === undefined
+							? t("settings.presets.featureAutoHint")
+							: feature.inScope
+								? t("settings.presets.featureAutoOn")
+								: t("settings.presets.featureAutoOff");
+				return (
+					<div key={feature.id} className="flex items-center justify-between gap-3 px-3 py-2">
+						<div className={cn("min-w-0", yielded && "opacity-60")}>
+							<div className="text-xs font-medium">{featureLabel(feature, t)}</div>
+							{!compact && description && <p className="text-[11px] text-muted-foreground">{description}</p>}
+							{!compact && (
+								<p className="text-[11px] text-muted-foreground/80">
+									{yielded ? t("settings.presets.featureYielded") : autoHint}
+								</p>
+							)}
+						</div>
+						<Segmented<FeatureState>
+							ariaLabel={featureLabel(feature, t)}
+							value={yielded ? "off" : state}
+							onChange={(next) => onChange({ features: withFeatureState(draft.features, feature.id, next) })}
+							options={[
+								{ value: "auto", label: t("settings.presets.featureState.auto"), disabled: yielded },
+								{ value: "on", label: t("settings.presets.featureState.on"), tone: "on", disabled: yielded },
+								{ value: "off", label: t("settings.presets.featureState.off"), tone: "off", disabled: yielded },
+							]}
+						/>
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
+/** Vertical step indicator shared by onboarding and the profile wizard. */
+export function StepList({
+	steps,
+	current,
+	onSelect,
+}: {
+	steps: { id: string; label: string; done?: boolean }[];
+	current: number;
+	onSelect?: (index: number) => void;
+}) {
+	return (
+		<ol className="space-y-1">
+			{steps.map((step, index) => {
+				const active = index === current;
+				return (
+					<li key={step.id}>
+						<button
+							type="button"
+							disabled={!onSelect || index > current}
+							onClick={() => onSelect?.(index)}
+							className={cn(
+								"flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors disabled:cursor-default",
+								active ? "bg-muted font-medium text-foreground" : "text-muted-foreground",
+								onSelect && index < current && "hover:text-foreground",
+							)}
+						>
+							<span
+								className={cn(
+									"flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] tabular-nums",
+									step.done || index < current
+										? "border-primary bg-primary text-primary-foreground"
+										: active
+											? "border-foreground"
+											: "border-muted-foreground/40",
+								)}
+							>
+								{step.done || index < current ? <Check className="size-3" /> : index + 1}
+							</span>
+							<span className="truncate">{step.label}</span>
+						</button>
+					</li>
+				);
+			})}
+		</ol>
+	);
+}

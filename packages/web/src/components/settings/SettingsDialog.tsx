@@ -26,6 +26,7 @@ import {
 import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { ModelCombobox } from "@/components/ModelCombobox";
+import { resetAppearanceOnboarding } from "@/components/Onboarding";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { AgentEnvironmentRows } from "@/components/settings/AgentEnvironmentRows";
 import { ArchivedSection } from "@/components/settings/ArchivedSection";
@@ -393,7 +394,7 @@ function EnabledModels() {
 }
 
 /** One font role: a family (any installed font, with suggestions) and a size in px, applied as you type. */
-function FontInput({ role }: { role: FontRole }) {
+export function FontInput({ role }: { role: FontRole }) {
 	const { t } = useTranslation();
 	const [pref, setPref] = useState(() => getFonts()[role]);
 	const [sizeDraft, setSizeDraft] = useState(String(pref.size));
@@ -1049,8 +1050,24 @@ function PermissionsSection() {
 function AboutSection() {
 	const { t } = useTranslation();
 	const environment = useApp((s) => s.environment);
+	const updateOnboarding = useApp((s) => s.updateOnboarding);
 	return (
 		<>
+			<Group title={t("settings.about.onboarding")}>
+				<Row label={t("settings.about.rerunOnboarding")} description={t("settings.about.rerunOnboardingDescription")}>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => {
+							resetAppearanceOnboarding();
+							void updateOnboarding({ reset: true });
+							useSettings.getState().close();
+						}}
+					>
+						{t("settings.about.rerunOnboardingAction")}
+					</Button>
+				</Row>
+			</Group>
 			<DesktopUpdatesGroup />
 			{environment && (
 				<Group title={t("settings.about.backend")}>

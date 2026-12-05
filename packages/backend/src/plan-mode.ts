@@ -284,24 +284,14 @@ export function createPlanModeExtension(host: () => PlanModeHost): InlineExtensi
 						reason: `Blocked by Plan Mode: "${event.toolName}" is disabled in read-only Plan Mode. Use read-only tools and propose_plan instead.`,
 					};
 				}
-				if (event.toolName === "bash" || event.toolName === "exec_command") {
-					const input = event.input as { command?: unknown; cmd?: unknown } | undefined;
-					const command =
-						typeof input?.cmd === "string" ? input.cmd : typeof input?.command === "string" ? input.command : "";
+				if (event.toolName === "bash") {
+					const input = event.input as { command?: unknown } | undefined;
+					const command = typeof input?.command === "string" ? input.command : "";
 					if (!isReadOnlyPlanCommand(command)) {
 						return {
 							block: true,
 							reason:
 								"Blocked by Plan Mode: only strictly read-only inspection commands are allowed while in Plan Mode.",
-						};
-					}
-				}
-				if (event.toolName === "write_stdin") {
-					const chars = (event.input as { chars?: unknown } | undefined)?.chars;
-					if (typeof chars === "string" && chars.length > 0 && chars !== "\x03") {
-						return {
-							block: true,
-							reason: "Blocked by Plan Mode: sending interactive input is disabled while in Plan Mode.",
 						};
 					}
 				}

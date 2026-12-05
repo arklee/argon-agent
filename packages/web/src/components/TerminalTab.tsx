@@ -2,7 +2,7 @@ import type { TerminalInfo } from "@argon/shared";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { Bot, MessageSquarePlus, Plus, X } from "lucide-react";
+import { MessageSquarePlus, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -104,11 +104,9 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 									onAuxClick={(e) => {
 										if (e.button === 1) void close(x.terminalId);
 									}}
-									className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-3"
+									className="h-full min-w-0 truncate pr-1 pl-3"
 								>
-									{x.owner === "agent" && <Bot className="size-3.5 shrink-0 text-primary" />}
-									<span className="truncate">{title}</span>
-									{x.busy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
+									{title}
 								</button>
 								<button
 									type="button"

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
 	AgentModeInfo,
@@ -6,23 +6,19 @@ import type {
 	AgentPresetMatch,
 	AgentPresetPrompt,
 	AgentPresetTools,
+	MethodParams,
 	ModePromptSlot,
 	ToolPresetInfo,
 } from "@argon/shared";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
+import { DEFAULT_PREAMBLE_TEXT, PROFILE_TEMPLATES } from "./profile-templates.ts";
 import { RequestError } from "./request-error.ts";
 
 export interface ToolPreset extends ToolPresetInfo {
 	codemodeMode?: "on" | "only";
 }
 
-export const DEFAULT_PREAMBLE_TEXT = [
-	"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
-	"",
-	"Guidelines:",
-	"- Be concise in your responses",
-	"- Show file paths clearly when working with files",
-].join("\n");
+export { DEFAULT_PREAMBLE_TEXT } from "./profile-templates.ts";
 
 export const STANDARD_PROMPT_SLOTS: readonly ModePromptSlot[] = [
 	{
@@ -139,6 +135,9 @@ function toPresetInfo(preset: ToolPreset): ToolPresetInfo {
 		...(preset.tools !== undefined ? { tools: preset.tools } : {}),
 		...(preset.editTool ? { editTool: preset.editTool } : {}),
 		...(preset.features ? { features: preset.features } : {}),
+		...(preset.shellTool !== undefined ? { shellTool: preset.shellTool } : {}),
+		...(preset.templateId !== undefined ? { templateId: preset.templateId } : {}),
+		...(preset.templateVersion !== undefined ? { templateVersion: preset.templateVersion } : {}),
 		...(preset.match !== undefined ? { match: preset.match } : {}),
 	};
 	return info;
@@ -203,13 +202,18 @@ export function sanitizeAgentPreset(raw: unknown): AgentPreset | undefined {
 	const mode = typeof obj.mode === "string" ? obj.mode.trim() : "";
 	if (!id || !PRESET_ID_RE.test(id) || BUILTIN_IDS.has(id) || !name || !mode) return undefined;
 	const preset: AgentPreset = { id, name, mode };
+	if (typeof obj.shellTool === "string") preset.shellTool = obj.shellTool;
+	if (typeof obj.templateId === "string") preset.templateId = obj.templateId;
+	if (typeof obj.templateVersion === "number" && Number.isInteger(obj.templateVersion) && obj.templateVersion > 0)
+		preset.templateVersion = obj.templateVersion;
 	if (typeof obj.description === "string" && obj.description.trim()) preset.description = obj.description.trim();
 	const prompt = sanitizePrompt(obj.prompt);
 	if (prompt) preset.prompt = prompt;
 	const tools = sanitizeTools(obj.tools);
 	const include = tools?.include ?? [];
 	const exclude = tools?.exclude ?? [];
-	if (obj.editTool === "edit" || obj.editTool === "apply_patch") preset.editTool = obj.editTool;
+	if (obj.editTool === "edit" || obj.editTool === "apply_patch" || obj.editTool === "none")
+		preset.editTool = obj.editTool;
 	else if (!("editTool" in obj)) {
 		if (include.includes("apply_patch")) preset.editTool = "apply_patch";
 		else if (exclude.includes("apply_patch") || include.some((name) => name === "edit" || name === "write"))
@@ -250,6 +254,9 @@ export function presetToToolPreset(preset: AgentPreset, modes: readonly AgentMod
 		...(preset.tools ? { tools: preset.tools } : {}),
 		...(preset.editTool ? { editTool: preset.editTool } : {}),
 		...(preset.features ? { features: preset.features } : {}),
+		...(preset.shellTool !== undefined ? { shellTool: preset.shellTool } : {}),
+		...(preset.templateId !== undefined ? { templateId: preset.templateId } : {}),
+		...(preset.templateVersion !== undefined ? { templateVersion: preset.templateVersion } : {}),
 		...(preset.match ? { match: preset.match } : {}),
 	};
 }
@@ -339,10 +346,38 @@ export class PresetStore {
 		const stored = this.userPresets.get(id);
 		const preset = sanitizeAgentPreset({
 			...input,
+			templateId: stored?.templateId,
+			templateVersion: stored?.templateVersion,
+			...(!Object.hasOwn(input, "shellTool") && stored?.shellTool !== undefined ? { shellTool: stored.shellTool } : {}),
 			...(!Object.hasOwn(input, "editTool") && stored?.editTool ? { editTool: stored.editTool } : {}),
 			...(!Object.hasOwn(input, "features") && stored?.features ? { features: stored.features } : {}),
 		});
 		if (!preset) throw new RequestError("bad_request", "Preset requires a valid id, name, and mode");
+		this.userPresets.set(preset.id, preset);
+		await this.persist();
+		return toPresetInfo(presetToToolPreset(preset, modes));
+	}
+
+	async createFromTemplate(
+		params: MethodParams<"presets.createFromTemplate">,
+		modes: readonly AgentModeInfo[] = BUILTIN_MODES,
+	): Promise<ToolPresetInfo> {
+		const template = PROFILE_TEMPLATES.find((item) => item.id === params.templateId);
+		if (!template) throw new RequestError("not_found", `Unknown profile template: ${params.templateId}`);
+		const input = { ...structuredClone(template.defaults), ...params.overrides };
+		input.name = params.name ?? params.overrides?.name ?? template.label;
+		if (!(template.modeChoices ?? [template.defaults.mode]).includes(input.mode))
+			throw new RequestError("bad_request", `Mode ${input.mode} is not allowed for template ${template.id}`);
+		const stem =
+			input.name
+				.toLowerCase()
+				.replace(/[^a-z0-9_-]+/g, "-")
+				.replace(/^-+|-+$/g, "")
+				.slice(0, 56) || "profile";
+		let id = params.id && !this.find(params.id) ? params.id : stem;
+		for (let suffix = 2; this.find(id); suffix++) id = `${stem}-${suffix}`;
+		const preset = sanitizeAgentPreset({ ...input, id, templateId: template.id, templateVersion: template.version });
+		if (!preset) throw new RequestError("bad_request", "Profile requires a valid id, name, and mode");
 		this.userPresets.set(preset.id, preset);
 		await this.persist();
 		return toPresetInfo(presetToToolPreset(preset, modes));
@@ -362,7 +397,8 @@ export class PresetStore {
 		const payload = `${JSON.stringify({ presets: [...this.userPresets.values()] }, null, 2)}\n`;
 		const write = this.writes.then(async () => {
 			await mkdir(dirname(this.path), { recursive: true });
-			await writeFile(this.path, payload, "utf8");
+			await writeFile(`${this.path}.tmp`, payload, "utf8");
+			await rename(`${this.path}.tmp`, this.path);
 		});
 		this.writes = write.catch(() => {});
 		await write;

@@ -8,6 +8,7 @@ import { ConnectScreen } from "@/components/ConnectScreen";
 import { DesktopUpdateDialog } from "@/components/DesktopUpdateDialog";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { Onboarding } from "@/components/Onboarding";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { RuntimeUpdateBanner } from "@/components/RuntimeInstall";
 import { Sidebar, SidebarToggle } from "@/components/Sidebar";
@@ -127,6 +128,7 @@ function Shell() {
 	return (
 		<div className="flex h-full">
 			<KeyboardShortcuts />
+			<Onboarding />
 			<SettingsDialog />
 			<AddProjectDialog />
 			{desktopConnections && (

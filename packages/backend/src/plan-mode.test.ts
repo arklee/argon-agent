@@ -72,8 +72,8 @@ describe("builtin:plan-mode", () => {
 		expect(h.callTool("write", { path: "a.ts" })?.block).toBe(true);
 		expect(h.callTool("apply_patch", { input: "..." })?.block).toBe(true);
 		expect(h.callTool("update_plan", { plan: [] })?.block).toBe(true);
-		expect(h.callTool("exec_command", { cmd: "npm install foo" })?.block).toBe(true);
-		expect(h.callTool("exec_command", { cmd: "git status" })).toBeUndefined();
+		expect(h.callTool("bash", { command: "npm install foo" })?.block).toBe(true);
+		expect(h.callTool("bash", { command: "git status" })).toBeUndefined();
 		expect(h.callTool("read", { path: "a.ts" })).toBeUndefined();
 	});
 

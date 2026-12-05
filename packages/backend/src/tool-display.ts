@@ -31,17 +31,6 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			if (command) return { kind: "shell", title, command, summary: command.split(/\r\n?|\n/, 1)[0] };
 			break;
 		}
-		case "exec_command": {
-			const command = stringArg(args.cmd);
-			if (command) return { kind: "shell", title, command, summary: command.split(/\r\n?|\n/, 1)[0] };
-			break;
-		}
-		case "write_stdin": {
-			const terminalId = stringArg(args.terminal_id);
-			const chars = stringArg(args.chars);
-			const summary = chars ? `${terminalId ?? "terminal"}: ${chars.split(/\r\n?|\n/, 1)[0]}` : (terminalId ?? "");
-			return { kind: "shell", title, command: chars ?? "", summary: summary.slice(0, 160) };
-		}
 		case "web_run": {
 			const operations = ["search_query", "image_query", "open", "click", "find"];
 			const summary = operations

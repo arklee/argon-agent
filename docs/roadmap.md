@@ -356,6 +356,16 @@
 - [x] 放宽子代理额外权限：Explore/Plan 支持只读 bash；移除子代理专属 Git/状态路径硬拦截；不再硬禁嵌套委派，改用提示词约束，保留角色工具范围、显式 deny 与正常审批/沙箱
 - [ ] Argon 专属工具（customTools）：例如在 GUI 中预览文件、打开浏览器预览
 
+## Profile 与首次启动引导（设计见 decisions D35，细节见 onboarding-profiles.md）
+
+- [x] backend：六个模板、`presets.createFromTemplate`、`shellTool` / `editTool: "none"`、核心功能开关（子代理、todo、plan mode、ask、浏览器）、onboarding 状态与老用户迁移
+- [x] web：设置页 Profile 列表 / 新建向导 / 分标签编辑器（逐个工具开关、与模板差异标记）
+- [x] web：首次启动引导（欢迎、外观带预览、模型、Profile、权限、扩展、项目、完成），设置 → 关于 可重新运行
+- [x] 浏览器实测（2026-12-05，新 `ARGON_HOME`）：引导全流程、断点续走、创建两个 Profile 并设默认、编辑器工具开关保存、向导按模板限制模式
+- [ ] 实测老用户升级后不弹引导；实测模型登录后的模板推荐
+- [ ] 模板升级的"查看差异并合并"界面（目前只显示"模板有更新"）
+- [ ] `exec_command` 作为 `shellTool` 新取值恢复（先满足 D34 的条件）
+
 ## 技术债与已知问题
 
 - [x] 浏览器 controller 每次工具使用检测连接配置变化，等待旧操作完成并关闭后重建；配置不变复用，关闭与会话 shutdown 串行清理（含针对性生命周期测试）。

@@ -51,7 +51,6 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
 	"todo",
 	"plan-mode",
-	"interactive-shell",
 	"browser",
 	"web-search",
 	"subagent",

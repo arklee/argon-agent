@@ -34,6 +34,7 @@ afterEach(async () => {
 });
 
 async function setup() {
+	vi.mocked(listSessionFiles).mockResolvedValue([]);
 	home = mkdtempSync(join(tmpdir(), "argon-registry-"));
 	vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", join(home, "sessions"));
 	vi.spyOn(ModelRuntime, "create").mockResolvedValue({
@@ -234,7 +235,8 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 it("lists feature metadata and marks fallback edit tools without a session", async () => {
 	await setup();
 	const result = registry!.listPresets();
-	expect(result.features).toHaveLength(4);
+	expect(result.features).toHaveLength(9);
+	expect(result.features?.filter((feature) => feature.category === "core")).toHaveLength(5);
 	expect(result.features?.every((feature) => feature.inScope === undefined)).toBe(true);
 	for (const name of ["edit", "write", "apply_patch"])
 		expect(result.tools?.find((tool) => tool.name === name)?.feature).toBe("edit");

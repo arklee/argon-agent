@@ -386,6 +386,14 @@ body {
 }
 
 /* Desktop window controls overlay the app's existing 48px header row. */
+:root[data-window-chrome] .window-onboarding-drag {
+	-webkit-app-region: drag;
+	user-select: none;
+}
+:root[data-window-chrome] .window-onboarding-drag [role="dialog"] {
+	-webkit-app-region: no-drag;
+	user-select: text;
+}
 .window-drag-strip {
 	display: none;
 }

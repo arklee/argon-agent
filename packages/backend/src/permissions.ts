@@ -46,7 +46,7 @@ export function createPermissionExtension(host: PermissionHost): InlineExtension
 
 export function isUnsandboxedBash(check: Pick<ToolCallCheck, "toolName" | "input">): boolean {
 	return (
-		(check.toolName === "bash" || check.toolName === "exec_command") &&
+		check.toolName === "bash" &&
 		(check.input as { dangerouslyDisableSandbox?: unknown } | undefined)?.dangerouslyDisableSandbox === true
 	);
 }

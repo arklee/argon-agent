@@ -73,7 +73,6 @@ import { displayHints, ExtensionRenderer } from "./extension-render.ts";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { InteractionBroker } from "./interactions.ts";
-import { createInteractiveShellExtension } from "./interactive-shell.ts";
 import { createLogger } from "./log.ts";
 
 const log = createLogger("session");
@@ -110,7 +109,6 @@ import {
 } from "./subagent/index.ts";
 import { resolveMentionTarget } from "./subagent/mention.ts";
 import { runSubagent, type SingleSubagentResult } from "./subagent/runner.ts";
-import type { TerminalManager } from "./terminals.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 import { type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
@@ -173,7 +171,6 @@ export interface ManagedSessionDeps {
 	/** User-defined and built-in agent presets (decisions D29). */
 	presetStore?: PresetStore;
 	extensionConfig?: ExtensionConfigStore;
-	getTerminals?: () => TerminalManager | undefined;
 	/** `extensions`: the user-level extensions pi loads before trust is known (for the `project_trust` event). */
 	resolveProjectTrust(
 		cwd: string,
@@ -289,7 +286,6 @@ export class ManagedSession {
 	private readonly mentionQueue: Array<{ text: string; start: () => void }> = [];
 	private readonly extensionIds: Map<string, string>;
 	private readonly traceStore: SessionTraceStore;
-	private readonly getTerminals?: () => TerminalManager | undefined;
 	private pendingTrace: RawTraceCapture | undefined;
 
 	private constructor(
@@ -312,7 +308,6 @@ export class ManagedSession {
 			modeRegistry?: ModeRegistry;
 			presetStore?: PresetStore;
 			tracesDir?: string;
-			getTerminals?: () => TerminalManager | undefined;
 		} = {},
 	) {
 		const session = runtime.session;
@@ -320,7 +315,6 @@ export class ManagedSession {
 		this.extensionIds = options.extensionIds ?? new Map();
 		this.modeRegistry = options.modeRegistry ?? new ModeRegistry();
 		this.presetStore = options.presetStore;
-		this.getTerminals = options.getTerminals;
 		this.traceStore = new SessionTraceStore(
 			options.tracesDir ? join(options.tracesDir, `${session.sessionId}.jsonl`) : undefined,
 		);
@@ -441,12 +435,7 @@ export class ManagedSession {
 			const subagentExtensionFilter = subagentConfig
 				? (resource: { path: string; enabled: boolean }) => {
 						const lower = resource.path.toLowerCase();
-						if (
-							lower === "builtin:ask" ||
-							lower === "builtin:todo" ||
-							lower === "builtin:plan-mode" ||
-							lower === "builtin:interactive-shell"
-						) {
+						if (lower === "builtin:ask" || lower === "builtin:todo" || lower === "builtin:plan-mode") {
 							return false;
 						}
 						if (subagentConfig.enableExtensions === false) return false;
@@ -598,21 +587,6 @@ export class ManagedSession {
 											},
 										};
 									}),
-									createInteractiveShellExtension({
-										getTerminals: () => deps.getTerminals?.(),
-										mode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
-										settings: deps.settings,
-										cwd,
-										session: () => {
-											if (!self) throw new Error("Session not ready");
-											return {
-												id: self.state.sessionId,
-												cwd: self.state.cwd,
-												broker: self.broker,
-												allowedDomains: self.networkAllowedDomains,
-											};
-										},
-									}),
 								]
 							: []),
 						...(parentSubagentExtension ? [parentSubagentExtension] : []),
@@ -733,7 +707,6 @@ export class ManagedSession {
 				modeRegistry,
 				presetStore: deps.presetStore,
 				tracesDir: deps.tracesDir,
-				getTerminals: deps.getTerminals,
 			},
 		);
 		self = managed;
@@ -769,9 +742,9 @@ export class ManagedSession {
 						.getAllTools()
 						.map((tool) => tool.name)
 						.filter((name) => {
-							const feature = toolFeature(name);
-							// An allowlist may narrow capabilities, but cannot reactivate a feature the reconciler disabled.
-							return allowed.has(name) && (!feature || feature === "edit" || reconciled.has(name));
+							const controlled = toolFeature(name) || name === "bash" || name === "powershell";
+							// An allowlist may narrow tools, but cannot reactivate a reconciled feature, editor, or shell.
+							return allowed.has(name) && (!controlled || reconciled.has(name));
 						}),
 				);
 			}
@@ -1650,7 +1623,7 @@ export class ManagedSession {
 		const include = preset.tools?.include ?? [];
 		const exclude = preset.tools?.exclude ?? [];
 		const editTool = preset.editTool && preset.editTool !== "auto" ? preset.editTool : openai ? "apply_patch" : "edit";
-		if (managed) {
+		if (managed && editTool !== "none") {
 			const chosenAvailable =
 				editTool === "apply_patch"
 					? registered.includes("apply_patch")
@@ -1669,6 +1642,9 @@ export class ManagedSession {
 			}
 		}
 
+		if (managed && preset.shellTool !== undefined && !["bash", "none"].includes(preset.shellTool))
+			log.warn(`Unknown shell tool "${preset.shellTool}"; using bash`);
+
 		const baselineActive = new Set(active);
 		for (const name of this.presetRemovedTools) if (registered.includes(name)) baselineActive.add(name);
 		for (const name of this.presetAddedTools) baselineActive.delete(name);
@@ -1677,6 +1653,7 @@ export class ManagedSession {
 			? activeToolNames(active, {
 					codemode: preset.codemodeMode !== undefined,
 					editTool,
+					shellTool: preset.shellTool,
 					registered,
 					requiredTools: nextMode?.requiredTools,
 					include,
@@ -1687,9 +1664,6 @@ export class ManagedSession {
 			: [...active];
 		this.resolvedEditTools = next.filter((name) => EDIT_TOOLS.some((tool) => tool === name));
 		const nextSet = new Set(next);
-		if (managed && nextSet.has("exec_command") && !include.includes("bash")) {
-			nextSet.delete("bash");
-		}
 		for (const feature of MODEL_FEATURES)
 			for (const name of feature.tools) {
 				if (
@@ -1707,6 +1681,8 @@ export class ManagedSession {
 			for (const name of include)
 				if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
 			for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
+			if (preset.shellTool === "none")
+				for (const name of ["bash", "powershell"]) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
 		}
 		if (next.length !== active.length || next.some((name, index) => name !== active[index]))
 			this.session.setActiveToolsByName(next);
@@ -1922,7 +1898,6 @@ export class ManagedSession {
 		await this.mentionWork;
 		this.clearDisplayCache();
 		if (this.settings) sandboxFor(this.settings).attribution.forget(this.state.sessionId);
-		this.getTerminals?.()?.closeSessionAgentTerminals(this.state.sessionId);
 		this.broker.cancelAll();
 		this.disposeWidgets();
 		this.unsubscribe?.();
@@ -2550,23 +2525,15 @@ export class ManagedSession {
 								(file) => policy.canWrite(file.path) && (!file.movePath || policy.canWrite(file.movePath)),
 							),
 					)
-				: check.toolName === "bash" || check.toolName === "exec_command"
+				: check.toolName === "bash"
 					? !unsandboxed
-					: check.toolName === "write_stdin"
-						? (() => {
-								const tid = (check.input as { terminal_id?: unknown } | undefined)?.terminal_id;
-								return (
-									typeof tid === "string" &&
-									this.getTerminals?.()?.getTerminalInfo(tid)?.sessionId === this.state.sessionId
-								);
-							})()
-						: READ_ONLY_TOOLS.has(check.toolName)
-							? policy.canRead(safePath, check.toolName === "grep" || check.toolName === "find")
-							: isReadOnlyBrowserCall(check.toolName, check.input)
-								? true
-								: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
-									typeof path === "string" &&
-									policy.canWrite(path);
+					: READ_ONLY_TOOLS.has(check.toolName)
+						? policy.canRead(safePath, check.toolName === "grep" || check.toolName === "find")
+						: isReadOnlyBrowserCall(check.toolName, check.input)
+							? true
+							: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
+								typeof path === "string" &&
+								policy.canWrite(path);
 		if (safeBuiltin || (unsandboxed ? this.unsandboxedBashAllowed : this.sessionAllowedTools.has(check.toolName))) {
 			return { allow: true, waited: false };
 		}
@@ -2860,13 +2827,7 @@ export class ManagedSession {
 					this.renderToolView(event.toolCallId, "result");
 				}
 				const { output, imageCount } = toolResultOutput(event.result);
-				let display = subagentDisplayFromResult(event.result);
-				const detailsTerminalId = (event.result as { details?: { terminalId?: unknown } } | undefined)?.details
-					?.terminalId;
-				const existingDisplay = this.state.tools[event.toolCallId]?.display;
-				if (!display && typeof detailsTerminalId === "string" && existingDisplay?.kind === "shell") {
-					display = { ...existingDisplay, terminalId: detailsTerminalId };
-				}
+				const display = subagentDisplayFromResult(event.result);
 				this.emit({
 					type: "tool_ended",
 					toolCallId: event.toolCallId,

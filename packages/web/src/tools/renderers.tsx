@@ -4,17 +4,7 @@
  */
 
 import type { FileDiff, SubagentRunItem, ToolDisplay } from "@argon/shared";
-import {
-	AlertCircle,
-	CheckCircle2,
-	ChevronRight,
-	Clock,
-	Globe,
-	ImageIcon,
-	Loader2,
-	SquareTerminal,
-	XCircle,
-} from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronRight, Clock, Globe, ImageIcon, Loader2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SubagentRunBadge } from "@/components/AgentBadge";
@@ -158,30 +148,6 @@ function ShellInline({ view, open }: { view: ToolView; open?: boolean }) {
 	);
 }
 
-function OpenInTerminal({ view }: { view: ToolView }) {
-	const { t } = useTranslation();
-	const cwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
-	const display = view.display as DisplayOf<"shell">;
-	const terminalId = display.terminalId;
-	if (!terminalId || !cwd) return null;
-	return (
-		<div className="mt-1.5 flex justify-end">
-			<button
-				type="button"
-				onClick={() => {
-					const panel = useSidePanel.getState();
-					panel.setActiveTerminal(cwd, terminalId);
-					panel.show("terminal");
-				}}
-				className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-			>
-				<SquareTerminal className="size-3" />
-				<span>{t("terminal.openInTerminal")}</span>
-			</button>
-		</div>
-	);
-}
-
 registerKindRenderer("shell", {
 	Inline: ShellInline,
 	Body: ({ view }) => {
@@ -191,7 +157,6 @@ registerKindRenderer("shell", {
 			<>
 				{showCommand && command && <ShellCommand command={command} />}
 				<Output view={view} />
-				<OpenInTerminal view={view} />
 			</>
 		);
 	},

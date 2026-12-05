@@ -18,10 +18,13 @@ import {
 	type InteractionResponse,
 	type McpAction,
 	type McpExposure,
+	type Methods,
 	type ModelFeatureInfo,
 	type ModelInfo,
 	type ModelRef,
+	type OnboardingState,
 	type PermissionMode,
+	type ProfileTemplateInfo,
 	type ProjectPrefs,
 	type ProjectTrustDecision,
 	SessionMirror,
@@ -100,6 +103,10 @@ interface AppState {
 	/** Model-specific features presets can override (D29 revision); empty on older backends. */
 	presetFeatures: ModelFeatureInfo[];
 	presetsEnabled: boolean;
+	/** Profile templates (D35); empty on backends without "profiles.templates". */
+	profileTemplates: ProfileTemplateInfo[];
+	/** Backend onboarding progress (D35); undefined until loaded or on backends without "onboarding". */
+	onboarding?: { state: OnboardingState; currentVersion: number };
 	openingSession: boolean;
 	mcpPanelOpen: boolean;
 
@@ -111,6 +118,12 @@ interface AppState {
 	refreshToolPresets(): Promise<void>;
 	savePreset(preset: AgentPreset): Promise<boolean>;
 	deletePreset(id: ToolPresetId): Promise<boolean>;
+	createProfileFromTemplate(
+		params: Methods["presets.createFromTemplate"]["params"],
+	): Promise<ToolPresetInfo | undefined>;
+	refreshOnboarding(): Promise<void>;
+	updateOnboarding(params: Methods["onboarding.update"]["params"]): Promise<void>;
+	hasCapability(capability: string): boolean;
 	openSession(summary: SessionSummary): Promise<void>;
 	inspectSubagentSession(sessionPath: string): Promise<SessionState | undefined>;
 	openSubagentSession(sessionPath: string): Promise<void>;
@@ -319,6 +332,8 @@ export const useApp = create<AppState>((set, get) => ({
 	availableTools: [],
 	presetFeatures: [],
 	presetsEnabled: true,
+	profileTemplates: [],
+	onboarding: undefined,
 	openingSession: false,
 	mcpPanelOpen: false,
 
@@ -396,6 +411,7 @@ export const useApp = create<AppState>((set, get) => ({
 					void get().refreshModels();
 					refreshActiveModelScope();
 					void get().refreshToolPresets();
+					void get().refreshOnboarding();
 					void get().refreshProjects();
 					void useSettings.getState().refreshTools(true);
 					void restoreLastSession(connection.environment.id);
@@ -495,6 +511,7 @@ export const useApp = create<AppState>((set, get) => ({
 				availableTools: res.tools,
 				presetFeatures: res.features ?? [],
 				presetsEnabled: res.enabled,
+				profileTemplates: res.templates ?? [],
 			});
 		} catch {
 			try {
@@ -517,6 +534,49 @@ export const useApp = create<AppState>((set, get) => ({
 			toast.error(t("notifications.save", { error: errorMessage(error) }));
 			return false;
 		}
+	},
+
+	async createProfileFromTemplate(params) {
+		if (!client) return undefined;
+		try {
+			const { preset } = await client.request("presets.createFromTemplate", params);
+			await get().refreshToolPresets();
+			if (params.setDefault) void useSettings.getState().refreshSettings();
+			return preset;
+		} catch (error) {
+			toast.error(t("notifications.save", { error: errorMessage(error) }));
+			return undefined;
+		}
+	},
+
+	async refreshOnboarding() {
+		const c = client;
+		if (!c?.hasCapability("onboarding")) {
+			set({ onboarding: undefined });
+			return;
+		}
+		try {
+			const res = await c.request("onboarding.get", {});
+			if (client === c) set({ onboarding: res });
+		} catch (error) {
+			console.warn("onboarding.get failed", error);
+		}
+	},
+
+	async updateOnboarding(params) {
+		const c = client;
+		if (!c?.hasCapability("onboarding")) return;
+		try {
+			const { state } = await c.request("onboarding.update", params);
+			const current = get().onboarding;
+			if (client === c) set({ onboarding: { state, currentVersion: current?.currentVersion ?? state.version } });
+		} catch (error) {
+			toast.error(t("notifications.save", { error: errorMessage(error) }));
+		}
+	},
+
+	hasCapability(capability) {
+		return client?.hasCapability(capability as never) ?? false;
 	},
 
 	async deletePreset(id) {

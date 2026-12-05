@@ -40,7 +40,9 @@ import { GitWatcher } from "./git.ts";
 import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
-import { MODEL_FEATURES } from "./model-features.ts";
+import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
+import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
+import { PROFILE_TEMPLATES } from "./profile-templates.ts";
 import { supportsNativeWebSearch } from "./web-search.ts";
 
 const log = createLogger("registry");
@@ -87,7 +89,6 @@ import {
 	saveUserAgent,
 	toSubagentInfo,
 } from "./subagent/index.ts";
-import type { TerminalManager } from "./terminals.ts";
 import { BUILTIN_MODES, PresetStore } from "./tool-presets.ts";
 import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 
@@ -197,18 +198,10 @@ export class SessionRegistry {
 	readonly resources: ResourcesStore;
 	readonly modelsConfig: ModelsConfigStore;
 	readonly presetStore: PresetStore;
+	readonly onboarding: OnboardingStore;
 	readonly auth: AuthFlows;
 	readonly accounts: AccountRegistry;
 	readonly accountPool: AccountPoolPicker;
-	private terminals?: TerminalManager;
-
-	setTerminals(terminals: TerminalManager): void {
-		this.terminals = terminals;
-	}
-
-	getTerminals(): TerminalManager | undefined {
-		return this.terminals;
-	}
 
 	private constructor(
 		private readonly options: RegistryOptions,
@@ -227,6 +220,7 @@ export class SessionRegistry {
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
 		this.presetStore = new PresetStore(options.argonHome);
+		this.onboarding = new OnboardingStore(options.argonHome);
 		options.settings.setPresetResolver((id) => this.presetStore.resolve(id).id);
 		this.packages = new PackageManagement(
 			options.agentDir,
@@ -498,10 +492,13 @@ export class SessionRegistry {
 						}),
 					}))
 				: rawModes;
-		const tools = session ? session.getAvailableTools() : [...FALLBACK_TOOLS];
+		const tools = session
+			? session.getAvailableTools()
+			: FALLBACK_TOOLS.map((tool) => ({ ...tool, feature: toolFeature(tool.name) }));
 		return {
 			presets: this.presetStore.list(modes),
 			features: session ? session.getModelFeatures() : [...MODEL_FEATURES],
+			templates: structuredClone([...PROFILE_TEMPLATES]),
 			modes,
 			tools,
 			enabled: this.options.settings.get().presetsEnabled !== false,
@@ -514,6 +511,15 @@ export class SessionRegistry {
 		const saved = await this.presetStore.save(preset, modes);
 		for (const open of this.sessions.values()) open.reloadPresetDefinition();
 		return { preset: saved };
+	}
+
+	async createPresetFromTemplate(
+		params: MethodParams<"presets.createFromTemplate">,
+	): Promise<MethodResult<"presets.createFromTemplate">> {
+		const session = [...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
+		const preset = await this.presetStore.createFromTemplate(params, session?.getRegisteredModes());
+		if (params.setDefault) await this.options.settings.update({ defaultToolPreset: preset.id });
+		return { preset };
 	}
 
 	async deletePreset(id: string): Promise<void> {
@@ -574,6 +580,18 @@ export class SessionRegistry {
 		});
 		const registry = new SessionRegistry(options, modelRuntime);
 		await registry.presetStore.load();
+		await registry.onboarding.load(async () => {
+			if (registry.presetStore.list().some((preset) => !preset.builtin)) return true;
+			if (await hasProviderCredentials(options.agentDir)) return true;
+			const roots = new Set([
+				join(options.agentDir, "sessions"),
+				sessionsDir(),
+				...(await registry.projectSessionDirs([])),
+			]);
+			for (const root of roots) if ((await listSessionFiles(root)).length) return true;
+			for (const path of registry.prefs.externalSessions()) if (existsSync(path)) return true;
+			return false;
+		});
 		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
 		return registry;
 	}
@@ -1047,7 +1065,6 @@ export class SessionRegistry {
 			settings: this.options.settings,
 			presetStore: this.presetStore,
 			extensionConfig: this.extensionConfig,
-			getTerminals: () => this.terminals,
 			sessionHost: this.sessionHost,
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>
 				resolveProjectTrustWithExtensions(

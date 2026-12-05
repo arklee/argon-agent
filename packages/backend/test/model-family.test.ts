@@ -24,3 +24,17 @@ it("falls back from edit to patch when only patch is registered", () => {
 		"apply_patch",
 	]);
 });
+
+it("none removes editing and shells even when explicitly included or required", () => {
+	const registered = ["read", "edit", "write", "apply_patch", "bash", "powershell"];
+	expect(
+		activeToolNames(registered, {
+			codemode: false,
+			editTool: "none",
+			shellTool: "none",
+			registered,
+			include: registered,
+			requiredTools: registered,
+		}),
+	).toEqual(["read"]);
+});

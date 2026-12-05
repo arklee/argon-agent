@@ -55,7 +55,7 @@ export interface SubagentRunItem {
  */
 export type ToolDisplay = ToolDisplayBase &
 	(
-		| { kind: "shell"; command: string; cwd?: string; terminalId?: string }
+		| { kind: "shell"; command: string; cwd?: string }
 		| { kind: "file_read"; path: string; offset?: number; limit?: number }
 		/** One entry per file, so multi-file patches fit. Diffs live in `ToolCallState.diffs`, matched by `files[].path`. */
 		| { kind: "file_change"; files: { path: string; op?: "add" | "update" | "delete" | "move"; movePath?: string }[] }
