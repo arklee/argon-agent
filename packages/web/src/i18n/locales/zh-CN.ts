@@ -1079,7 +1079,7 @@ export const zhCN = {
 			connectProvider: "连接提供方",
 			conversation: "对话",
 			defaultModel: "默认模型",
-			defaultModelDescription: "新会话使用。在项目里发过消息后，该项目的新会话改为沿用上次使用的模型。",
+			defaultModelDescription: "用于新会话。项目里新会话发出第一条消息时，会把所用模型记为该项目的默认模型。",
 			defaultThinking: "默认思考级别",
 			defaultThinkingDescription: "适用于支持推理的模型。",
 			description: "以下默认设置用于新会话。已打开的会话在重新打开前会保留原设置。",

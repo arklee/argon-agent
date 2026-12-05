@@ -93,7 +93,6 @@ import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode, SandboxPolicy } from "./sandbox-policy.ts";
-import type { ProjectLastUsed } from "./session-prefs.ts";
 import { projectSessionTree } from "./session-tree.ts";
 import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
 import {
@@ -103,7 +102,7 @@ import {
 	subagentBoundaryViolation,
 } from "./subagent/index.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
-import { findToolPreset, type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
+import { type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
 import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
 import {
@@ -208,7 +207,6 @@ export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
 export type SessionTarget =
 	| {
 			kind: "new";
-			lastUsed?: ProjectLastUsed;
 			cwd: string;
 			parentSession?: string;
 			setup?: (sessionManager: SessionManager) => Promise<void>;
@@ -606,23 +604,13 @@ export class ManagedSession {
 		const entry = sessionManager
 			.getEntries()
 			.findLast((e) => e.type === "custom" && e.customType === TOOL_PRESET_ENTRY);
-		const lastUsedPreset =
-			target.kind === "new" &&
-			!entry &&
-			!subagentConfig &&
-			deps.settings.get().presetsEnabled !== false &&
-			!deps.settings.getProject(sessionManager.getCwd()).toolPreset
-				? findToolPreset(target.lastUsed?.toolPreset, deps.presetStore, modeRegistry.list())
-				: undefined;
-		let initialPreset =
-			lastUsedPreset ??
-			resolveToolPreset(
-				subagentConfig?.parentToolPreset ??
-					(entry?.type === "custom" ? (entry.data as { preset?: unknown } | null)?.preset : undefined),
-				deps.settings.toolPresetFor(sessionManager.getCwd()),
-				deps.presetStore,
-				modeRegistry.list(),
-			);
+		let initialPreset = resolveToolPreset(
+			subagentConfig?.parentToolPreset ??
+				(entry?.type === "custom" ? (entry.data as { preset?: unknown } | null)?.preset : undefined),
+			deps.settings.toolPresetFor(sessionManager.getCwd()),
+			deps.presetStore,
+			modeRegistry.list(),
+		);
 		const runtime = await createAgentSessionRuntime(createRuntime, {
 			cwd: sessionManager.getCwd(),
 			agentDir: deps.agentDir,
@@ -633,7 +621,6 @@ export class ManagedSession {
 			target.kind === "new" &&
 			!subagentConfig &&
 			!entry &&
-			!lastUsedPreset &&
 			deps.settings.get().presetsEnabled !== false &&
 			!deps.settings.getProject(sessionManager.getCwd()).toolPreset &&
 			deps.presetStore
@@ -1076,6 +1063,13 @@ export class ManagedSession {
 		if (userEntries.some((entry) => entry.id === itemId)) return itemId;
 		const index = this.state.items.filter((item) => item.kind === "user").findIndex((item) => item.id === itemId);
 		return index === -1 ? undefined : userEntries[index]?.id;
+	}
+
+	/** Check persisted history, including messages outside the active/compacted branch. */
+	hasUserMessage(): boolean {
+		return this.session.sessionManager
+			.getEntries()
+			.some((entry) => entry.type === "message" && entry.message.role === "user");
 	}
 
 	uploadReferenceText(): string {

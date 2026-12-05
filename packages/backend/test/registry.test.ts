@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRef } from "@argon/shared";
@@ -8,6 +8,7 @@ import { ManagedSession, type SessionTarget } from "../src/managed-session.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { SessionIndex } from "../src/session-index.ts";
 import { SessionPrefs } from "../src/session-prefs.ts";
+import * as settingsFiles from "../src/settings.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { listSessionFiles, UploadsGc } from "../src/uploads-gc.ts";
 
@@ -37,7 +38,6 @@ async function setup() {
 	vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", join(home, "sessions"));
 	vi.spyOn(ModelRuntime, "create").mockResolvedValue({
 		settleCredentialWrites: async () => {},
-		getModel: () => undefined,
 	} as unknown as ModelRuntime);
 	vi.spyOn(SessionIndex.prototype, "list").mockResolvedValue([]);
 	vi.spyOn(SessionRegistry.prototype, "listProjects").mockResolvedValue([{ cwd: home }]);
@@ -231,84 +231,6 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 	expect(pick).toHaveBeenCalledTimes(1);
 });
 
-it.each(["restore", "project", "projectModel", "projectThinking", "unknown", "auth", "same"] as const)(
-	"restores project model and thinking on create: %s",
-	async (scenario) => {
-		await setup();
-		const r = registry!;
-		const ref = { provider: "base@account", id: "remembered" };
-		const state = {
-			cwd: home,
-			model: scenario === "same" ? ref : { provider: "global", id: "default" },
-			thinkingLevel: "high",
-			toolPreset: "codemode",
-			toolPresetPending: true,
-		};
-		const session = {
-			isReadOnly: false,
-			snapshot: () => ({ state }),
-			setModel: vi.fn(async (model: ModelRef) => {
-				if (scenario === "auth") throw new Error("Missing auth");
-				state.model = model;
-			}),
-			setThinkingLevel: vi.fn(),
-			dispose: vi.fn(),
-		} as unknown as ManagedSession;
-		await r.recordLastUsed({
-			isReadOnly: false,
-			snapshot: () => ({ state: { ...state, model: ref } }),
-		} as ManagedSession);
-		if (scenario === "project" || scenario === "projectModel" || scenario === "projectThinking") {
-			const { mkdirSync } = await import("node:fs");
-			mkdirSync(join(home, ".argon"));
-			writeFileSync(
-				join(home, ".argon", "settings.json"),
-				JSON.stringify({
-					defaultProvider: scenario !== "projectThinking" ? "explicit" : undefined,
-					defaultModel: scenario !== "projectThinking" ? "project" : undefined,
-					defaultThinkingLevel: scenario !== "projectModel" ? "low" : undefined,
-				}),
-			);
-		}
-		vi.spyOn(r.modelRuntime, "getModel").mockReturnValue(scenario === "unknown" ? undefined : (ref as never));
-		const load = vi.spyOn(ManagedSession, "load").mockResolvedValue(session);
-		const internal = r as unknown as {
-			register(session: ManagedSession): void;
-			withPackageResources<T>(operation: () => Promise<T>): Promise<T>;
-			loadWithResources(target: SessionTarget): Promise<ManagedSession>;
-		};
-		vi.spyOn(internal, "register").mockImplementation(() => {});
-		vi.spyOn(internal, "withPackageResources").mockImplementation(async (operation) => operation());
-		await r.create(home);
-		expect(load.mock.calls[0]?.[0]).toMatchObject({
-			kind: "new",
-			cwd: home,
-			lastUsed: { model: ref, thinkingLevel: "high", toolPreset: "codemode" },
-		});
-		if (scenario === "restore" || scenario === "auth" || scenario === "projectThinking")
-			expect(session.setModel).toHaveBeenCalledWith(ref, r.modelRuntime);
-		else expect(session.setModel).not.toHaveBeenCalled();
-		if (scenario === "project" || scenario === "projectThinking")
-			expect(session.setThinkingLevel).not.toHaveBeenCalled();
-		else expect(session.setThinkingLevel).toHaveBeenCalledWith("high");
-		if (["unknown", "auth", "project", "projectModel"].includes(scenario))
-			expect(state.model).toEqual({ provider: "global", id: "default" });
-		vi.mocked(session.setModel).mockClear();
-		vi.mocked(session.setThinkingLevel).mockClear();
-		await internal.loadWithResources({ kind: "open", sessionPath: "/existing.jsonl" });
-		await internal.loadWithResources({ kind: "subagent", config: { cwd: home } as never });
-		expect(session.setModel).not.toHaveBeenCalled();
-		expect(session.setThinkingLevel).not.toHaveBeenCalled();
-	},
-);
-
-it("never records read-only sessions", async () => {
-	await setup();
-	const snapshot = vi.fn();
-	await registry!.recordLastUsed({ isReadOnly: true, snapshot } as unknown as ManagedSession);
-	expect(snapshot).not.toHaveBeenCalled();
-});
-
 it("lists feature metadata and marks fallback edit tools without a session", async () => {
 	await setup();
 	const result = registry!.listPresets();
@@ -331,4 +253,84 @@ it("refreshes tool sets for search and preset changes but ignores the migrated l
 	} finally {
 		sessions.clear();
 	}
+});
+
+it.each([
+	"trusted",
+	"untrusted",
+	"unchanged",
+	"modelOnly",
+	"thinkingOnly",
+	"invalid",
+	"disabled",
+	"noPreset",
+	"readOnly",
+	"writeError",
+	"presetError",
+])("saves first-message choices through project settings: %s", async (scenario) => {
+	await setup();
+	const r = registry!;
+	const settings = (r as unknown as { options: { settings: ArgonSettingsStore } }).options.settings;
+	const state = {
+		cwd: home,
+		model: { provider: "base@account", id: "chosen" },
+		thinkingLevel: "high",
+		toolPreset: scenario === "noPreset" ? undefined : "classic",
+	};
+	const path = join(home, ".argon", "settings.json");
+	if (["unchanged", "modelOnly", "thinkingOnly", "invalid"].includes(scenario)) {
+		mkdirSync(join(home, ".argon"));
+		writeFileSync(
+			path,
+			scenario === "invalid"
+				? "{broken"
+				: JSON.stringify({
+						defaultProvider: state.model.provider,
+						defaultModel: scenario === "modelOnly" ? "old" : state.model.id,
+						defaultThinkingLevel: scenario === "thinkingOnly" ? "low" : "high",
+						customKey: "preserved",
+					}),
+		);
+	}
+	if (scenario === "unchanged") await settings.updateProject(home, { toolPreset: "classic" });
+	vi.spyOn(r as unknown as { isProjectTrusted(cwd: string): boolean }, "isProjectTrusted").mockReturnValue(
+		scenario !== "untrusted",
+	);
+	if (scenario === "disabled") vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), presetsEnabled: false });
+	const write = vi.spyOn(settingsFiles, "writeProjectSettings");
+	const update = vi.spyOn(settings, "updateProject");
+	if (scenario === "writeError")
+		write.mockImplementation(() => {
+			throw new Error("denied");
+		});
+	if (scenario === "presetError") update.mockRejectedValue(new Error("denied"));
+	const snapshot = vi.fn(() => ({ state }));
+	await expect(
+		r.saveProjectDefaults({ isReadOnly: scenario === "readOnly", snapshot } as unknown as ManagedSession),
+	).resolves.toBeUndefined();
+	if (scenario === "readOnly") expect(snapshot).not.toHaveBeenCalled();
+	if (["untrusted", "unchanged", "invalid", "readOnly"].includes(scenario)) expect(write).not.toHaveBeenCalled();
+	else {
+		expect(write).toHaveBeenCalledOnce();
+		expect(write).toHaveBeenCalledWith(
+			home,
+			scenario === "modelOnly"
+				? { defaultModel: state.model }
+				: scenario === "thinkingOnly"
+					? { defaultThinkingLevel: "high" }
+					: { defaultModel: state.model, defaultThinkingLevel: "high" },
+		);
+		if (scenario !== "writeError")
+			expect(settingsFiles.readProjectSettings(home, true).values).toMatchObject({
+				defaultModel: state.model,
+				defaultThinkingLevel: "high",
+			});
+	}
+	if (["disabled", "noPreset", "readOnly", "unchanged"].includes(scenario)) expect(update).not.toHaveBeenCalled();
+	else expect(update).toHaveBeenCalledWith(home, { toolPreset: "classic" });
+	if (scenario === "untrusted") {
+		expect(existsSync(path)).toBe(false);
+		expect(settings.getProject(home).toolPreset).toBe("classic");
+	}
+	if (scenario === "invalid") expect(readFileSync(path, "utf8")).toBe("{broken");
 });

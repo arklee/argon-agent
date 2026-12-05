@@ -1104,7 +1104,7 @@ export const en = {
 			conversation: "Conversation",
 			defaultModel: "Default model",
 			defaultModelDescription:
-				"Used by new sessions. Once you send a message in a project, its new sessions reuse the model you last used there.",
+				"Used by new sessions. The first message of a new session saves its model as the project's default.",
 			defaultThinking: "Default thinking level",
 			defaultThinkingDescription: "For models that support reasoning.",
 			description: "Defaults for new sessions. Open sessions keep their settings until reopened.",

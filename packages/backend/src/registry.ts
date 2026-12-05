@@ -604,19 +604,42 @@ export class SessionRegistry {
 
 	async create(
 		cwd: string,
-		options: Omit<Extract<SessionTarget, { kind: "new" }>, "kind" | "cwd" | "lastUsed"> = {},
+		options: Omit<Extract<SessionTarget, { kind: "new" }>, "kind" | "cwd"> = {},
 	): Promise<ManagedSession> {
-		return this.load({ kind: "new", cwd, ...options, lastUsed: this.prefs.lastUsedFor(cwd) });
+		return this.load({ kind: "new", cwd, ...options });
 	}
 
-	async recordLastUsed(session: ManagedSession): Promise<void> {
+	/** Save the first submitted message's choices through the existing project settings. */
+	async saveProjectDefaults(session: ManagedSession): Promise<void> {
 		if (session.isReadOnly) return;
 		const { cwd, model, thinkingLevel, toolPreset } = session.snapshot().state;
-		await this.prefs.setLastUsed(cwd, {
-			model: model ? { provider: model.provider, id: model.id } : undefined,
-			thinkingLevel,
-			toolPreset,
-		});
+		try {
+			if (this.isProjectTrusted(cwd)) {
+				const project = readProjectSettings(cwd, true);
+				if (project.error) {
+					log.debug("could not save project defaults: invalid project settings", project.error);
+				} else {
+					const set: Partial<ProjectPiSettings> = {};
+					if (
+						model &&
+						(model.provider !== project.values.defaultModel?.provider || model.id !== project.values.defaultModel?.id)
+					)
+						set.defaultModel = { provider: model.provider, id: model.id };
+					if (thinkingLevel !== undefined && thinkingLevel !== project.values.defaultThinkingLevel)
+						set.defaultThinkingLevel = thinkingLevel;
+					if (Object.keys(set).length > 0) writeProjectSettings(cwd, set);
+				}
+			}
+		} catch (error) {
+			log.warn("could not save project model defaults", error);
+		}
+		try {
+			const settings = this.options.settings;
+			if (settings.get().presetsEnabled !== false && toolPreset && settings.getProject(cwd).toolPreset !== toolPreset)
+				await settings.updateProject(cwd, { toolPreset });
+		} catch (error) {
+			log.warn("could not save project preset default", error);
+		}
 	}
 
 	async open(sessionPath: string): Promise<ManagedSession> {
@@ -1006,27 +1029,6 @@ export class SessionRegistry {
 				),
 		});
 		try {
-			if (target.kind === "new" && target.lastUsed) {
-				// pi ignores an untrusted project's settings file, so only a trusted one overrides last-used values.
-				const trusted = this.isProjectTrusted(target.cwd);
-				const project = trusted ? readProjectSettings(target.cwd, trusted).values : {};
-				const lastUsed = target.lastUsed;
-				if (!project.defaultModel && lastUsed.model) {
-					try {
-						const current = session.snapshot().state.model;
-						if (!this.modelRuntime.getModel(lastUsed.model.provider, lastUsed.model.id)) {
-							log.debug("project last-used model is unavailable", lastUsed.model);
-						} else if (current?.provider !== lastUsed.model.provider || current?.id !== lastUsed.model.id) {
-							await session.setModel(lastUsed.model, this.modelRuntime);
-						}
-					} catch (error) {
-						log.debug("could not restore project last-used model", error);
-					}
-				}
-				if (project.defaultThinkingLevel === undefined && lastUsed.thinkingLevel) {
-					session.setThinkingLevel(lastUsed.thinkingLevel as Parameters<ManagedSession["setThinkingLevel"]>[0]);
-				}
-			}
 			const defaultPool = this.accounts.poolDefault;
 			const current = session.snapshot().state.model;
 			if (

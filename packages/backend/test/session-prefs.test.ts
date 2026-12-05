@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canonicalProjectPath } from "../src/project-trust.ts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionPrefs } from "../src/session-prefs.ts";
 
 let home: string;
@@ -109,61 +108,18 @@ it("reads older prefs and persists pin, unpin, archive and deletion", async () =
 	}
 });
 
-it("persists canonical project preferences, skips unchanged writes and preserves them on forget", async () => {
-	const project = join(home, "project");
-	mkdirSync(project);
-	const alias = join(home, "alias");
-	symlinkSync(project, alias);
+it("ignores legacy projectLastUsed and drops it on the next save", async () => {
+	writeFileSync(
+		join(home, "session-prefs.json"),
+		JSON.stringify({
+			archived: ["old"],
+			projectLastUsed: { "/repo": { model: { provider: "p", id: "m" }, at: 1 } },
+		}),
+	);
 	const prefs = new SessionPrefs(home);
-	expect(prefs.lastUsedFor(project)).toBeUndefined();
-	const value = { model: { provider: "base@account", id: "m" }, thinkingLevel: "high", toolPreset: "codemode" };
-	await prefs.setLastUsed(alias, value);
-	const original = readFileSync(join(home, "session-prefs.json"), "utf8");
-	const save = vi.spyOn(prefs as unknown as { save(): Promise<void> }, "save");
-	await prefs.setLastUsed(project, { ...value, model: { ...value.model } });
-	expect(save).not.toHaveBeenCalled();
-	expect(readFileSync(join(home, "session-prefs.json"), "utf8")).toBe(original);
-	await prefs.addExternalSession(project);
-	await prefs.forget(project);
-	expect(new SessionPrefs(home).lastUsedFor(alias)).toEqual({ ...value, at: expect.any(Number) });
-	const copy = prefs.lastUsedFor(project)!;
-	copy.model!.id = "mutated";
-	expect(prefs.lastUsedFor(project)?.model?.id).toBe("m");
-	for (const changed of [
-		{ ...value, model: { ...value.model, provider: "other" } },
-		{ ...value, model: { ...value.model, id: "other" } },
-		{ ...value, thinkingLevel: "low" },
-		{ ...value, toolPreset: "classic" },
-		{},
-	]) {
-		await prefs.setLastUsed(project, changed);
-		expect(new SessionPrefs(home).lastUsedFor(project)).toEqual({ ...changed, at: expect.any(Number) });
-	}
-});
-
-it("drops malformed project records while retaining valid records and older preferences", () => {
-	const valid = { model: { provider: "p", id: "m" }, at: 1 };
-	for (const projectLastUsed of [
-		undefined,
-		null,
-		[],
-		"bad",
-		{
-			[canonicalProjectPath(home)]: valid,
-			bad: null,
-			badAt: { at: "1" },
-			badModel: { at: 1, model: { id: "m" } },
-			badThinking: { at: 1, thinkingLevel: 2 },
-			badPreset: { at: 1, toolPreset: false },
-		},
-	]) {
-		writeFileSync(join(home, "session-prefs.json"), JSON.stringify({ archived: ["old"], projectLastUsed }));
-		const prefs = new SessionPrefs(home);
-		expect(prefs.isArchived("old")).toBe(true);
-		expect(prefs.lastUsedFor(home)).toEqual(
-			projectLastUsed && typeof projectLastUsed === "object" && !Array.isArray(projectLastUsed) ? valid : undefined,
-		);
-		for (const key of ["bad", "badAt", "badModel", "badThinking", "badPreset"])
-			expect(prefs.lastUsedFor(key)).toBeUndefined();
-	}
+	expect(prefs.isArchived("old")).toBe(true);
+	await prefs.setArchived("new", true);
+	const saved = JSON.parse(readFileSync(join(home, "session-prefs.json"), "utf8"));
+	expect(saved.projectLastUsed).toBeUndefined();
+	expect(saved.archived).toEqual(["old", "new"]);
 });
