@@ -125,7 +125,7 @@ function ToolGroup({
 			<button
 				type="button"
 				onClick={() => setOpen(!open)}
-				className="-mx-1.5 group/tool flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
+				className="-mx-1.5 group/tool flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-[0.9em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
 			>
 				{active ? (
 					<CallIcon state="running" />

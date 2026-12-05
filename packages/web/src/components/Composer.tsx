@@ -170,234 +170,247 @@ export function Composer({ session }: { session: SessionState }) {
 	};
 
 	return (
-		<div className="mx-auto w-full max-w-3xl px-6 pb-6">
-			{queued.length > 0 && (
-				<div className="mb-2 flex items-start gap-2 rounded-xl border bg-muted/40 px-3 py-2">
-					<div className="min-w-0 flex-1 space-y-0.5">
-						<div className="text-xs font-medium text-muted-foreground">
-							{session.queue.steering.length > 0 ? t("composer.queuedSteering") : t("composer.queuedFollowUp")}
-						</div>
-						{queued.map((q, i) => (
-							<div
-								// biome-ignore lint/suspicious/noArrayIndexKey: queue entries have no ids
-								key={i}
-								className="truncate text-sm"
-								title={q}
-							>
-								{q}
-							</div>
-						))}
-					</div>
-					{session.queue.followUp.length > 0 && (
-						<Button
-							variant="ghost"
-							size="xs"
-							disabled={!connected || promoting}
-							title={t("composer.steerQueueTooltip")}
-							onClick={async () => {
-								setPromoting(true);
-								try {
-									await steerQueue();
-								} finally {
-									setPromoting(false);
-								}
-							}}
-						>
-							<CornerDownRight />
-							{t("composer.steerQueue")}
-						</Button>
-					)}
-					<Button
-						variant="ghost"
-						size="xs"
-						title={t("composer.restoreQueue")}
-						onClick={async () => {
-							const restored = await clearQueue();
-							if (restored.length === 0) return;
-							pastes.replaceText((current) => [...restored, current.trim()].filter(Boolean).join("\n\n"));
-							ref.current?.focus();
-						}}
-					>
-						<Pencil />
-						{t("composer.editQueue")}
-					</Button>
-					<Button variant="ghost" size="icon-xs" title={t("composer.discardQueue")} onClick={() => void clearQueue()}>
-						<X />
-					</Button>
-				</div>
-			)}
-			<ExtensionWidgets widgets={session.widgets} placement="aboveEditor" className="mb-2" />
-			{visibleStatusSlots.map((entry) => {
-				const Component = entry.component;
-				return <Component key={entry.id} session={session} />;
-			})}
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for files; the textarea and attach button are the accessible inputs */}
+		<div className="relative shrink-0">
 			<div
-				className={cn(
-					// One hairline border that darkens slightly on focus — no outer focus ring, which read as a grey
-					// halo around the border (ChatGPT / Claude style).
-					"relative rounded-2xl border bg-background shadow-[0_2px_8px_-2px_rgb(0_0_0/0.06)] transition-[border-color,box-shadow] focus-within:border-foreground/20 focus-within:shadow-[0_4px_16px_-4px_rgb(0_0_0/0.1)] dark:bg-muted",
-					dragging && "border-primary/50",
-				)}
-				onDragOver={(e) => {
-					if (!e.dataTransfer.types.includes("Files") && !hasDraggedPath(e.dataTransfer)) return;
-					e.preventDefault();
-					e.dataTransfer.dropEffect = "copy";
-					setDragging(true);
-				}}
-				onDragLeave={(e) => {
-					if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-				}}
-				onDrop={(e) => {
-					const dragged = readDraggedPath(e.dataTransfer);
-					if (dragged) {
-						e.preventDefault();
-						setDragging(false);
-						ref.current?.focus();
-						void attachments.addBackendPath(dragged);
-						return;
-					}
-					if (e.dataTransfer.files.length === 0) return;
-					e.preventDefault();
-					setDragging(false);
-					void attachments.addFiles([...e.dataTransfer.files]);
-				}}
-			>
-				<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
-				<AttachmentStrip images={attachments.images} uploading={attachments.uploading} onRemove={attachments.remove} />
-				<SlashCompletionMenu
-					suggestions={suggestions}
-					activeIndex={activeIndex}
-					onHover={setActiveIndex}
-					onPick={pick}
-				/>
-				<input
-					ref={fileInput}
-					type="file"
-					multiple
-					hidden
-					onChange={(e) => {
-						void attachments.addFiles([...(e.target.files ?? [])]);
-						e.target.value = "";
-					}}
-				/>
-				<textarea
-					id="argon-composer"
-					onPaste={(e) => {
-						const files = [...e.clipboardData.files];
-						if (files.length === 0) {
-							pastes.onPaste(e);
-							return;
-						}
-						e.preventDefault();
-						void attachments.addFiles(files);
-					}}
-					ref={ref}
-					value={text}
-					onChange={(e) => {
-						setText(e.target.value);
-						setCursor(e.target.selectionStart);
-					}}
-					onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
-					onKeyDown={(e) => {
-						// Never act while an IME composition is active (Chinese/Japanese input).
-						if (e.nativeEvent.isComposing) return;
-						if (suggestions.length > 0) {
-							const current = suggestions[Math.min(activeIndex, suggestions.length - 1)];
-							if (!e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-								e.preventDefault();
-								const step = e.key === "ArrowDown" ? 1 : -1;
-								setActiveIndex((i) => (i + step + suggestions.length) % suggestions.length);
-								setNavigated(true);
-								return;
-							}
-							if (e.key === "Escape") {
-								e.preventDefault();
-								dismiss();
-								return;
-							}
-							// Tab always accepts. Enter accepts a command name (unless already typed in full), but an
-							// argument only after the user picked one, so "/cmd ⏎" still sends "/cmd".
-							const enterAccepts =
-								current !== undefined &&
-								current.apply.trimEnd() !== text.trimEnd() &&
-								(current.kind !== "argument" || navigated);
-							if (current && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && enterAccepts))) {
-								e.preventDefault();
-								pick(current);
-								return;
-							}
-						}
-						if (e.key === "Enter" && !e.shiftKey) {
-							e.preventDefault();
-							void submit(e.altKey ? "steer" : "followUp");
-						}
-					}}
-					rows={1}
-					placeholder={
-						running ? t("composer.queueFollowUp", { shortcut: shortcutLabels.steer }) : t("composer.placeholder")
-					}
-					className="field-sizing-content max-h-64 min-h-14 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 font-(family-name:--content-font) text-(length:--content-font-size) outline-none placeholder:text-muted-foreground"
-					autoFocus
-				/>
-				<div className="@container/toolbar flex items-center gap-2 px-2 pb-2">
-					<div className="flex shrink-0 items-center gap-0.5">
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							className="rounded-full text-muted-foreground"
-							title={t("composer.attach")}
-							onClick={() => fileInput.current?.click()}
-						>
-							<Paperclip />
-						</Button>
-						{visibleActionSlots.map((entry) => {
-							const Component = entry.component;
-							return <Component key={entry.id} session={session} />;
-						})}
-					</div>
-					{/* Only the model name gives way when space runs out. */}
-					<div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">
-						<ContextMeter session={session} />
-						<ModelPicker session={session} />
-						<ThinkingPicker session={session} />
-					</div>
-					<div className="flex shrink-0 items-center gap-1.5">
-						{running && (
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-background to-transparent"
+			/>
+			<div className="mx-auto w-full max-w-3xl px-6 pb-5">
+				{queued.length > 0 && (
+					<div className="mb-2 flex items-start gap-2 rounded-xl border bg-muted/40 px-3 py-2">
+						<div className="min-w-0 flex-1 space-y-0.5">
+							<div className="text-xs font-medium text-muted-foreground">
+								{session.queue.steering.length > 0 ? t("composer.queuedSteering") : t("composer.queuedFollowUp")}
+							</div>
+							{queued.map((q, i) => (
+								<div
+									// biome-ignore lint/suspicious/noArrayIndexKey: queue entries have no ids
+									key={i}
+									className="truncate text-sm"
+									title={q}
+								>
+									{q}
+								</div>
+							))}
+						</div>
+						{session.queue.followUp.length > 0 && (
 							<Button
-								variant="outline"
-								size="icon-sm"
-								className="rounded-full"
-								onClick={() => void abort()}
-								title={t("composer.stop")}
+								variant="ghost"
+								size="xs"
+								disabled={!connected || promoting}
+								title={t("composer.steerQueueTooltip")}
+								onClick={async () => {
+									setPromoting(true);
+									try {
+										await steerQueue();
+									} finally {
+										setPromoting(false);
+									}
+								}}
 							>
-								<Square className="fill-current" />
+								<CornerDownRight />
+								{t("composer.steerQueue")}
 							</Button>
 						)}
 						<Button
-							size="icon-sm"
-							className={cn("rounded-full", !text.trim() && attachments.images.length === 0 && "opacity-40")}
-							disabled={
-								!connected || (!text.trim() && attachments.images.length === 0) || sending || attachments.uploading
-							}
-							onClick={() => void submit()}
-							title={t("common.send")}
+							variant="ghost"
+							size="xs"
+							title={t("composer.restoreQueue")}
+							onClick={async () => {
+								const restored = await clearQueue();
+								if (restored.length === 0) return;
+								pastes.replaceText((current) => [...restored, current.trim()].filter(Boolean).join("\n\n"));
+								ref.current?.focus();
+							}}
 						>
-							<ArrowUp />
+							<Pencil />
+							{t("composer.editQueue")}
+						</Button>
+						<Button variant="ghost" size="icon-xs" title={t("composer.discardQueue")} onClick={() => void clearQueue()}>
+							<X />
 						</Button>
 					</div>
+				)}
+				<ExtensionWidgets widgets={session.widgets} placement="aboveEditor" className="mb-2" />
+				{visibleStatusSlots.map((entry) => {
+					const Component = entry.component;
+					return <Component key={entry.id} session={session} />;
+				})}
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for files; the textarea and attach button are the accessible inputs */}
+				<div
+					className={cn(
+						// One hairline border that darkens slightly on focus — no outer focus ring, which read as a grey
+						// halo around the border (ChatGPT / Claude style).
+						"relative rounded-[22px] border border-foreground/[0.08] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-6px_rgb(0_0_0/0.07)] transition-[border-color,box-shadow] duration-150 focus-within:border-foreground/[0.14] focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.05),0_10px_28px_-6px_rgb(0_0_0/0.11)] dark:border-white/[0.06] dark:shadow-[0_1px_2px_rgb(0_0_0/0.25),0_8px_24px_-6px_rgb(0_0_0/0.35)] dark:focus-within:border-white/[0.11] dark:focus-within:shadow-[0_2px_8px_rgb(0_0_0/0.3),0_12px_30px_-6px_rgb(0_0_0/0.45)]",
+						dragging && "border-primary/50",
+					)}
+					onDragOver={(e) => {
+						if (!e.dataTransfer.types.includes("Files") && !hasDraggedPath(e.dataTransfer)) return;
+						e.preventDefault();
+						e.dataTransfer.dropEffect = "copy";
+						setDragging(true);
+					}}
+					onDragLeave={(e) => {
+						if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+					}}
+					onDrop={(e) => {
+						const dragged = readDraggedPath(e.dataTransfer);
+						if (dragged) {
+							e.preventDefault();
+							setDragging(false);
+							ref.current?.focus();
+							void attachments.addBackendPath(dragged);
+							return;
+						}
+						if (e.dataTransfer.files.length === 0) return;
+						e.preventDefault();
+						setDragging(false);
+						void attachments.addFiles([...e.dataTransfer.files]);
+					}}
+				>
+					<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
+					<AttachmentStrip
+						images={attachments.images}
+						uploading={attachments.uploading}
+						onRemove={attachments.remove}
+					/>
+					<SlashCompletionMenu
+						suggestions={suggestions}
+						activeIndex={activeIndex}
+						onHover={setActiveIndex}
+						onPick={pick}
+					/>
+					<input
+						ref={fileInput}
+						type="file"
+						multiple
+						hidden
+						onChange={(e) => {
+							void attachments.addFiles([...(e.target.files ?? [])]);
+							e.target.value = "";
+						}}
+					/>
+					<textarea
+						id="argon-composer"
+						onPaste={(e) => {
+							const files = [...e.clipboardData.files];
+							if (files.length === 0) {
+								pastes.onPaste(e);
+								return;
+							}
+							e.preventDefault();
+							void attachments.addFiles(files);
+						}}
+						ref={ref}
+						value={text}
+						onChange={(e) => {
+							setText(e.target.value);
+							setCursor(e.target.selectionStart);
+						}}
+						onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+						onKeyDown={(e) => {
+							// Never act while an IME composition is active (Chinese/Japanese input).
+							if (e.nativeEvent.isComposing) return;
+							if (suggestions.length > 0) {
+								const current = suggestions[Math.min(activeIndex, suggestions.length - 1)];
+								if (!e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+									e.preventDefault();
+									const step = e.key === "ArrowDown" ? 1 : -1;
+									setActiveIndex((i) => (i + step + suggestions.length) % suggestions.length);
+									setNavigated(true);
+									return;
+								}
+								if (e.key === "Escape") {
+									e.preventDefault();
+									dismiss();
+									return;
+								}
+								// Tab always accepts. Enter accepts a command name (unless already typed in full), but an
+								// argument only after the user picked one, so "/cmd ⏎" still sends "/cmd".
+								const enterAccepts =
+									current !== undefined &&
+									current.apply.trimEnd() !== text.trimEnd() &&
+									(current.kind !== "argument" || navigated);
+								if (current && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && enterAccepts))) {
+									e.preventDefault();
+									pick(current);
+									return;
+								}
+							}
+							if (e.key === "Enter" && !e.shiftKey) {
+								e.preventDefault();
+								void submit(e.altKey ? "steer" : "followUp");
+							}
+						}}
+						rows={1}
+						placeholder={
+							running ? t("composer.queueFollowUp", { shortcut: shortcutLabels.steer }) : t("composer.placeholder")
+						}
+						className="field-sizing-content max-h-64 min-h-14 w-full resize-none bg-transparent px-4 pt-4 pb-1.5 font-(family-name:--content-font) text-(length:--content-font-size) leading-relaxed outline-none placeholder:text-muted-foreground/70"
+						autoFocus
+					/>
+					<div className="@container/toolbar flex items-center gap-2 px-2.5 pt-0.5 pb-2.5">
+						<div className="flex shrink-0 items-center gap-0.5">
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								className="rounded-full text-muted-foreground"
+								title={t("composer.attach")}
+								onClick={() => fileInput.current?.click()}
+							>
+								<Paperclip />
+							</Button>
+							{visibleActionSlots.map((entry) => {
+								const Component = entry.component;
+								return <Component key={entry.id} session={session} />;
+							})}
+						</div>
+						{/* Only the model name gives way when space runs out. */}
+						<div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">
+							<ContextMeter session={session} />
+							<ModelPicker session={session} />
+							<ThinkingPicker session={session} />
+						</div>
+						<div className="flex shrink-0 items-center gap-1.5">
+							{running && (
+								<Button
+									variant="outline"
+									size="icon-sm"
+									className="rounded-full"
+									onClick={() => void abort()}
+									title={t("composer.stop")}
+								>
+									<Square className="fill-current" />
+								</Button>
+							)}
+							<Button
+								size="icon-sm"
+								className={cn(
+									"rounded-full transition-opacity",
+									!text.trim() && attachments.images.length === 0 && "opacity-35",
+								)}
+								disabled={
+									!connected || (!text.trim() && attachments.images.length === 0) || sending || attachments.uploading
+								}
+								onClick={() => void submit()}
+								title={t("common.send")}
+							>
+								<ArrowUp />
+							</Button>
+						</div>
+					</div>
 				</div>
+				{session.statusEntries.length > 0 && (
+					<div className="mt-1.5 truncate px-3 text-xs text-muted-foreground">
+						{session.statusEntries.map((s) => s.text).join(" · ")}
+					</div>
+				)}
+				{session.extensionChrome?.footer?.length ? (
+					// pi's setFooter: an extension's own footer, drawn as it would be in the terminal.
+					<AnsiBlock lines={session.extensionChrome.footer} className="mt-1.5" />
+				) : null}
+				<ExtensionWidgets widgets={session.widgets} placement="belowEditor" className="mt-2" />
 			</div>
-			{session.statusEntries.length > 0 && (
-				<div className="mt-1.5 truncate px-3 text-xs text-muted-foreground">
-					{session.statusEntries.map((s) => s.text).join(" · ")}
-				</div>
-			)}
-			{session.extensionChrome?.footer?.length ? (
-				// pi's setFooter: an extension's own footer, drawn as it would be in the terminal.
-				<AnsiBlock lines={session.extensionChrome.footer} className="mt-1.5" />
-			) : null}
-			<ExtensionWidgets widgets={session.widgets} placement="belowEditor" className="mt-2" />
 		</div>
 	);
 }

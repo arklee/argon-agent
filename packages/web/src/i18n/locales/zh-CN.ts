@@ -1649,6 +1649,7 @@ export const zhCN = {
 		remove: "移除项目",
 		resize: "调整侧栏宽度",
 		search: "搜索会话",
+		clearSearch: "清除搜索",
 		settingsShortcut: "设置（{{shortcut}}）",
 		showHidden_one: "显示 {{count, number}} 个隐藏项目",
 		showHidden_other: "显示 {{count, number}} 个隐藏项目",

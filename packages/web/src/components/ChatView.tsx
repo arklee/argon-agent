@@ -61,7 +61,7 @@ export function ChatView({ session }: { session: SessionState }) {
 			className="@container/panels relative flex min-h-0 flex-1"
 		>
 			<div className={cn("flex min-w-0 flex-1 flex-col", panelOpen && "@max-[42.5rem]/panels:invisible")}>
-				<header className="window-chat-header @container/header flex h-12 shrink-0 items-center gap-1 border-b px-4">
+				<header className="window-chat-header @container/header flex h-12 shrink-0 items-center gap-1 border-b border-border/50 px-4">
 					{session.readOnly && hasParent && (
 						<Button
 							type="button"

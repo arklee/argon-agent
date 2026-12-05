@@ -8,8 +8,10 @@ import {
 	PanelLeft,
 	Pin,
 	Plus,
+	Search,
 	Settings,
 	SquarePen,
+	X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -163,11 +165,11 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 						onClick={() => void openSession(session)}
 						title={[title, showProject && session.cwd, relativeTime(session.modifiedAt)].filter(Boolean).join("\n")}
 						className={cn(
-							"flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
+							"flex w-full min-w-0 items-center gap-2 rounded-lg py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
 							// Rows under a project line up with its name, past the folder icon.
 							showProject ? "pl-2" : "pl-7.5",
 							session.sessionId === activeSessionId &&
-								"bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-accent",
+								"bg-sidebar-accent/90 font-medium text-sidebar-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-sidebar-accent/90 dark:shadow-none",
 						)}
 					>
 						<span className="min-w-0 flex-1 truncate">{title}</span>
@@ -312,16 +314,31 @@ export function Sidebar() {
 						</div>
 					</div>
 
-					<div className="px-3 pb-3">
-						<Input
-							aria-label={t("sidebar.search")}
-							placeholder={t("sidebar.search")}
-							value={search}
-							onChange={(e) => useApp.setState({ search: e.target.value })}
-							onKeyDown={(e) => {
-								if (!e.nativeEvent.isComposing && e.key === "Escape") useApp.setState({ search: "" });
-							}}
-						/>
+					<div className="px-2.5 pb-2.5">
+						<div className="relative flex items-center">
+							<Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/70" />
+							<input
+								type="text"
+								aria-label={t("sidebar.search")}
+								placeholder={t("sidebar.search")}
+								value={search}
+								onChange={(e) => useApp.setState({ search: e.target.value })}
+								onKeyDown={(e) => {
+									if (!e.nativeEvent.isComposing && e.key === "Escape") useApp.setState({ search: "" });
+								}}
+								className="h-8 w-full rounded-lg bg-sidebar-accent/45 py-1 pr-7 pl-8 text-sm text-sidebar-foreground outline-none transition-colors placeholder:text-muted-foreground/70 hover:bg-sidebar-accent/65 focus:bg-sidebar-accent/75 focus:ring-1 focus:ring-sidebar-border"
+							/>
+							{search && (
+								<button
+									type="button"
+									aria-label={t("sidebar.clearSearch")}
+									onClick={() => useApp.setState({ search: "" })}
+									className="absolute right-1.5 flex size-5 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
+								>
+									<X className="size-3" />
+								</button>
+							)}
+						</div>
 					</div>
 					<nav className="flex-1 overflow-y-auto px-2 pb-2">
 						{groups.length === 0 && pinned.length === 0 && (
@@ -371,10 +388,10 @@ export function Sidebar() {
 									: group.sessions.length;
 							const displayName = group.name?.trim() || basename(group.cwd) || group.cwd;
 							return (
-								<section key={group.cwd} className="mb-3">
+								<section key={group.cwd} className="mb-4">
 									{renamingCwd === group.cwd ? (
 										<div className="flex items-center gap-1.5 py-0.5 pr-1 pl-2">
-											<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+											<FolderOpen className="size-3.5 shrink-0 text-muted-foreground/75" />
 											<ProjectNameInput
 												cwd={group.cwd}
 												initialName={group.name}
@@ -386,10 +403,10 @@ export function Sidebar() {
 											<ContextMenuTrigger asChild>
 												<div className="group/project flex items-center justify-between rounded-md py-1 pr-1 pl-2 data-[state=open]:bg-sidebar-accent/60">
 													<span
-														className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-sidebar-foreground/80"
+														className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground/90"
 														title={group.name ? `${displayName}\n${group.cwd}` : group.cwd}
 													>
-														<FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+														<FolderOpen className="size-3.5 shrink-0 text-muted-foreground/75" />
 														<span className="truncate">{displayName}</span>
 														{group.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
 													</span>
@@ -491,7 +508,7 @@ export function Sidebar() {
 						)}
 					</nav>
 
-					<div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+					<div className="flex items-center gap-2 border-t border-sidebar-border/60 px-3 py-2.5 text-xs text-muted-foreground">
 						<EnvironmentSwitcher />
 						{showUpdateButton && (
 							<Tooltip>

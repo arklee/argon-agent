@@ -80,7 +80,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }
 			<button
 				type="button"
 				onClick={() => setOpen((o) => !o)}
-				className="-mx-1.5 group/think inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.93em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
+				className="-mx-1.5 group/think inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.88em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
 			>
 				<Brain className="size-3.5 shrink-0" />
 				<span className={cn("shrink-0", streaming && "argon-shimmer")}>
@@ -185,7 +185,9 @@ function UserMessage({
 				/>
 			)}
 			{item.text && (
-				<div className="max-w-[85%] select-text rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap">{item.text}</div>
+				<div className="max-w-[82%] select-text rounded-[20px] border border-border/40 bg-muted/80 px-4 py-2.5 leading-relaxed whitespace-pre-wrap">
+					{item.text}
+				</div>
 			)}
 			<div className="mt-1 flex items-center gap-1">
 				{branch && sessionId && (
@@ -297,7 +299,7 @@ function TurnHeader({
 				type="button"
 				onClick={onToggle}
 				aria-expanded={open}
-				className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.92em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+				className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.88em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
 			>
 				{chevron}
 				<LiveStatus activity={activity} startedAt={startedAt} tools={tools} />
@@ -325,7 +327,7 @@ function TurnHeader({
 			type="button"
 			onClick={onToggle}
 			aria-expanded={open}
-			className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.92em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+			className="-mx-2 group/head inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[0.88em] text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
 		>
 			{chevron}
 			{title && <span className="shrink-0 font-medium">{title}</span>}
@@ -340,7 +342,7 @@ function TurnHeader({
 }
 
 /** One line of the turn's status at the active bottom frontier of the transcript. */
-const STATUS_LINE = "flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.93em] text-muted-foreground";
+const STATUS_LINE = "flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.88em] text-muted-foreground";
 
 function callTargetHint(call: ToolCallBlock, tools?: Tools): string {
 	const state = tools?.[call.toolCallId];
@@ -683,7 +685,7 @@ function rowSpacingClass(row: TranscriptRow | undefined, previous: TranscriptRow
 	const notice = row.kind === "item" && row.item.kind === "notice";
 	if (row.kind === "item" || !previous || previous.kind === "item") {
 		const consecutiveNotice = notice && previous?.kind === "item" && previous.item.kind === "notice";
-		return consecutiveNotice ? "pt-3" : "pt-5";
+		return consecutiveNotice ? "pt-3" : "pt-7";
 	}
 	// Both `previous` and `row` belong to the same assistant turn.
 	if (row.kind === "turnHeader") return previous.kind === "segment" ? "pt-2.5" : "pt-1.5";

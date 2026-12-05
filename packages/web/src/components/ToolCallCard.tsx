@@ -305,7 +305,7 @@ export function ToolCallCard(props: ToolCallProps) {
 				card
 					? cn("px-3 py-1.5", hasDetails && "hover:bg-muted/45")
 					: cn(
-							"-mx-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground",
+							"-mx-1.5 rounded-md px-1.5 py-0.5 text-[0.9em] text-muted-foreground",
 							hasDetails && "hover:bg-muted/45 hover:text-foreground",
 						),
 			)}
@@ -353,7 +353,9 @@ export function ToolCallCard(props: ToolCallProps) {
 			<div
 				className={cn(
 					"space-y-2",
-					card ? "border-t bg-muted/25 px-3 py-2" : "mt-1 mb-1.5 rounded-lg border bg-muted/25 px-3 py-2",
+					card
+						? "border-t border-border/60 bg-muted/20 px-3 py-2"
+						: "mt-1 mb-1.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2",
 				)}
 			>
 				<renderer.Body view={view} />
@@ -372,8 +374,10 @@ export function ToolCallCard(props: ToolCallProps) {
 	return (
 		<div
 			className={cn(
-				"overflow-hidden rounded-lg border",
-				nested ? "my-1 bg-background" : "my-1.5 bg-card",
+				"overflow-hidden text-[0.9em]",
+				nested
+					? "my-1 rounded-lg border border-border/60 bg-background/60"
+					: "my-1.5 rounded-xl border border-border/70 bg-card/85",
 				status === "error" && "border-destructive/35",
 			)}
 		>

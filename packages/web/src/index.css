@@ -59,7 +59,7 @@
 }
 
 :root {
-	--background: oklch(1 0 0);
+	--background: oklch(0.986 0 0);
 	--foreground: oklch(0.145 0 0);
 	--card: oklch(1 0 0);
 	--card-foreground: oklch(0.145 0 0);
@@ -67,15 +67,15 @@
 	--popover-foreground: oklch(0.145 0 0);
 	--primary: oklch(0.205 0 0);
 	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
+	--secondary: oklch(0.955 0 0);
 	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
+	--muted: oklch(0.955 0 0);
 	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
+	--accent: oklch(0.955 0 0);
 	--accent-foreground: oklch(0.205 0 0);
 	--destructive: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
+	--border: oklch(0.928 0 0);
+	--input: oklch(0.915 0 0);
 	--ring: oklch(0.708 0 0);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
@@ -83,47 +83,47 @@
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
 	--radius: 0.625rem;
-	--sidebar: oklch(0.97 0 0);
+	--sidebar: oklch(0.962 0 0);
 	--sidebar-foreground: oklch(0.145 0 0);
 	--sidebar-primary: oklch(0.205 0 0);
 	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.92 0 0);
+	--sidebar-accent: oklch(0.915 0 0);
 	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
+	--sidebar-border: oklch(0.928 0 0);
 	--sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
-	--background: oklch(0.205 0 0);
+	--background: oklch(0.198 0 0);
 	--foreground: oklch(0.93 0 0);
-	--card: oklch(0.24 0 0);
+	--card: oklch(0.242 0 0);
 	--card-foreground: oklch(0.93 0 0);
-	--popover: oklch(0.24 0 0);
+	--popover: oklch(0.242 0 0);
 	--popover-foreground: oklch(0.93 0 0);
 	--primary: oklch(0.922 0 0);
 	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.28 0 0);
+	--secondary: oklch(0.275 0 0);
 	--secondary-foreground: oklch(0.93 0 0);
-	--muted: oklch(0.28 0 0);
+	--muted: oklch(0.275 0 0);
 	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.28 0 0);
+	--accent: oklch(0.275 0 0);
 	--accent-foreground: oklch(0.93 0 0);
 	--destructive: oklch(0.704 0.191 22.216);
-	--border: oklch(1 0 0 / 10%);
-	--input: oklch(1 0 0 / 15%);
+	--border: oklch(1 0 0 / 8%);
+	--input: oklch(1 0 0 / 12%);
 	--ring: oklch(0.556 0 0);
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.235 0 0);
+	--sidebar: oklch(0.225 0 0);
 	--sidebar-foreground: oklch(0.93 0 0);
 	--sidebar-primary: oklch(0.488 0.243 264.376);
 	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.3 0 0);
+	--sidebar-accent: oklch(0.285 0 0);
 	--sidebar-accent-foreground: oklch(0.93 0 0);
-	--sidebar-border: oklch(1 0 0 / 10%);
+	--sidebar-border: oklch(1 0 0 / 8%);
 	--sidebar-ring: oklch(0.556 0 0);
 }
 
@@ -154,7 +154,8 @@ body {
 .argon-chat {
 	font-family: var(--content-font);
 	font-size: var(--content-font-size);
-	line-height: 1.7;
+	line-height: 1.72;
+	-webkit-font-smoothing: antialiased;
 }
 .argon-chat :is(code, pre, kbd, samp) {
 	font-family: var(--code-font);
@@ -193,9 +194,24 @@ body {
 	}
 }
 /* Reply headings stay close to the body size, as in chat apps (not document-sized). */
+.argon-markdown > :first-child {
+	margin-top: 0;
+}
+.argon-markdown > :last-child {
+	margin-bottom: 0;
+}
+.argon-markdown p {
+	margin-block: 0.65em;
+}
 .argon-markdown :is(h1, h2, h3, h4, h5, h6) {
 	font-weight: 600;
 	line-height: 1.4;
+	letter-spacing: -0.012em;
+	margin-top: 1.3em;
+	margin-bottom: 0.45em;
+}
+.argon-markdown :is(h1, h2, h3, h4, h5, h6):first-child {
+	margin-top: 0;
 }
 .argon-markdown h1 {
 	font-size: 1.3em;
@@ -209,6 +225,25 @@ body {
 .argon-markdown :is(h4, h5, h6) {
 	font-size: 1em;
 }
+.argon-markdown :is(ul, ol) {
+	margin-block: 0.6em;
+}
+.argon-markdown li + li {
+	margin-top: 0.25em;
+}
+.argon-markdown li::marker {
+	color: var(--color-muted-foreground);
+}
+.argon-markdown blockquote {
+	margin-block: 0.85em;
+	border-left: 2px solid color-mix(in oklab, var(--color-foreground) 18%, transparent);
+	padding: 0.15em 0 0.15em 1em;
+	color: color-mix(in oklab, var(--color-foreground) 80%, transparent);
+}
+.argon-markdown hr {
+	margin-block: 1.35em;
+	border-color: color-mix(in oklab, var(--color-border) 75%, transparent);
+}
 
 /*
  * Streamdown blocks come as a padded outer card around a bordered inner box. Flatten them to one
@@ -217,14 +252,17 @@ body {
  */
 .argon-markdown [data-streamdown="code-block"] {
 	gap: 0;
-	margin-block: 0.75em;
+	margin-block: 0.85em;
 	padding: 0;
-	border-radius: 0.625rem;
-	background: color-mix(in oklab, var(--color-muted) 55%, transparent);
+	border-radius: 0.75rem;
+	border: 1px solid color-mix(in oklab, var(--color-border) 75%, transparent);
+	background: color-mix(in oklab, var(--color-muted) 48%, transparent);
+	overflow: hidden;
 }
 .argon-markdown [data-streamdown="code-block-header"] {
 	height: auto;
-	padding: 0.6em 1em 0;
+	padding: 0.5em 1em;
+	border-bottom: 1px solid color-mix(in oklab, var(--color-border) 45%, transparent);
 	font-size: 0.75em;
 }
 .argon-markdown [data-streamdown="code-block-header"] > span {
@@ -232,7 +270,7 @@ body {
 	font-family: var(--font-sans);
 }
 .argon-markdown [data-streamdown="code-block-body"] {
-	padding: 0.5em 1em 0.85em;
+	padding: 0.7em 1em 0.85em;
 	border: 0;
 	border-radius: 0;
 	background: transparent;
@@ -266,7 +304,8 @@ body {
 	background: transparent;
 }
 .argon-markdown [data-streamdown="table-wrapper"]:not(.fixed) > div:last-child {
-	border-radius: 0.625rem;
+	border-radius: 0.75rem;
+	border: 1px solid color-mix(in oklab, var(--color-border) 75%, transparent);
 	background: transparent;
 }
 /* The table's control row floats over the top-right corner instead of taking a line. */
@@ -284,6 +323,10 @@ body {
 }
 .argon-markdown [data-streamdown="inline-code"] {
 	font-size: var(--code-font-size);
+	background: color-mix(in oklab, var(--color-muted) 75%, transparent);
+	border: 1px solid color-mix(in oklab, var(--color-border) 65%, transparent);
+	border-radius: 0.35rem;
+	padding: 0.08em 0.35em;
 }
 /* Identifiers in narrow table columns should not break mid-word; the table scrolls instead. */
 .argon-markdown [data-streamdown="table-cell"] [data-streamdown="inline-code"] {

@@ -26,7 +26,8 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
 /** Shared look of the composer toolbar's pickers. */
-export const toolbarButton = "h-7 px-2 text-[0.8rem] font-normal text-muted-foreground hover:text-foreground";
+export const toolbarButton =
+	"h-7 rounded-lg px-2 text-xs font-normal text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground";
 
 export function ModelPicker({ session }: { session: SessionState }) {
 	const setModel = useApp((s) => s.setModel);

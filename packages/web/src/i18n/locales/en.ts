@@ -1689,6 +1689,7 @@ export const en = {
 		remove: "Remove project",
 		resize: "Resize sidebar",
 		search: "Search sessions",
+		clearSearch: "Clear search",
 		settingsShortcut: "Settings ({{shortcut}})",
 		showHidden_one: "Show {{count, number}} hidden project",
 		showHidden_other: "Show {{count, number}} hidden projects",

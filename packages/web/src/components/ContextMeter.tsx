@@ -59,7 +59,10 @@ export function ContextMeter({ session }: { session: SessionState }) {
 				<Button
 					variant="ghost"
 					size="sm"
-					className={cn("h-7 px-1.5 text-[0.8rem] font-normal tabular-nums", tone)}
+					className={cn(
+						"h-7 rounded-lg px-1.5 text-xs font-normal tabular-nums transition-colors hover:bg-muted/70",
+						tone,
+					)}
 					title={`${t("context.usage")}: ${percent === null ? "—" : formatPercent(percent)}`}
 				>
 					{session.compacting ? <Loader2 className="animate-spin" /> : <Ring percent={percent ?? 0} />}

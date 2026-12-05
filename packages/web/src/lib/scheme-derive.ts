@@ -144,8 +144,8 @@ function enforceContrast(
 
 /** Lightness steps relative to the background, matching the default schemes in index.css. */
 const LADDER = {
-	dark: { card: 0.035, muted: 0.075, sidebar: 0.03, sidebarAccent: 0.095, border: 0.1, input: 0.135 },
-	light: { card: 0.02, muted: -0.03, sidebar: -0.03, sidebarAccent: -0.08, border: -0.078, input: -0.078 },
+	dark: { card: 0.042, muted: 0.075, sidebar: 0.03, sidebarAccent: 0.095, border: 0.082, input: 0.11 },
+	light: { card: 0.022, muted: -0.03, sidebar: -0.03, sidebarAccent: -0.08, border: -0.062, input: -0.062 },
 } as const;
 
 export function deriveSchemeTokens(seed: SchemeSeed): SchemeTokens {
