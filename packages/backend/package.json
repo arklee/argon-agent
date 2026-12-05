@@ -24,7 +24,7 @@
 		"@earendil-works/pi-schema": "1.8.0",
 		"@earendil-works/pi-tui": "1.8.0",
 		"@lydell/node-pty": "^1.2.0-beta.18",
-		"magpie-pi": "^0.3.4",
+		"magpie-pi": "^0.4.0",
 		"playwright-core": "^1.65.1",
 		"proper-lockfile": "^4.1.2",
 		"proxy-from-env": "2.1.0",
