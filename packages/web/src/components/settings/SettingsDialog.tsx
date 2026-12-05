@@ -36,7 +36,7 @@ import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
 import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
-import { PluginsSection } from "@/components/settings/PluginsSection";
+import { PluginsSection, usePluginUpdateCount } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
 import { ResourcesSection } from "@/components/settings/ResourcesSection";
@@ -131,6 +131,7 @@ export function SettingsDialog() {
 	const sections = useSections();
 	const current = sections.find((x) => x.id === section) ?? sections[0];
 	const Content = current?.component;
+	const pluginUpdates = usePluginUpdateCount();
 
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && close()}>
@@ -149,7 +150,13 @@ export function SettingsDialog() {
 							)}
 						>
 							<Icon className="size-4" />
-							{title}
+							<span className="flex-1 truncate">{title}</span>
+							{id === "plugins" && pluginUpdates > 0 && (
+								<span
+									className="size-1.5 rounded-full bg-primary"
+									title={t("settings.plugins.updatesFound", { count: pluginUpdates })}
+								/>
+							)}
 						</button>
 					))}
 				</nav>

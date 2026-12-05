@@ -48,3 +48,11 @@ export function pluginSearchState(plugins: PluginInfo[], name: string, version: 
 		? "update"
 		: "installed";
 }
+
+/** `name@version` (an `npm:` prefix and scoped names allowed) → its parts; no version gives `""`. */
+export function splitPluginSpec(spec: string): { name: string; version: string } {
+	const bare = spec.replace(/^npm:/, "");
+	const idx = bare.lastIndexOf("@");
+	if (idx > 0) return { name: bare.slice(0, idx), version: bare.slice(idx + 1) };
+	return { name: bare, version: "" };
+}

@@ -34,9 +34,13 @@ import type {
 import { toast } from "sonner";
 import { create } from "zustand";
 import { readFileAsBase64 } from "@/components/Images";
+import { splitPluginSpec } from "@/lib/plugin-update";
 import { getClient, useApp } from "@/stores/app";
 
 const PLUGIN_CHANGE_TIMEOUT_MS = 10 * 60_000;
+/** Opening settings re-checks plugin updates / the community catalog at most this often. */
+const PLUGIN_UPDATES_TTL_MS = 30 * 60_000;
+const PLUGIN_CATALOG_TTL_MS = 30 * 60_000;
 
 export type SettingsSection =
 	| "general"
@@ -86,6 +90,9 @@ interface SettingsState {
 	setScope(scope: "global" | "project"): void;
 	updateProject(set: Partial<ProjectPiSettings>, unset?: (keyof ProjectPiSettings)[]): Promise<void>;
 	section: SettingsSection;
+	/** The tab the magpie plugins section shows; undefined picks one from what is installed. */
+	pluginsTab: "accounts" | "plugins" | undefined;
+	setPluginsTab(tab: "accounts" | "plugins"): void;
 	/** Project whose settings files are shown under Resources (the active session's cwd). */
 	cwd: string | undefined;
 	providers: ProviderInfo[] | undefined;
@@ -95,6 +102,12 @@ interface SettingsState {
 	pendingAccounts: Record<string, string>;
 	settings: SettingsData | undefined;
 	plugins: PluginsData | undefined;
+	/** The community catalog (empty query), kept for the app's lifetime and refreshed in the background. */
+	pluginCatalog: { at: number; items: PluginMarketItem[] } | undefined;
+	/** The last update check, by package name. */
+	pluginUpdates: { at: number; byName: Record<string, PluginUpdateInfo> } | undefined;
+	checkingPluginUpdates: boolean;
+	updatingAllPlugins: boolean;
 	/** rg / fd on the backend machine; kept current by `tools_status` events once fetched. */
 	tools: SearchToolsStatus | undefined;
 	subagents: SubagentInfo[] | undefined;
@@ -137,8 +150,13 @@ interface SettingsState {
 
 	searchPlugins(query: string): Promise<PluginMarketItem[]>;
 	getPluginDetail(name: string): Promise<PluginDetail | undefined>;
-	checkPluginUpdates(): Promise<{ checkedAt: string; updates: PluginUpdateInfo[] } | undefined>;
-	changePlugin(action: "install" | "remove", spec: string): Promise<boolean>;
+	/** Fetch the community catalog unless a recent copy is kept (or `force`). */
+	loadPluginCatalog(force?: boolean): Promise<void>;
+	/** Check installed plugins for updates unless checked recently (or `force`); resolves to the number found. */
+	refreshPluginUpdates(force?: boolean): Promise<number | undefined>;
+	changePlugin(action: "install" | "remove", spec: string, options?: { quiet?: boolean }): Promise<boolean>;
+	/** Update every managed plugin the last check found an update for, one after another. */
+	updateAllPlugins(): Promise<void>;
 	/**
 	 * Enable plugins with an installed Bun or magpie's download (prepared in the background), or retry a
 	 * failed setup with another source or mirror.
@@ -166,6 +184,10 @@ const initial = {
 	pendingAccounts: {},
 	settings: undefined,
 	plugins: undefined,
+	pluginCatalog: undefined,
+	pluginUpdates: undefined,
+	checkingPluginUpdates: false,
+	updatingAllPlugins: false,
 	mcp: undefined,
 	tools: undefined,
 	subagents: undefined,
@@ -174,11 +196,13 @@ const initial = {
 export const useSettings = create<SettingsState>((set, get) => ({
 	open: false,
 	section: "general",
+	pluginsTab: undefined,
 	cwd: undefined,
 	...initial,
 
 	show(section, cwd, scope) {
-		set({ open: true, section: section ?? get().section, cwd, scope: cwd ? (scope ?? get().scope) : "global" });
+		set({ open: true, cwd, scope: cwd ? (scope ?? get().scope) : "global" });
+		if (section) get().setSection(section);
 		void get().refreshSettings();
 		void get().refreshProviders();
 		void get().refreshFlows();
@@ -195,6 +219,9 @@ export const useSettings = create<SettingsState>((set, get) => ({
 	},
 	setSection(section) {
 		set({ section });
+	},
+	setPluginsTab(pluginsTab) {
+		set({ pluginsTab });
 	},
 	reset() {
 		set({ open: false, ...initial });
@@ -328,6 +355,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		try {
 			const plugins = await getClient().request("plugins.list", {});
 			set({ plugins });
+			// Background work for the Providers page; both skip when a recent result is kept.
+			if (plugins.available && plugins.status?.enabled && plugins.status.runtime.state === "ready") {
+				void get().loadPluginCatalog();
+				if (plugins.plugins.length > 0) void get().refreshPluginUpdates();
+			}
 		} catch {
 			set({ plugins: { plugins: [], errors: [], available: false } });
 		}
@@ -537,31 +569,72 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			return undefined;
 		}
 	},
-	async checkPluginUpdates() {
+	async loadPluginCatalog(force) {
+		const kept = get().pluginCatalog;
+		if (!force && kept && Date.now() - kept.at < PLUGIN_CATALOG_TTL_MS) return;
 		try {
-			return await getClient().request("plugins.checkUpdates", {});
-		} catch (e) {
-			toast.error(errorMessage(e));
-			return undefined;
+			const { results } = await getClient().request("plugins.search", { query: "" });
+			set({ pluginCatalog: { at: Date.now(), items: results } });
+		} catch {
+			// Offline or no registry: installed plugins still show by package name.
 		}
 	},
-	async changePlugin(action, spec) {
+	async refreshPluginUpdates(force) {
+		const kept = get().pluginUpdates;
+		if (get().checkingPluginUpdates) return undefined;
+		if (!force && kept && Date.now() - kept.at < PLUGIN_UPDATES_TTL_MS) return undefined;
+		set({ checkingPluginUpdates: true });
+		try {
+			const { updates } = await getClient().request("plugins.checkUpdates", {});
+			set({ pluginUpdates: { at: Date.now(), byName: Object.fromEntries(updates.map((u) => [u.name, u])) } });
+			return updates.filter((u) => u.hasUpdate).length;
+		} catch (e) {
+			if (force) toast.error(errorMessage(e));
+			return undefined;
+		} finally {
+			set({ checkingPluginUpdates: false });
+		}
+	},
+	async changePlugin(action, spec, options) {
 		try {
 			const { message } = await getClient().request(
 				"plugins.change",
 				{ action, spec, confirmed: true },
 				{ timeoutMs: PLUGIN_CHANGE_TIMEOUT_MS },
 			);
-			toast.success(
-				message ||
-					(action === "install" ? t("notifications.installed", { spec }) : t("notifications.removed", { spec })),
-			);
+			if (!options?.quiet)
+				toast.success(
+					message ||
+						(action === "install" ? t("notifications.installed", { spec }) : t("notifications.removed", { spec })),
+				);
+			// The installed version is now the one asked for: drop its pending update.
+			const { name } = splitPluginSpec(spec);
+			const updates = get().pluginUpdates;
+			if (updates?.byName[name]) {
+				const byName = { ...updates.byName };
+				delete byName[name];
+				set({ pluginUpdates: { ...updates, byName } });
+			}
 			await get().refreshPlugins();
 			return true;
 		} catch (e) {
 			toast.error(errorMessage(e));
 			return false;
 		}
+	},
+	async updateAllPlugins() {
+		const installed = get().plugins?.plugins ?? [];
+		const byName = get().pluginUpdates?.byName ?? {};
+		const pending = installed.flatMap((plugin) => {
+			const info = byName[splitPluginSpec(plugin.spec).name];
+			return plugin.managed && info?.hasUpdate ? [`${info.name}@${info.latestVersion}`] : [];
+		});
+		if (pending.length === 0) return;
+		set({ updatingAllPlugins: true });
+		let updated = 0;
+		for (const spec of pending) if (await get().changePlugin("install", spec, { quiet: true })) updated++;
+		set({ updatingAllPlugins: false });
+		if (updated > 0) toast.success(t("settings.plugins.updatedCount", { count: updated }));
 	},
 	async enablePlugins({ bunMirror, bunSource }) {
 		try {

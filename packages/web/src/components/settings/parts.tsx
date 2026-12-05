@@ -7,10 +7,15 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
-export function Group({ title, children }: { title?: string; children: ReactNode }) {
+export function Group({ title, actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
 	return (
 		<section className="mb-6 last:mb-0">
-			{title && <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>}
+			{(title || actions) && (
+				<div className="mb-2 flex min-h-6 items-end justify-between gap-3">
+					<h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
+					{actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+				</div>
+			)}
 			<div className="divide-y rounded-lg border px-4">{children}</div>
 		</section>
 	);
