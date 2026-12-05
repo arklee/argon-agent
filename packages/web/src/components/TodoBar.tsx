@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { callExtension, useExtensionState } from "@/slots/extension";
+import { useActiveSession } from "@/stores/app";
 
 interface TodoItem {
 	step: string;
@@ -18,6 +19,7 @@ interface TodoState {
 export function TodoBar() {
 	const { t } = useTranslation();
 	const state = useExtensionState<TodoState>("builtin:todo");
+	const running = useActiveSession()?.status === "running";
 	const [expanded, setExpanded] = useState(false);
 
 	if (!state || !Array.isArray(state.items) || state.items.length === 0) return null;
@@ -50,7 +52,7 @@ export function TodoBar() {
 					{allDone ? (
 						<CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
 					) : activeItem ? (
-						<Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+						<Loader2 className={cn("size-3.5 shrink-0 text-primary", running && "animate-spin")} />
 					) : (
 						<Circle className="size-3.5 shrink-0 text-muted-foreground" />
 					)}
@@ -93,7 +95,7 @@ export function TodoBar() {
 								{item.status === "completed" ? (
 									<Check className="size-3 text-emerald-500" />
 								) : item.status === "in_progress" ? (
-									<Loader2 className="size-3 animate-spin text-primary" />
+									<Loader2 className={cn("size-3 text-primary", running && "animate-spin")} />
 								) : (
 									<Circle className="size-3 text-muted-foreground/60" />
 								)}

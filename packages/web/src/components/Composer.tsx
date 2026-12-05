@@ -115,7 +115,9 @@ export function Composer({ session }: { session: SessionState }) {
 	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
-	const capabilities = useApp((s) => (s.connection?.status === "connected" ? s.connection.capabilities : NO_CAPABILITIES));
+	const capabilities = useApp((s) =>
+		s.connection?.status === "connected" ? s.connection.capabilities : NO_CAPABILITIES,
+	);
 	const globalExtensions = useSlots((s) => s.globalExtensions);
 	const statusSlots = useSlots((s) => s.entries["composer.status"]);
 	const actionSlots = useSlots((s) => s.entries["composer.action"]);

@@ -753,6 +753,8 @@ export const zhCN = {
 			extensionsTab: "扩展",
 			contentHint: "以下是模板的全部设置，可以直接修改；右侧可改名称。",
 			contentTitle: "基于“{{template}}”",
+			none: "不使用 Profile",
+			noneDescription: "关闭 Argon 的 Profile 系统，使用 pi 自带的工具和提示词。之后可在 设置 → Profile 中重新开启。",
 			moreLater: "之后可以在 设置 → Profile 中新建更多 Profile，或调整提示词、单个工具等细节。",
 			existing: "你已经有 {{count}} 个 Profile。可以再选一个模板新建并设为默认，或者跳过。",
 			subtitle: "Profile 决定 agent 的工作方式。选择一个模板作为默认 Profile。",
@@ -784,7 +786,7 @@ export const zhCN = {
 		},
 	},
 	presets: {
-		applyNote: "切换后从下一轮起更换模型可用的工具，下一次请求会重建提示词缓存。",
+		applyNote: "只对当前会话生效，从下一轮起切换，下一次请求会重建提示词缓存。",
 		descriptions: {
 			classic: "分开的工具：read、bash、edit、write…",
 			codemode: "在分开的工具之外，再提供 codemode 脚本",
@@ -797,8 +799,9 @@ export const zhCN = {
 			codemode_only: "仅 Codemode",
 			passthrough: "由扩展接管",
 		},
+		manage: "管理 Profile…",
 		pending: "本轮结束后生效",
-		title: "工具预设",
+		title: "Profile",
 		unsandboxed: "未隔离",
 		yielded: "编辑工具和上下文压缩已交给扩展",
 	},

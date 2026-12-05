@@ -1,11 +1,13 @@
 import type { SessionState, ToolPresetId, ToolPresetInfo } from "@argon/shared";
 import { Blocks, Clock, ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { profileDescription } from "@/components/profiles/meta";
 import { toolbarButton } from "@/components/SessionControls";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
@@ -14,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { t as translate } from "@/i18n";
 import { useApp } from "@/stores/app";
+import { openSettings } from "@/stores/settings";
 
 /** Built-in presets have translated labels; user or extension presets use their own label. */
 export function presetLabel(id: ToolPresetId, presets: readonly ToolPresetInfo[], t: typeof translate): string {
@@ -46,17 +49,26 @@ export function presetDescription(preset: ToolPresetInfo, t: typeof translate): 
 	}
 }
 
-/** Composer-toolbar picker for the session's tool preset (decisions D13, D29). Hidden when disabled or unsupported. */
+/**
+ * Composer-toolbar quick switch between profiles for this session (decisions D13, D29, D35). Lists the same
+ * profiles as Settings → Profiles; a legacy built-in preset only appears while this session uses it.
+ * Switching only affects this session, never the default profile.
+ */
 export function ToolPresetPicker({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const presetsEnabled = useApp((s) => s.presetsEnabled);
 	const presets = useApp((s) => s.toolPresets);
 	const modes = useApp((s) => s.agentModes);
+	const templates = useApp((s) => s.profileTemplates);
 	const setToolPreset = useApp((s) => s.setToolPreset);
 	if (!presetsEnabled || presets.length === 0 || !session.toolPreset) return null;
 	const pending = Boolean(session.toolPresetPending);
 	const current = presets.find((p) => p.id === session.toolPreset);
 	const unsandboxed = Boolean(current?.unsandboxed);
+	const choices = presets.filter((p) => !p.builtin || p.id === session.toolPreset);
+	const label = (preset: ToolPresetInfo) => (preset.builtin ? presetLabel(preset.id, presets, t) : preset.label);
+	const describe = (preset: ToolPresetInfo) =>
+		preset.builtin ? presetDescription(preset, t) : profileDescription(preset, templates, modes, t);
 	// Modes that own the tools take over editing tools and compaction from Argon (D29 revision, item 6).
 	const yieldsTools = (preset: ToolPresetInfo | undefined) =>
 		Boolean(preset && modes.find((m) => m.id === (preset.mode ?? preset.id))?.ownsTools);
@@ -83,18 +95,18 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 				<DropdownMenuLabel>{t("presets.title")}</DropdownMenuLabel>
 				<DropdownMenuSeparator />
 				<DropdownMenuRadioGroup value={session.toolPreset} onValueChange={(v) => void setToolPreset(v)}>
-					{presets.map((preset) => (
+					{choices.map((preset) => (
 						<DropdownMenuRadioItem key={preset.id} value={preset.id}>
 							<div className="min-w-0">
 								<div className="flex items-center gap-1.5">
-									<span className="truncate">{presetLabel(preset.id, presets, t)}</span>
+									<span className="truncate">{label(preset)}</span>
 									{preset.unsandboxed && (
 										<span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
 											{t("presets.unsandboxed")}
 										</span>
 									)}
 								</div>
-								<div className="text-xs text-muted-foreground">{presetDescription(preset, t)}</div>
+								<div className="text-xs text-muted-foreground">{describe(preset)}</div>
 								{yieldsTools(preset) && (
 									<div className="text-xs text-amber-700 dark:text-amber-300">{t("presets.yielded")}</div>
 								)}
@@ -107,6 +119,10 @@ export function ToolPresetPicker({ session }: { session: SessionState }) {
 					{pending ? `${t("presets.pending")}. ` : ""}
 					{t("presets.applyNote")}
 				</p>
+				<DropdownMenuSeparator />
+				<DropdownMenuItem className="text-muted-foreground" onSelect={() => openSettings("presets")}>
+					{t("presets.manage")}
+				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

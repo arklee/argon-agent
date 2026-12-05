@@ -766,6 +766,9 @@ export const en = {
 			extensionsTab: "Extensions",
 			contentHint: "Everything the template sets. Change anything here; rename on the right.",
 			contentTitle: "Based on {{template}}",
+			none: "Don't use profiles",
+			noneDescription:
+				"Turn off Argon's profile system: pi's own tools and prompt. You can turn it on in Settings → Profiles.",
 			moreLater: "Create more profiles, or adjust the prompt and individual tools, in Settings → Profiles later.",
 			existing: "You already have {{count}} profiles. Pick a template to create a new default, or skip.",
 			subtitle: "A profile decides how the agent works. Pick a template to create your default profile.",
@@ -797,7 +800,7 @@ export const en = {
 		},
 	},
 	presets: {
-		applyNote: "Switching changes the model's tools from the next turn on. The next request rebuilds the prompt cache.",
+		applyNote: "Applies to this session only, from the next turn on. The next request rebuilds the prompt cache.",
 		descriptions: {
 			classic: "Separate tools: read, bash, edit, write…",
 			codemode: "Codemode scripts alongside the separate tools",
@@ -810,8 +813,9 @@ export const en = {
 			codemode_only: "Codemode only",
 			passthrough: "Managed by extensions",
 		},
+		manage: "Manage profiles…",
 		pending: "Applies after this turn",
-		title: "Tool preset",
+		title: "Profile",
 		unsandboxed: "Unsandboxed",
 		yielded: "Editing tools and context compaction are left to extensions",
 	},

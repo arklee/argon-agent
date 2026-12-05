@@ -389,6 +389,10 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	const presets = useApp((s) => s.toolPresets);
 	const existing = useMemo(() => presets.filter((p) => !p.builtin), [presets]);
 	const create = useApp((s) => s.createProfileFromTemplate);
+	const presetsEnabled = useSettings((s) => s.settings?.argon.presetsEnabled !== false);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	// "Don't use profiles" turns the whole preset system off (pi's own tools and prompt, extensions untouched).
+	const [disable, setDisable] = useState(!presetsEnabled);
 
 	const build = (tpl: ProfileTemplateInfo): ProfileDraft =>
 		draftFromDefaults(tpl.defaults, {
@@ -396,7 +400,9 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 			...(tpl.modeChoices?.[0] ? { mode: tpl.modeChoices[0] } : {}),
 		});
 	const [templateId, setTemplateId] = useState<string | undefined>(() =>
-		existing.length > 0 ? undefined : (templates.find((tpl) => tpl.id === "standard")?.id ?? templates[0]?.id),
+		existing.length > 0 || !presetsEnabled
+			? undefined
+			: (templates.find((tpl) => tpl.id === "standard")?.id ?? templates[0]?.id),
 	);
 	const template = templates.find((tpl) => tpl.id === templateId);
 	const [draft, setDraft] = useState<ProfileDraft | undefined>(() => (template ? build(template) : undefined));
@@ -405,6 +411,7 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	const pick = (id: string) => {
 		const tpl = templates.find((x) => x.id === id);
 		if (!tpl) return;
+		setDisable(false);
 		// Clicking the selected card again clears the choice (only allowed when profiles already exist).
 		if (id === templateId && existing.length > 0) {
 			setTemplateId(undefined);
@@ -419,14 +426,19 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	// The parent calls this on "Next": create the chosen profile and make it the default.
 	useEffect(() => {
 		commitRef.current = async () => {
+			if (disable) {
+				if (presetsEnabled) await updateArgon({ presetsEnabled: false });
+				return true;
+			}
 			if (!template || !draft) return true;
+			if (!presetsEnabled) await updateArgon({ presetsEnabled: true });
 			const { name, ...overrides } = draftFields(draft, mode);
 			return Boolean(await create({ templateId: template.id, name, overrides, setDefault: true }));
 		};
 		return () => {
 			commitRef.current = undefined;
 		};
-	}, [template, draft, mode, create, commitRef]);
+	}, [template, draft, mode, create, commitRef, disable, presetsEnabled, updateArgon]);
 
 	if (templates.length === 0) return <p className="text-sm text-muted-foreground">{t("profiles.list.oldBackend")}</p>;
 
@@ -438,7 +450,23 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 				</p>
 			)}
 			<TemplateCards templates={templates} selected={templateId ? [templateId] : []} onToggle={pick} />
-			{template && draft && (
+			<button
+				type="button"
+				aria-pressed={disable}
+				onClick={() => {
+					setDisable(true);
+					setTemplateId(undefined);
+					setDraft(undefined);
+				}}
+				className={cn(
+					"flex w-full flex-col items-start gap-0.5 rounded-lg border border-dashed px-3 py-2.5 text-left transition-colors",
+					disable ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-foreground/30 hover:bg-muted/40",
+				)}
+			>
+				<span className="text-sm font-medium">{t("onboarding.profiles.none")}</span>
+				<span className="text-xs text-muted-foreground">{t("onboarding.profiles.noneDescription")}</span>
+			</button>
+			{template && draft && !disable && (
 				<TemplateContent
 					templateLabelText={templateLabel(template, t)}
 					draft={draft}
