@@ -633,6 +633,16 @@ export const zhCN = {
 			shell: "Shell",
 			shellDescription: "模型执行命令的方式。",
 		},
+		keyFeatures: {
+			all: "全部功能（自动 = 跟随模板与模型）",
+			browser: { description: "控制内置浏览器", label: "浏览器控制" },
+			openai: { description: "Codex 联网搜索、生图、远程压缩", label: "OpenAI 专属功能" },
+			planMode: { description: "先提计划，批准后再动手", label: "Plan mode" },
+			subagents: { description: "把工作交给子代理", label: "子代理" },
+			title: "主要功能",
+			todo: { description: "在输入框上方显示任务清单", label: "任务清单" },
+			webSearch: { description: "通过模型供应商联网搜索", label: "联网搜索" },
+		},
 		legacy: "内置",
 		list: {
 			delete: "删除",

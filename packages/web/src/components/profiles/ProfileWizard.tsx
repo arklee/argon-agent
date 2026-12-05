@@ -4,12 +4,11 @@ import { useTranslation } from "react-i18next";
 import {
 	draftFields,
 	draftFromDefaults,
-	HEADLINE_FEATURES,
 	type ProfileDraft,
 	splitList,
 	templateLabel,
 } from "@/components/profiles/meta";
-import { FeatureToggles, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
+import { KeyFeatureSwitches, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -100,13 +99,7 @@ export function ProfileWizard({
 						)}
 						{stepId === "features" && draft && (
 							<div className="space-y-4">
-								<FeatureToggles
-									draft={draft}
-									onChange={patch}
-									features={features}
-									only={HEADLINE_FEATURES}
-									ownsTools={mode?.ownsTools}
-								/>
+								<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
 								<p className="text-xs text-muted-foreground">{t("profiles.wizard.moreLater")}</p>
 							</div>
 						)}

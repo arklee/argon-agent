@@ -11,7 +11,7 @@ import {
 	splitList,
 	templateLabel,
 } from "@/components/profiles/meta";
-import { FeatureToggles, WorkModeFields } from "@/components/profiles/parts";
+import { FeatureToggles, KeyFeatureSwitches, WorkModeFields } from "@/components/profiles/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -196,7 +196,13 @@ export function ProfileEditor({
 						</div>
 					)}
 					{tab === "features" && (
-						<FeatureToggles draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+						<div className="space-y-4">
+							<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+							<div className="border-t pt-3 text-xs font-medium text-muted-foreground">
+								{t("profiles.keyFeatures.all")}
+							</div>
+							<FeatureToggles draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+						</div>
 					)}
 					{tab === "tools" && <ToolsTab draft={draft} onChange={patch} tools={tools} onGoTo={(key) => setTab(key)} />}
 					{tab === "prompt" && <PromptTab draft={draft} onChange={patch} />}

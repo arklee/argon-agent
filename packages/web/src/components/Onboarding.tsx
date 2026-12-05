@@ -10,7 +10,14 @@ import {
 	templateLabel,
 } from "@/components/profiles/meta";
 import { PromptTab, ToolsTab } from "@/components/profiles/ProfileEditor";
-import { FeatureToggles, Segmented, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
+import {
+	FeatureToggles,
+	KeyFeatureSwitches,
+	Segmented,
+	StepList,
+	TemplateCards,
+	WorkModeFields,
+} from "@/components/profiles/parts";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
 import { FontInput } from "@/components/settings/SettingsDialog";
@@ -491,6 +498,10 @@ function TemplateContent({
 					onChange={(e) => onChange({ name: e.target.value })}
 					className="h-8 w-48 text-sm"
 				/>
+			</div>
+			<div className="border-b px-4 py-2">
+				<div className="pt-1 text-xs font-medium text-muted-foreground">{t("profiles.keyFeatures.title")}</div>
+				<KeyFeatureSwitches draft={draft} onChange={onChange} features={features} ownsTools={mode?.ownsTools} />
 			</div>
 			<div className="flex gap-4 border-b px-4 text-sm" role="tablist">
 				{CONTENT_TABS.map((key) => (

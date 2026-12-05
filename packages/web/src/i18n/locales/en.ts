@@ -644,6 +644,16 @@ export const en = {
 			shell: "Shell",
 			shellDescription: "How the model runs commands.",
 		},
+		keyFeatures: {
+			all: "All features (Auto follows the template and model)",
+			browser: { description: "Control the built-in browser", label: "Browser control" },
+			openai: { description: "Codex web search, images, remote compaction", label: "OpenAI features" },
+			planMode: { description: "Propose a plan before making changes", label: "Plan mode" },
+			subagents: { description: "Hand work to subagents", label: "Subagents" },
+			title: "Key features",
+			todo: { description: "Show a task list above the composer", label: "Task list" },
+			webSearch: { description: "Search the web through the model's provider", label: "Web search" },
+		},
 		legacy: "Built-in",
 		list: {
 			delete: "Delete",

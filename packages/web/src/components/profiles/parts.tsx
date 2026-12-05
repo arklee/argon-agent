@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
 	type FeatureState,
 	featureDescription,
+	featureEffective,
 	featureLabel,
 	featureState,
 	modeDescription,
@@ -15,6 +16,7 @@ import {
 	templateLabel,
 	withFeatureState,
 } from "@/components/profiles/meta";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
 /** Small segmented control used by profile choices and three-state overrides. */
@@ -312,5 +314,65 @@ export function StepList({
 				);
 			})}
 		</ol>
+	);
+}
+
+/** The switches people look for first (D35): each row is one feature or a group of related features. */
+const KEY_FEATURES: {
+	id: "subagents" | "webSearch" | "openai" | "planMode" | "todo" | "browser";
+	features: string[];
+}[] = [
+	{ id: "subagents", features: ["subagents"] },
+	{ id: "webSearch", features: ["web-search"] },
+	{ id: "openai", features: ["codex-web-run", "codex-imagegen", "codex-compact"] },
+	{ id: "planMode", features: ["plan-mode"] },
+	{ id: "todo", features: ["todo"] },
+	{ id: "browser", features: ["browser"] },
+];
+
+/** Plain on/off switches for the key features; the Features tab keeps the full three-state list. */
+export function KeyFeatureSwitches({
+	draft,
+	onChange,
+	features,
+	ownsTools,
+}: {
+	draft: ProfileDraft;
+	onChange: (patch: Partial<ProfileDraft>) => void;
+	features: readonly ModelFeatureInfo[];
+	ownsTools?: boolean;
+}) {
+	const { t } = useTranslation();
+	const rows = KEY_FEATURES.map((row) => ({
+		...row,
+		members: row.features
+			.map((id) => features.find((f) => f.id === id))
+			.filter((f): f is ModelFeatureInfo => Boolean(f) && !(ownsTools && f?.kind === "replacement")),
+	})).filter((row) => row.members.length > 0);
+	if (rows.length === 0) return null;
+	return (
+		<div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+			{rows.map((row) => {
+				const on = row.members.some((f) => featureEffective(f, draft.features));
+				const id = `key-feature-${row.id}`;
+				return (
+					<div key={row.id} className="flex items-center justify-between gap-3 py-2">
+						<label htmlFor={id} className="min-w-0">
+							<div className="text-sm">{t(`profiles.keyFeatures.${row.id}.label`)}</div>
+							<div className="text-[11px] text-muted-foreground">{t(`profiles.keyFeatures.${row.id}.description`)}</div>
+						</label>
+						<Switch
+							id={id}
+							checked={on}
+							onCheckedChange={(next) => {
+								const overrides = { ...draft.features };
+								for (const f of row.members) overrides[f.id] = next;
+								onChange({ features: overrides });
+							}}
+						/>
+					</div>
+				);
+			})}
+		</div>
 	);
 }
