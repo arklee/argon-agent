@@ -279,6 +279,10 @@ export const zhCN = {
 			show: "显示 Argon",
 			quit: "退出 Argon",
 		},
+		updateBanner: {
+			downloading: "正在下载 Argon {{version}}…",
+			ready: "Argon {{version}} 已就绪",
+		},
 		updateDialog: {
 			description: "新版本 {{latest}} 已可下载（当前版本：{{current}}）。",
 			later: "稍后提醒",

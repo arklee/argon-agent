@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
+import { DesktopUpdateBanner } from "@/components/DesktopUpdateBanner";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { SessionContextMenu, SessionNameInput, useSessionActions } from "@/components/SessionMenu";
@@ -258,7 +259,7 @@ export function Sidebar() {
 	const resizing = useSidebar((s) => s.resizing);
 	const desktopUpdate = useDesktop((s) => s.update);
 	const setUpdateDialogOpen = useDesktop((s) => s.setUpdateDialogOpen);
-	const showUpdateButton = hasDesktopUpdate(desktopUpdate);
+	const showUpdateButton = hasDesktopUpdate(desktopUpdate) && desktopUpdate?.status === "available";
 	const updateVersion = desktopUpdate?.latestVersion ?? desktopUpdate?.currentVersion ?? "";
 	const updateTooltip =
 		desktopUpdate?.status === "downloading"
@@ -508,6 +509,7 @@ export function Sidebar() {
 						)}
 					</nav>
 
+					<DesktopUpdateBanner />
 					<div className="flex items-center gap-2 border-t border-sidebar-border/60 px-3 py-2.5 text-xs text-muted-foreground">
 						<EnvironmentSwitcher />
 						{showUpdateButton && (

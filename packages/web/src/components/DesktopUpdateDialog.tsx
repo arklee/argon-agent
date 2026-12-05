@@ -158,7 +158,14 @@ export function DesktopUpdateDialog() {
 								</>
 							)
 						) : isAuto || update.asset ? (
-							<Button disabled={downloading} onClick={() => void downloadUpdate()}>
+							<Button
+								disabled={downloading}
+								onClick={() => {
+									// Download in the background; progress shows in the sidebar.
+									setOpen(false);
+									void downloadUpdate();
+								}}
+							>
 								{downloading ? <Loader2 className="animate-spin" /> : <Download />}
 								{downloading ? t("settings.general.updates.downloading") : t("desktop.updateDialog.updateNow")}
 							</Button>

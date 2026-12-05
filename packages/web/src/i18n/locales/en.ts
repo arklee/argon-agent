@@ -284,6 +284,10 @@ export const en = {
 			show: "Show Argon",
 			quit: "Quit Argon",
 		},
+		updateBanner: {
+			downloading: "Downloading Argon {{version}}…",
+			ready: "Argon {{version}} is ready",
+		},
 		updateDialog: {
 			description: "Version {{latest}} is ready to download (current: {{current}}).",
 			later: "Remind me later",
