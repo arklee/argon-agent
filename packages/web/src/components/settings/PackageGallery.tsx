@@ -104,7 +104,9 @@ export function PackageGallery({ packages }: { packages: Packages }) {
 			)}
 			{items && (
 				<p className="mb-2 text-xs text-muted-foreground">
-					{query.trim() ? t("settings.gallery.resultCount", { count: total }) : t("settings.gallery.popular", { count: total })}
+					{query.trim()
+						? t("settings.gallery.resultCount", { count: total })
+						: t("settings.gallery.popular", { count: total })}
 				</p>
 			)}
 			{items === undefined && !error ? (
