@@ -365,7 +365,9 @@ export function createHandlers(
 		},
 		"sessions.prompt": async (params) => {
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
-			const disposition = await requireWritable(params.sessionId).prompt(params);
+			const session = requireWritable(params.sessionId);
+			const disposition = await session.prompt(params);
+			if (disposition === "started" || disposition === "queued") await registry.recordLastUsed(session);
 			return { disposition };
 		},
 		"sessions.abort": async (params) => {
@@ -414,9 +416,12 @@ export function createHandlers(
 			});
 			return error ? { error } : {};
 		},
-		"sessions.editMessage": async (params) => ({
-			disposition: await requireWritable(params.sessionId).editMessage(params),
-		}),
+		"sessions.editMessage": async (params) => {
+			const session = requireWritable(params.sessionId);
+			const disposition = await session.editMessage(params);
+			if (disposition === "started" || disposition === "queued") await registry.recordLastUsed(session);
+			return { disposition };
+		},
 		"sessions.clearQueue": async (params) => requireWritable(params.sessionId).clearQueue(),
 		"sessions.compact": async (params) => {
 			requireWritable(params.sessionId).compact(params.customInstructions);

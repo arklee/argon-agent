@@ -37,6 +37,7 @@ async function setup() {
 	vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", join(home, "sessions"));
 	vi.spyOn(ModelRuntime, "create").mockResolvedValue({
 		settleCredentialWrites: async () => {},
+		getModel: () => undefined,
 	} as unknown as ModelRuntime);
 	vi.spyOn(SessionIndex.prototype, "list").mockResolvedValue([]);
 	vi.spyOn(SessionRegistry.prototype, "listProjects").mockResolvedValue([{ cwd: home }]);
@@ -228,4 +229,82 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 	model = { provider: "base", id: "other-model" };
 	await internal.loadWithResources({ kind: "new", cwd: home });
 	expect(pick).toHaveBeenCalledTimes(1);
+});
+
+it.each(["restore", "project", "projectModel", "projectThinking", "unknown", "auth", "same"] as const)(
+	"restores project model and thinking on create: %s",
+	async (scenario) => {
+		await setup();
+		const r = registry!;
+		const ref = { provider: "base@account", id: "remembered" };
+		const state = {
+			cwd: home,
+			model: scenario === "same" ? ref : { provider: "global", id: "default" },
+			thinkingLevel: "high",
+			toolPreset: "codemode",
+			toolPresetPending: true,
+		};
+		const session = {
+			isReadOnly: false,
+			snapshot: () => ({ state }),
+			setModel: vi.fn(async (model: ModelRef) => {
+				if (scenario === "auth") throw new Error("Missing auth");
+				state.model = model;
+			}),
+			setThinkingLevel: vi.fn(),
+			dispose: vi.fn(),
+		} as unknown as ManagedSession;
+		await r.recordLastUsed({
+			isReadOnly: false,
+			snapshot: () => ({ state: { ...state, model: ref } }),
+		} as ManagedSession);
+		if (scenario === "project" || scenario === "projectModel" || scenario === "projectThinking") {
+			const { mkdirSync } = await import("node:fs");
+			mkdirSync(join(home, ".argon"));
+			writeFileSync(
+				join(home, ".argon", "settings.json"),
+				JSON.stringify({
+					defaultProvider: scenario !== "projectThinking" ? "explicit" : undefined,
+					defaultModel: scenario !== "projectThinking" ? "project" : undefined,
+					defaultThinkingLevel: scenario !== "projectModel" ? "low" : undefined,
+				}),
+			);
+		}
+		vi.spyOn(r.modelRuntime, "getModel").mockReturnValue(scenario === "unknown" ? undefined : (ref as never));
+		const load = vi.spyOn(ManagedSession, "load").mockResolvedValue(session);
+		const internal = r as unknown as {
+			register(session: ManagedSession): void;
+			withPackageResources<T>(operation: () => Promise<T>): Promise<T>;
+			loadWithResources(target: SessionTarget): Promise<ManagedSession>;
+		};
+		vi.spyOn(internal, "register").mockImplementation(() => {});
+		vi.spyOn(internal, "withPackageResources").mockImplementation(async (operation) => operation());
+		await r.create(home);
+		expect(load.mock.calls[0]?.[0]).toMatchObject({
+			kind: "new",
+			cwd: home,
+			lastUsed: { model: ref, thinkingLevel: "high", toolPreset: "codemode" },
+		});
+		if (scenario === "restore" || scenario === "auth" || scenario === "projectThinking")
+			expect(session.setModel).toHaveBeenCalledWith(ref, r.modelRuntime);
+		else expect(session.setModel).not.toHaveBeenCalled();
+		if (scenario === "project" || scenario === "projectThinking")
+			expect(session.setThinkingLevel).not.toHaveBeenCalled();
+		else expect(session.setThinkingLevel).toHaveBeenCalledWith("high");
+		if (["unknown", "auth", "project", "projectModel"].includes(scenario))
+			expect(state.model).toEqual({ provider: "global", id: "default" });
+		vi.mocked(session.setModel).mockClear();
+		vi.mocked(session.setThinkingLevel).mockClear();
+		await internal.loadWithResources({ kind: "open", sessionPath: "/existing.jsonl" });
+		await internal.loadWithResources({ kind: "subagent", config: { cwd: home } as never });
+		expect(session.setModel).not.toHaveBeenCalled();
+		expect(session.setThinkingLevel).not.toHaveBeenCalled();
+	},
+);
+
+it("never records read-only sessions", async () => {
+	await setup();
+	const snapshot = vi.fn();
+	await registry!.recordLastUsed({ isReadOnly: true, snapshot } as unknown as ManagedSession);
+	expect(snapshot).not.toHaveBeenCalled();
 });

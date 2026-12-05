@@ -599,9 +599,19 @@ export class SessionRegistry {
 
 	async create(
 		cwd: string,
-		options: Omit<Extract<SessionTarget, { kind: "new" }>, "kind" | "cwd"> = {},
+		options: Omit<Extract<SessionTarget, { kind: "new" }>, "kind" | "cwd" | "lastUsed"> = {},
 	): Promise<ManagedSession> {
-		return this.load({ kind: "new", cwd, ...options });
+		return this.load({ kind: "new", cwd, ...options, lastUsed: this.prefs.lastUsedFor(cwd) });
+	}
+
+	async recordLastUsed(session: ManagedSession): Promise<void> {
+		if (session.isReadOnly) return;
+		const { cwd, model, thinkingLevel, toolPreset } = session.snapshot().state;
+		await this.prefs.setLastUsed(cwd, {
+			model: model ? { provider: model.provider, id: model.id } : undefined,
+			thinkingLevel,
+			toolPreset,
+		});
 	}
 
 	async open(sessionPath: string): Promise<ManagedSession> {
@@ -991,6 +1001,27 @@ export class SessionRegistry {
 				),
 		});
 		try {
+			if (target.kind === "new" && target.lastUsed) {
+				// pi ignores an untrusted project's settings file, so only a trusted one overrides last-used values.
+				const trusted = this.isProjectTrusted(target.cwd);
+				const project = trusted ? readProjectSettings(target.cwd, trusted).values : {};
+				const lastUsed = target.lastUsed;
+				if (!project.defaultModel && lastUsed.model) {
+					try {
+						const current = session.snapshot().state.model;
+						if (!this.modelRuntime.getModel(lastUsed.model.provider, lastUsed.model.id)) {
+							log.debug("project last-used model is unavailable", lastUsed.model);
+						} else if (current?.provider !== lastUsed.model.provider || current?.id !== lastUsed.model.id) {
+							await session.setModel(lastUsed.model, this.modelRuntime);
+						}
+					} catch (error) {
+						log.debug("could not restore project last-used model", error);
+					}
+				}
+				if (project.defaultThinkingLevel === undefined && lastUsed.thinkingLevel) {
+					session.setThinkingLevel(lastUsed.thinkingLevel as Parameters<ManagedSession["setThinkingLevel"]>[0]);
+				}
+			}
 			const defaultPool = this.accounts.poolDefault;
 			const current = session.snapshot().state.model;
 			if (

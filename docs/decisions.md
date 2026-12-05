@@ -680,3 +680,19 @@ S6 实现时补充两条：受信模块只要有任一已加载会话声明了�
 - **协议**：能力 `providers.accountPool`；`ProviderInfo.pool`（基础供应商上）；方法 `accounts.setPool`；`ModelRef.pool`；`SessionState.modelPool`。全部是新增，不升 `PROTOCOL_VERSION`。
 
 **暂不做**：额度用完时会话中途换账号（要先确认能从 pi 的错误和重试事件里可靠识别"额度用完"）；magpie 的其他策略；设置里"默认模型"选号池。
+
+## D32. 新会话沿用本项目上次使用的模型和预设
+
+**状态**：2026-12-05 决定并实现。
+
+**背景**：以为“在会话里切换模型后，新会话会沿用”，实际上从没实现过。pi 从 0.84.3 起只在 `setModel` / `setThinkingLevel` 传了 `persist` 时才写 `defaultModel` / `defaultThinkingLevel`，Argon 从不传；工具预设只写进当前会话文件。看起来“有时有效”，是因为 `newSession` 会复用本项目里还没发过消息的空会话，在空会话里改的设置自然还在。D31 里“pi 会把最后用过的具体模型写成 `defaultModel`”这个前提也不成立。
+
+**决定**：
+
+- **按项目记、发消息时记**：`sessions.prompt` / `sessions.editMessage` 结果为 `started` 或 `queued` 时（`handled` 是没发给模型的斜杠命令，不算），backend 把会话当前的模型（具体账号）、思考级别和工具预设记为该项目的“上次使用”。只读会话（子代理）不记。只是切换但没发消息不算，避免随手试一下就改掉以后的默认值。
+- **存在 backend 私有文件里**：`$ARGON_HOME/session-prefs.json` 的 `projectLastUsed`，键是规范化的项目路径（和 Argon 项目设置一致）。不写 `.argon/settings.json`（可能被提交进仓库），也不写 pi 的全局设置（不让设置页的“默认模型”被悄悄改掉）。
+- **新会话取值优先级**：项目显式设置 > 本项目上次使用 > 全局默认。模型和思考级别的“项目显式设置”指 `.argon/settings.json` 里的 `defaultModel` / `defaultThinkingLevel`；工具预设指 Argon 项目设置的 `toolPreset`。有上次使用的预设时不再跑预设的 `match` 规则。上次的模型或预设已不可用（账号删了、预设删了、没登录）就静默退回全局默认。
+- **号池**：先套用上次的模型，D31 的 `poolDefault` 判断再对它运行，所以上次通过号池选的模型仍会重新挑账号。
+- **协议不变**：全在 backend 内部完成。
+
+**暂不做**：在界面上显示或清除“本项目上次使用”。

@@ -12,8 +12,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ExtensionSessionHost, ManagedSession } from "../src/managed-session.ts";
+import type { ProjectLastUsed } from "../src/session-prefs.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
-import { resolveToolPreset } from "../src/tool-presets.ts";
+import { type PresetStore, resolveToolPreset } from "../src/tool-presets.ts";
 
 vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 	...(await importOriginal()),
@@ -34,6 +35,10 @@ async function loadSession(
 		activeTools?: string[];
 		model?: { id: string; provider: string };
 		defaultPreset?: string;
+		lastUsed?: ProjectLastUsed;
+		projectPreset?: string;
+		presetsEnabled?: boolean;
+		presetStore?: PresetStore;
 		sandboxSupported?: boolean;
 		toolSources?: Record<string, string>;
 		toolPaths?: Record<string, string>;
@@ -108,11 +113,15 @@ async function loadSession(
 		supported: options.sandboxSupported ?? true,
 		mechanism: "seatbelt",
 	});
+	if (options.projectPreset) vi.spyOn(settings, "getProject").mockReturnValue({ toolPreset: options.projectPreset });
+	if (options.presetsEnabled === false)
+		vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), presetsEnabled: false });
 	if (options.defaultPreset)
 		vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), defaultToolPreset: options.defaultPreset });
 	const managed = await ManagedSession.load(
-		{ kind: "new", cwd },
+		{ kind: "new", cwd, lastUsed: options.lastUsed },
 		{
+			presetStore: options.presetStore,
 			agentDir: "/agent",
 			sessionHost: options.sessionHost,
 			modelRuntime: {} as ModelRuntime,
@@ -921,4 +930,35 @@ it("emits concrete models with pool provenance, clearing it on a direct selectio
 	expect(managed.snapshot().state.model).toEqual({ provider: "base@a", id: "m" });
 	await managed.setModel({ provider: "base@b", id: "m" }, runtime);
 	expect(managed.snapshot().state.modelPool).toBeUndefined();
+});
+
+it.each([
+	{ remembered: "codemode", expected: "codemode" },
+	{ remembered: "retired", expected: "codemode_only" },
+	{ remembered: "codemode", project: "classic", expected: "classic" },
+	{ remembered: "codemode", disabled: true, expected: "codemode_only" },
+])("initial preset precedence: %j", async ({ remembered, project, disabled, expected }) => {
+	const { managed, sessionManager } = await loadSession({
+		defaultPreset: "codemode_only",
+		projectPreset: project,
+		presetsEnabled: !disabled,
+		lastUsed: { toolPreset: remembered, at: 1 },
+	});
+	expect(managed.snapshot().state.toolPreset).toBe(expected);
+	expect(sessionManager.getEntries().filter((e) => e.type === "custom")).toEqual([]);
+});
+
+it("uses remembered presets before model match rules, but falls back to matching for unknown presets", async () => {
+	const matchForModel = vi.fn(() => resolveToolPreset("codemode_only"));
+	const presetStore = {
+		find: (id: unknown) => (id === "classic" ? resolveToolPreset("classic") : undefined),
+		resolve: (id: unknown, fallback?: string) => resolveToolPreset(id, fallback),
+		matchForModel,
+	} as unknown as PresetStore;
+	const first = await loadSession({ lastUsed: { toolPreset: "classic", at: 1 }, presetStore });
+	expect(first.managed.snapshot().state.toolPreset).toBe("classic");
+	expect(matchForModel).not.toHaveBeenCalled();
+	const second = await loadSession({ lastUsed: { toolPreset: "unknown", at: 1 }, presetStore });
+	expect(second.managed.snapshot().state.toolPreset).toBe("codemode_only");
+	expect(matchForModel).toHaveBeenCalledOnce();
 });

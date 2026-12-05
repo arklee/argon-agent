@@ -3,11 +3,11 @@ import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@argon/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { loadConfig } from "../src/config.ts";
 import type { SessionRegistry } from "../src/registry.ts";
-import { isUpgradeAllowed, startServer } from "../src/server.ts";
+import { createHandlers, isUpgradeAllowed, startServer } from "../src/server.ts";
 
 describe("desktop WebSocket transport", () => {
 	it("uses the bound random port for Host validation and still requires the desktop origin and token", async () => {
@@ -124,3 +124,29 @@ it("negotiates ranges after authentication and answers application pings", async
 		await rm(home, { recursive: true, force: true });
 	}
 });
+
+it.each(["sessions.prompt", "sessions.editMessage"] as const)(
+	"%s records only model-reaching submissions",
+	async (method) => {
+		const submit = vi.fn();
+		const session = { isReadOnly: false, prompt: submit, editMessage: submit };
+		const recordLastUsed = vi.fn();
+		const registry = { require: () => session, recordLastUsed } as unknown as SessionRegistry;
+		const handler = createHandlers(registry, {} as never, {} as never)[method];
+		const params = { sessionId: "s", clientMessageId: "m", text: "hello", itemId: "entry" };
+		for (const disposition of ["handled", "started", "queued"]) {
+			recordLastUsed.mockClear();
+			submit.mockResolvedValueOnce(disposition);
+			expect(await handler(params, {} as never)).toEqual({ disposition });
+			if (disposition === "handled") expect(recordLastUsed).not.toHaveBeenCalled();
+			else expect(recordLastUsed).toHaveBeenCalledWith(session);
+		}
+		recordLastUsed.mockClear();
+		submit.mockRejectedValueOnce(new Error("failed"));
+		await expect(handler(params, {} as never)).rejects.toThrow("failed");
+		expect(recordLastUsed).not.toHaveBeenCalled();
+		session.isReadOnly = true;
+		await expect(handler(params, {} as never)).rejects.toThrow("read-only");
+		expect(recordLastUsed).not.toHaveBeenCalled();
+	},
+);
