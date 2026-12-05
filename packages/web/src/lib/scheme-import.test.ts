@@ -53,7 +53,8 @@ describe("parseImportedScheme", () => {
 		expect(res.scheme.id).toBe("custom:nord-custom");
 		expect(res.scheme.polarity).toBe("dark");
 		expect(res.scheme.custom).toBe(true);
-		expect(res.scheme.tokens?.background).toBe("#2e3440");
+		// Tokens are derived from base00 / base05 / base0D: same hue, calmer surfaces, enforced contrast.
+		expect(res.scheme.tokens?.background).toBe("#2b303c");
 		expect(res.scheme.terminal?.red).toBe("#bf616a");
 		expect(res.scheme.shikiTheme).toBe("github-dark");
 	});
@@ -64,11 +65,11 @@ describe("parseImportedScheme", () => {
 		if (!res.ok) return;
 		expect(res.scheme.name).toBe("Everforest Light");
 		expect(res.scheme.polarity).toBe("light");
-		expect(res.scheme.tokens?.background).toBe("#fdf6e3");
+		expect(res.scheme.tokens?.background).toBe("#faf6ea");
 		expect(res.scheme.shikiTheme).toBe("github-light");
 	});
 
-	it("uses Base24 extra slots for bright ANSI colors and sidebar", () => {
+	it("uses Base24 extra slots for bright ANSI colors", () => {
 		const base24 = JSON.stringify({
 			name: "Dracula 24",
 			variant: "dark",
@@ -82,7 +83,6 @@ describe("parseImportedScheme", () => {
 		const res = parseImportedScheme(base24);
 		expect(res.ok).toBe(true);
 		if (!res.ok) return;
-		expect(res.scheme.tokens?.sidebar).toBe("#191a21");
 		expect(res.scheme.terminal?.brightRed).toBe("#ff6e6e");
 		expect(res.scheme.terminal?.brightGreen).toBe("#69ff94");
 	});
@@ -118,7 +118,9 @@ describe("parseImportedScheme", () => {
 		expect(seed.ok).toBe(true);
 		if (seed.ok) {
 			expect(seed.scheme.polarity).toBe("light");
-			expect(seed.scheme.tokens?.primary).toBe("#0d9488");
+			// Primary is a deep, accent-tinted ink; the accent itself becomes the focus ring.
+			expect(seed.scheme.tokens?.primary).toBe("#004e47");
+			expect(seed.scheme.tokens?.ring).toBe("#0d9488");
 		}
 	});
 

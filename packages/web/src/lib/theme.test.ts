@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_DARK_SCHEME_ID, DEFAULT_LIGHT_SCHEME_ID } from "./color-schemes";
+import { BUILTIN_SCHEMES, DEFAULT_DARK_SCHEME_ID, DEFAULT_LIGHT_SCHEME_ID } from "./color-schemes";
 import { parseImportedScheme } from "./scheme-import";
 import {
 	addCustomScheme,
@@ -12,6 +12,8 @@ import {
 	setSchemePreference,
 	setThemePreference,
 } from "./theme";
+
+const schemeById = (id: string) => BUILTIN_SCHEMES.find((s) => s.id === id)!;
 
 function createFakeDom(initialDark = false) {
 	const store = new Map<string, string>();
@@ -100,7 +102,7 @@ describe("theme and color schemes", () => {
 		setThemePreference("dark");
 		setSchemePreference("dark", "nord");
 		expect(dataset.scheme).toBe("nord");
-		expect(props.get("--background")).toBe("#2e3440");
+		expect(props.get("--background")).toBe(schemeById("nord").tokens?.background);
 
 		// Selecting a light scheme keeps dark active when polarity is dark, while updating light preference and Shiki.
 		setSchemePreference("light", "catppuccin-latte");
@@ -111,7 +113,7 @@ describe("theme and color schemes", () => {
 		// Switching polarity to light activates the saved light scheme.
 		setThemePreference("light");
 		expect(dataset.scheme).toBe("catppuccin-latte");
-		expect(props.get("--background")).toBe("#eff1f5");
+		expect(props.get("--background")).toBe(schemeById("catppuccin-latte").tokens?.background);
 
 		// Reverting to default clears inline overrides.
 		setSchemePreference("light", DEFAULT_LIGHT_SCHEME_ID);

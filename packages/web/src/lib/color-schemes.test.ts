@@ -7,6 +7,7 @@ import {
 	SCHEME_TOKEN_VARS,
 	terminalAnsiPalette,
 } from "./color-schemes";
+import { contrastRatio, hexToOklch, oklchToHex } from "./scheme-derive";
 
 describe("BUILTIN_SCHEMES", () => {
 	it("has unique ids and includes both default light and dark schemes", () => {
@@ -57,5 +58,45 @@ describe("isSafeCssColor", () => {
 		expect(isSafeCssColor("var(--background)")).toBe(false);
 		expect(isSafeCssColor("#123456 } body {")).toBe(false);
 		expect(isSafeCssColor("")).toBe(false);
+	});
+});
+
+describe("derived scheme tokens", () => {
+	const themed = BUILTIN_SCHEMES.filter((s) => s.tokens);
+
+	it("meets contrast floors on every surface text sits on", () => {
+		for (const { id, tokens } of themed) {
+			const t = tokens!;
+			for (const surface of [t.background, t.card, t.sidebar]) {
+				expect(contrastRatio(t.foreground, surface), `${id} foreground`).toBeGreaterThanOrEqual(10);
+				expect(contrastRatio(t.mutedForeground, surface), `${id} muted text`).toBeGreaterThanOrEqual(4.5);
+			}
+			expect(contrastRatio(t.mutedForeground, t.muted), `${id} muted text on muted`).toBeGreaterThanOrEqual(4.5);
+			expect(contrastRatio(t.primaryForeground, t.primary), `${id} primary`).toBeGreaterThanOrEqual(7);
+			expect(contrastRatio(t.primary, t.background), `${id} primary as text`).toBeGreaterThanOrEqual(7);
+			expect(contrastRatio(t.destructive, t.background), `${id} destructive`).toBeGreaterThanOrEqual(4.5);
+			expect(contrastRatio(t.ring, t.background), `${id} ring`).toBeGreaterThanOrEqual(3);
+		}
+	});
+
+	it("keeps surfaces low-chroma and in polarity order", () => {
+		for (const { id, polarity, tokens } of themed) {
+			const t = tokens!;
+			for (const surface of [t.background, t.card, t.muted, t.sidebar, t.sidebarAccent]) {
+				expect(hexToOklch(surface).c, `${id} surface chroma`).toBeLessThanOrEqual(0.025);
+			}
+			const bg = hexToOklch(t.background).l;
+			const mutedL = hexToOklch(t.muted).l;
+			if (polarity === "dark") expect(mutedL, id).toBeGreaterThan(bg);
+			else expect(mutedL, id).toBeLessThan(bg);
+		}
+	});
+});
+
+describe("oklch conversion", () => {
+	it("round-trips sRGB hex", () => {
+		for (const hex of ["#000000", "#ffffff", "#2e3440", "#c45a3b", "#88c0d0", "#fbf1c7"]) {
+			expect(oklchToHex(hexToOklch(hex))).toBe(hex);
+		}
 	});
 });

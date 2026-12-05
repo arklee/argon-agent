@@ -8,6 +8,7 @@ import {
 	type SchemeTerminal,
 	type SchemeTokens,
 } from "./color-schemes";
+import { deriveSchemeTokens } from "./scheme-derive";
 
 export type ImportSchemeError = "empty" | "format" | "json" | "polarity" | "tokens";
 export type ImportSchemeResult = { ok: true; scheme: ColorScheme } | { ok: false; error: ImportSchemeError };
@@ -63,25 +64,6 @@ function parseHexRgb(hex: string): Rgb {
 	};
 }
 
-function formatHex({ r, g, b }: Rgb): string {
-	const ch = (v: number) =>
-		Math.max(0, Math.min(255, Math.round(v)))
-			.toString(16)
-			.padStart(2, "0");
-	return `#${ch(r)}${ch(g)}${ch(b)}`;
-}
-
-function mixHex(aHex: string, bHex: string, weightB: number): string {
-	const a = parseHexRgb(aHex);
-	const b = parseHexRgb(bHex);
-	const t = Math.max(0, Math.min(1, weightB));
-	return formatHex({
-		r: a.r + (b.r - a.r) * t,
-		g: a.g + (b.g - a.g) * t,
-		b: a.b + (b.b - a.b) * t,
-	});
-}
-
 function linearChannel(c: number): number {
 	const srgb = c / 255;
 	return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
@@ -90,27 +72,6 @@ function linearChannel(c: number): number {
 function relativeLuminance(hex: string): number {
 	const { r, g, b } = parseHexRgb(hex);
 	return 0.2126 * linearChannel(r) + 0.7152 * linearChannel(g) + 0.0722 * linearChannel(b);
-}
-
-function contrastRatio(aHex: string, bHex: string): number {
-	const l1 = relativeLuminance(aHex);
-	const l2 = relativeLuminance(bHex);
-	const lighter = Math.max(l1, l2);
-	const darker = Math.min(l1, l2);
-	return (lighter + 0.05) / (darker + 0.05);
-}
-
-function pickContrastForeground(bgHex: string, darkCandidate: string, lightCandidate: string): string {
-	return contrastRatio(bgHex, darkCandidate) >= contrastRatio(bgHex, lightCandidate) ? darkCandidate : lightCandidate;
-}
-
-function ensureContrast(fgHex: string, bgHex: string, targetHex: string, minRatio = 4.5): string {
-	if (contrastRatio(fgHex, bgHex) >= minRatio) return fgHex;
-	for (let step = 1; step <= 8; step++) {
-		const mixed = mixHex(fgHex, targetHex, step / 8);
-		if (contrastRatio(mixed, bgHex) >= minRatio) return mixed;
-	}
-	return targetHex;
 }
 
 function slugifyId(name: string, existing: Set<string>): string {
@@ -222,48 +183,14 @@ function buildFromBasePalette(
 	const polarity: SchemePolarity = explicitPolarity ?? (relativeLuminance(palette.base00) > 0.45 ? "light" : "dark");
 	const dark = polarity === "dark";
 
-	const background = palette.base00;
-	const foreground = palette.base05;
-	const card = dark ? mixHex(palette.base00, palette.base01, 0.55) : mixHex(palette.base00, "#ffffff", 0.65);
-	const secondary = palette.base01;
-	const accent = palette.base02;
-	const primary = palette.base0D;
-	const primaryForeground = pickContrastForeground(primary, palette.base00, palette.base07);
-	const mutedForeground = ensureContrast(palette.base04, background, foreground, 4.2);
-	const border = dark ? mixHex(palette.base01, palette.base02, 0.7) : mixHex(palette.base01, palette.base03, 0.3);
-	const input = dark ? palette.base02 : mixHex(palette.base02, palette.base03, 0.35);
-	const sidebar = palette.base10 ?? (dark ? mixHex(palette.base00, "#000000", 0.22) : palette.base01);
-	const sidebarAccent = dark ? palette.base01 : mixHex(sidebar, palette.base02, 0.7);
-	const sidebarBorder = dark ? mixHex(sidebar, palette.base02, 0.6) : border;
-
-	const tokens: SchemeTokens = {
-		background,
-		foreground,
-		card,
-		cardForeground: foreground,
-		popover: card,
-		popoverForeground: foreground,
-		primary,
-		primaryForeground,
-		secondary,
-		secondaryForeground: foreground,
-		muted: secondary,
-		mutedForeground,
-		accent,
-		accentForeground: foreground,
+	const tokens = deriveSchemeTokens({
+		polarity,
+		background: palette.base00,
+		foreground: palette.base05,
+		accent: palette.base0D,
 		destructive: palette.base08,
-		border,
-		input,
-		ring: primary,
-		sidebar,
-		sidebarForeground: foreground,
-		sidebarPrimary: primary,
-		sidebarPrimaryForeground: primaryForeground,
-		sidebarAccent,
-		sidebarAccentForeground: foreground,
-		sidebarBorder,
-		sidebarRing: primary,
-	};
+	});
+	const { background, foreground } = tokens;
 
 	const terminal: SchemeTerminal = {
 		background,
@@ -293,7 +220,7 @@ function buildFromBasePalette(
 		name,
 		polarity,
 		shikiTheme: dark ? "github-dark" : "github-light",
-		preview: [background, sidebar, primary, foreground],
+		preview: [background, tokens.sidebar, tokens.ring, foreground],
 		tokens,
 		terminal,
 		custom: true,
@@ -309,51 +236,14 @@ function buildFromSeed(
 	ids: Set<string>,
 ): ColorScheme {
 	const dark = polarity === "dark";
-	const card = dark ? mixHex(surface, ink, 0.04) : mixHex(surface, "#ffffff", 0.7);
-	const secondary = mixHex(surface, ink, dark ? 0.08 : 0.05);
-	const accent = mixHex(surface, ink, dark ? 0.12 : 0.09);
-	const mutedForeground = ensureContrast(mixHex(surface, ink, 0.6), surface, ink, 4.5);
-	const border = mixHex(surface, ink, dark ? 0.15 : 0.12);
-	const input = mixHex(surface, ink, dark ? 0.18 : 0.15);
-	const sidebar = dark ? mixHex(surface, "#000000", 0.18) : mixHex(surface, ink, 0.04);
-	const sidebarAccent = mixHex(sidebar, ink, dark ? 0.1 : 0.08);
-	const primaryForeground = pickContrastForeground(accentColor, "#141414", "#fafafa");
-
-	const tokens: SchemeTokens = {
-		background: surface,
-		foreground: ink,
-		card,
-		cardForeground: ink,
-		popover: card,
-		popoverForeground: ink,
-		primary: accentColor,
-		primaryForeground,
-		secondary,
-		secondaryForeground: ink,
-		muted: secondary,
-		mutedForeground,
-		accent,
-		accentForeground: ink,
-		destructive: dark ? "#f87171" : "#dc2626",
-		border,
-		input,
-		ring: accentColor,
-		sidebar,
-		sidebarForeground: ink,
-		sidebarPrimary: accentColor,
-		sidebarPrimaryForeground: primaryForeground,
-		sidebarAccent,
-		sidebarAccentForeground: ink,
-		sidebarBorder: border,
-		sidebarRing: accentColor,
-	};
+	const tokens = deriveSchemeTokens({ polarity, background: surface, foreground: ink, accent: accentColor });
 
 	return {
 		id: slugifyId(name, ids),
 		name,
 		polarity,
 		shikiTheme: dark ? "github-dark" : "github-light",
-		preview: [surface, sidebar, accentColor, ink],
+		preview: [tokens.background, tokens.sidebar, tokens.ring, tokens.foreground],
 		tokens,
 		custom: true,
 	};

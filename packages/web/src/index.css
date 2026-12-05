@@ -429,16 +429,23 @@ body {
  * Native window material (macOS vibrancy, Windows 11 Mica) shows through wherever the page is
  * transparent. Only the app shell opts in: the sidebar tints it, the chat pane stays opaque,
  * and every other screen (setup, errors) keeps the normal page background.
+ *
+ * Only the neutral default schemes go translucent. The material picks up the wallpaper's hue
+ * (strongly so in dark mode), which clashes with any scheme that has a hue of its own, so
+ * those keep an opaque sidebar in their own color.
  */
 :root[data-window-material] body:has(.window-sidebar) {
 	background: transparent;
 }
-:root[data-window-material] .window-sidebar {
+:root[data-window-material]:not([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
+	background-color: var(--sidebar);
+}
+:root[data-window-material]:is([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
 	background-color: color-mix(in oklch, var(--sidebar) 85%, transparent);
 	--sidebar-accent: oklch(0 0 0 / 8%);
 	--sidebar-border: oklch(0 0 0 / 8%);
 }
-:root.dark[data-window-material] .window-sidebar {
+:root.dark[data-window-material]:is([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
 	--sidebar-accent: oklch(1 0 0 / 9%);
 	--sidebar-border: oklch(1 0 0 / 8%);
 }

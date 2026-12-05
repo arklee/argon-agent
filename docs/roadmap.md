@@ -272,6 +272,8 @@
 - [x] 轮次页脚：耗时、输出速度、改动文件（点开看各文件 diff）；backend 记录 `completedAt` / `generationMs`（`argon.message_timing`）
 - [x] 字体：界面、内容、代码分开设置字体和字号
 - [x] 文件链接（D22）：工具行、改动文件、Markdown 链接可点开，在右侧面板查看（`fs.readFile`，行号锚点、高亮、Markdown 预览、diff 标签）
+- [x] 配色方案改为由种子色推导（`lib/scheme-derive.ts`）：底色保留色相、压低 chroma，按默认方案的明度阶梯分层；primary 改为接近中性、带强调色调的墨色，强调色本身只用于 focus ring 和侧栏 primary；测试保证正文 ≥ 10:1、次要文字 ≥ 4.5:1。导入的 Base16 / 三色种子格式也走同一套推导。桌面版只有默认方案的侧栏保留半透明
+- [ ] 语义色 token（`--warning` / `--success` / `--info`），替换组件里写死的 amber / emerald / red / sky（约 35 个文件），并让每个方案给出协调的值
 - [ ] 文件链接后续：桌面版"在编辑器中打开 / 在访达中显示"（仅本机 backend，URL scheme 白名单）；提示词约定链接格式；面板宽度可拖动；agent 改了正在看的文件时提示刷新
 - [ ] Markdown 排版细节（等用户给出具体问题）
 - [ ] 便捷功能（待选）：跳到上一条/下一条用户消息、回到底部按钮、长用户消息折叠、一键展开/折叠所有过程
