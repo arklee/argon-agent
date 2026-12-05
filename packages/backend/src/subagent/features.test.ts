@@ -56,7 +56,7 @@ it.each([
 	{},
 	{ models: { Explore: { provider: "p", id: "m" } } },
 	{ thinking: { Explore: "high" } },
-	{ disabled: ["Plan"] },
+	{ disabled: ["Explore"] },
 	{ enableSkills: false },
 ])("migrates customization once from stored preferences: %j", async (subagents) => {
 	const home = await temp();
@@ -76,16 +76,15 @@ it("migrates even an unparseable markdown file, and never overwrites a name or s
 	await mkdir(join(agentDir, "agents"), { recursive: true });
 	const original = "---\nname: eXpLoRe\n---\nMy override";
 	await writeFile(join(agentDir, "agents", "different-name.md"), original);
-	await writeFile(join(agentDir, "agents", "plan.md"), "invalid markdown");
+	await writeFile(join(agentDir, "agents", "general-purpose.md"), "invalid markdown");
 	const settings = new ArgonSettingsStore(home);
 	await settings.load();
 	expect(settings.get().subagents?.customize).toBe(true);
 	await exportBuiltinAgents(agentDir);
 	await exportBuiltinAgents(agentDir);
 	expect(await readFile(join(agentDir, "agents", "different-name.md"), "utf8")).toBe(original);
-	expect(await readFile(join(agentDir, "agents", "plan.md"), "utf8")).toBe("invalid markdown");
+	expect(await readFile(join(agentDir, "agents", "general-purpose.md"), "utf8")).toBe("invalid markdown");
 	await expect(readFile(join(agentDir, "agents", "explore.md"))).rejects.toThrow();
-	expect(await readFile(join(agentDir, "agents", "general-purpose.md"), "utf8")).toContain("name: general-purpose");
 });
 
 it("parses and serializes appearance, memory and Claude tool names with warnings for invalid fields", () => {
@@ -283,7 +282,7 @@ it("enforces the custom switch for save/delete and exports builtins when enablin
 	Object.assign(registry, { options: { settings, agentDir: join(home, "agent") }, isProjectTrusted: () => true });
 	const preset = { name: "custom", description: "Custom", systemPrompt: "Work" };
 	await expect(registry.saveSubagent(preset)).rejects.toMatchObject({ code: "bad_request" });
-	await expect(registry.deleteSubagent("Plan")).rejects.toMatchObject({ code: "bad_request" });
+	await expect(registry.deleteSubagent("Explore")).rejects.toMatchObject({ code: "bad_request" });
 	const enabled = await registry.setSubagentCustomize(true);
 	expect(enabled.customize).toBe(true);
 	expect(enabled.agentsDir).toBe(join(home, "agent", "agents"));

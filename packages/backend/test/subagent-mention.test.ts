@@ -121,7 +121,7 @@ it("runs a mention once, reports busy, queues prompts, and persists replayable i
 
 it("aborts the child through the parent and settles the synthetic tool with an error", async () => {
 	const f = await fixture();
-	await f.managed.mentionSubagent({ clientMessageId: "stop", target: "Plan", text: "plan" });
+	await f.managed.mentionSubagent({ clientMessageId: "stop", target: "Explore", text: "explore" });
 	await vi.waitFor(() => expect(f.child.runPrompt).toHaveBeenCalledOnce());
 	await f.managed.abort();
 	expect(f.child.abort).toHaveBeenCalledOnce();

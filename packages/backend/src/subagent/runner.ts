@@ -15,7 +15,7 @@ import { canonicalPath } from "../sandbox-policy.ts";
 import { agentFileSlug, DEFAULT_MAX_TURNS, effectiveSubagentSettings, type SubagentDefinition } from "./agents.ts";
 import { buildParentContext } from "./context.ts";
 import { type SubagentPolicy, subagentPermissionMode } from "./policy.ts";
-import { describeBoundaries, REPORT_GUIDE, SUBAGENT_CORE } from "./prompt.ts";
+import { buildSubagentCore, describeBoundaries, REPORT_GUIDE } from "./prompt.ts";
 import { type SubagentRunSummary, summarizeSubagentRun } from "./summary.ts";
 
 const VALID_THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
@@ -302,9 +302,15 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 
 	const promptText = inheritContext ? `${buildParentContext(input.parentBranch)}${input.task}` : input.task;
 
+	const WRITABLE_TOOLS = new Set(["write", "edit", "apply_patch"]);
+	const isReadOnly =
+		Array.isArray(input.agent.tools) &&
+		input.agent.tools.length > 0 &&
+		!input.agent.tools.some((t) => WRITABLE_TOOLS.has(t.toLowerCase()));
+
 	const systemPromptAppendices = [
 		input.agent.systemPrompt,
-		SUBAGENT_CORE,
+		buildSubagentCore(isReadOnly),
 		describeBoundaries(policy),
 		REPORT_GUIDE,
 	].filter(Boolean);

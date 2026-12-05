@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { subagentDisplayFromResult } from "../tool-display.ts";
 import { buildParentContext } from "./context.ts";
 import { finalizeSubagentResult } from "./extension.ts";
+import { buildSubagentCore } from "./prompt.ts";
 import {
 	findSubagentSessionFile,
 	isSubagentSessionPath,
@@ -89,7 +90,7 @@ describe("subagent runner & display helpers", () => {
 	it("marks single failure and all-parallel failure as isError, but not partial parallel failure", () => {
 		const ok: SingleSubagentResult = { agent: "Explore", task: "a", status: "done", tokens: 10, durationMs: 50 };
 		const fail: SingleSubagentResult = {
-			agent: "Plan",
+			agent: "general-purpose",
 			task: "b",
 			status: "failed",
 			tokens: 5,
@@ -123,5 +124,15 @@ describe("subagent runner & display helpers", () => {
 			/outside the subagent sessions directory/,
 		);
 		await expect(findSubagentSessionFile(agentDir, "missing-id")).rejects.toThrow(/not found/);
+	});
+
+	it("builds read-only vs writable core prompts without mixing edit guidance into read-only agents", () => {
+		const readOnly = buildSubagentCore(true);
+		expect(readOnly).toContain("Stay strictly read-only");
+		expect(readOnly).not.toContain("edit or apply_patch");
+
+		const writable = buildSubagentCore(false);
+		expect(writable).toContain("edit or apply_patch");
+		expect(writable).not.toContain("Stay strictly read-only");
 	});
 });

@@ -79,16 +79,15 @@ describe("parseAgentMarkdown", () => {
 });
 
 describe("discoverAgents", () => {
-	it("includes built-in general-purpose, Explore, and Plan with case-insensitive lookup", async () => {
+	it("includes built-in general-purpose and Explore with case-insensitive lookup", async () => {
 		const root = await makeTempDir();
 		const agents = await discoverAgents(root, {
 			agentDir: join(root, "agent"),
 			projectTrusted: false,
 			customize: true,
 		});
-		expect(agents.map((a) => a.name)).toEqual(["general-purpose", "Explore", "Plan"]);
+		expect(agents.map((a) => a.name)).toEqual(["general-purpose", "Explore"]);
 		expect(findAgent(agents, "explore").tools).toEqual([...READ_ONLY_AGENT_TOOLS]);
-		expect(findAgent(agents, "PLAN").tools).toEqual([...READ_ONLY_AGENT_TOOLS]);
 		expect(findAgent(agents, "general-purpose").tools).toBeUndefined();
 	});
 
@@ -189,7 +188,7 @@ describe("preset serialization and user preset management", () => {
 		// Delete custom preset
 		expect(await deleteUserAgent(agentDir, "security-reviewer")).toBe(true);
 		const agentsAfterDelete = await discoverAgents(root, { agentDir, projectTrusted: false, customize: true });
-		expect(agentsAfterDelete.map((a) => a.name)).toEqual(["general-purpose", "Explore", "Plan"]);
+		expect(agentsAfterDelete.map((a) => a.name)).toEqual(["general-purpose", "Explore"]);
 	});
 
 	it("customizes built-in presets via user overrides and resets them cleanly", async () => {
@@ -242,7 +241,7 @@ describe("preset serialization and user preset management", () => {
 		});
 		const disabled = ["explore"];
 		expect(isAgentDisabled("Explore", disabled)).toBe(true);
-		expect(isAgentDisabled("Plan", disabled)).toBe(false);
-		expect(() => findAgent(agents, "missing", disabled)).toThrow(/general-purpose, Plan/);
+		expect(isAgentDisabled("general-purpose", disabled)).toBe(false);
+		expect(() => findAgent(agents, "missing", disabled)).toThrow(/Available agents: general-purpose$/);
 	});
 });

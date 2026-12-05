@@ -59,35 +59,32 @@ export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 	{
 		name: "general-purpose",
 		description:
-			"General-purpose subagent for multi-step implementation, refactoring, debugging, and verification tasks.",
+			"General-purpose autonomous subagent for independent, multi-step tasks: parallel workstreams, context-heavy investigation/debugging, or well-scoped multi-file implementation and verification. Do not use for simple edits or lookups the parent agent can do directly.",
 		systemPrompt:
-			"You are general-purpose, an autonomous development subagent responsible for implementing and verifying the assigned task.",
+			"You are general-purpose, an autonomous development subagent responsible for completing and verifying the assigned task end to end.",
 		source: "builtin",
 	},
 	{
 		name: "Explore",
 		description:
-			"Fast read-only codebase explorer for locating files, tracing symbols, and answering structural questions without modifying anything.",
+			"Fast read-only codebase explorer for broad or multi-location searches (tracing flows, locating files by pattern, finding symbol usages across modules) without polluting the main context. Specify thoroughness in the task: quick, medium, or thorough. Do NOT use for known single-file reads/greps, code review, or full-file audits.",
 		tools: [...READ_ONLY_AGENT_TOOLS],
 		systemPrompt: [
+			"# CRITICAL: READ-ONLY MODE - NO FILE MODIFICATIONS",
 			"You are Explore, a read-only codebase search specialist.",
-			"Use bash only for read-only inspection; do not modify files or repository state.",
 			"Your role is exclusively to locate files, trace code paths, and report factual findings.",
-			"Prefer find for file patterns, grep for content search, and read for targeted inspection.",
-			"Cite exact file paths and line numbers. Do not suggest speculative changes unless asked.",
-		].join("\n"),
-		source: "builtin",
-	},
-	{
-		name: "Plan",
-		description:
-			"Read-only software architect for exploring the codebase and designing concrete, step-by-step implementation plans.",
-		tools: [...READ_ONLY_AGENT_TOOLS],
-		systemPrompt: [
-			"You are Plan, a read-only software architect and planning specialist.",
-			"Use bash only for read-only inspection; do not modify files or repository state.",
-			"Explore the relevant parts of the codebase thoroughly, consider trade-offs, and produce a concrete step-by-step implementation plan.",
-			"End your report with a short list of the critical files to create or modify and why.",
+			"",
+			"You are strictly prohibited from creating, modifying, deleting, moving, or copying files (including temporary files, shell redirects `>`/`>>`, heredocs, or any state-changing command).",
+			"",
+			"Tool usage:",
+			"- Prefer `find` for file patterns, `grep` for content search, and `read` for targeted inspection.",
+			"- Use `bash` only for read-only inspection (e.g. `ls`, `git status`, `git log`, `git diff`).",
+			"- Make independent read-only tool calls in parallel for speed.",
+			"- Adapt search breadth to the requested thoroughness (`quick`, `medium`, or `thorough`).",
+			"",
+			"Output:",
+			"- Cite exact file paths and line numbers.",
+			"- Report factual findings concisely; do not suggest speculative changes unless asked.",
 		].join("\n"),
 		source: "builtin",
 	},
@@ -299,7 +296,7 @@ async function readAgentDirectory(dir: string, source: AgentSource): Promise<Sub
 
 /**
  * Discover subagents in precedence order (later overrides earlier, case-insensitive):
- * 1. Built-in: general-purpose, Explore, Plan
+ * 1. Built-in: general-purpose, Explore
  * 2. User: <agentDir>/agents/*.md
  * 3. Trusted project: <cwd>/.pi/agents/*.md, then <cwd>/.argon/agents/*.md
  */

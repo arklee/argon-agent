@@ -41,7 +41,7 @@ export const subagentParams = Type.Object({
 		Type.String({
 			minLength: 1,
 			description:
-				"Agent name for single run (case-insensitive, default: general-purpose). Built-ins: general-purpose, Explore, Plan.",
+				"Agent name for single run (case-insensitive, default: general-purpose). Built-ins: general-purpose, Explore.",
 		}),
 	),
 	task: Type.Optional(
@@ -175,18 +175,32 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 				label: "Subagent",
 				description: [
 					"Delegate a self-contained task to an isolated subagent with its own context window.",
-					"Built-in agents: `general-purpose` (implementation and verification), `Explore` (read-only codebase search), `Plan` (read-only architecture and planning).",
+					"Built-in agents:",
+					"- `Explore` (read-only): broad or multi-location codebase search (tracing flows, finding files/symbols across modules) without filling the main context. Specify thoroughness (`quick`, `medium`, or `thorough`). Not for known single-file reads/greps or code review.",
+					"- `general-purpose` (full tools): parallel independent workstreams, context-heavy investigation/debugging, or well-scoped multi-file implementation and verification.",
 					...(deps.getSubagentSettings().customize !== true
 						? []
 						: ["Custom agents in `.argon/agents/`, `.pi/agents/`, or the user agents directory are also available."]),
 					"",
-					'Use `{ task, agent?, model?, thinking?, inherit_context?, max_turns?, name?, resume? }` for one run, or `{ tasks: [...] }` to run up to 8 independent tasks in parallel (max 4 concurrent). Set `inherit_context: true` when the subagent needs prior parent conversation context, or pass `resume: "<run name or Session ID>"` to continue a previous subagent with its full history intact.',
+					"## When NOT to use",
+					"- Default to doing the work yourself. Do NOT delegate single-file or small edits, quick bug fixes, or lookups when the target path or symbol is already known — use `read`, `grep`, `find`, `edit`, or `bash` directly.",
+					"- Never delegate understanding: do not send vague briefs like 'investigate and fix this'. Understand the problem first, then give concrete context, paths, and acceptance criteria.",
+					"- Do not duplicate searches that you already delegated to a subagent.",
 					"",
-					"Subagents should complete their own task rather than delegate again. Avoid git commits, branch changes, and Argon configuration changes unless explicitly assigned. Tools follow the normal session permissions and any configured agent tool/deny rules. Returns each subagent's final report plus machine-derived facts (files changed, commands, duration, tokens).",
+					"## When to use",
+					"- Parallel independent tasks: pass `{ tasks: [...] }` to run up to 8 independent tasks concurrently (max 4 concurrent).",
+					"- Context protection: offload noisy multi-step exploration (`Explore`) or heavy debugging logs (`general-purpose`) so the main context stays focused.",
+					"- Well-scoped larger work: delegate a self-contained multi-file task with clear boundaries and verification criteria.",
+					"",
+					'Use `{ task, agent?, model?, thinking?, inherit_context?, max_turns?, name?, resume? }` for one run, or `{ tasks: [...] }` for parallel runs. Set `inherit_context: true` when prior parent conversation context is needed, or pass `resume: "<run name or Session ID>"` to continue a previous subagent.',
+					"",
+					"Subagents complete their own task rather than delegating again, and follow normal session permissions plus any agent tool/deny rules. Returns each subagent's final report plus machine-derived facts (files changed, commands, duration, tokens).",
 				].join("\n"),
-				promptSnippet: "Delegate a self-contained task (or parallel batch) to an isolated subagent",
+				promptSnippet: "Delegate parallel, context-heavy, or broad exploration tasks to an isolated subagent",
 				promptGuidelines: [
-					"Use `Explore` for broad read-only codebase searches, `Plan` for architectural planning, and `general-purpose` for multi-file implementation or debugging with clear acceptance criteria. Do not delegate trivial single-file reads.",
+					"Handle routine reads, lookups, and small-to-medium edits directly with your own tools — do not delegate trivial changes to `general-purpose`.",
+					"Proactively use `subagent` with `Explore` when a question requires broad multi-directory codebase search that would bloat the main context, and use `general-purpose` (or `tasks: [...]`) for parallel independent workstreams or well-scoped, context-heavy multi-file tasks.",
+					"Never delegate understanding: give subagents self-contained briefs with concrete context and clear acceptance criteria, and avoid duplicating work you delegated.",
 				],
 				parameters: subagentParams,
 				async execute(
