@@ -1,6 +1,6 @@
 # 沙箱调研（macOS / Windows）
 
-调研日期：2026-11-26。Linux 暂缓，只在相关处顺带提及。结论和方向见 [decisions.md D15](decisions.md#d15-沙箱方案)。
+调研日期：2026-11-26。Linux 暂缓，只在相关处顺带提及。结论和方向见 [D15](decisions/D15-sandbox.md)。
 
 pi 本身不提供沙箱（`docs/security.md`、`docs/containerization.md`），官方推荐整个进程放进容器 / Docker Sandboxes / OpenShell，或用 Gondolin 扩展把内置工具路由进 QEMU 微虚拟机。这些都不适合作为桌面应用的默认方案，所以重点看 Codex、Claude Code 和 pi 社区扩展的进程级沙箱。
 

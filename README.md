@@ -24,7 +24,8 @@ npm run dev
 ## 文档
 
 - [CLAUDE.md](CLAUDE.md)：架构边界与开发约定
-- [docs/decisions.md](docs/decisions.md)：技术选型与架构决策
+- [docs/README.md](docs/README.md)：文档总目录
+- [docs/decisions/](docs/decisions/README.md)：技术选型与架构决策
 - [docs/roadmap.md](docs/roadmap.md)：路线图与 TODO
 
 Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) ([Code Signing Policy](docs/code-signing-policy.md)).

@@ -1,6 +1,6 @@
 # pi 扩展的 TUI 兼容
 
-决策见 [decisions D27](decisions.md#d27-pi-扩展的-tui-兼容)。日期与状态：2026-11-29，T0–T5 已实现并实测。下文“协议草案”是设计时的版本，以 `packages/shared/src/protocol.ts` 为准（实现中新增了 `activate` 动作，方法名为 `interactions.tuiAction`）。
+决策见 [decisions D27](decisions/D27-tui-compat.md)。日期与状态：2026-11-29，T0–T5 已实现并实测。下文“协议草案”是设计时的版本，以 `packages/shared/src/protocol.ts` 为准（实现中新增了 `activate` 动作，方法名为 `interactions.tuiAction`）。
 
 ## 背景
 
