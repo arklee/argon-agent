@@ -27,6 +27,33 @@ export function loadTerminalSpawn(): Promise<TerminalSpawn | undefined> {
 	})();
 	return loader;
 }
+export interface AgentExecResult {
+	terminalId: string;
+	status: "completed" | "running" | "exited";
+	exitCode?: number;
+	output: string;
+	truncated?: boolean;
+}
+
+const ANSI_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escape sequences for model consumption
+	/[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]|[\u001b]\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+
+function stripAnsi(text: string): string {
+	return text.replace(ANSI_RE, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
+function truncateHeadTail(text: string, maxChars: number): { text: string; truncated: boolean } {
+	if (text.length <= maxChars) return { text, truncated: false };
+	const head = Math.floor(maxChars * 0.4);
+	const tail = maxChars - head;
+	const omitted = text.length - head - tail;
+	return {
+		text: `${text.slice(0, head)}\n... [${omitted} chars truncated] ...\n${text.slice(-tail)}`,
+		truncated: true,
+	};
+}
+
 const BUFFER_SIZE = 200_000;
 interface Terminal {
 	info: TerminalInfo;
@@ -40,6 +67,9 @@ interface Terminal {
 	ended: boolean;
 	ptyExited?: boolean;
 	history?: Promise<void>;
+	readCursor?: number;
+	activeSentinel?: string;
+	agentWaiters?: Set<() => void>;
 }
 function dimension(value: number, min: number, max: number): number {
 	if (!Number.isFinite(value)) throw new RequestError("bad_request", "Terminal dimensions must be finite numbers");
@@ -89,21 +119,19 @@ export class TerminalManager {
 			.sort((a, b) => a.createdAt - b.createdAt);
 	}
 	create(cwd: string, cols: number, rows: number): TerminalInfo {
-		this.requireAvailable();
+		const t = this.spawnTerminalSync({ cwd, cols, rows });
+		return { ...t.info };
+	}
+
+	private validateCwd(cwd: string): void {
 		try {
 			if (typeof cwd !== "string" || !statSync(cwd).isDirectory()) throw new Error();
 		} catch {
 			throw new RequestError("bad_request", "cwd must be an existing directory");
 		}
-		cols = dimension(cols, 2, 1000);
-		rows = dimension(rows, 1, 500);
-		const owned = this.list(cwd);
-		if (owned.length >= 20) {
-			const oldest = owned.find((t) => t.restored);
-			if (!oldest)
-				throw new RequestError("conflict", "At most 20 terminals are allowed per cwd; close a terminal first");
-			this.close(oldest.terminalId);
-		}
+	}
+
+	private buildPtyEnv(): Record<string, string> {
 		// Desktop and resident-service bootstrap already install the resolved login environment.
 		const env: Record<string, string> = {};
 		for (const [key, value] of Object.entries(this.env)) {
@@ -111,12 +139,15 @@ export class TerminalManager {
 		}
 		env.TERM = "xterm-256color";
 		env.COLORTERM = "truecolor";
+		return env;
+	}
+
+	private resolveShellCandidates(cwd: string, env: Record<string, string>): { shell: string; name: string }[] {
 		const shells =
 			this.platform === "win32"
 				? ["powershell.exe", this.env.COMSPEC || "cmd.exe"]
 				: [this.env.SHELL, "/bin/bash", "/bin/sh"];
-		let pty: ReturnType<TerminalSpawn> | undefined;
-		let shellName = "shell";
+		const resolved: { shell: string; name: string }[] = [];
 		for (const candidate of new Set(shells)) {
 			if (!candidate) continue;
 			let shell = candidate;
@@ -138,31 +169,40 @@ export class TerminalManager {
 				if (!executable) continue;
 				shell = executable;
 			}
-			try {
-				pty = this.spawnPty!(shell, this.platform === "win32" ? [] : ["-l"], {
-					cwd,
-					cols,
-					rows,
-					env,
-					name: "xterm-256color",
-				});
-				shellName = basename(shell);
-				break;
-			} catch {}
+			resolved.push({ shell, name: basename(shell) });
 		}
-		if (!pty) throw new RequestError("internal", "Could not start the terminal login shell");
+		return resolved;
+	}
+
+	private registerPtyTerminal(
+		pty: ReturnType<TerminalSpawn>,
+		options: {
+			cwd: string;
+			cols: number;
+			rows: number;
+			title: string;
+			owner?: "user" | "agent";
+			sessionId?: string;
+			sandboxed?: boolean;
+		},
+	): Terminal {
 		const info: TerminalInfo = {
 			terminalId: randomUUID(),
-			cwd,
-			title: shellName,
+			cwd: options.cwd,
+			title: options.title,
 			status: "running",
-			cols,
-			rows,
+			cols: options.cols,
+			rows: options.rows,
 			createdAt: Date.now(),
+			...(options.owner ? { owner: options.owner } : {}),
+			...(options.sessionId ? { sessionId: options.sessionId } : {}),
+			...(options.sandboxed !== undefined ? { sandboxed: options.sandboxed } : {}),
 		};
-		try {
-			info.title = (pty.process && basename(pty.process)) || shellName;
-		} catch {}
+		if (options.owner !== "agent") {
+			try {
+				info.title = (pty.process && basename(pty.process)) || options.title;
+			} catch {}
+		}
 		const t: Terminal = { info, pty, buffer: "", seq: 0, pending: "", listeners: new Set(), ended: false };
 		this.terminals.set(info.terminalId, t);
 		pty.on?.("error", (error) => {
@@ -186,14 +226,324 @@ export class TerminalManager {
 				t.saveTimer = undefined;
 				this.save(t);
 			}, 2000);
+			if (t.agentWaiters) {
+				for (const notify of t.agentWaiters) notify();
+			}
 		});
 		pty.onExit(({ exitCode, signal }) => {
 			t.ptyExited = true;
 			this.finish(t, exitCode, signal);
 		});
 		this.save(t);
-		this.changed(cwd);
-		return { ...info };
+		this.changed(options.cwd);
+		return t;
+	}
+
+	private spawnTerminalSync(options: { cwd: string; cols: number; rows: number }): Terminal {
+		this.requireAvailable();
+		this.validateCwd(options.cwd);
+		const cols = dimension(options.cols, 2, 1000);
+		const rows = dimension(options.rows, 1, 500);
+		const owned = this.list(options.cwd);
+		if (owned.length >= 20) {
+			const oldest = owned.find((t) => t.restored);
+			if (!oldest)
+				throw new RequestError("conflict", "At most 20 terminals are allowed per cwd; close a terminal first");
+			this.close(oldest.terminalId);
+		}
+		const env = this.buildPtyEnv();
+		const candidates = this.resolveShellCandidates(options.cwd, env);
+		let pty: ReturnType<TerminalSpawn> | undefined;
+		let shellName = "shell";
+		for (const candidate of candidates) {
+			try {
+				pty = this.spawnPty!(candidate.shell, this.platform === "win32" ? [] : ["-l"], {
+					cwd: options.cwd,
+					cols,
+					rows,
+					env,
+					name: "xterm-256color",
+				});
+				shellName = candidate.name;
+				break;
+			} catch {}
+		}
+		if (!pty) throw new RequestError("internal", "Could not start the terminal login shell");
+		return this.registerPtyTerminal(pty, { cwd: options.cwd, cols, rows, title: shellName });
+	}
+
+	private async spawnAgentTerminal(options: {
+		sessionId: string;
+		cwd: string;
+		sandboxed: boolean;
+		sandboxWrap?: (cmd: string) => Promise<string>;
+	}): Promise<Terminal> {
+		this.requireAvailable();
+		this.validateCwd(options.cwd);
+		const agentOwned = [...this.terminals.values()].filter(
+			(t) => t.info.owner === "agent" && t.info.sessionId === options.sessionId,
+		);
+		if (agentOwned.length >= 8) {
+			const disposable = agentOwned.find((t) => t.info.status === "exited" || !t.info.busy);
+			if (!disposable) {
+				throw new RequestError("conflict", "At most 8 agent terminals are allowed per session");
+			}
+			this.close(disposable.info.terminalId);
+		}
+		const env = this.buildPtyEnv();
+		const candidates = this.resolveShellCandidates(options.cwd, env);
+		let pty: ReturnType<TerminalSpawn> | undefined;
+		if (options.sandboxed && options.sandboxWrap && this.platform !== "win32") {
+			const first = candidates[0];
+			if (!first) throw new RequestError("internal", "Could not find a shell for sandboxed terminal");
+			const wrapped = await options.sandboxWrap(`exec ${JSON.stringify(first.shell)} -i`);
+			delete env.BASH_ENV;
+			delete env.ENV;
+			pty = this.spawnPty!("/bin/sh", ["-c", wrapped], {
+				cwd: options.cwd,
+				cols: 120,
+				rows: 30,
+				env,
+				name: "xterm-256color",
+			});
+		} else {
+			for (const candidate of candidates) {
+				try {
+					pty = this.spawnPty!(candidate.shell, this.platform === "win32" ? [] : ["-l"], {
+						cwd: options.cwd,
+						cols: 120,
+						rows: 30,
+						env,
+						name: "xterm-256color",
+					});
+					break;
+				} catch {}
+			}
+		}
+		if (!pty) throw new RequestError("internal", "Could not start the agent terminal shell");
+		const existingCount = [...this.terminals.values()].filter(
+			(t) => t.info.owner === "agent" && t.info.sessionId === options.sessionId,
+		).length;
+		const title = existingCount === 0 ? "Agent" : `Agent #${existingCount + 1}`;
+		return this.registerPtyTerminal(pty, {
+			cwd: options.cwd,
+			cols: 120,
+			rows: 30,
+			title,
+			owner: "agent",
+			sessionId: options.sessionId,
+			sandboxed: options.sandboxed,
+		});
+	}
+
+	private readSliceFromCursor(t: Terminal, cursor: number): string {
+		const bufferStart = t.seq - t.buffer.length;
+		const offset = Math.max(0, cursor - bufferStart);
+		return t.buffer.slice(offset);
+	}
+
+	private formatAgentOutput(
+		raw: string,
+		sentinel: string | undefined,
+		maxOutputChars: number,
+	): { output: string; truncated: boolean } {
+		let cleaned = stripAnsi(raw);
+		if (sentinel) {
+			cleaned = cleaned
+				.split("\n")
+				.filter((line) => !line.includes(sentinel))
+				.join("\n");
+		}
+		const trimmed = cleaned.trim();
+		const { text, truncated } = truncateHeadTail(trimmed, maxOutputChars);
+		return { output: text, truncated };
+	}
+
+	private waitForSentinelOrYield(
+		t: Terminal,
+		startCursor: number,
+		sentinel: string | undefined,
+		yieldMs: number,
+		signal?: AbortSignal,
+	): Promise<{ exitCode?: number }> {
+		const pattern = sentinel ? new RegExp(`${sentinel}(\\d+)__`) : undefined;
+		const check = (): { done: boolean; exitCode?: number } => {
+			if (pattern) {
+				const slice = this.readSliceFromCursor(t, startCursor);
+				const match = pattern.exec(slice);
+				if (match) return { done: true, exitCode: Number(match[1]) };
+			}
+			if (t.ended) return { done: true, exitCode: t.info.exitCode };
+			return { done: false };
+		};
+
+		const initial = check();
+		if (initial.done) return Promise.resolve({ exitCode: initial.exitCode });
+
+		return new Promise((resolve) => {
+			t.agentWaiters ??= new Set();
+			let settled = false;
+			const finishWait = (exitCode?: number) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				t.agentWaiters?.delete(onData);
+				resolve({ exitCode });
+			};
+			const onData = () => {
+				const res = check();
+				if (res.done) finishWait(res.exitCode);
+			};
+			const onAbort = () => finishWait();
+			const timer = setTimeout(() => finishWait(), yieldMs);
+			t.agentWaiters.add(onData);
+			if (signal?.aborted) {
+				onAbort();
+				return;
+			}
+			signal?.addEventListener("abort", onAbort, { once: true });
+		});
+	}
+
+	async runAgentCommand(options: {
+		sessionId: string;
+		cwd: string;
+		command: string;
+		yieldMs?: number;
+		maxOutputChars?: number;
+		sandboxWrap?: (cmd: string) => Promise<string>;
+		sandboxed: boolean;
+		signal?: AbortSignal;
+	}): Promise<AgentExecResult> {
+		this.requireAvailable();
+		const yieldMs = Math.max(500, Math.min(60_000, Math.floor(options.yieldMs ?? 10_000)));
+		const maxOutputChars = Math.max(1_000, Math.min(100_000, Math.floor(options.maxOutputChars ?? 16_000)));
+		let t = [...this.terminals.values()].find(
+			(item) =>
+				item.info.owner === "agent" &&
+				item.info.sessionId === options.sessionId &&
+				item.info.cwd === options.cwd &&
+				Boolean(item.info.sandboxed) === options.sandboxed &&
+				item.info.status === "running" &&
+				!item.info.busy,
+		);
+		if (!t) {
+			t = await this.spawnAgentTerminal({
+				sessionId: options.sessionId,
+				cwd: options.cwd,
+				sandboxed: options.sandboxed,
+				sandboxWrap: options.sandboxWrap,
+			});
+		}
+		const token = randomUUID().replace(/-/g, "").slice(0, 12);
+		const sentinel = `__ARGON_DONE_${token}__`;
+		const startCursor = t.seq;
+		t.info.busy = true;
+		t.activeSentinel = sentinel;
+		t.readCursor = startCursor;
+		this.changed(t.info.cwd);
+
+		const line =
+			this.platform === "win32"
+				? `${options.command}\r\nWrite-Host "${sentinel}$LASTEXITCODE__"\r\n`
+				: `${options.command}\nprintf '\\n${sentinel}%d__\\n' $?\n`;
+		try {
+			t.pty!.write(line);
+		} catch {
+			t.info.busy = false;
+			t.activeSentinel = undefined;
+			this.changed(t.info.cwd);
+			throw new RequestError("conflict", "Could not write command to agent terminal");
+		}
+
+		const { exitCode } = await this.waitForSentinelOrYield(t, startCursor, sentinel, yieldMs, options.signal);
+		const raw = this.readSliceFromCursor(t, startCursor);
+		t.readCursor = t.seq;
+		const { output, truncated } = this.formatAgentOutput(raw, sentinel, maxOutputChars);
+
+		if (exitCode !== undefined || t.ended) {
+			t.info.busy = false;
+			t.activeSentinel = undefined;
+			this.changed(t.info.cwd);
+			return {
+				terminalId: t.info.terminalId,
+				status: t.ended && exitCode === undefined ? "exited" : "completed",
+				...(exitCode !== undefined ? { exitCode } : {}),
+				output,
+				...(truncated ? { truncated } : {}),
+			};
+		}
+
+		return {
+			terminalId: t.info.terminalId,
+			status: "running",
+			output,
+			...(truncated ? { truncated } : {}),
+		};
+	}
+
+	async writeAgentStdin(options: {
+		sessionId: string;
+		terminalId: string;
+		chars?: string;
+		yieldMs?: number;
+		maxOutputChars?: number;
+		signal?: AbortSignal;
+	}): Promise<AgentExecResult> {
+		const t = this.require(options.terminalId);
+		if (t.info.owner !== "agent" || t.info.sessionId !== options.sessionId) {
+			throw new RequestError("bad_request", "Terminal does not belong to this session");
+		}
+		const yieldMs = Math.max(500, Math.min(60_000, Math.floor(options.yieldMs ?? 5_000)));
+		const maxOutputChars = Math.max(1_000, Math.min(100_000, Math.floor(options.maxOutputChars ?? 16_000)));
+		const startCursor = t.readCursor ?? t.seq;
+		if (options.chars !== undefined && options.chars.length > 0) {
+			if (t.info.status === "exited") throw new RequestError("conflict", "Terminal has exited");
+			try {
+				t.pty!.write(options.chars);
+			} catch {
+				throw new RequestError("conflict", "Could not write to agent terminal");
+			}
+		}
+
+		const { exitCode } = await this.waitForSentinelOrYield(t, startCursor, t.activeSentinel, yieldMs, options.signal);
+		const raw = this.readSliceFromCursor(t, startCursor);
+		t.readCursor = t.seq;
+		const { output, truncated } = this.formatAgentOutput(raw, t.activeSentinel, maxOutputChars);
+
+		if (exitCode !== undefined || t.ended) {
+			t.info.busy = false;
+			t.activeSentinel = undefined;
+			this.changed(t.info.cwd);
+			return {
+				terminalId: t.info.terminalId,
+				status: t.ended && exitCode === undefined ? "exited" : "completed",
+				...(exitCode !== undefined ? { exitCode } : {}),
+				output,
+				...(truncated ? { truncated } : {}),
+			};
+		}
+
+		return {
+			terminalId: t.info.terminalId,
+			status: "running",
+			output,
+			...(truncated ? { truncated } : {}),
+		};
+	}
+
+	getTerminalInfo(id: string): TerminalInfo | undefined {
+		const t = this.terminals.get(id);
+		return t ? { ...t.info } : undefined;
+	}
+
+	closeSessionAgentTerminals(sessionId: string): void {
+		for (const t of [...this.terminals.values()]) {
+			if (t.info.owner === "agent" && t.info.sessionId === sessionId) {
+				this.close(t.info.terminalId);
+			}
+		}
 	}
 	private require(id: string): Terminal {
 		this.requireAvailable();
@@ -271,11 +621,15 @@ export class TerminalManager {
 	private finish(t: Terminal, exitCode?: number, signal?: number): void {
 		if (t.ended) return;
 		t.ended = true;
+		t.info.busy = false;
 		this.flush(t);
 		t.info.status = "exited";
 		t.info.exitCode = exitCode;
 		clearTimeout(t.saveTimer);
 		t.saveTimer = undefined;
+		if (t.agentWaiters) {
+			for (const notify of t.agentWaiters) notify();
+		}
 		if (!this.terminals.has(t.info.terminalId)) return;
 		this.emit(t, { type: "exit", terminalId: t.info.terminalId, exitCode, signal });
 		this.save(t);

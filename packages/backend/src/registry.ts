@@ -87,6 +87,7 @@ import {
 	saveUserAgent,
 	toSubagentInfo,
 } from "./subagent/index.ts";
+import type { TerminalManager } from "./terminals.ts";
 import { BUILTIN_MODES, PresetStore } from "./tool-presets.ts";
 import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 
@@ -199,6 +200,15 @@ export class SessionRegistry {
 	readonly auth: AuthFlows;
 	readonly accounts: AccountRegistry;
 	readonly accountPool: AccountPoolPicker;
+	private terminals?: TerminalManager;
+
+	setTerminals(terminals: TerminalManager): void {
+		this.terminals = terminals;
+	}
+
+	getTerminals(): TerminalManager | undefined {
+		return this.terminals;
+	}
 
 	private constructor(
 		private readonly options: RegistryOptions,
@@ -1037,6 +1047,7 @@ export class SessionRegistry {
 			settings: this.options.settings,
 			presetStore: this.presetStore,
 			extensionConfig: this.extensionConfig,
+			getTerminals: () => this.terminals,
 			sessionHost: this.sessionHost,
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>
 				resolveProjectTrustWithExtensions(

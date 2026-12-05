@@ -241,8 +241,9 @@ export interface AskPrompt {
 	id: string;
 	title: string;
 	body?: string;
+	placeholder?: string;
 	multiple: boolean;
-	choices: { id: string; label: string; description?: string }[];
+	choices: { id: string; label: string; description?: string; recommended?: boolean }[];
 }
 
 export interface AskAnswer {
@@ -1827,6 +1828,10 @@ export interface TerminalInfo {
 	rows: number;
 	/** ms since the epoch. */
 	createdAt: number;
+	owner?: "user" | "agent";
+	sessionId?: string;
+	busy?: boolean;
+	sandboxed?: boolean;
 }
 
 /**

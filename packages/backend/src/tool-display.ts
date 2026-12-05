@@ -31,6 +31,17 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			if (command) return { kind: "shell", title, command, summary: command.split(/\r\n?|\n/, 1)[0] };
 			break;
 		}
+		case "exec_command": {
+			const command = stringArg(args.cmd);
+			if (command) return { kind: "shell", title, command, summary: command.split(/\r\n?|\n/, 1)[0] };
+			break;
+		}
+		case "write_stdin": {
+			const terminalId = stringArg(args.terminal_id);
+			const chars = stringArg(args.chars);
+			const summary = chars ? `${terminalId ?? "terminal"}: ${chars.split(/\r\n?|\n/, 1)[0]}` : (terminalId ?? "");
+			return { kind: "shell", title, command: chars ?? "", summary: summary.slice(0, 160) };
+		}
 		case "web_run": {
 			const operations = ["search_query", "image_query", "open", "click", "find"];
 			const summary = operations
@@ -131,6 +142,24 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 		case "ls": {
 			const path = stringArg(args.path) || ".";
 			return { kind: "search", title, mode: "list", path, summary: path };
+		}
+		case "update_plan": {
+			const plan = Array.isArray(args.plan) ? args.plan : [];
+			const done = plan.filter((item) => (item as { status?: unknown } | null)?.status === "completed").length;
+			const active = plan.find((item) => (item as { status?: unknown } | null)?.status === "in_progress") as
+				| { step?: unknown }
+				| undefined;
+			const activeStep = typeof active?.step === "string" ? active.step : undefined;
+			const summary = plan.length
+				? activeStep
+					? `${done}/${plan.length} · ${activeStep}`
+					: `${done}/${plan.length}`
+				: "";
+			return { kind: "generic", title, summary: summary.slice(0, 160) };
+		}
+		case "propose_plan": {
+			const planTitle = stringArg(args.title);
+			return { kind: "generic", title, summary: planTitle ? planTitle.slice(0, 160) : "" };
 		}
 		case "codemode": {
 			const source = stringArg(args.code);

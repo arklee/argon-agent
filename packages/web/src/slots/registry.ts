@@ -43,6 +43,14 @@ export interface SlotMap {
 		description: SlotLabel;
 		component: ComponentType;
 	};
+	/** Status bar or card rendered directly above the composer input box. */
+	"composer.status": {
+		component: ComponentType<{ session: SessionState }>;
+	};
+	/** Action button rendered in the composer's left toolbar. */
+	"composer.action": {
+		component: ComponentType<{ session: SessionState }>;
+	};
 }
 
 export type SlotName = keyof SlotMap;
@@ -57,7 +65,7 @@ interface Registry {
 }
 
 export const useSlots = create<Registry>(() => ({
-	entries: { "sidePanel.tab": [], "settings.section": [] },
+	entries: { "sidePanel.tab": [], "settings.section": [], "composer.status": [], "composer.action": [] },
 }));
 
 /** Adds an entry to a slot; the returned function removes it. An entry with the same id is replaced. */

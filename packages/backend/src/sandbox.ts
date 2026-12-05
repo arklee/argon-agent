@@ -170,6 +170,14 @@ export class ArgonSandbox {
 		return decision === "allow" || decision === "allow_session" || decision === "allow_always";
 	}
 
+	async wrapCommand(cwd: string, command: string, signal?: AbortSignal): Promise<string> {
+		if (this.proxyDirty && !this.attribution.hasActive()) await this.dispose();
+		await this.initialize();
+		if (signal?.aborted) throw new Error("aborted");
+		const config = runtimeConfig(new SandboxPolicy(cwd, this.settings.argonHome));
+		return SandboxManager.wrapWithSandbox(command, "/bin/sh", config, signal);
+	}
+
 	operations(call: Invocation, shellPath?: string): BashOperations {
 		return {
 			exec: async (command, cwd, options) => {

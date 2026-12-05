@@ -19,6 +19,7 @@ import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
 import { rememberSentFold, usePastes } from "@/lib/pastes";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 
 export function Composer({ session }: { session: SessionState }) {
@@ -112,6 +113,13 @@ export function Composer({ session }: { session: SessionState }) {
 	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
+	const capabilities = useApp((s) => (s.connection?.status === "connected" ? s.connection.capabilities : []));
+	const globalExtensions = useSlots((s) => s.globalExtensions);
+	const statusSlots = useSlots((s) => s.entries["composer.status"]);
+	const actionSlots = useSlots((s) => s.entries["composer.action"]);
+	const slotCtx = { capabilities, session, globalExtensions };
+	const visibleStatusSlots = sortedEntries(statusSlots).filter((entry) => isOwnerAvailable(entry.owner, slotCtx));
+	const visibleActionSlots = sortedEntries(actionSlots).filter((entry) => isOwnerAvailable(entry.owner, slotCtx));
 
 	const submit = async (behavior?: "steer" | "followUp") => {
 		// Markers of folded pastes become the pasted text again: the model sees the original.
@@ -219,6 +227,10 @@ export function Composer({ session }: { session: SessionState }) {
 				</div>
 			)}
 			<ExtensionWidgets widgets={session.widgets} placement="aboveEditor" className="mb-2" />
+			{visibleStatusSlots.map((entry) => {
+				const Component = entry.component;
+				return <Component key={entry.id} session={session} />;
+			})}
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for files; the textarea and attach button are the accessible inputs */}
 			<div
 				className={cn(
@@ -339,6 +351,10 @@ export function Composer({ session }: { session: SessionState }) {
 						>
 							<Paperclip />
 						</Button>
+						{visibleActionSlots.map((entry) => {
+							const Component = entry.component;
+							return <Component key={entry.id} session={session} />;
+						})}
 					</div>
 					{/* Only the model name gives way when space runs out. */}
 					<div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">

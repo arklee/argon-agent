@@ -17,7 +17,7 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 					"Ask the user one or more questions and wait for their answers. Supports single choice, multiple choice and free text. The user can always write their own answer or cancel.",
 				promptSnippet: "Ask the user for decisions or missing information",
 				promptGuidelines: [
-					"Use ask when user input is needed before proceeding. Group related questions. Do not interpret cancellation as approval or repeatedly ask the same cancelled question.",
+					"Use ask when user input is needed before proceeding. Group related questions. Provide concise, mutually exclusive choices and mark the recommended option with recommended: true when there is a clear default. Do not interpret cancellation as approval or repeatedly ask the same cancelled question.",
 				],
 				executionMode: "sequential",
 				parameters: Type.Object(
@@ -27,6 +27,7 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 								{
 									title: Type.String({ minLength: 1, maxLength: 1000 }),
 									body: Type.Optional(Type.String({ maxLength: 10000 })),
+									placeholder: Type.Optional(Type.String({ maxLength: 500 })),
 									multiple: Type.Optional(Type.Boolean()),
 									choices: Type.Optional(
 										Type.Array(
@@ -34,6 +35,7 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 												{
 													label: Type.String({ minLength: 1, maxLength: 1000 }),
 													description: Type.Optional(Type.String({ maxLength: 4000 })),
+													recommended: Type.Optional(Type.Boolean()),
 												},
 												{ additionalProperties: false },
 											),
@@ -60,11 +62,13 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 						id: `q${i + 1}`,
 						title: p.title.trim(),
 						body: p.body,
+						...(p.placeholder ? { placeholder: p.placeholder } : {}),
 						multiple: p.multiple ?? false,
 						choices: (p.choices ?? []).map((c, j) => ({
 							id: `c${j + 1}`,
 							label: c.label.trim(),
 							description: c.description,
+							...(c.recommended ? { recommended: true } : {}),
 						})),
 					}));
 					if (prompts.some((p) => !p.title || p.choices.some((c) => !c.label)))

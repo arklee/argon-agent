@@ -1,11 +1,14 @@
 import { Bot, FileText, GitBranch, GitFork, Loader2, Plug, SquareTerminal } from "lucide-react";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
+import { PlanApprovalCard } from "@/components/PlanApprovalCard";
+import { PlanModeToggle } from "@/components/PlanModeToggle";
 import { SessionTreeTab } from "@/components/SessionTreeView";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { TerminalTab } from "@/components/TerminalTab";
+import { TodoBar } from "@/components/TodoBar";
 import { registerSlot } from "./registry";
 
 /**
@@ -90,5 +93,23 @@ export function registerBuiltinSlots(): void {
 		title: (t) => t("settings.subagents.title"),
 		description: (t) => t("settings.subagents.description"),
 		component: SubagentsSection,
+	});
+	registerSlot("composer.status", {
+		id: "plan-approval",
+		order: 5,
+		owner: { extension: "builtin:plan-mode" },
+		component: PlanApprovalCard,
+	});
+	registerSlot("composer.status", {
+		id: "todo",
+		order: 10,
+		owner: { extension: "builtin:todo" },
+		component: TodoBar,
+	});
+	registerSlot("composer.action", {
+		id: "plan-mode",
+		order: 10,
+		owner: { extension: "builtin:plan-mode" },
+		component: PlanModeToggle,
 	});
 }

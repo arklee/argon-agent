@@ -28,6 +28,7 @@ import { createWebSearchExtension } from "./codex-web-run.ts";
 import { log } from "./log.ts";
 import { piMcp } from "./mcp-config.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
+import { createTodoExtension } from "./todo.ts";
 import type { ToolPreset } from "./tool-presets.ts";
 import { createNativeWebSearchExtension } from "./web-search.ts";
 
@@ -48,6 +49,9 @@ const llamaExtension = await loadLlamaExtension();
 /** Shared by resource discovery and the GUI; omit optional extensions that could not be imported. */
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
+	"todo",
+	"plan-mode",
+	"interactive-shell",
 	"browser",
 	"web-search",
 	"subagent",
@@ -113,6 +117,7 @@ export function createBuiltinExtensions(
 	featureEnabled: (id: string) => boolean = () => false,
 ): InlineExtension[] {
 	return [
+		createTodoExtension(),
 		createBrowserExtension(settings.argonHome, () => settings.get().browser),
 		{
 			name: "web-search",

@@ -689,6 +689,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	await uploads.start();
 	const instanceId = randomUUID();
 	const terminals = new TerminalManager(config.argonHome, await loadTerminalSpawn());
+	registry.setTerminals?.(terminals);
 	const handlers = createHandlers(registry, config, uploads, terminals);
 	const connections = new Set<Connection>();
 	let nextConnectionId = 1;

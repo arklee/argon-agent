@@ -296,3 +296,76 @@ it("does not resurrect history when closed during an asynchronous save", async (
 	await done;
 	expect(readdirSync(join(home, "terminals"))).toEqual([]);
 });
+
+it("runs agent commands in reusable PTYs, yields on long commands, and cleans up on session close", async () => {
+	const { manager, home, ptys } = setup();
+	const run1Promise = manager.runAgentCommand({
+		sessionId: "sess-1",
+		cwd: home,
+		command: "echo hello",
+		yieldMs: 5000,
+		sandboxed: false,
+	});
+	await Promise.resolve();
+	expect(ptys).toHaveLength(1);
+	const written1 = ptys[0]!.write.mock.calls.map((c) => c[0]).join("");
+	const match1 = /__ARGON_DONE_([a-f0-9]+)__/.exec(written1);
+	expect(match1).not.toBeNull();
+	ptys[0]!.data(`hello\n__ARGON_DONE_${match1![1]}__0__\n`);
+	const res1 = await run1Promise;
+	expect(res1.status).toBe("completed");
+	expect(res1.exitCode).toBe(0);
+	expect(res1.output).toContain("hello");
+	expect(manager.getTerminalInfo(res1.terminalId)?.owner).toBe("agent");
+	expect(manager.getTerminalInfo(res1.terminalId)?.busy).toBe(false);
+
+	// Reuses the idle agent terminal for the next command in the same session.
+	const run2Promise = manager.runAgentCommand({
+		sessionId: "sess-1",
+		cwd: home,
+		command: "sleep 10",
+		yieldMs: 500,
+		sandboxed: false,
+	});
+	await Promise.resolve();
+	expect(ptys).toHaveLength(1);
+	ptys[0]!.data("still running...\n");
+	await vi.advanceTimersByTimeAsync(500);
+	const res2 = await run2Promise;
+	expect(res2.status).toBe("running");
+	expect(res2.terminalId).toBe(res1.terminalId);
+	expect(manager.getTerminalInfo(res2.terminalId)?.busy).toBe(true);
+
+	// Concurrent command spawns a second agent terminal while the first is busy.
+	const run3Promise = manager.runAgentCommand({
+		sessionId: "sess-1",
+		cwd: home,
+		command: "pwd",
+		yieldMs: 5000,
+		sandboxed: false,
+	});
+	await Promise.resolve();
+	expect(ptys).toHaveLength(2);
+	const match3 = /__ARGON_DONE_([a-f0-9]+)__/.exec(ptys[1]!.write.mock.calls.map((c) => c[0]).join(""));
+	ptys[1]!.data(`${home}\n__ARGON_DONE_${match3![1]}__0__\n`);
+	const res3 = await run3Promise;
+	expect(res3.status).toBe("completed");
+	expect(res3.terminalId).not.toBe(res1.terminalId);
+
+	// Follow up via writeAgentStdin on the first running terminal.
+	const match2 = /__ARGON_DONE_([a-f0-9]+)__/.exec(String(ptys[0]!.write.mock.calls.at(-1)?.[0] ?? ""));
+	const stdinPromise = manager.writeAgentStdin({
+		sessionId: "sess-1",
+		terminalId: res2.terminalId,
+		chars: "\x03",
+		yieldMs: 5000,
+	});
+	ptys[0]!.data(`^C\n__ARGON_DONE_${match2![1]}__130__\n`);
+	const stdinRes = await stdinPromise;
+	expect(stdinRes.status).toBe("completed");
+	expect(stdinRes.exitCode).toBe(130);
+
+	// Session close disposes all agent terminals owned by that session.
+	manager.closeSessionAgentTerminals("sess-1");
+	expect(manager.list(home).filter((t) => t.owner === "agent")).toEqual([]);
+});
