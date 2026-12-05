@@ -78,6 +78,7 @@ import {
 	writeProjectSettings,
 	writeSettingsText,
 } from "./settings.ts";
+import { effectiveSubagentSettings, exportBuiltinAgents } from "./subagent/agents.ts";
 import {
 	deleteUserAgent,
 	discoverAgents,
@@ -866,14 +867,39 @@ export class SessionRegistry {
 	async listSubagents(cwd?: string): Promise<SubagentInfo[]> {
 		const targetCwd = cwd || process.cwd();
 		const projectTrusted = Boolean(cwd && existsSync(cwd) && this.isProjectTrusted(cwd));
-		const agents = await discoverAgents(targetCwd, { agentDir: this.options.agentDir, projectTrusted });
+		const agents = await discoverAgents(targetCwd, {
+			agentDir: this.options.agentDir,
+			projectTrusted,
+			customize: effectiveSubagentSettings(this.options.settings.get().subagents ?? {}).customize,
+		});
 		return agents.map(toSubagentInfo);
+	}
+
+	async subagentListing(cwd?: string) {
+		return {
+			agents: await this.listSubagents(cwd),
+			customize: this.options.settings.get().subagents?.customize === true,
+			agentsDir: join(this.options.agentDir, "agents"),
+		};
+	}
+
+	async setSubagentCustomize(enabled: boolean, cwd?: string) {
+		if (typeof enabled !== "boolean") throw new RequestError("bad_request", "enabled must be a boolean");
+		if (enabled) await exportBuiltinAgents(this.options.agentDir);
+		await this.options.settings.update({ subagents: { ...this.options.settings.get().subagents, customize: enabled } });
+		return this.subagentListing(cwd);
+	}
+
+	private requireSubagentCustomize() {
+		if (!this.options.settings.get().subagents?.customize)
+			throw new RequestError("bad_request", "Custom subagents are disabled");
 	}
 
 	async saveSubagent(
 		preset: SubagentPresetInput,
 		cwd?: string,
 	): Promise<{ agent: SubagentInfo; agents: SubagentInfo[] }> {
+		this.requireSubagentCustomize();
 		const saved = await saveUserAgent(this.options.agentDir, preset);
 		const originalName = preset.originalName?.trim();
 		if (originalName && originalName !== saved.name) {
@@ -886,6 +912,7 @@ export class SessionRegistry {
 	}
 
 	async deleteSubagent(name: string, cwd?: string): Promise<{ agents: SubagentInfo[] }> {
+		this.requireSubagentCustomize();
 		const deleted = await deleteUserAgent(this.options.agentDir, name);
 		if (!deleted) {
 			throw new RequestError("not_found", `No user subagent preset found for "${name}"`);

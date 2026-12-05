@@ -1,7 +1,14 @@
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PermissionMode, SubagentInfo, SubagentPresetInput, ThinkingLevel } from "@argon/shared";
+import type {
+	PermissionMode,
+	SubagentInfo,
+	SubagentMemoryScope,
+	SubagentPresetInput,
+	SubagentSettings,
+	ThinkingLevel,
+} from "@argon/shared";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { RequestError } from "../request-error.ts";
 import { isDenyPattern } from "./policy.ts";
@@ -16,6 +23,10 @@ const VALID_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high"
 
 export interface SubagentDefinition {
 	name: string;
+	displayName?: string;
+	color?: string;
+	memory?: SubagentMemoryScope;
+	enabled?: boolean;
 	description: string;
 	/** Tool allowlist. Undefined means all available tools. */
 	tools?: string[];
@@ -41,9 +52,10 @@ export interface SubagentDefinition {
 export interface DiscoverAgentsOptions {
 	agentDir: string;
 	projectTrusted: boolean;
+	customize?: boolean;
 }
 
-const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
+export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 	{
 		name: "general-purpose",
 		description:
@@ -80,6 +92,33 @@ const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 		source: "builtin",
 	},
 ];
+
+export function effectiveSubagentSettings(settings: SubagentSettings): SubagentSettings {
+	return settings.customize !== true
+		? { customize: false, enableExtensions: true, enableMcp: true, enableSkills: true }
+		: settings;
+}
+
+const COLORS = new Set(
+	"red blue green yellow purple orange pink cyan amber teal indigo gray grey slate rose lime violet fuchsia".split(" "),
+);
+function validColor(value: unknown): value is string {
+	return typeof value === "string" && (COLORS.has(value) || /^#[0-9a-f]{6}$/i.test(value));
+}
+function normalizeTool(value: string): string {
+	const aliases: Record<string, string> = {
+		read: "read",
+		write: "write",
+		edit: "edit",
+		bash: "bash",
+		grep: "grep",
+		glob: "find",
+		ls: "ls",
+	};
+	const colon = value.indexOf(":");
+	const tool = colon < 0 ? value : value.slice(0, colon);
+	return (aliases[tool.toLowerCase()] ?? tool) + (colon < 0 ? "" : value.slice(colon));
+}
 
 function parseStringList(raw: unknown): string[] | undefined {
 	if (typeof raw === "string") {
@@ -154,7 +193,7 @@ export function parseAgentMarkdown(
 	const warnings: string[] = [];
 
 	const rawTools = frontmatter.tools;
-	const tools = rawTools === undefined ? undefined : parseStringList(rawTools);
+	const tools = rawTools === undefined ? undefined : parseStringList(rawTools)?.map(normalizeTool);
 
 	const rawModel = typeof frontmatter.model === "string" ? frontmatter.model.trim() : "";
 	const model = rawModel || undefined;
@@ -186,7 +225,7 @@ export function parseAgentMarkdown(
 		...(parseStringList(frontmatter.disallowedTools) ?? []),
 	];
 	const deny: string[] = [];
-	for (const pattern of rawDeny) {
+	for (const pattern of rawDeny.map(normalizeTool)) {
 		if (isDenyPattern(pattern)) deny.push(pattern);
 		else warnings.push(`Invalid deny pattern: "${pattern}"`);
 	}
@@ -200,12 +239,24 @@ export function parseAgentMarkdown(
 		else warnings.push(`Invalid maxTurns: "${String(rawMaxTurns)}"`);
 	}
 
+	const displayName = typeof frontmatter.display_name === "string" ? frontmatter.display_name.trim() : undefined;
+	const color = validColor(frontmatter.color) ? frontmatter.color : undefined;
+	if (frontmatter.color !== undefined && !color) warnings.push("Invalid color");
+	const memory = ["user", "project", "local"].includes(String(frontmatter.memory))
+		? (frontmatter.memory as SubagentMemoryScope)
+		: undefined;
+	if (frontmatter.memory !== undefined && !memory) warnings.push("Invalid memory scope");
+	const enabled = parseBool(frontmatter.enabled);
 	const extensions = parseBoolOrList(frontmatter.extensions);
 	const mcp = parseBool(frontmatter.mcp);
 	const skills = parseBoolOrList(frontmatter.skills);
 
 	return {
 		name,
+		displayName,
+		color,
+		memory,
+		enabled,
 		description,
 		...(tools ? { tools } : {}),
 		...(deny.length > 0 ? { deny } : {}),
@@ -257,6 +308,7 @@ export async function discoverAgents(cwd: string, options: DiscoverAgentsOptions
 	const put = (agent: SubagentDefinition) => byKey.set(agent.name.toLowerCase(), agent);
 
 	for (const builtin of BUILTIN_AGENTS) put(builtin);
+	if (options.customize !== true) return [...byKey.values()];
 	for (const userAgent of await readAgentDirectory(join(options.agentDir, "agents"), "user")) put(userAgent);
 	if (options.projectTrusted) {
 		for (const piAgent of await readAgentDirectory(join(cwd, ".pi", "agents"), "project")) put(piAgent);
@@ -289,7 +341,7 @@ export function findAgent(
 	const key = name.trim().toLowerCase();
 	const found = agents.find((a) => a.name.toLowerCase() === key);
 	if (!found) {
-		const enabled = agents.filter((a) => !isAgentDisabled(a.name, disabled));
+		const enabled = agents.filter((a) => a.enabled !== false && !isAgentDisabled(a.name, disabled));
 		const list = enabled.map((a) => a.name).join(", ");
 		throw new Error(
 			list
@@ -304,6 +356,10 @@ export function toSubagentInfo(agent: SubagentDefinition): SubagentInfo {
 	return {
 		name: agent.name,
 		description: agent.description,
+		displayName: agent.displayName,
+		color: agent.color,
+		memory: agent.memory,
+		...(isModifiedBuiltin(agent) ? { modified: true } : {}),
 		source: agent.source,
 		...(isBuiltinAgentName(agent.name) ? { builtin: true } : {}),
 		...(agent.path ? { path: agent.path } : {}),
@@ -320,8 +376,62 @@ export function toSubagentInfo(agent: SubagentDefinition): SubagentInfo {
 			: { extensions: Array.isArray(agent.extensions) ? [...agent.extensions] : agent.extensions }),
 		...(agent.mcp === undefined ? {} : { mcp: agent.mcp }),
 		...(agent.skills === undefined ? {} : { skills: Array.isArray(agent.skills) ? [...agent.skills] : agent.skills }),
-		...(agent.warnings?.length ? { warnings: [...agent.warnings] } : {}),
+		...(agent.warnings?.length || agent.enabled === false
+			? {
+					warnings: [
+						...(agent.warnings ?? []),
+						...(agent.enabled === false ? ["Disabled by enabled: false in the agent definition"] : []),
+					],
+				}
+			: {}),
 	};
+}
+
+const SEMANTIC_FIELDS = [
+	"description",
+	"systemPrompt",
+	"tools",
+	"deny",
+	"model",
+	"thinking",
+	"permissionMode",
+	"inheritContext",
+	"maxTurns",
+	"extensions",
+	"mcp",
+	"skills",
+	"displayName",
+	"color",
+	"memory",
+] as const;
+function isModifiedBuiltin(agent: SubagentDefinition): boolean {
+	const builtin = BUILTIN_AGENTS.find((item) => item.name.toLowerCase() === agent.name.toLowerCase());
+	if (!builtin || agent.source === "builtin") return false;
+	const normalize = (value: unknown) =>
+		Array.isArray(value) ? [...new Set(value)].sort() : typeof value === "string" ? value.trim() : value;
+	const field = (definition: SubagentDefinition, key: (typeof SEMANTIC_FIELDS)[number]) =>
+		normalize(
+			key === "inheritContext"
+				? (definition[key] ?? false)
+				: key === "maxTurns"
+					? (definition[key] ?? DEFAULT_MAX_TURNS)
+					: definition[key],
+		);
+	return SEMANTIC_FIELDS.some((key) => JSON.stringify(field(agent, key)) !== JSON.stringify(field(builtin, key)));
+}
+
+export async function exportBuiltinAgents(agentDir: string): Promise<void> {
+	const dir = join(agentDir, "agents");
+	await mkdir(dir, { recursive: true });
+	const names = new Set((await readAgentDirectory(dir, "user")).map((a) => a.name.toLowerCase()));
+	for (const builtin of BUILTIN_AGENTS) {
+		if (names.has(builtin.name.toLowerCase())) continue;
+		try {
+			await writeFile(join(dir, `${agentFileSlug(builtin.name)}.md`), serializeAgentMarkdown(builtin), { flag: "wx" });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
 }
 
 const VALID_AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/;
@@ -347,6 +457,10 @@ function normalizeBoolOrList(value?: boolean | readonly string[]): boolean | str
 }
 
 interface NormalizedPreset {
+	enabled?: boolean;
+	displayName?: string;
+	color?: string;
+	memory?: SubagentMemoryScope;
 	name: string;
 	description: string;
 	systemPrompt: string;
@@ -376,8 +490,8 @@ function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPres
 	const description = typeof preset.description === "string" ? preset.description.trim() : "";
 	const systemPrompt = typeof preset.systemPrompt === "string" ? preset.systemPrompt.trim() : "";
 
-	const tools = normalizeStringList(preset.tools);
-	const deny = normalizeStringList(preset.deny);
+	const tools = normalizeStringList(preset.tools)?.map(normalizeTool);
+	const deny = normalizeStringList(preset.deny)?.map(normalizeTool);
 	if (deny) {
 		for (const pattern of deny) {
 			if (!isDenyPattern(pattern)) {
@@ -422,6 +536,10 @@ function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPres
 		name,
 		description,
 		systemPrompt,
+		displayName: preset.displayName?.trim() || undefined,
+		enabled: parseBool((preset as SubagentPresetInput & { enabled?: boolean }).enabled),
+		color: validColor(preset.color) ? preset.color : undefined,
+		memory: ["user", "project", "local"].includes(String(preset.memory)) ? preset.memory : undefined,
 		...(tools ? { tools } : {}),
 		...(deny ? { deny } : {}),
 		...(model ? { model } : {}),
@@ -446,6 +564,10 @@ function appendYamlList(lines: string[], key: string, items: readonly string[]):
 export function serializeAgentMarkdown(preset: SubagentPresetInput): string {
 	const data = validateAndNormalizePreset(preset);
 	const lines: string[] = ["---", `name: ${yamlScalar(data.name)}`];
+	if (data.displayName) lines.push(`display_name: ${yamlScalar(data.displayName)}`);
+	if (data.color) lines.push(`color: ${yamlScalar(data.color)}`);
+	if (data.memory) lines.push(`memory: ${data.memory}`);
+	if (data.enabled !== undefined) lines.push(`enabled: ${data.enabled}`);
 	if (data.description) lines.push(`description: ${JSON.stringify(data.description)}`);
 	if (data.tools) appendYamlList(lines, "tools", data.tools);
 	if (data.deny) appendYamlList(lines, "deny", data.deny);
@@ -470,7 +592,7 @@ export function serializeAgentMarkdown(preset: SubagentPresetInput): string {
 	return `${lines.join("\n")}\n`;
 }
 
-function agentFileSlug(name: string): string {
+export function agentFileSlug(name: string): string {
 	const slug = name
 		.trim()
 		.toLowerCase()
@@ -489,12 +611,13 @@ export async function saveUserAgent(agentDir: string, preset: SubagentPresetInpu
 		throw new RequestError("bad_request", "Built-in subagents cannot be renamed");
 	}
 	const canonicalName = canonicalBuiltinName(normalized.name) ?? normalized.name;
-	const finalInput: SubagentPresetInput = { ...normalized, name: canonicalName };
+	const finalInput: SubagentPresetInput & { enabled?: boolean } = { ...normalized, name: canonicalName };
 
 	const dir = join(agentDir, "agents");
 	const existing = await readAgentDirectory(dir, "user");
 	const existingByOriginal = originalKey ? existing.find((a) => a.name.toLowerCase() === originalKey) : undefined;
 	const existingByTarget = existing.find((a) => a.name.toLowerCase() === targetKey);
+	finalInput.enabled ??= existingByOriginal?.enabled ?? existingByTarget?.enabled;
 
 	if (!originalKey) {
 		if (existingByTarget || isBuiltinAgentName(canonicalName)) {

@@ -13,6 +13,7 @@ import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
+import { SubagentSteer } from "@/components/SubagentSteer";
 import { ToolPresetPicker } from "@/components/ToolPresetPicker";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,9 @@ export function ChatView({ session }: { session: SessionState }) {
 	const abort = useApp((s) => s.abort);
 	const returnToParent = useApp((s) => s.returnToParent);
 	const hasParent = useApp((s) => Boolean(s.subagentParents[session.sessionId] || session.parentSessionId));
+	const canSteer = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.steer"),
+	);
 	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
@@ -204,6 +208,7 @@ export function ChatView({ session }: { session: SessionState }) {
 										</Button>
 									)}
 								</div>
+								{canSteer && session.status === "running" && <SubagentSteer sessionId={session.sessionId} />}
 							</div>
 						) : (
 							<Composer key={`composer:${session.sessionId}`} session={session} />

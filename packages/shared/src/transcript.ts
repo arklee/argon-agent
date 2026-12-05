@@ -26,6 +26,12 @@ export interface SubagentRunItem {
 	/** 1-based slot index when running multiple tasks in parallel. */
 	index?: number;
 	agent: string;
+	/** UI label from the agent definition's `display_name` (cosmetic; `agent` stays the type). */
+	agentDisplayName?: string;
+	/** Badge color from the agent definition (`color`): a named color or `#rrggbb`. */
+	agentColor?: string;
+	/** Memorable run name given by the caller (`name` param); addressable as `@name` for resume. */
+	runName?: string;
 	task: string;
 	status: SubagentRunStatus;
 	/** Loaded child session id, when available. */

@@ -46,6 +46,11 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "ui.extensions.global": backend-wide extension GUI host (settings sections available without an open session).
  * - "subagents": built-in subagent tool, read-only child session inspection, and `subagents.list`.
  * - "subagents.manage": creating, editing, and deleting/resetting user subagent presets (`subagents.save`, `subagents.delete`).
+ * - "subagents.customize": the custom-subagents switch (`subagents.setCustomize`, `subagents.list` result's
+ *   `customize` / `agentsDir`). With it off the backend uses only the built-in agents and default settings.
+ * - "subagents.steer": `sessions.prompt { streamingBehavior: "steer" }` is accepted on a read-only subagent
+ *   session while its run is in progress (it redirects the child after its current tool).
+ * - "subagents.mention": `subagents.mention` (a leading `@agent` in the composer runs that agent directly).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
@@ -79,6 +84,9 @@ export type Capability =
 	| "ui.extensions.global"
 	| "subagents"
 	| "subagents.manage"
+	| "subagents.customize"
+	| "subagents.steer"
+	| "subagents.mention"
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
@@ -1168,6 +1176,12 @@ export interface PermissionRule {
 }
 
 export interface SubagentSettings {
+	/**
+	 * Custom subagents switch (default false). Off: only the built-in agents are used, agent directories
+	 * (user and project) are not read, and every other field here is ignored (defaults apply). Turned on
+	 * through `subagents.setCustomize`, which also exports the built-ins into the user agents directory.
+	 */
+	customize?: boolean;
 	/** Whether child sessions load user/project extensions (default true). */
 	enableExtensions?: boolean;
 	/** Whether child sessions load MCP servers (default true). */
@@ -1190,6 +1204,14 @@ export interface SubagentInfo {
 	builtin?: boolean;
 	/** Opaque backend-side path for user/project definitions. */
 	path?: string;
+	/** Built-in name whose definition file differs from the shipped default. */
+	modified?: boolean;
+	/** UI label (`display_name`); cosmetic, `name` stays the type. */
+	displayName?: string;
+	/** Badge color (`color`): a named color (red, blue, green, yellow, purple, orange, pink, cyan, ...) or `#rrggbb`. */
+	color?: string;
+	/** Persistent memory scope (`memory`). */
+	memory?: SubagentMemoryScope;
 	/** System prompt body appended to the child session. */
 	systemPrompt?: string;
 	/** Tool allowlist; undefined means all available tools. */
@@ -1210,11 +1232,17 @@ export interface SubagentInfo {
 	warnings?: string[];
 }
 
+/** user: $ARGON_HOME agent dir; project: `<cwd>/.argon/agent-memory/` (shared); local: `<cwd>/.argon/agent-memory-local/` (not shared). */
+export type SubagentMemoryScope = "user" | "project" | "local";
+
 export interface SubagentPresetInput {
 	/** Existing agent name when editing/renaming a user preset; omit when creating a new one. */
 	originalName?: string;
 	name: string;
 	description: string;
+	displayName?: string;
+	color?: string;
+	memory?: SubagentMemoryScope;
 	systemPrompt: string;
 	/** Tool allowlist; omit or leave empty to allow all available tools. */
 	tools?: string[];
@@ -1865,7 +1893,31 @@ export interface Methods {
 		};
 	};
 	"sessions.list": { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
-	"subagents.list": { params: { cwd?: string }; result: { agents: SubagentInfo[] } };
+	/** `customize` / `agentsDir` are set by backends with the "subagents.customize" capability. */
+	"subagents.list": {
+		params: { cwd?: string };
+		result: { agents: SubagentInfo[]; customize?: boolean; agentsDir?: string };
+	};
+	/**
+	 * Turn custom subagents on or off. Turning on writes each built-in agent to `agentsDir` as a markdown
+	 * file when no file of that name exists yet (never overwrites); turning off deletes nothing. While off,
+	 * `subagents.save` / `subagents.delete` are rejected.
+	 */
+	"subagents.setCustomize": {
+		params: { enabled: boolean; cwd?: string };
+		result: { agents: SubagentInfo[]; customize: boolean; agentsDir: string };
+	};
+	/**
+	 * Run a subagent straight from the user's text, without a model call (composer `@target text`).
+	 * `target` is an enabled agent name (case-insensitive) or the `runName` / session id of an earlier run
+	 * in this session, which resumes it. The parent transcript shows a user item with the text and a
+	 * `subagent` tool call for the run; the result enters the parent's model context. Rejected with
+	 * "conflict" while the parent is streaming. Idempotent by `clientMessageId`.
+	 */
+	"subagents.mention": {
+		params: { sessionId: string; clientMessageId: string; target: string; text: string };
+		result: { disposition: "started" };
+	};
 	"subagents.save": {
 		params: { preset: SubagentPresetInput; cwd?: string };
 		result: { agent: SubagentInfo; agents: SubagentInfo[] };

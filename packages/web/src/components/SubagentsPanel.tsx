@@ -2,6 +2,7 @@ import type { SessionState, SubagentRunItem } from "@argon/shared";
 import { AlertCircle, CheckCircle2, ChevronRight, Clock, Loader2, XCircle } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { SubagentRunBadge } from "@/components/AgentBadge";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useActiveSession, useApp } from "@/stores/app";
@@ -103,7 +104,6 @@ function RunRow({
 	const { run } = entry;
 	const clickable = Boolean(run.sessionPath);
 	const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
-	const badge = run.index === undefined ? run.agent : `${run.agent} #${run.index}`;
 	const statusText = t(`tools.subagent.status.${run.status}`);
 
 	const modelText = run.model
@@ -139,7 +139,7 @@ function RunRow({
 			</span>
 			<div className="min-w-0 flex-1 space-y-1">
 				<div className="flex items-center gap-1.5">
-					<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium">{badge}</span>
+					<SubagentRunBadge run={run} />
 					<span className="min-w-0 flex-1 truncate font-medium text-foreground">{firstLine || statusText}</span>
 					{run.durationMs ? (
 						<span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">

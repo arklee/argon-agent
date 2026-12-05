@@ -2,6 +2,7 @@ import type {
 	ModelRef,
 	PermissionMode,
 	SubagentInfo,
+	SubagentMemoryScope,
 	SubagentPresetInput,
 	SubagentSettings,
 	ThinkingLevel,
@@ -9,6 +10,7 @@ import type {
 import { ChevronDown, Copy, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentBadge } from "@/components/AgentBadge";
 import { ModelCombobox } from "@/components/ModelCombobox";
 import { Choice, Group, Loading, Row } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { AGENT_COLOR_NAMES, agentColor } from "@/lib/agent-color";
 import { thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -33,6 +36,9 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "med
 const READ_ONLY_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
 const INHERIT_VALUE = "__inherit__";
 const CUSTOM_LIST_VALUE = "__custom__";
+const NONE_VALUE = "__none__";
+
+const MEMORY_LABEL = { user: "memoryUser", project: "memoryProject", local: "memoryLocal" } as const;
 
 type ToolsMode = "all" | "readonly" | "custom";
 type TriState = typeof INHERIT_VALUE | "true" | "false" | typeof CUSTOM_LIST_VALUE;
@@ -72,9 +78,19 @@ export function SubagentsSection() {
 	const supported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents"),
 	);
-	const canManage = useApp(
+	const manageCapable = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.manage"),
 	);
+	const customizeCapable = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.customize"),
+	);
+	const customize = useSettings((s) => s.subagentsCustomize);
+	const agentsDir = useSettings((s) => s.subagentsDir);
+	const setCustomize = useSettings((s) => s.setSubagentsCustomize);
+	const [togglingCustomize, setTogglingCustomize] = useState(false);
+	// Backends without the switch keep the old always-editable behavior.
+	const locked = customizeCapable && customize !== true;
+	const canManage = manageCapable && !locked;
 	const settings = useSettings((s) => s.settings);
 	const subagents = useSettings((s) => s.subagents);
 	const cwd = useSettings((s) => s.cwd);
@@ -96,7 +112,8 @@ export function SubagentsSection() {
 	}
 	if (!settings) return <Loading />;
 
-	const current: SubagentSettings = settings.argon.subagents ?? {};
+	// While locked the backend ignores these settings, so show the defaults it actually uses.
+	const current: SubagentSettings = locked ? {} : (settings.argon.subagents ?? {});
 	const enableExtensions = current.enableExtensions !== false;
 	const enableMcp = current.enableMcp !== false;
 	const enableSkills = current.enableSkills !== false;
@@ -141,212 +158,263 @@ export function SubagentsSection() {
 
 	return (
 		<>
-			<Group title={t("settings.subagents.defaultsTitle")}>
-				<Row
-					label={t("settings.subagents.enableExtensions")}
-					description={t("settings.subagents.enableExtensionsDesc")}
-				>
-					<Switch
-						checked={enableExtensions}
-						onCheckedChange={(checked) => patchSubagents({ enableExtensions: checked })}
-					/>
-				</Row>
-				<Row label={t("settings.subagents.enableMcp")} description={t("settings.subagents.enableMcpDesc")}>
-					<Switch checked={enableMcp} onCheckedChange={(checked) => patchSubagents({ enableMcp: checked })} />
-				</Row>
-				<Row label={t("settings.subagents.enableSkills")} description={t("settings.subagents.enableSkillsDesc")}>
-					<Switch checked={enableSkills} onCheckedChange={(checked) => patchSubagents({ enableSkills: checked })} />
-				</Row>
-			</Group>
-
-			<section className="mb-6 last:mb-0">
-				<div className="mb-2 flex items-center justify-between gap-2">
-					<h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-						{t("settings.subagents.agentsTitle")}
-					</h3>
-					{canManage && (
-						<Button type="button" variant="outline" size="sm" onClick={() => setEditor({ mode: "create" })}>
-							<Plus className="size-3.5" />
-							{t("settings.subagents.newAgent")}
-						</Button>
+			{customizeCapable && (
+				<Group title={t("settings.subagents.customizeTitle")}>
+					<Row label={t("settings.subagents.customize")} description={t("settings.subagents.customizeDesc")}>
+						<Switch
+							checked={customize === true}
+							disabled={togglingCustomize || customize === undefined}
+							onCheckedChange={async (checked) => {
+								setTogglingCustomize(true);
+								await setCustomize(checked);
+								setTogglingCustomize(false);
+							}}
+						/>
+					</Row>
+					{customize && agentsDir && (
+						<div className="space-y-1 py-3">
+							<div className="text-sm">{t("settings.subagents.customizeDir")}</div>
+							<code className="block rounded bg-muted px-2 py-1 font-mono text-xs break-all select-all">
+								{agentsDir}
+							</code>
+							<p className="text-xs text-muted-foreground">{t("settings.subagents.customizeDirHint")}</p>
+						</div>
 					)}
-				</div>
+				</Group>
+			)}
 
-				<div className="divide-y rounded-lg border px-4">
-					{subagents === undefined ? (
-						<Loading />
-					) : subagents.length === 0 ? (
-						<p className="py-6 text-center text-sm text-muted-foreground">{t("settings.subagents.empty")}</p>
-					) : (
-						subagents.map((agent) => {
-							const disabled = isDisabled(agent.name, disabledList);
-							const isCustomizedBuiltin = Boolean(agent.builtin && agent.source === "user");
-							const isCustomUser = Boolean(!agent.builtin && agent.source === "user");
-							const isProject = agent.source === "project";
-							const isReadOnlyTools = isSameToolList(agent.tools, READ_ONLY_TOOLS);
-							const modelOverride = current.models?.[agent.name];
-							const thinkingOverride = current.thinking?.[agent.name] ?? INHERIT_VALUE;
-							const inheritThinkingLabel = agent.thinking
-								? t("settings.subagents.inheritWith", { value: thinkingLevelLabel(agent.thinking, t) })
-								: t("settings.subagents.inherit");
+			{locked && <p className="mb-3 text-xs text-muted-foreground">{t("settings.subagents.customizeOffHint")}</p>}
 
-							return (
-								<div key={agent.name} className={cn("space-y-2.5 py-3.5 transition-opacity", disabled && "opacity-60")}>
-									<div className="flex items-start justify-between gap-3">
-										<div className="min-w-0 flex-1">
-											<div className="flex flex-wrap items-center gap-1.5">
-												<span className="text-sm font-medium">{agent.name}</span>
-												<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-													{agent.builtin
-														? t("settings.subagents.source.builtin")
-														: t(`settings.subagents.source.${agent.source}`)}
-												</span>
-												{isCustomizedBuiltin && (
-													<span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-														{t("settings.subagents.customizedBadge")}
+			<fieldset disabled={locked} className={cn("min-w-0", locked && "opacity-60")}>
+				<Group title={t("settings.subagents.defaultsTitle")}>
+					<Row
+						label={t("settings.subagents.enableExtensions")}
+						description={t("settings.subagents.enableExtensionsDesc")}
+					>
+						<Switch
+							checked={enableExtensions}
+							onCheckedChange={(checked) => patchSubagents({ enableExtensions: checked })}
+						/>
+					</Row>
+					<Row label={t("settings.subagents.enableMcp")} description={t("settings.subagents.enableMcpDesc")}>
+						<Switch checked={enableMcp} onCheckedChange={(checked) => patchSubagents({ enableMcp: checked })} />
+					</Row>
+					<Row label={t("settings.subagents.enableSkills")} description={t("settings.subagents.enableSkillsDesc")}>
+						<Switch checked={enableSkills} onCheckedChange={(checked) => patchSubagents({ enableSkills: checked })} />
+					</Row>
+				</Group>
+
+				<section className="mb-6 last:mb-0">
+					<div className="mb-2 flex items-center justify-between gap-2">
+						<h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+							{t("settings.subagents.agentsTitle")}
+						</h3>
+						{canManage && (
+							<Button type="button" variant="outline" size="sm" onClick={() => setEditor({ mode: "create" })}>
+								<Plus className="size-3.5" />
+								{t("settings.subagents.newAgent")}
+							</Button>
+						)}
+					</div>
+
+					<div className="divide-y rounded-lg border px-4">
+						{subagents === undefined ? (
+							<Loading />
+						) : subagents.length === 0 ? (
+							<p className="py-6 text-center text-sm text-muted-foreground">{t("settings.subagents.empty")}</p>
+						) : (
+							subagents.map((agent) => {
+								const disabled = isDisabled(agent.name, disabledList);
+								const isCustomizedBuiltin = Boolean(agent.builtin && agent.source === "user");
+								// Backends with the switch export every built-in, so only flag the ones that differ.
+								const isModifiedBuiltin = customizeCapable ? Boolean(agent.modified) : isCustomizedBuiltin;
+								const isCustomUser = Boolean(!agent.builtin && agent.source === "user");
+								const isProject = agent.source === "project";
+								const isReadOnlyTools = isSameToolList(agent.tools, READ_ONLY_TOOLS);
+								const modelOverride = current.models?.[agent.name];
+								const thinkingOverride = current.thinking?.[agent.name] ?? INHERIT_VALUE;
+								const inheritThinkingLabel = agent.thinking
+									? t("settings.subagents.inheritWith", { value: thinkingLevelLabel(agent.thinking, t) })
+									: t("settings.subagents.inherit");
+
+								return (
+									<div
+										key={agent.name}
+										className={cn("space-y-2.5 py-3.5 transition-opacity", disabled && "opacity-60")}
+									>
+										<div className="flex items-start justify-between gap-3">
+											<div className="min-w-0 flex-1">
+												<div className="flex flex-wrap items-center gap-1.5">
+													<AgentBadge
+														name={agent.name}
+														displayName={agent.displayName}
+														color={agent.color}
+														className="text-sm font-medium"
+													/>
+													{agent.displayName && (
+														<span className="font-mono text-[11px] text-muted-foreground">{agent.name}</span>
+													)}
+													<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+														{agent.builtin
+															? t("settings.subagents.source.builtin")
+															: t(`settings.subagents.source.${agent.source}`)}
 													</span>
+													{isModifiedBuiltin && (
+														<span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+															{customizeCapable
+																? t("settings.subagents.modifiedBadge")
+																: t("settings.subagents.customizedBadge")}
+														</span>
+													)}
+													{disabled && (
+														<span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+															{t("settings.subagents.disabledBadge")}
+														</span>
+													)}
+												</div>
+												{agent.description && (
+													<p className="mt-1 text-xs leading-relaxed text-muted-foreground">{agent.description}</p>
 												)}
-												{disabled && (
-													<span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-														{t("settings.subagents.disabledBadge")}
+												<div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+													<span className="font-mono">
+														{!agent.tools
+															? t("settings.subagents.allTools")
+															: isReadOnlyTools
+																? t("settings.subagents.readOnlyTools")
+																: agent.tools.join(", ")}
 													</span>
+													{agent.maxTurns !== undefined && (
+														<span>{t("settings.subagents.maxTurnsBadge", { count: agent.maxTurns })}</span>
+													)}
+													{agent.inheritContext && <span>{t("settings.subagents.inheritContextBadge")}</span>}
+													{agent.memory && (
+														<span>
+															{t("settings.subagents.memoryBadge", {
+																scope: t(`settings.subagents.editor.${MEMORY_LABEL[agent.memory]}`),
+															})}
+														</span>
+													)}
+													{agent.deny && agent.deny.length > 0 && (
+														<span>{t("settings.subagents.denyCountBadge", { count: agent.deny.length })}</span>
+													)}
+												</div>
+												{isProject && canManage && (
+													<p className="mt-1 text-[11px] text-muted-foreground">
+														{t("settings.subagents.projectReadOnlyHint")}
+													</p>
 												)}
+												{agent.warnings?.map((warning) => (
+													<p key={warning} className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+														{warning}
+													</p>
+												))}
 											</div>
-											{agent.description && (
-												<p className="mt-1 text-xs leading-relaxed text-muted-foreground">{agent.description}</p>
-											)}
-											<div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
-												<span className="font-mono">
-													{!agent.tools
-														? t("settings.subagents.allTools")
-														: isReadOnlyTools
-															? t("settings.subagents.readOnlyTools")
-															: agent.tools.join(", ")}
-												</span>
-												{agent.maxTurns !== undefined && (
-													<span>{t("settings.subagents.maxTurnsBadge", { count: agent.maxTurns })}</span>
-												)}
-												{agent.inheritContext && <span>{t("settings.subagents.inheritContextBadge")}</span>}
-												{agent.deny && agent.deny.length > 0 && (
-													<span>{t("settings.subagents.denyCountBadge", { count: agent.deny.length })}</span>
-												)}
-											</div>
-											{isProject && canManage && (
-												<p className="mt-1 text-[11px] text-muted-foreground">
-													{t("settings.subagents.projectReadOnlyHint")}
-												</p>
-											)}
-											{agent.warnings?.map((warning) => (
-												<p key={warning} className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-													{warning}
-												</p>
-											))}
-										</div>
 
-										<div className="flex shrink-0 items-center gap-1">
-											{canManage && !isProject && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-sm"
-													title={t("settings.subagents.edit")}
-													aria-label={t("settings.subagents.edit")}
-													onClick={() => setEditor({ mode: "edit", agent })}
-												>
-													<Pencil className="size-3.5" />
-												</Button>
-											)}
-											{canManage && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-sm"
-													title={t("settings.subagents.duplicate")}
-													aria-label={t("settings.subagents.duplicate")}
-													onClick={() => setEditor({ mode: "create", seed: agent })}
-												>
-													<Copy className="size-3.5" />
-												</Button>
-											)}
-											{canManage && isCustomizedBuiltin && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-sm"
-													title={t("settings.subagents.resetBuiltin")}
-													aria-label={t("settings.subagents.resetBuiltin")}
-													onClick={() => setConfirm({ kind: "reset", agent })}
-												>
-													<RotateCcw className="size-3.5" />
-												</Button>
-											)}
-											{canManage && isCustomUser && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="icon-sm"
-													title={t("settings.subagents.delete")}
-													aria-label={t("settings.subagents.delete")}
-													onClick={() => setConfirm({ kind: "delete", agent })}
-												>
-													<Trash2 className="size-3.5 text-destructive" />
-												</Button>
-											)}
-											<Switch
-												className="ml-1"
-												checked={!disabled}
-												aria-label={t("settings.subagents.toggleEnabled", { name: agent.name })}
-												onCheckedChange={(checked) => setAgentEnabled(agent.name, checked)}
-											/>
-										</div>
-									</div>
-
-									{!disabled && (
-										<div className="flex flex-wrap items-center gap-2">
-											<div className="flex min-w-0 flex-1 items-center gap-1.5">
-												<ModelCombobox
-													value={modelOverride}
-													onChange={(model) => setAgentModel(agent.name, model)}
-													placeholder={
-														agent.model
-															? t("settings.subagents.inheritWith", { value: agent.model })
-															: t("settings.subagents.inheritModel")
-													}
-													cwd={cwd}
-													manageProviders={false}
-													align="start"
-													className="w-full justify-between"
-												/>
-												{modelOverride && (
+											<div className="flex shrink-0 items-center gap-1">
+												{canManage && !isProject && (
 													<Button
 														type="button"
 														variant="ghost"
 														size="icon-sm"
-														title={t("settings.subagents.resetOverride")}
-														aria-label={t("settings.subagents.resetOverride")}
-														onClick={() => setAgentModel(agent.name, undefined)}
+														title={t("settings.subagents.edit")}
+														aria-label={t("settings.subagents.edit")}
+														onClick={() => setEditor({ mode: "edit", agent })}
+													>
+														<Pencil className="size-3.5" />
+													</Button>
+												)}
+												{canManage && (
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-sm"
+														title={t("settings.subagents.duplicate")}
+														aria-label={t("settings.subagents.duplicate")}
+														onClick={() => setEditor({ mode: "create", seed: agent })}
+													>
+														<Copy className="size-3.5" />
+													</Button>
+												)}
+												{canManage && isCustomizedBuiltin && (!customizeCapable || agent.modified) && (
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-sm"
+														title={t("settings.subagents.resetBuiltin")}
+														aria-label={t("settings.subagents.resetBuiltin")}
+														onClick={() => setConfirm({ kind: "reset", agent })}
 													>
 														<RotateCcw className="size-3.5" />
 													</Button>
 												)}
+												{canManage && isCustomUser && (
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-sm"
+														title={t("settings.subagents.delete")}
+														aria-label={t("settings.subagents.delete")}
+														onClick={() => setConfirm({ kind: "delete", agent })}
+													>
+														<Trash2 className="size-3.5 text-destructive" />
+													</Button>
+												)}
+												<Switch
+													className="ml-1"
+													checked={!disabled}
+													aria-label={t("settings.subagents.toggleEnabled", { name: agent.name })}
+													onCheckedChange={(checked) => setAgentEnabled(agent.name, checked)}
+												/>
 											</div>
-											<Choice
-												value={thinkingOverride}
-												onChange={(value) => setAgentThinking(agent.name, value)}
-												ariaLabel={t("settings.subagents.thinkingLabel", { name: agent.name })}
-												options={[
-													{ value: INHERIT_VALUE, label: inheritThinkingLabel },
-													...THINKING_LEVELS.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) })),
-												]}
-											/>
 										</div>
-									)}
-								</div>
-							);
-						})
-					)}
-				</div>
-			</section>
+
+										{!disabled && (
+											<div className="flex flex-wrap items-center gap-2">
+												<div className="flex min-w-0 flex-1 items-center gap-1.5">
+													<ModelCombobox
+														value={modelOverride}
+														onChange={(model) => setAgentModel(agent.name, model)}
+														placeholder={
+															agent.model
+																? t("settings.subagents.inheritWith", { value: agent.model })
+																: t("settings.subagents.inheritModel")
+														}
+														cwd={cwd}
+														manageProviders={false}
+														align="start"
+														className="w-full justify-between"
+													/>
+													{modelOverride && (
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-sm"
+															title={t("settings.subagents.resetOverride")}
+															aria-label={t("settings.subagents.resetOverride")}
+															onClick={() => setAgentModel(agent.name, undefined)}
+														>
+															<RotateCcw className="size-3.5" />
+														</Button>
+													)}
+												</div>
+												<Choice
+													value={thinkingOverride}
+													onChange={(value) => setAgentThinking(agent.name, value)}
+													ariaLabel={t("settings.subagents.thinkingLabel", { name: agent.name })}
+													options={[
+														{ value: INHERIT_VALUE, label: inheritThinkingLabel },
+														...THINKING_LEVELS.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) })),
+													]}
+												/>
+											</div>
+										)}
+									</div>
+								);
+							})
+						)}
+					</div>
+				</section>
+			</fieldset>
 
 			{editor && (
 				<SubagentEditorDialog
@@ -417,6 +485,14 @@ function SubagentEditorDialog({
 
 	const [name, setName] = useState(editor.mode === "edit" ? editor.agent.name : source ? `${source.name}-copy` : "");
 	const [description, setDescription] = useState(source?.description ?? "");
+	const [displayName, setDisplayName] = useState(source?.displayName ?? "");
+	const [color, setColor] = useState(source?.color ?? NONE_VALUE);
+	const [memory, setMemory] = useState<string>(source?.memory ?? NONE_VALUE);
+	// Keep a color set in the file even when it is not one of the swatches.
+	const colorChoices =
+		source?.color && !AGENT_COLOR_NAMES.includes(source.color)
+			? [...AGENT_COLOR_NAMES, source.color]
+			: AGENT_COLOR_NAMES;
 	const [systemPrompt, setSystemPrompt] = useState(source?.systemPrompt ?? "");
 	const [toolsMode, setToolsMode] = useState<ToolsMode>(initialToolsMode);
 	const [customTools, setCustomTools] = useState(
@@ -437,7 +513,8 @@ function SubagentEditorDialog({
 				source?.deny?.length ||
 				source?.extensions !== undefined ||
 				source?.mcp !== undefined ||
-				source?.skills !== undefined,
+				source?.skills !== undefined ||
+				source?.memory !== undefined,
 		),
 	);
 	const [error, setError] = useState<string>();
@@ -479,6 +556,9 @@ function SubagentEditorDialog({
 			...(editor.mode === "edit" ? { originalName: editor.agent.name } : {}),
 			name: trimmedName,
 			description: description.trim(),
+			...(displayName.trim() ? { displayName: displayName.trim() } : {}),
+			...(color !== NONE_VALUE ? { color } : {}),
+			...(memory !== NONE_VALUE ? { memory: memory as SubagentMemoryScope } : {}),
 			systemPrompt: systemPrompt.trim(),
 			...(tools && tools.length > 0 ? { tools } : {}),
 			...(deny.length > 0 ? { deny } : {}),
@@ -563,6 +643,44 @@ function SubagentEditorDialog({
 							/>
 						</div>
 
+						<div className="grid grid-cols-[1fr_auto] items-end gap-3">
+							<div className="space-y-1.5">
+								<label htmlFor="subagent-display-name" className="text-xs font-medium">
+									{t("settings.subagents.editor.displayName")}
+								</label>
+								<Input
+									id="subagent-display-name"
+									value={displayName}
+									onChange={(e) => setDisplayName(e.target.value)}
+									placeholder={t("settings.subagents.editor.displayNamePlaceholder")}
+								/>
+							</div>
+							<div className="space-y-1.5">
+								<span className="text-xs font-medium">{t("settings.subagents.editor.color")}</span>
+								<div className="flex h-9 items-center gap-1">
+									{[NONE_VALUE, ...colorChoices].map((value) => {
+										const bg = value === NONE_VALUE ? undefined : agentColor(value);
+										return (
+											<button
+												key={value}
+												type="button"
+												title={value === NONE_VALUE ? t("settings.subagents.editor.colorNone") : value}
+												aria-label={value === NONE_VALUE ? t("settings.subagents.editor.colorNone") : value}
+												aria-pressed={color === value}
+												onClick={() => setColor(value)}
+												className={cn(
+													"size-5 rounded-full border ring-offset-2 ring-offset-background",
+													color === value && "ring-2 ring-ring",
+													!bg && "bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--border)_3px_4px)]",
+												)}
+												style={bg ? { backgroundColor: bg } : undefined}
+											/>
+										);
+									})}
+								</div>
+							</div>
+						</div>
+
 						<div className="space-y-1.5">
 							<label htmlFor="subagent-prompt" className="text-xs font-medium">
 								{t("settings.subagents.editor.systemPrompt")}
@@ -642,6 +760,21 @@ function SubagentEditorDialog({
 											{ value: INHERIT_VALUE, label: t("settings.subagents.editor.permissionInherit") },
 											{ value: "ask", label: t("settings.subagents.editor.permissionAsk") },
 											{ value: "auto", label: t("settings.subagents.editor.permissionAuto") },
+										]}
+									/>
+								</div>
+
+								<div className="flex items-center justify-between gap-4">
+									<span className="text-xs font-medium">{t("settings.subagents.editor.memory")}</span>
+									<Choice
+										value={memory}
+										onChange={setMemory}
+										ariaLabel={t("settings.subagents.editor.memory")}
+										options={[
+											{ value: NONE_VALUE, label: t("settings.subagents.editor.memoryNone") },
+											{ value: "user", label: t("settings.subagents.editor.memoryUser") },
+											{ value: "project", label: t("settings.subagents.editor.memoryProject") },
+											{ value: "local", label: t("settings.subagents.editor.memoryLocal") },
 										]}
 									/>
 								</div>

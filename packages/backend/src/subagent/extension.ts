@@ -1,7 +1,13 @@
 import type { AgentToolResult, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
-import { DEFAULT_AGENT, discoverAgents, findAgent, isAgentDisabled } from "./agents.ts";
-import { type RunSubagentDeps, runSubagent, type SingleSubagentResult, type SubagentToolDetails } from "./runner.ts";
+import { DEFAULT_AGENT, discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled } from "./agents.ts";
+import {
+	findEarlierRun,
+	type RunSubagentDeps,
+	runSubagent,
+	type SingleSubagentResult,
+	type SubagentToolDetails,
+} from "./runner.ts";
 
 const MAX_TASKS = 8;
 const MAX_CONCURRENCY = 4;
@@ -20,8 +26,9 @@ const taskSchema = Type.Object({
 		Type.Boolean({ description: "Include parent conversation history as context (default: false)" }),
 	),
 	max_turns: Type.Optional(Type.Number({ minimum: 1, description: "Optional turn limit override" })),
+	name: Type.Optional(Type.String({ minLength: 1, description: "Memorable run name, e.g. auth-audit" })),
 	resume: Type.Optional(
-		Type.String({ minLength: 1, description: "Resume an existing subagent session by its Session ID" }),
+		Type.String({ minLength: 1, description: "Resume an earlier run by its run name or subagent Session ID" }),
 	),
 });
 
@@ -48,8 +55,12 @@ export const subagentParams = Type.Object({
 		Type.Boolean({ description: "Include parent conversation history as context (default: false)" }),
 	),
 	max_turns: Type.Optional(Type.Number({ minimum: 1, description: "Optional turn limit override" })),
+	name: Type.Optional(Type.String({ minLength: 1, description: "Memorable run name, e.g. auth-audit" })),
 	resume: Type.Optional(
-		Type.String({ minLength: 1, description: "Resume an existing subagent session by its Session ID (single run)" }),
+		Type.String({
+			minLength: 1,
+			description: "Resume an earlier run by its run name or subagent Session ID (single run)",
+		}),
 	),
 	tasks: Type.Optional(
 		Type.Array(taskSchema, {
@@ -97,6 +108,7 @@ function formatFacts(result: SingleSubagentResult): string {
 		lines.push(`Commands: ${result.summary.commands.length} run, ${result.summary.failedCommands} failed`);
 	}
 	lines.push(`Duration: ${result.durationMs} ms; tokens: ${result.tokens}`);
+	if (result.runName) lines.push(`Run name: ${result.runName}`);
 	if (result.sessionId) lines.push(`Session ID: ${result.sessionId}`);
 	return lines.join("\n");
 }
@@ -163,9 +175,12 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 				label: "Subagent",
 				description: [
 					"Delegate a self-contained task to an isolated subagent with its own context window.",
-					"Built-in agents: `general-purpose` (default, full tools for implementation and verification), `Explore` (fast read-only codebase search), `Plan` (read-only architecture and planning). Custom agents defined in `.argon/agents/`, `.pi/agents/`, or user agents dir are also available.",
+					"Built-in agents: `general-purpose` (implementation and verification), `Explore` (read-only codebase search), `Plan` (read-only architecture and planning).",
+					...(deps.getSubagentSettings().customize !== true
+						? []
+						: ["Custom agents in `.argon/agents/`, `.pi/agents/`, or the user agents directory are also available."]),
 					"",
-					'Use `{ task, agent?, model?, thinking?, inherit_context?, max_turns?, resume? }` for one run, or `{ tasks: [...] }` to run up to 8 independent tasks in parallel (max 4 concurrent). Set `inherit_context: true` when the subagent needs prior parent conversation context, or pass `resume: "<Session ID>"` to continue a previous subagent with its full history intact.',
+					'Use `{ task, agent?, model?, thinking?, inherit_context?, max_turns?, name?, resume? }` for one run, or `{ tasks: [...] }` to run up to 8 independent tasks in parallel (max 4 concurrent). Set `inherit_context: true` when the subagent needs prior parent conversation context, or pass `resume: "<run name or Session ID>"` to continue a previous subagent with its full history intact.',
 					"",
 					"Subagents should complete their own task rather than delegate again. Avoid git commits, branch changes, and Argon configuration changes unless explicitly assigned. Tools follow the normal session permissions and any configured agent tool/deny rules. Returns each subagent's final report plus machine-derived facts (files changed, commands, duration, tokens).",
 				].join("\n"),
@@ -202,17 +217,27 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 										inherit_context: params.inherit_context,
 										max_turns: params.max_turns,
 										resume: params.resume,
+										name: params.name,
 									},
 								];
 							})();
 
 					const mode: SubagentToolDetails["mode"] = parallelTasks ? "parallel" : "single";
 					const projectTrusted = ctx.isProjectTrusted();
-					const disabled = deps.getSubagentSettings().disabled;
-					const agents = await discoverAgents(ctx.cwd, { agentDir: deps.agentDir, projectTrusted });
+					const settings = effectiveSubagentSettings(deps.getSubagentSettings());
+					const disabled = settings.disabled;
+					const agents = await discoverAgents(ctx.cwd, {
+						agentDir: deps.agentDir,
+						projectTrusted,
+						customize: settings.customize,
+					});
 					const resolved = tasks.map((t) => {
-						const agent = findAgent(agents, t.agent ?? DEFAULT_AGENT, disabled);
-						if (isAgentDisabled(agent.name, disabled)) {
+						const earlier = t.resume ? findEarlierRun(ctx.sessionManager.getBranch(), t.resume) : undefined;
+						const agent =
+							!t.agent && earlier?.agentDefinition
+								? earlier.agentDefinition
+								: findAgent(agents, t.agent ?? earlier?.agent ?? DEFAULT_AGENT, disabled);
+						if (agent.enabled === false || isAgentDisabled(agent.name, disabled)) {
 							throw new Error(`Subagent "${agent.name}" is disabled in settings`);
 						}
 						return { spec: t, agent };
@@ -233,6 +258,9 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 					const slots: SingleSubagentResult[] = resolved.map(({ agent, spec }, index) => ({
 						...(resolved.length > 1 ? { index: index + 1 } : {}),
 						agent: agent.name,
+						agentDisplayName: agent.displayName,
+						agentColor: agent.color,
+						runName: spec.name,
 						task: spec.task,
 						status: "queued",
 						tokens: 0,
@@ -261,6 +289,7 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 								inheritContextOverride: spec.inherit_context,
 								maxTurnsOverride: spec.max_turns,
 								resume: spec.resume,
+								name: spec.name,
 								signal,
 								onProgress: (progress) => {
 									slots[index] = progress;
@@ -271,6 +300,9 @@ export function createSubagentExtension(deps: CreateSubagentExtensionDeps): Inli
 							result = {
 								...(resolved.length > 1 ? { index: index + 1 } : {}),
 								agent: agent.name,
+								agentDisplayName: agent.displayName,
+								agentColor: agent.color,
+								runName: spec.name,
 								task: spec.task,
 								status: signal?.aborted ? "aborted" : "failed",
 								tokens: 0,

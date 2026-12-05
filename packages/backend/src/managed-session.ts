@@ -7,6 +7,7 @@
  * while no client is attached.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
@@ -91,16 +92,22 @@ import {
 } from "./permissions.ts";
 import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
+import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode, SandboxPolicy } from "./sandbox-policy.ts";
 import { projectSessionTree } from "./session-tree.ts";
 import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
+import { discoverAgents, effectiveSubagentSettings } from "./subagent/agents.ts";
+import type { CreateSubagentExtensionDeps } from "./subagent/extension.ts";
+import { finalizeSubagentResult } from "./subagent/extension.ts";
 import {
 	type ChildSessionHandle,
 	createSubagentExtension,
 	type SpawnChildSessionOptions,
 	subagentBoundaryViolation,
 } from "./subagent/index.ts";
+import { resolveMentionTarget } from "./subagent/mention.ts";
+import { runSubagent, type SingleSubagentResult } from "./subagent/runner.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 import { type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
@@ -111,6 +118,8 @@ import {
 	type MessageTiming,
 	messageToItem,
 	projectHistory,
+	type SubagentMentionDetails,
+	subagentMentionItems,
 	toolResultOutput,
 	toUsage,
 } from "./translate.ts";
@@ -270,6 +279,10 @@ export class ManagedSession {
 	private readonly trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust };
 	private readonly subagentConfig?: SubagentRuntimeOptions;
 	private readonly readOnly: boolean;
+	private subagentDeps?: CreateSubagentExtensionDeps;
+	private mentionController?: AbortController;
+	private mentionWork?: Promise<void>;
+	private readonly mentionQueue: Array<{ text: string; start: () => void }> = [];
 	private readonly extensionIds: Map<string, string>;
 	private readonly traceStore: SessionTraceStore;
 	private pendingTrace: RawTraceCapture | undefined;
@@ -380,6 +393,7 @@ export class ManagedSession {
 			else trustErrors.push(message);
 		};
 
+		let subagentDeps: CreateSubagentExtensionDeps | undefined;
 		const subagentConfig = target.kind === "subagent" ? target.config : undefined;
 		const isReadOnlyTarget = Boolean(subagentConfig || (target.kind === "open" && target.readOnly));
 
@@ -456,8 +470,8 @@ export class ManagedSession {
 						(id) => self?.featureState[id] ?? false,
 					);
 
-			const parentSubagentExtension = deps.sessionHost?.spawnSubagent
-				? createSubagentExtension({
+			subagentDeps = deps.sessionHost?.spawnSubagent
+				? {
 						agentDir,
 						argonHome: deps.settings.argonHome,
 						modelRuntime: deps.modelRuntime,
@@ -486,8 +500,9 @@ export class ManagedSession {
 							);
 							return "confirmed" in response && response.confirmed === true;
 						},
-					})
+					}
 				: undefined;
+			const parentSubagentExtension = subagentDeps ? createSubagentExtension(subagentDeps) : undefined;
 
 			const services = await createAgentSessionServices({
 				cwd,
@@ -552,6 +567,7 @@ export class ManagedSession {
 									cwd: self.state.cwd,
 									broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
 									allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
+									extraWritableRoots: subagentConfig?.extraWritableRoots,
 								};
 							},
 						}),
@@ -658,6 +674,7 @@ export class ManagedSession {
 			},
 		);
 		self = managed;
+		managed.subagentDeps = subagentDeps;
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
 		await managed.bind();
 		managed.applyToolSet(initialPreset);
@@ -972,6 +989,14 @@ export class ManagedSession {
 		});
 	}
 
+	private cachePromptResult(id: string, result: Promise<PromptDisposition>): void {
+		this.promptResults.set(id, result);
+		if (this.promptResults.size > IDEMPOTENCY_CACHE_SIZE) {
+			const oldest = this.promptResults.keys().next().value;
+			if (oldest !== undefined) this.promptResults.delete(oldest);
+		}
+	}
+
 	prompt(params: {
 		clientMessageId: string;
 		text: string;
@@ -980,6 +1005,22 @@ export class ManagedSession {
 	}): Promise<PromptDisposition> {
 		const existing = this.promptResults.get(params.clientMessageId);
 		if (existing) return existing;
+
+		if (this.mentionController) {
+			this.mentionQueue.push({
+				text: params.text,
+				start: () => {
+					this.promptResults.delete(params.clientMessageId);
+					void this.prompt(params).catch((error: unknown) =>
+						this.emit({ type: "notification", level: "error", message: String(error) }),
+					);
+				},
+			});
+			this.emit({ type: "queue_updated", steering: [], followUp: this.mentionQueue.map((p) => p.text) });
+			const queued = Promise.resolve("queued" as const);
+			this.cachePromptResult(params.clientMessageId, queued);
+			return queued;
+		}
 
 		const result = this.applyPendingProjectTrust().then(
 			() =>
@@ -1022,13 +1063,164 @@ export class ManagedSession {
 						});
 				}),
 		);
-		this.promptResults.set(params.clientMessageId, result);
-		if (this.promptResults.size > IDEMPOTENCY_CACHE_SIZE) {
-			const oldest = this.promptResults.keys().next().value;
-			if (oldest !== undefined) this.promptResults.delete(oldest);
-		}
+		this.cachePromptResult(params.clientMessageId, result);
 		// A rejected prompt may be retried with the same id.
 		result.catch(() => this.promptResults.delete(params.clientMessageId));
+		return result;
+	}
+
+	/** Execute directly, without starting a parent model turn or saving project defaults. */
+	mentionSubagent(params: { clientMessageId: string; target: string; text: string }): Promise<PromptDisposition> {
+		const existing = this.promptResults.get(params.clientMessageId);
+		if (existing) return existing;
+		if (!params.clientMessageId || !params.target?.trim() || !params.text?.trim())
+			return Promise.reject(new RequestError("bad_request", "clientMessageId, target and text are required"));
+		if (
+			this.isRunning ||
+			this.session.isStreaming ||
+			this.mentionController ||
+			this.promptPreflights ||
+			this.state.compacting
+		)
+			return Promise.reject(new RequestError("conflict", "Parent session is busy"));
+		const deps = this.subagentDeps;
+		if (!deps) return Promise.reject(new RequestError("bad_request", "Subagent host unavailable"));
+		const controller = new AbortController();
+		this.mentionController = controller;
+		const result = (async (): Promise<PromptDisposition> => {
+			await this.applyPendingProjectTrust();
+			const projectTrusted = this.appliedProjectTrust === true;
+			const settings = effectiveSubagentSettings(deps.getSubagentSettings());
+			const agents = await discoverAgents(this.state.cwd, {
+				agentDir: deps.agentDir,
+				projectTrusted,
+				customize: settings.customize,
+			});
+			const branch = this.session.sessionManager.getBranch();
+			const target = resolveMentionTarget(branch, agents, params.target, settings.disabled);
+			const id = randomUUID();
+			const mention = {
+				id,
+				target: params.target,
+				text: params.text,
+				timestamp: Date.now(),
+				...(target.resume ? { resume: target.resume } : {}),
+			};
+			const initial: SingleSubagentResult = {
+				agent: target.agent.name,
+				agentDisplayName: target.agent.displayName,
+				agentColor: target.agent.color,
+				runName: target.name,
+				task: params.text,
+				status: "running",
+				tokens: 0,
+				durationMs: 0,
+			};
+			const details: SubagentMentionDetails = { mode: "single", results: [initial], mention };
+			this.emit({ type: "run_started" });
+			for (const item of subagentMentionItems(details)) this.emit({ type: "item_added", item });
+			this.emit({
+				type: "tool_started",
+				toolCallId: id,
+				name: "subagent",
+				args: { agent: target.agent.name, task: params.text, ...(target.resume ? { resume: target.resume } : {}) },
+			});
+			this.emit({ type: "tool_updated", toolCallId: id, output: "", display: subagentDisplayFromResult({ details }) });
+			this.mentionWork = (async () => {
+				let outcome = initial;
+				try {
+					if (
+						target.agent.source === "project" &&
+						!(await deps.confirmProjectAgents([target.agent.name], controller.signal))
+					)
+						throw new Error("Project subagent definition was not approved");
+					outcome = await runSubagent(deps, {
+						parentSessionId: this.sessionId,
+						parentBranch: branch,
+						agent: target.agent,
+						task: params.text,
+						cwd: this.state.cwd,
+						projectTrusted,
+						parentModel: this.session.model,
+						resume: target.resume,
+						name: target.name,
+						signal: controller.signal,
+						onProgress: (progress) => {
+							this.emit({
+								type: "tool_updated",
+								toolCallId: id,
+								output: progress.content ?? "",
+								display: subagentDisplayFromResult({ details: { mode: "single", results: [progress] } }),
+							});
+						},
+					});
+				} catch (error) {
+					outcome = {
+						...initial,
+						status: controller.signal.aborted ? "aborted" : "failed",
+						error: error instanceof Error ? error.message : String(error),
+					};
+				}
+				try {
+					const final = finalizeSubagentResult("single", [outcome]);
+					const finalDetails: SubagentMentionDetails = { ...final.details!, mention };
+					const { output } = toolResultOutput(final);
+					for (const item of subagentMentionItems(finalDetails))
+						if (item.kind === "assistant") this.emit({ type: "item_replaced", item });
+					await this.session.sendCustomMessage(
+						{
+							customType: "argon.subagent_mention",
+							content: `User ran @${params.target} with: ${params.text}\n\n${output}`,
+							display: true,
+							details: finalDetails,
+						},
+						{ triggerTurn: false },
+					);
+					this.emit({
+						type: "tool_ended",
+						toolCallId: id,
+						isError: outcome.status !== "done",
+						output: `User ran @${params.target} with: ${params.text}\n\n${output}`,
+						imageCount: 0,
+						display: subagentDisplayFromResult({ details: finalDetails }),
+					});
+				} catch (error) {
+					this.emit({ type: "tool_ended", toolCallId: id, isError: true, output: String(error), imageCount: 0 });
+				} finally {
+					this.mentionController = undefined;
+					this.mentionWork = undefined;
+					this.emit({
+						type: "run_settled",
+						aborted: controller.signal.aborted,
+						outcome: outcome.status === "done" ? "completed" : "error",
+					});
+					const queued = this.mentionQueue.splice(0);
+					this.emit({ type: "queue_updated", steering: [], followUp: [] });
+					for (const prompt of queued) prompt.start();
+					this.resumePendingChanges();
+				}
+			})();
+			return "started";
+		})();
+		this.cachePromptResult(params.clientMessageId, result);
+		void result.catch(() => {
+			this.mentionController = undefined;
+			this.promptResults.delete(params.clientMessageId);
+			const queued = this.mentionQueue.splice(0);
+			if (queued.length) this.emit({ type: "queue_updated", steering: [], followUp: [] });
+			for (const prompt of queued) prompt.start();
+		});
+		return result;
+	}
+
+	async steerSubagent(text: string, clientMessageId: string): Promise<PromptDisposition> {
+		const existing = this.promptResults.get(clientMessageId);
+		if (existing) return existing;
+		if (!this.subagentConfig || !this.session.isStreaming)
+			throw new RequestError("bad_request", "Only a running subagent can be steered");
+		const result = this.session.steer(text).then(() => "queued" as const);
+		this.cachePromptResult(clientMessageId, result);
+		void result.catch(() => this.promptResults.delete(clientMessageId));
 		return result;
 	}
 
@@ -1305,11 +1497,18 @@ export class ManagedSession {
 	clearQueue(): { steering: string[]; followUp: string[] } {
 		// pi emits queue_update, which reaches clients as queue_updated.
 		const { steering, followUp } = this.session.clearQueue();
-		return { steering: [...steering], followUp: [...followUp] };
+		const mentions = this.mentionQueue.splice(0).map((prompt) => prompt.text);
+		if (mentions.length) this.emit({ type: "queue_updated", steering: [...steering], followUp: [] });
+		return { steering: [...steering], followUp: [...followUp, ...mentions] };
 	}
 
 	async abort(): Promise<void> {
+		this.mentionController?.abort();
 		this.broker.cancelAll();
+		if (this.mentionWork) {
+			await this.mentionWork;
+			return;
+		}
 		await this.session.abort();
 	}
 
@@ -1652,6 +1851,9 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.mentionQueue.splice(0);
+		this.mentionController?.abort();
+		await this.mentionWork;
 		this.clearDisplayCache();
 		if (this.settings) sandboxFor(this.settings).attribution.forget(this.state.sessionId);
 		this.broker.cancelAll();
@@ -2255,7 +2457,13 @@ export class ManagedSession {
 		)
 			return { allow: true, waited: false };
 		const unsandboxed = isUnsandboxedBash(check);
-		const policy = new SandboxPolicy(this.state.cwd, this.settings?.argonHome ?? this.agentDir);
+		const policy = new SandboxPolicy(
+			this.state.cwd,
+			this.settings?.argonHome ?? this.agentDir,
+			undefined,
+			undefined,
+			this.subagentConfig?.extraWritableRoots,
+		);
 		const path = (check.input as { path?: unknown } | undefined)?.path;
 		const safePath = typeof path === "string" ? path : ".";
 		const patchPaths =
@@ -2404,6 +2612,11 @@ export class ManagedSession {
 	}
 
 	private translate(event: AgentSessionEvent): void {
+		if (
+			(event.type === "message_start" || event.type === "message_end") &&
+			(event.message as { customType?: string }).customType === "argon.subagent_mention"
+		)
+			return;
 		switch (event.type) {
 			case "agent_start":
 				this.currentRunAssistantError = false;

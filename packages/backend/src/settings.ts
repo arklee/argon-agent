@@ -8,7 +8,7 @@ import { isOpenaiFeaturesMode } from "./openai-features.ts";
  */
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
 	ArgonProjectSettings,
@@ -411,6 +411,7 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 	const base: SubagentSettings = { enableExtensions: true, enableMcp: true, enableSkills: true };
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
 	const obj = raw as Record<string, unknown>;
+	if (typeof obj.customize === "boolean") base.customize = obj.customize;
 	if (typeof obj.enableExtensions === "boolean") base.enableExtensions = obj.enableExtensions;
 	if (typeof obj.enableMcp === "boolean") base.enableMcp = obj.enableMcp;
 	if (typeof obj.enableSkills === "boolean") base.enableSkills = obj.enableSkills;
@@ -567,6 +568,25 @@ export class ArgonSettingsStore {
 				...DEFAULT_ARGON,
 				permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("ask", this.support) },
 			};
+		}
+		if (this.current.subagents?.customize === undefined) {
+			const settings = this.current.subagents ?? {};
+			let hasFiles = false;
+			try {
+				hasFiles = (await readdir(join(this.argonHome, "agent", "agents"), { withFileTypes: true })).some(
+					(entry) => entry.isFile() && entry.name.endsWith(".md"),
+				);
+			} catch {
+				/* Optional directory. */
+			}
+			const customize =
+				hasFiles ||
+				!!Object.keys(settings.models ?? {}).length ||
+				!!Object.keys(settings.thinking ?? {}).length ||
+				!!settings.disabled?.length ||
+				[settings.enableExtensions, settings.enableMcp, settings.enableSkills].includes(false);
+			await mkdir(dirname(this.path), { recursive: true });
+			await this.update({ subagents: { ...settings, customize } });
 		}
 	}
 

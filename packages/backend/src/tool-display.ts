@@ -211,6 +211,9 @@ export function subagentDisplayFromResult(result: unknown): ToolDisplay | undefi
 		runs.push({
 			...(typeof r.index === "number" ? { index: r.index } : {}),
 			agent,
+			...(typeof r.agentDisplayName === "string" ? { agentDisplayName: r.agentDisplayName } : {}),
+			...(typeof r.agentColor === "string" ? { agentColor: r.agentColor } : {}),
+			...(typeof r.runName === "string" ? { runName: r.runName } : {}),
 			task: typeof r.task === "string" ? r.task : "",
 			status,
 			...(typeof r.sessionId === "string" ? { sessionId: r.sessionId } : {}),

@@ -111,6 +111,10 @@ interface SettingsState {
 	/** rg / fd on the backend machine; kept current by `tools_status` events once fetched. */
 	tools: SearchToolsStatus | undefined;
 	subagents: SubagentInfo[] | undefined;
+	/** Custom subagents switch as the backend reports it (`subagents.customize`); undefined on older backends. */
+	subagentsCustomize: boolean | undefined;
+	/** Opaque backend path of the user agents directory (display only). */
+	subagentsDir: string | undefined;
 
 	/** `scope` defaults to the last one used (global when there is no `cwd`). */
 	show(section?: SettingsSection, cwd?: string, scope?: "global" | "project"): void;
@@ -126,6 +130,7 @@ interface SettingsState {
 	refreshSubagents(): Promise<void>;
 	saveSubagent(preset: SubagentPresetInput): Promise<boolean>;
 	deleteSubagent(name: string): Promise<boolean>;
+	setSubagentsCustomize(enabled: boolean): Promise<boolean>;
 	/** The global mcp.json and the project's (with a cwd). */
 	mcp: { global: McpConfigFile; project?: McpConfigFile } | undefined;
 	refreshMcp(): Promise<void>;
@@ -191,6 +196,8 @@ const initial = {
 	mcp: undefined,
 	tools: undefined,
 	subagents: undefined,
+	subagentsCustomize: undefined,
+	subagentsDir: undefined,
 };
 
 export const useSettings = create<SettingsState>((set, get) => ({
@@ -307,8 +314,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			return;
 		}
 		try {
-			const { agents } = await getClient().request("subagents.list", { cwd: get().cwd });
-			set({ subagents: agents });
+			const { agents, customize, agentsDir } = await getClient().request("subagents.list", { cwd: get().cwd });
+			set({ subagents: agents, subagentsCustomize: customize, subagentsDir: agentsDir });
 		} catch {
 			set({ subagents: [] });
 		}
@@ -328,6 +335,20 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		try {
 			const { agents } = await getClient().request("subagents.delete", { name, cwd: get().cwd });
 			set({ subagents: agents });
+			await get().refreshSettings();
+			return true;
+		} catch (e) {
+			toast.error(t("notifications.save", { error: errorMessage(e) }));
+			return false;
+		}
+	},
+	async setSubagentsCustomize(enabled) {
+		try {
+			const { agents, customize, agentsDir } = await getClient().request("subagents.setCustomize", {
+				enabled,
+				cwd: get().cwd,
+			});
+			set({ subagents: agents, subagentsCustomize: customize, subagentsDir: agentsDir });
 			await get().refreshSettings();
 			return true;
 		} catch (e) {

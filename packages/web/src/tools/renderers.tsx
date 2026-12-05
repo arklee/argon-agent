@@ -7,6 +7,7 @@ import type { FileDiff, SubagentRunItem, ToolDisplay } from "@argon/shared";
 import { AlertCircle, CheckCircle2, ChevronRight, Clock, Globe, ImageIcon, Loader2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SubagentRunBadge } from "@/components/AgentBadge";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
@@ -353,7 +354,6 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 			{view.display.runs.map((run, idx) => {
 				const clickable = Boolean(run.sessionPath);
 				const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
-				const badge = run.index === undefined ? run.agent : `${run.agent} #${run.index}`;
 				const statusText = t(`tools.subagent.status.${run.status}`);
 				return (
 					<button
@@ -370,7 +370,7 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 						)}
 					>
 						<SubagentStatusIcon status={run.status} />
-						<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium">{badge}</span>
+						<SubagentRunBadge run={run} />
 						<span className="min-w-0 flex-1 truncate text-foreground/90">{firstLine || statusText}</span>
 						<span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
 							{run.model && (

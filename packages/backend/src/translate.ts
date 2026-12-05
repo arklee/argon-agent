@@ -6,6 +6,7 @@
 import type { AssistantBlock, FileDiff, SessionEvent, ToolDisplay, TranscriptItem, UsageInfo } from "@argon/shared";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { resultDiff } from "./diff-preview.ts";
+import type { SubagentToolDetails } from "./subagent/runner.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 
 // pi's AgentMessage is a wide union (with declaration-merged custom roles). We read it
@@ -178,6 +179,37 @@ export function toolResultOutput(result: AnyMessage): { output: string; imageCou
 	return { output: text, imageCount };
 }
 
+export interface SubagentMentionDetails extends SubagentToolDetails {
+	mention: { id: string; target: string; text: string; timestamp: number; resume?: string };
+}
+
+/** Identical item identities for live events and persisted branch projection. */
+export function subagentMentionItems(details: SubagentMentionDetails): TranscriptItem[] {
+	const { id, target, text, timestamp } = details.mention;
+	return [
+		{ kind: "user", id: `${id}:user`, text: `@${target} ${text}`, imageCount: 0, timestamp },
+		{
+			kind: "assistant",
+			id: `${id}:assistant`,
+			timestamp,
+			streaming: false,
+			blocks: [
+				{
+					type: "toolCall",
+					toolCallId: id,
+					name: "subagent",
+					args: {
+						agent: details.results[0]?.agent ?? target,
+						task: text,
+						...(details.mention.resume ? { resume: details.mention.resume } : {}),
+					},
+					display: subagentDisplayFromResult({ details }),
+				},
+			],
+		},
+	];
+}
+
 export interface HistoryProjection {
 	nestedToolEvents: Extract<SessionEvent, { type: "tool_started" | "tool_ended" }>[];
 	/** Calls the user denied (Argon's `argon.tool_blocked` entries), with the reason. */
@@ -295,6 +327,20 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 				break;
 			}
 			case "custom_message": {
+				if (entry.customType === "argon.subagent_mention") {
+					const details = entry.details as SubagentMentionDetails;
+					if (!details?.mention || !Array.isArray(details.results)) break;
+					items.push(...subagentMentionItems(details));
+					const { text: output, imageCount } = contentToText(entry.content as ContentPart[] | string);
+					toolResults.push({
+						toolCallId: details.mention.id,
+						output,
+						imageCount,
+						isError: details.results.some((r) => r.status !== "done"),
+						display: subagentDisplayFromResult({ details }),
+					});
+					break;
+				}
 				if (!entry.display) break;
 				const { text } = contentToText(entry.content as ContentPart[] | string);
 				items.push({ kind: "notice", id: entry.id, variant: "custom", title: entry.customType, text, timestamp });

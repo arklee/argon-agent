@@ -269,6 +269,8 @@
 - [x] 10. 会话加载时对初始模式调用 `activate`（D29 修订第 7 条）
 - [x] 顶栏的预设切换器和设置页在接管模式下注明编辑工具、上下文压缩已交给扩展（D29 修订第 6 条）；关闭预设系统时不调用初始模式的 `activate`
 - [ ] 子代理与预设的关系（D29 修订末尾“待定”，暂不做）：agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；子代理自己的模式；接管模式下的行为
+- [x] D33 子代理：自定义开关、新 frontmatter 字段（display_name / color / disallowed_tools / memory / enabled）、持久记忆、运行名、插话、`@agent` direct 提及、宽松模型名
+- [ ] 子代理后续（D33 暂不做）：后台运行与 `get_subagent_result`、嵌套子代理、worktree 隔离、`@` 提及的 model 模式与自动补全、`prompt_mode: append`、pi 包自带 agent
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 
 ## 对话界面打磨（设计见 decisions D21）

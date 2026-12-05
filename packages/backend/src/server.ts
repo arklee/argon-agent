@@ -53,6 +53,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"models.list": "free",
 	"sessions.list": "free",
 	"subagents.list": "free",
+	"subagents.setCustomize": "free",
+	"subagents.mention": "free",
 	"subagents.save": "free",
 	"subagents.delete": "free",
 	"sessions.create": "exclusive",
@@ -331,9 +333,13 @@ export function createHandlers(
 		}),
 		"models.list": async (params) => registry.listModels(typeof params?.cwd === "string" ? params.cwd : undefined),
 		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd) }),
-		"subagents.list": async (params) => ({
-			agents: await registry.listSubagents(typeof params?.cwd === "string" ? params.cwd : undefined),
-		}),
+		"subagents.list": async (params) =>
+			registry.subagentListing(typeof params?.cwd === "string" ? params.cwd : undefined),
+		"subagents.setCustomize": async (params) => registry.setSubagentCustomize(params.enabled, params.cwd),
+		"subagents.mention": async (params) => {
+			await requireWritable(params.sessionId).mentionSubagent(params);
+			return { disposition: "started" };
+		},
 		"subagents.save": async (params) =>
 			registry.saveSubagent(params.preset, typeof params?.cwd === "string" ? params.cwd : undefined),
 		"subagents.delete": async (params) =>
@@ -365,7 +371,15 @@ export function createHandlers(
 		},
 		"sessions.prompt": async (params) => {
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
-			const session = requireWritable(params.sessionId);
+			const session = registry.require(params.sessionId);
+			if (session.isReadOnly) {
+				if (params.streamingBehavior !== "steer" || params.images?.length)
+					throw new RequestError(
+						"bad_request",
+						"Session is read-only; subagents only accept text steering while running",
+					);
+				return { disposition: await session.steerSubagent(params.text, params.clientMessageId) };
+			}
 			const firstMessage = !session.hasUserMessage();
 			const disposition = await session.prompt(params);
 			if (firstMessage && (disposition === "started" || disposition === "queued"))
@@ -770,6 +784,9 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"fs.listDir.includeHidden",
 						"subagents",
 						"subagents.manage",
+						"subagents.customize",
+						"subagents.steer",
+						"subagents.mention",
 						"providers.account",
 						"providers.multiAccount",
 						"providers.accountPool",

@@ -58,8 +58,9 @@ export class SandboxPolicy {
 		argonHome: string,
 		readonly home = homedir(),
 		temps = [tmpdir(), "/tmp", "/private/tmp"],
+		readonly extraWritableRoots: readonly string[] = [],
 	) {
-		this.writableRoots = [...new Set([cwd, ...temps].map((p) => canonicalPath(resolve(p))))];
+		this.writableRoots = [...new Set([cwd, ...temps, ...extraWritableRoots].map((p) => canonicalPath(resolve(p))))];
 		const aliases = (paths: string[]) => [...new Set(paths.flatMap((p) => [p, canonicalPath(p)]))];
 		this.readDeny = aliases([
 			resolve(argonHome),
@@ -109,6 +110,7 @@ export class SandboxPolicy {
 			];
 			return candidates.every((candidate) => {
 				const real = canonicalPath(candidate);
+				if (this.extraWritableRoots.some((root) => within(real, canonicalPath(root)))) return true;
 				return !this.readDeny.some(
 					(deny) => within(candidate, deny) || within(real, deny) || (recursive && within(deny, real)),
 				);
@@ -122,6 +124,7 @@ export class SandboxPolicy {
 		try {
 			const absolute = this.resolve(path);
 			const real = canonicalPath(absolute);
+			if (this.extraWritableRoots.some((root) => within(real, canonicalPath(root)))) return true;
 			return (
 				this.writableRoots.some((root) => within(real, root)) &&
 				![absolute, real].some((p) => p.split(sep).some((part) => PROTECTED_NAMES.includes(part.toLowerCase()))) &&

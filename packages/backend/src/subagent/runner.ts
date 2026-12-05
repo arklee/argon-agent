@@ -1,10 +1,18 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import type { ModelRef, PermissionMode, SubagentRunItem, SubagentRunStatus, ThinkingLevel } from "@argon/shared";
+import type {
+	ModelRef,
+	PermissionMode,
+	SubagentRunItem,
+	SubagentRunStatus,
+	SubagentSettings,
+	ThinkingLevel,
+} from "@argon/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_MAX_TURNS, type SubagentDefinition } from "./agents.ts";
+import { canonicalPath } from "../sandbox-policy.ts";
+import { agentFileSlug, DEFAULT_MAX_TURNS, effectiveSubagentSettings, type SubagentDefinition } from "./agents.ts";
 import { buildParentContext } from "./context.ts";
 import { type SubagentPolicy, subagentPermissionMode } from "./policy.ts";
 import { describeBoundaries, REPORT_GUIDE, SUBAGENT_CORE } from "./prompt.ts";
@@ -15,6 +23,11 @@ const VALID_THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhig
 export interface SingleSubagentResult {
 	index?: number;
 	agent: string;
+	/** Definition snapshot for resuming even after a custom preset is removed. */
+	agentDefinition?: SubagentDefinition;
+	agentDisplayName?: string;
+	agentColor?: string;
+	runName?: string;
 	task: string;
 	status: SubagentRunStatus;
 	sessionId?: string;
@@ -65,6 +78,7 @@ export interface SpawnChildSessionOptions {
 	permissionMode: PermissionMode;
 	policy: SubagentPolicy;
 	systemPromptAppendices: string[];
+	extraWritableRoots?: string[];
 	model?: Model<Api>;
 	thinkingLevel?: ThinkingLevel;
 	enableExtensions: boolean | string[];
@@ -76,14 +90,7 @@ export interface RunSubagentDeps {
 	agentDir: string;
 	argonHome: string;
 	modelRuntime: ModelRuntime;
-	getSubagentSettings: () => {
-		enableExtensions?: boolean;
-		enableMcp?: boolean;
-		enableSkills?: boolean;
-		models?: Record<string, ModelRef>;
-		thinking?: Record<string, ThinkingLevel>;
-		disabled?: string[];
-	};
+	getSubagentSettings: () => SubagentSettings;
 	getParentPermissionMode: () => PermissionMode;
 	spawnChildSession: (options: SpawnChildSessionOptions) => Promise<ChildSessionHandle>;
 	releaseChildSession: (sessionId: string) => void;
@@ -104,6 +111,7 @@ export interface RunSubagentInput {
 	maxTurnsOverride?: number;
 	/** Resume an existing subagent session by session ID or persisted session path. */
 	resume?: string;
+	name?: string;
 	signal?: AbortSignal;
 	onProgress?: (result: SingleSubagentResult) => void;
 }
@@ -194,23 +202,31 @@ export async function resolveModelSpec(
 	fallback: Model<Api> | undefined,
 ): Promise<Model<Api> | undefined> {
 	if (!spec) return fallback;
-	if (typeof spec !== "string") {
-		return runtime.getModel(spec.provider, spec.id) ?? fallback;
-	}
-	const trimmed = spec.trim();
+	const trimmed = typeof spec === "string" ? spec.trim() : `${spec.provider}/${spec.id}`;
 	if (!trimmed) return fallback;
 	const slash = trimmed.indexOf("/");
-	if (slash > 0) {
-		return runtime.getModel(trimmed.slice(0, slash), trimmed.slice(slash + 1)) ?? fallback;
+	const provider = slash > 0 ? trimmed.slice(0, slash) : undefined;
+	const id = slash > 0 ? trimmed.slice(slash + 1) : trimmed;
+	if (provider) {
+		const exact = runtime.getModel(provider, id);
+		if (exact) return exact;
 	}
 	const available = await runtime.getAvailable();
-	const exact = available.filter((m) => m.id === trimmed);
-	if (exact.length === 1) return exact[0];
-	const lower = trimmed.toLowerCase();
-	const ciExact = available.filter((m) => m.id.toLowerCase() === lower);
-	if (ciExact.length === 1) return ciExact[0];
-	const fuzzy = available.filter((m) => m.id.toLowerCase().includes(lower));
-	if (fuzzy.length === 1) return fuzzy[0];
+	const normalize = (value: string) =>
+		value
+			.toLowerCase()
+			.replace(/-\d{4}-?\d{2}-?\d{2}$/, "")
+			.replaceAll(".", "-");
+	for (const matches of [
+		available.filter((m) => m.id === id),
+		available.filter((m) => m.id.toLowerCase() === id.toLowerCase()),
+		available.filter((m) => normalize(m.id) === normalize(id)),
+		available.filter((m) => normalize(m.id).includes(normalize(id))),
+	]) {
+		const preferred = matches.filter((m) => m.provider === provider);
+		if (preferred.length === 1) return preferred[0];
+		if (matches.length === 1 || (provider && matches.length > 0)) return matches[0];
+	}
 	return fallback;
 }
 
@@ -229,6 +245,9 @@ export function toSubagentRunItem(result: SingleSubagentResult): SubagentRunItem
 	return {
 		...(result.index === undefined ? {} : { index: result.index }),
 		agent: result.agent,
+		agentDisplayName: result.agentDisplayName,
+		agentColor: result.agentColor,
+		runName: result.runName,
 		task: result.task,
 		status: result.status,
 		...(result.sessionId ? { sessionId: result.sessionId } : {}),
@@ -248,7 +267,7 @@ export function toSubagentRunItem(result: SingleSubagentResult): SubagentRunItem
 /** Run one isolated subagent session and return its final report plus machine-derived facts. */
 export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput): Promise<SingleSubagentResult> {
 	const startedAt = Date.now();
-	const settings = deps.getSubagentSettings();
+	const settings = effectiveSubagentSettings(deps.getSubagentSettings());
 	const prefModel = settings.models?.[input.agent.name];
 	const prefThinking = settings.thinking?.[input.agent.name];
 
@@ -270,7 +289,12 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	if (input.resume && input.inheritContextOverride === true) {
 		throw new Error('Cannot combine "resume" with "inherit_context: true"');
 	}
-	const resumeSessionPath = input.resume ? await findSubagentSessionFile(deps.agentDir, input.resume) : undefined;
+	const resumeSessionPath = input.resume
+		? await findSubagentSessionFile(
+				deps.agentDir,
+				findEarlierRun(input.parentBranch, input.resume)?.sessionId ?? input.resume,
+			)
+		: undefined;
 	const inheritContext = resumeSessionPath
 		? false
 		: (input.inheritContextOverride ?? input.agent.inheritContext ?? false);
@@ -285,7 +309,10 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		REPORT_GUIDE,
 	].filter(Boolean);
 
+	const memory = await buildMemoryAppendix(deps.agentDir, input.cwd, input.agent, input.projectTrusted);
+	if (memory.appendix) systemPromptAppendices.push(memory.appendix);
 	const child = await deps.spawnChildSession({
+		extraWritableRoots: memory.writableRoots,
 		cwd: input.cwd,
 		sessionDir: subagentSessionDir(deps.agentDir, input.cwd),
 		...(resumeSessionPath ? { resumeSessionPath } : {}),
@@ -307,6 +334,10 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	const result: SingleSubagentResult = {
 		...(input.batchIndex === undefined ? {} : { index: input.batchIndex }),
 		agent: input.agent.name,
+		agentDefinition: input.agent,
+		agentDisplayName: input.agent.displayName,
+		agentColor: input.agent.color,
+		runName: input.name ?? (input.resume ? findEarlierRun(input.parentBranch, input.resume)?.runName : undefined),
 		task: input.task,
 		status: "running",
 		sessionId: child.sessionId,
@@ -345,7 +376,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 					}
 				},
 			});
-			result.content = outcome.content;
+			result.content = [memory.warning, outcome.content].filter(Boolean).join("\n\n");
 			result.tokens = outcome.tokens;
 			result.summary = summarizeSubagentRun(outcome.branch, Date.now() - startedAt);
 			if (aborted || input.signal?.aborted || outcome.stopReason === "aborted") {
@@ -374,4 +405,76 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	}
 
 	return result;
+}
+
+/** Search only this parent's active branch; most recent matching run wins. */
+export function findEarlierRun(branch: readonly SessionEntry[], target: string): SingleSubagentResult | undefined {
+	for (const entry of [...branch].reverse()) {
+		const details =
+			entry.type === "message" && entry.message.role === "toolResult"
+				? entry.message.details
+				: entry.type === "custom_message" && entry.customType === "argon.subagent_mention"
+					? entry.details
+					: undefined;
+		const results = (details as SubagentToolDetails | undefined)?.results;
+		if (!Array.isArray(results)) continue;
+		const found = [...results]
+			.reverse()
+			.find((run) => run.sessionId && (run.sessionId === target || run.runName === target));
+		if (found) return found;
+	}
+	return undefined;
+}
+
+export async function buildMemoryAppendix(
+	agentDir: string,
+	cwd: string,
+	agent: SubagentDefinition,
+	trusted: boolean,
+): Promise<{ appendix?: string; writableRoots?: string[]; warning?: string }> {
+	if (!agent.memory) return {};
+	if (agent.memory !== "user" && !trusted)
+		return { warning: `Warning: ${agent.memory} memory ignored because the project is not trusted.` };
+	const root =
+		agent.memory === "user"
+			? join(agentDir, "agent-memory")
+			: join(cwd, ".argon", agent.memory === "local" ? "agent-memory-local" : "agent-memory");
+	const dir = join(root, agentFileSlug(agent.name));
+	const expected =
+		agent.memory === "user"
+			? join(canonicalPath(agentDir), "agent-memory", agentFileSlug(agent.name))
+			: join(
+					canonicalPath(cwd),
+					".argon",
+					agent.memory === "local" ? "agent-memory-local" : "agent-memory",
+					agentFileSlug(agent.name),
+				);
+	if (canonicalPath(dir) !== expected)
+		return {
+			warning:
+				"Warning: memory ignored because its directory resolves through a symlink outside its designated location.",
+		};
+
+	const writable = ["write", "edit", "apply_patch"].some(
+		(tool) => (!agent.tools || agent.tools.includes(tool)) && !(agent.deny ?? []).includes(tool),
+	);
+	if (writable) await mkdir(dir, { recursive: true });
+	let contents = "";
+	try {
+		contents = (await readFile(join(dir, "MEMORY.md"), "utf8")).split(/\r?\n/).slice(0, 200).join("\n");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	return {
+		appendix: [
+			`Persistent memory directory: ${dir}`,
+			writable
+				? "Keep MEMORY.md concise: an index linking to topic files. Update memory when useful; normal permission approvals still apply."
+				: "Memory is read-only. Only the contents below are provided; do not write memory.",
+			contents,
+		]
+			.filter(Boolean)
+			.join("\n\n"),
+		...(writable ? { writableRoots: [dir] } : {}),
+	};
 }

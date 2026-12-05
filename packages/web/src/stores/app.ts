@@ -145,6 +145,44 @@ let client: AgentClient | undefined;
 let mirror: SessionMirror | undefined;
 let disposers: Array<() => void> = [];
 
+type MentionRoute = { kind: "mention"; target: string } | { kind: "prompt"; text: string };
+
+/**
+ * A leading `@target message` goes straight to that subagent (`subagents.mention`) when target is an
+ * agent name or an earlier run's name / session id in this session; `@main ` forces the main model.
+ * Anything else (file references like `@src/a.ts`, unknown names, a bare `@name`) is a normal prompt.
+ */
+async function routeMention(
+	c: AgentClient,
+	state: SessionState,
+	text: string,
+	streamingBehavior: "steer" | "followUp" | undefined,
+	imageCount: number,
+): Promise<MentionRoute> {
+	const match = /^@([A-Za-z0-9][\w.-]*)\s+(\S[\s\S]*)$/.exec(text);
+	if (!match) return { kind: "prompt", text };
+	const token = match[1]!;
+	if (token.toLowerCase() === "main") return { kind: "prompt", text: match[2]! };
+	if (streamingBehavior || imageCount > 0 || state.status !== "idle") return { kind: "prompt", text };
+	const key = token.toLowerCase();
+	for (const item of state.items) {
+		if (item.kind !== "assistant") continue;
+		for (const block of item.blocks) {
+			if (block.type !== "toolCall" || block.display?.kind !== "subagent") continue;
+			for (const run of block.display.runs) {
+				if (run.runName?.toLowerCase() === key || run.sessionId === token) return { kind: "mention", target: token };
+			}
+		}
+	}
+	try {
+		const { agents } = await c.request("subagents.list", { cwd: state.cwd });
+		if (agents.some((agent) => agent.name.toLowerCase() === key)) return { kind: "mention", target: token };
+	} catch {
+		// Fall back to a normal prompt.
+	}
+	return { kind: "prompt", text };
+}
+
 export function getClient(): AgentClient {
 	if (!client) throw new Error(t("notifications.notConnected"));
 	return client;
@@ -837,6 +875,19 @@ export const useApp = create<AppState>((set, get) => ({
 			if (client?.connection.status !== "connected" || !sessionId) throw new Error(t("notifications.connectToSend"));
 			const clientMessageId = crypto.randomUUID();
 			const state = get().sessionStates[sessionId];
+			if (client.hasCapability("subagents.mention") && state) {
+				const routed = await routeMention(client, state, text, streamingBehavior, images?.length ?? 0);
+				if (routed.kind === "mention") {
+					await client.request("subagents.mention", {
+						sessionId,
+						clientMessageId,
+						target: routed.target,
+						text,
+					});
+					return;
+				}
+				text = routed.text;
+			}
 			// Queued prompts (steer / follow-up) show in the queue, and commands may never become a message.
 			const sending =
 				state && state.status === "idle" && !text.startsWith("/")

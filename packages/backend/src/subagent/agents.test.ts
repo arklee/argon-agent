@@ -81,7 +81,11 @@ describe("parseAgentMarkdown", () => {
 describe("discoverAgents", () => {
 	it("includes built-in general-purpose, Explore, and Plan with case-insensitive lookup", async () => {
 		const root = await makeTempDir();
-		const agents = await discoverAgents(root, { agentDir: join(root, "agent"), projectTrusted: false });
+		const agents = await discoverAgents(root, {
+			agentDir: join(root, "agent"),
+			projectTrusted: false,
+			customize: true,
+		});
 		expect(agents.map((a) => a.name)).toEqual(["general-purpose", "Explore", "Plan"]);
 		expect(findAgent(agents, "explore").tools).toEqual([...READ_ONLY_AGENT_TOOLS]);
 		expect(findAgent(agents, "PLAN").tools).toEqual([...READ_ONLY_AGENT_TOOLS]);
@@ -103,11 +107,11 @@ describe("discoverAgents", () => {
 			"---\nname: scout\ndescription: argon scout\n---\nArgon",
 		);
 
-		const untrusted = await discoverAgents(cwd, { agentDir, projectTrusted: false });
+		const untrusted = await discoverAgents(cwd, { agentDir, projectTrusted: false, customize: true });
 		expect(findAgent(untrusted, "explore").description).toBe("user explore");
 		expect(() => findAgent(untrusted, "scout")).toThrow(/Unknown subagent/);
 
-		const trusted = await discoverAgents(cwd, { agentDir, projectTrusted: true });
+		const trusted = await discoverAgents(cwd, { agentDir, projectTrusted: true, customize: true });
 		expect(findAgent(trusted, "scout").description).toBe("argon scout");
 		expect(findAgent(trusted, "scout").source).toBe("project");
 	});
@@ -178,13 +182,13 @@ describe("preset serialization and user preset management", () => {
 		});
 		expect(renamed.name).toBe("security-reviewer");
 
-		const agentsAfterRename = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const agentsAfterRename = await discoverAgents(root, { agentDir, projectTrusted: false, customize: true });
 		expect(agentsAfterRename.map((a) => a.name)).toContain("security-reviewer");
 		expect(agentsAfterRename.map((a) => a.name)).not.toContain("reviewer");
 
 		// Delete custom preset
 		expect(await deleteUserAgent(agentDir, "security-reviewer")).toBe(true);
-		const agentsAfterDelete = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const agentsAfterDelete = await discoverAgents(root, { agentDir, projectTrusted: false, customize: true });
 		expect(agentsAfterDelete.map((a) => a.name)).toEqual(["general-purpose", "Explore", "Plan"]);
 	});
 
@@ -213,7 +217,7 @@ describe("preset serialization and user preset management", () => {
 		expect(overridden.name).toBe("Explore");
 		expect(isBuiltinAgentName(overridden.name)).toBe(true);
 
-		const agents = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const agents = await discoverAgents(root, { agentDir, projectTrusted: false, customize: true });
 		const explore = toSubagentInfo(findAgent(agents, "Explore"));
 		expect(explore.builtin).toBe(true);
 		expect(explore.source).toBe("user");
@@ -222,7 +226,7 @@ describe("preset serialization and user preset management", () => {
 
 		// Reset built-in override
 		expect(await deleteUserAgent(agentDir, "Explore")).toBe(true);
-		const restored = await discoverAgents(root, { agentDir, projectTrusted: false });
+		const restored = await discoverAgents(root, { agentDir, projectTrusted: false, customize: true });
 		const restoredExplore = toSubagentInfo(findAgent(restored, "Explore"));
 		expect(restoredExplore.source).toBe("builtin");
 		expect(restoredExplore.builtin).toBe(true);
@@ -231,7 +235,11 @@ describe("preset serialization and user preset management", () => {
 
 	it("tracks disabled agents case-insensitively and excludes them from available list on lookup error", async () => {
 		const root = await makeTempDir();
-		const agents = await discoverAgents(root, { agentDir: join(root, "agent"), projectTrusted: false });
+		const agents = await discoverAgents(root, {
+			agentDir: join(root, "agent"),
+			projectTrusted: false,
+			customize: true,
+		});
 		const disabled = ["explore"];
 		expect(isAgentDisabled("Explore", disabled)).toBe(true);
 		expect(isAgentDisabled("Plan", disabled)).toBe(false);

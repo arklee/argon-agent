@@ -24,6 +24,7 @@ export interface SandboxSession {
 	cwd: string;
 	broker: InteractionBroker;
 	allowedDomains: Set<string>;
+	extraWritableRoots?: string[];
 }
 interface Invocation {
 	session: SandboxSession;
@@ -68,6 +69,7 @@ export function runtimeConfig(policy: SandboxPolicy): SandboxRuntimeConfig {
 		network: { allowedDomains: [], deniedDomains: [], allowUnixSockets: [], allowLocalBinding: false },
 		filesystem: {
 			allowWrite: literals(policy.writableRoots),
+			allowRead: literals([...policy.extraWritableRoots]),
 			denyRead: literals(policy.readDeny),
 			denyWrite: [
 				...literals([...policy.writeDeny, ...extraDenies]),
@@ -78,6 +80,33 @@ export function runtimeConfig(policy: SandboxPolicy): SandboxRuntimeConfig {
 			],
 		},
 	};
+}
+
+/**
+ * srt emits write denies after grants, so an extra allowWrite root cannot carve memory out of
+ * .argon / ARGON_HOME. Add a final, literal Seatbelt grant for only these child-owned roots.
+ * Decode only srt's single-quoted profile argument; fail closed if its wrapper format changes.
+ */
+export function withMemoryWriteAccess(wrapped: string, roots: readonly string[]): string {
+	if (!roots.length) return wrapped;
+	const marker = "/usr/bin/sandbox-exec -p '";
+	const start = wrapped.indexOf(marker);
+	if (start < 0) throw new Error("Cannot grant child memory access: unrecognized sandbox wrapper");
+	const begin = start + marker.length;
+	let cursor = begin;
+	let profile = "";
+	while (cursor < wrapped.length) {
+		if (wrapped.startsWith("'\"'\"'", cursor)) {
+			profile += "'";
+			cursor += 5;
+		} else if (wrapped[cursor] === "'") break;
+		else profile += wrapped[cursor++];
+	}
+	if (cursor === wrapped.length || wrapped[cursor + 1] !== " " || !profile.startsWith("(version 1)"))
+		throw new Error("Cannot grant child memory access: malformed sandbox profile");
+	for (const root of roots) profile += `\n(allow file-write* (subpath ${JSON.stringify(canonicalPath(root))}))`;
+	const quoted = `'${profile.replaceAll("'", "'\"'\"'")}'`;
+	return wrapped.slice(0, begin - 1) + quoted + wrapped.slice(cursor + 1);
 }
 
 export class ArgonSandbox {
@@ -148,14 +177,18 @@ export class ArgonSandbox {
 				await this.initialize();
 				if (options.signal?.aborted) throw new Error("aborted");
 				const commandId = randomUUID();
-				const config = runtimeConfig(new SandboxPolicy(cwd, this.settings.argonHome));
-				const wrapped = await SandboxManager.wrapWithSandbox(
+				const config = runtimeConfig(
+					new SandboxPolicy(cwd, this.settings.argonHome, undefined, undefined, call.session.extraWritableRoots),
+				);
+				let wrapped = await SandboxManager.wrapWithSandbox(
 					command,
 					getShellConfig(shellPath).shell,
 					config,
 					options.signal,
 					{ commandId },
 				);
+				if (call.session.extraWritableRoots?.length)
+					wrapped = withMemoryWriteAccess(wrapped, call.session.extraWritableRoots);
 				const finish = this.attribution.start({ ...call, signal: options.signal });
 				try {
 					// The outer shell must not source attacker-controlled startup files before Seatbelt.
