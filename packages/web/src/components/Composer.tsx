@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 
+const NO_CAPABILITIES: readonly never[] = [];
+
 export function Composer({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const environmentId = useApp((s) => s.environment?.id);
@@ -113,7 +115,7 @@ export function Composer({ session }: { session: SessionState }) {
 	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
-	const capabilities = useApp((s) => (s.connection?.status === "connected" ? s.connection.capabilities : []));
+	const capabilities = useApp((s) => (s.connection?.status === "connected" ? s.connection.capabilities : NO_CAPABILITIES));
 	const globalExtensions = useSlots((s) => s.globalExtensions);
 	const statusSlots = useSlots((s) => s.entries["composer.status"]);
 	const actionSlots = useSlots((s) => s.entries["composer.action"]);
