@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AuthType, ProviderInfo } from "@argon/shared";
+import type { AccountPool, AuthType, ProviderInfo } from "@argon/shared";
 import type { Provider } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AuthFlows } from "./auth-flows.ts";
@@ -74,7 +74,21 @@ export function accountProvider(runtime: Pick<ModelRuntime, "getProvider">, base
 	return wrapper;
 }
 
-type Data = { accounts: { id: string; base: string }[]; labels: Record<string, string> };
+type Data = {
+	accounts: { id: string; base: string }[];
+	labels: Record<string, string>;
+	pools?: Record<string, AccountPool>;
+	poolDefault?: { provider: string; id: string };
+};
+function validPool(value: AccountPool): boolean {
+	return (
+		!!value &&
+		typeof value.enabled === "boolean" &&
+		["quota", "rotate"].includes(value.strategy) &&
+		Array.isArray(value.exclude) &&
+		value.exclude.every((id) => typeof id === "string")
+	);
+}
 export class AccountRegistry {
 	private data: Data = { accounts: [], labels: {} };
 	private readonly file: string;
@@ -108,6 +122,21 @@ export class AccountRegistry {
 				new Set(value.accounts.map((a: { id: string }) => a.id)).size !== value.accounts.length
 			)
 				throw Error("Invalid accounts file");
+			if (
+				value.pools !== undefined &&
+				(!value.pools ||
+					typeof value.pools !== "object" ||
+					Array.isArray(value.pools) ||
+					!Object.values(value.pools).every((p) => validPool(p as AccountPool)))
+			)
+				throw Error("Invalid pools");
+			if (
+				value.poolDefault !== undefined &&
+				(!value.poolDefault ||
+					typeof value.poolDefault.provider !== "string" ||
+					typeof value.poolDefault.id !== "string")
+			)
+				throw Error("Invalid pool default");
 			this.data = value;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -139,12 +168,13 @@ export class AccountRegistry {
 			} else if (this.registered.delete(id)) this.runtime.unregisterProvider(id);
 		}
 	}
-	info(id: string): Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount"> {
+	info(id: string): Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount" | "pool"> {
 		const p = this.runtime.getProvider(id);
 		const metadata = this.magpie.accountMetadata(id);
 		const base = this.data.accounts.find((a) => a.id === id)?.base ?? metadata?.base;
 		return {
 			baseProvider: base && base !== id ? base : undefined,
+			pool: !base || base === id ? this.pool(id) : undefined,
 			// Not getProviderAuthStatus().label: that names where a key comes from (an env var), not an account.
 			accountLabel: this.data.labels[id] ?? metadata?.label,
 			multiAccount:
@@ -154,6 +184,33 @@ export class AccountRegistry {
 						? this.magpie.supportsMultiAccount(id)
 						: !!(p?.auth.oauth?.login || p?.auth.apiKey?.login),
 		};
+	}
+	pool(base: string): AccountPool | undefined {
+		const pools = this.data.pools;
+		const pool = pools && Object.hasOwn(pools, base) ? pools[base] : undefined;
+		return pool ? { ...pool, exclude: [...pool.exclude] } : undefined;
+	}
+	get poolDefault() {
+		return this.data.poolDefault && { ...this.data.poolDefault };
+	}
+	setPoolDefault(value: Data["poolDefault"]) {
+		this.save({ ...this.data, poolDefault: value });
+	}
+	setPool(base: string, pool: AccountPool | null) {
+		if (!this.runtime.getProvider(base) || baseProviderOf(base) !== base || this.info(base).baseProvider)
+			throw new RequestError("bad_request", "Expected an existing base provider");
+		if (pool !== null && !validPool(pool)) throw new RequestError("bad_request", "Invalid account pool");
+		const pools = { ...this.data.pools };
+		if (pool === null) delete pools[base];
+		else
+			Object.defineProperty(pools, base, {
+				value: { ...pool, exclude: [...pool.exclude] },
+				enumerable: true,
+				configurable: true,
+				writable: true,
+			});
+		this.save({ ...this.data, pools });
+		this.changed();
 	}
 	rename(id: string, label: string) {
 		if (!this.runtime.getProvider(id) && !this.data.accounts.some((a) => a.id === id))
@@ -180,6 +237,7 @@ export class AccountRegistry {
 			await this.magpie.addAccount(id);
 		} else {
 			this.save({
+				...this.data,
 				accounts: [...this.data.accounts, { id, base }],
 				labels: label ? { ...this.data.labels, [id]: label } : this.data.labels,
 			});
@@ -197,7 +255,7 @@ export class AccountRegistry {
 		this.registered.delete(id);
 		const labels = { ...this.data.labels };
 		delete labels[id];
-		this.save({ accounts: this.data.accounts.filter((a) => a.id !== id), labels });
+		this.save({ ...this.data, accounts: this.data.accounts.filter((a) => a.id !== id), labels });
 		this.changed();
 	}
 	async remove(id: string) {
@@ -214,7 +272,7 @@ export class AccountRegistry {
 		}
 		const labels = { ...this.data.labels };
 		delete labels[id];
-		this.save({ accounts: this.data.accounts.filter((a) => a.id !== id), labels });
+		this.save({ ...this.data, accounts: this.data.accounts.filter((a) => a.id !== id), labels });
 		this.changed();
 	}
 }

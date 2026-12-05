@@ -121,6 +121,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"accounts.add": "free",
 	"accounts.rename": "free",
 	"accounts.remove": "free",
+	"accounts.setPool": "free",
 	"auth.config.get": "free",
 	"auth.config.set": "free",
 	"models.config.get": "free",
@@ -491,13 +492,17 @@ export function createHandlers(
 			}
 		},
 		"providers.list": async () => ({ providers: await registry.auth.listProviders() }),
-		"providers.accountUsage": async (params) => ({ usage: await registry.magpie.accountUsage(params.providerId) }),
+		"providers.accountUsage": async (params) => ({ usage: await registry.accountPool.usage(params.providerId) }),
 		"providers.checkin": async (params) => ({
 			result: await registry.autoCheckin.checkin(params.providerId, "manual"),
 		}),
 		"accounts.add": (params) => registry.accounts.add(params.baseProvider, params.type, params.label, registry.auth),
 		"accounts.rename": async (params) => {
 			registry.accounts.rename(params.providerId, params.label);
+			return {};
+		},
+		"accounts.setPool": async (params) => {
+			registry.accounts.setPool(params.baseProvider, params.pool);
 			return {};
 		},
 		"accounts.remove": async (params) => {
@@ -763,6 +768,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents.manage",
 						"providers.account",
 						"providers.multiAccount",
+						"providers.accountPool",
 						"providers.autoCheckin",
 						"sessions.tree",
 						"sessions.trace",

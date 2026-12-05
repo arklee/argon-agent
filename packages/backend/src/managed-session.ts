@@ -1279,12 +1279,12 @@ export class ManagedSession {
 		await this.session.abort();
 	}
 
-	async setModel(ref: ModelRef, modelRuntime: ModelRuntime): Promise<void> {
+	async setModel(ref: ModelRef, modelRuntime: ModelRuntime, pool?: string): Promise<void> {
 		const model = modelRuntime.getModel(ref.provider, ref.id);
 		if (!model) throw new Error(`Model not found: ${ref.provider}/${ref.id}`);
 		await this.session.setModel(model);
 		this.refreshToolSet();
-		this.emit({ type: "model_changed", model: ref });
+		this.emit({ type: "model_changed", model: { provider: ref.provider, id: ref.id }, pool });
 		this.emitThinkingState();
 		this.emitContextUsage();
 	}

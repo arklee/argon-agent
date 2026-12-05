@@ -5,6 +5,7 @@ import { t } from "@/i18n";
  */
 
 import type {
+	AccountPool,
 	ArgonProjectSettings,
 	ArgonSettings,
 	AuthFlow,
@@ -129,6 +130,8 @@ interface SettingsState {
 	addAccount(baseProvider: string, type: AuthType, label?: string): Promise<void>;
 	renameAccount(providerId: string, label: string): Promise<void>;
 	removeAccount(providerId: string): Promise<boolean>;
+	/** Configure a base provider's account pool (`providers.accountPool`); `null` removes it. */
+	setPool(baseProvider: string, pool: AccountPool | null): Promise<void>;
 	loadAccountUsage(providerId: string): Promise<void>;
 	checkinProvider(providerId: string): Promise<ProviderCheckinResult | undefined>;
 
@@ -445,6 +448,18 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			toast.error(errorMessage(e));
 			return false;
 		}
+	},
+	async setPool(baseProvider, pool) {
+		// Optimistic, so the switch and checkboxes follow the click at once.
+		set((s) => ({
+			providers: s.providers?.map((p) => (p.id === baseProvider ? { ...p, pool: pool ?? undefined } : p)),
+		}));
+		try {
+			await getClient().request("accounts.setPool", { baseProvider, pool });
+		} catch (e) {
+			toast.error(errorMessage(e));
+		}
+		await get().refreshProviders();
 	},
 	async loadAccountUsage(providerId) {
 		if (!getClient().hasCapability("providers.account")) return;

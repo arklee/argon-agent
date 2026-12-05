@@ -544,6 +544,9 @@ export const zhCN = {
 		enabled: "已启用的模型",
 		showAll: "显示全部模型",
 		showEnabled: "仅显示已启用的模型",
+		pool: "号池",
+		poolAccounts_one: "{{count}} 个账号",
+		poolAccounts_other: "{{count}} 个账号",
 		account: "账号",
 		providers: "提供方",
 		backToProviders: "返回提供方列表",
@@ -756,6 +759,18 @@ export const zhCN = {
 		},
 		accounts: {
 			addProvider: "添加提供方",
+			pool: {
+				title: "号池",
+				description: "选择号池的新会话会从这些账号中挑一个，之后一直使用它。",
+				strategy: "挑选方式",
+				quota: "剩余额度最多",
+				rotate: "轮流",
+				quotaHint: "读取每个账号的用量，挑当前模型剩余额度最多的账号。",
+				rotateHint: "挑号池里最久没被用过的账号。",
+				members: "参与的账号",
+				signedOut: "未登录",
+				tooFew: "至少需要两个已登录的账号，在此之前会话直接使用现有的那个。",
+			},
 			multi: {
 				add: "添加账号…",
 				addTitle: "添加 {{name}} 账号",

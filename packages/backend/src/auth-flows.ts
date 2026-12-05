@@ -39,7 +39,9 @@ export class AuthFlows {
 		private readonly pluginAccountFeatures?: (providerId: string) => ProviderInfo["accountFeatures"],
 		private readonly lastCheckin?: (providerId: string) => ProviderInfo["lastCheckin"],
 		private readonly onAuthChanged?: (event: { type: "login" | "logout"; providerId: string }) => void,
-		private readonly accountInfo?: (id: string) => Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount">,
+		private readonly accountInfo?: (
+			id: string,
+		) => Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount" | "pool">,
 	) {}
 
 	async listProviders(): Promise<ProviderInfo[]> {

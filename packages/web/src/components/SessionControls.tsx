@@ -33,7 +33,11 @@ export function ModelPicker({ session }: { session: SessionState }) {
 	const setThinkingLevel = useApp((s) => s.setThinkingLevel);
 	return (
 		<ModelCombobox
-			value={session.model}
+			value={
+				session.model && session.modelPool
+					? { provider: session.modelPool, id: session.model.id, pool: true }
+					: session.model
+			}
 			cwd={session.cwd}
 			onChange={(model, thinkingLevel) =>
 				void setModel(model).then(() => (thinkingLevel ? setThinkingLevel(thinkingLevel) : undefined))

@@ -20,6 +20,7 @@ import type {
 	SystemBunInfo,
 } from "@argon/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import * as magpieEmbed from "magpie-pi/embed";
 import {
 	BUN_VERSION,
 	bunDownloadBase,
@@ -32,22 +33,25 @@ import {
 	prepareBun,
 	startMagpie,
 } from "magpie-pi/embed";
+import { fallbackRemaining, type Remaining } from "./account-pool.ts";
 import { log } from "./log.ts";
 import { checkPluginUpdates, getPluginDetail, getPluginMarketCatalog } from "./plugin-market.ts";
 import { RequestError } from "./request-error.ts";
 
 type NativeProvider = Parameters<ModelRuntime["registerNativeProvider"]>[0];
-type AccountHost = Host & {
+type AccountHost = Omit<Host, "multiAccount" | "accountProvider" | "listProviders" | "signOut" | "providers"> & {
+	providers: { id: string; name: string; [key: string]: unknown }[];
 	multiAccount?: boolean;
-	accountProvider?(id: string): NativeProvider | Promise<NativeProvider>;
-	listProviders?(): Promise<NativeProvider[]>;
-	signOut?(id: string): Promise<void>;
+	remaining?(usage: ProviderAccountUsage, modelId: string): Remaining;
+	accountProvider?(id: string): Host["providers"][number] | Promise<Host["providers"][number]>;
+	listProviders?(): Promise<Host["providers"]>;
+	signOut?(id: string): Promise<unknown>;
 };
 type AccountMetadata = { base: string; account: string; label?: string; multiAccount?: boolean };
 
 const defaults = {
 	findBun,
-	startMagpie,
+	startMagpie: startMagpie as (options?: Parameters<typeof startMagpie>[0]) => Promise<AccountHost>,
 	bunReady,
 	prepareBun,
 	state: defaultState,
@@ -309,7 +313,7 @@ export class MagpieHost {
 		++this.accountSyncVersion;
 		const p = await host.accountProvider(id);
 		if (this.host !== host) throw new Error("Plugin host changed during account creation");
-		this.registerAccountProviders([p], false);
+		this.registerAccountProviders([p as unknown as NativeProvider], false);
 	}
 	async removeAccount(id: string) {
 		const host = this.host;
@@ -324,7 +328,7 @@ export class MagpieHost {
 		const version = ++this.accountSyncVersion;
 		const providers = await host.listProviders();
 		if (this.host !== host || version !== this.accountSyncVersion) return;
-		this.registerAccountProviders(providers, true);
+		this.registerAccountProviders(providers as unknown as NativeProvider[], true);
 		this.providersChanged();
 	}
 	private registerAccountProviders(providers: NativeProvider[], replace: boolean) {
@@ -360,7 +364,7 @@ export class MagpieHost {
 		);
 	}
 
-	private requireAccountHost(providerId: string, feature: "usage" | "checkin"): Host {
+	private requireAccountHost(providerId: string, feature: "usage" | "checkin"): AccountHost {
 		if (!this.host || !this.providerIds.has(providerId))
 			throw new RequestError("bad_request", `Plugin provider is not active: ${providerId}`);
 		if (!this.runtime.getProviderAuthStatus(providerId).configured)
@@ -374,6 +378,12 @@ export class MagpieHost {
 		return this.host;
 	}
 
+	remaining(usage: ProviderAccountUsage, modelId: string): Remaining {
+		const exported = (
+			magpieEmbed as unknown as { remaining?: (usage: ProviderAccountUsage, modelId: string) => Remaining }
+		).remaining;
+		return this.host?.remaining?.(usage, modelId) ?? exported?.(usage, modelId) ?? fallbackRemaining(usage);
+	}
 	async accountUsage(providerId: string): Promise<ProviderAccountUsage> {
 		const host = this.requireAccountHost(providerId, "usage");
 		try {

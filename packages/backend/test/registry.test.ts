@@ -1,8 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ModelRef } from "@argon/shared";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
+import { ManagedSession, type SessionTarget } from "../src/managed-session.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { SessionIndex } from "../src/session-index.ts";
 import { SessionPrefs } from "../src/session-prefs.ts";
@@ -173,4 +175,57 @@ it("persists and clears custom project display names in projects.json", async ()
 	expect(await registry!.listProjects()).toEqual([{ cwd: "/repo", name: "My Repo" }]);
 	await registry!.updateProject({ cwd: "/repo", name: "   " });
 	expect(await registry!.listProjects()).toEqual([]);
+});
+
+it("resolves explicit pool selections and clears the default for concrete selections", async () => {
+	await setup();
+	const r = registry!;
+	const sessions = (r as unknown as { sessions: Map<string, unknown> }).sessions;
+	const setModel = vi.fn();
+	sessions.set("pool-test", { setModel });
+	const pick = vi
+		.spyOn(r.accountPool, "pick")
+		.mockReturnValue({ model: { provider: "base@a", id: "m" }, pool: "base" });
+	try {
+		await r.setModel("pool-test", { provider: "base", id: "m", pool: true });
+		expect(pick).toHaveBeenCalledWith("base", "m");
+		expect(setModel).toHaveBeenLastCalledWith({ provider: "base@a", id: "m" }, expect.anything(), "base");
+		expect(r.accounts.poolDefault).toEqual({ provider: "base", id: "m" });
+		await r.setModel("pool-test", { provider: "base@b", id: "m" });
+		expect(setModel).toHaveBeenLastCalledWith({ provider: "base@b", id: "m" }, expect.anything(), undefined);
+		expect(r.accounts.poolDefault).toBeUndefined();
+	} finally {
+		sessions.clear();
+	}
+});
+
+it("only reapplies the default pool to matching new sessions, leaving resumed accounts intact", async () => {
+	await setup();
+	const r = registry!;
+	r.accounts.setPoolDefault({ provider: "base", id: "m" });
+	vi.spyOn(r.accounts, "pool").mockReturnValue({ enabled: true, strategy: "rotate", exclude: [] });
+	const pick = vi
+		.spyOn(r.accountPool, "pick")
+		.mockReturnValue({ model: { provider: "base@b", id: "m" }, pool: "base" });
+	let model: ModelRef = { provider: "base@a", id: "m" };
+	const session = {
+		snapshot: () => ({ state: { model } }),
+		setModel: vi.fn(),
+		dispose: vi.fn(),
+	} as unknown as ManagedSession;
+	vi.spyOn(ManagedSession, "load").mockResolvedValue(session);
+	const internal = r as unknown as {
+		loadWithResources(target: SessionTarget): Promise<ManagedSession>;
+		register(session: ManagedSession): void;
+	};
+	vi.spyOn(internal, "register").mockImplementation(() => {});
+	await internal.loadWithResources({ kind: "new", cwd: home });
+	expect(session.setModel).toHaveBeenLastCalledWith({ provider: "base@b", id: "m" }, expect.anything(), "base");
+	expect(pick).toHaveBeenCalledTimes(1);
+	await internal.loadWithResources({ kind: "open", sessionPath: "/session.jsonl" });
+	model = { provider: "other", id: "m" };
+	await internal.loadWithResources({ kind: "new", cwd: home });
+	model = { provider: "base", id: "other-model" };
+	await internal.loadWithResources({ kind: "new", cwd: home });
+	expect(pick).toHaveBeenCalledTimes(1);
 });

@@ -909,3 +909,16 @@ it("coalesces TUI replay updates without evicting unrelated events or replaying 
 	expect(managed.eventsSince(removedSeq)?.map((e) => e.event.type)).toEqual(["status_entry", "interaction_updated"]);
 	expect(managed.snapshot().state.pendingInteractions).toMatchObject([{ revision: 3 }]);
 });
+
+it("emits concrete models with pool provenance, clearing it on a direct selection", async () => {
+	const { managed, session } = await loadSession({ model: { provider: "base", id: "m" } });
+	session.setModel = async (model: unknown) => {
+		session.model = model;
+	};
+	const runtime = { getModel: (provider: string, id: string) => ({ provider, id }) } as unknown as ModelRuntime;
+	await managed.setModel({ provider: "base@a", id: "m" }, runtime, "base");
+	expect(managed.snapshot().state.modelPool).toBe("base");
+	expect(managed.snapshot().state.model).toEqual({ provider: "base@a", id: "m" });
+	await managed.setModel({ provider: "base@b", id: "m" }, runtime);
+	expect(managed.snapshot().state.modelPool).toBeUndefined();
+});

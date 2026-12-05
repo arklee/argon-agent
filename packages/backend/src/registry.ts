@@ -31,7 +31,8 @@ import {
 	resolveModelScopeWithDiagnostics,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { AccountRegistry } from "./accounts.ts";
+import { AccountPoolPicker } from "./account-pool.ts";
+import { AccountRegistry, baseProviderOf } from "./accounts.ts";
 import { AuthFlows } from "./auth-flows.ts";
 import { AutoCheckin } from "./auto-checkin.ts";
 import { refreshImagegenExposure } from "./codex-imagegen.ts";
@@ -188,6 +189,7 @@ export class SessionRegistry {
 	readonly presetStore: PresetStore;
 	readonly auth: AuthFlows;
 	readonly accounts: AccountRegistry;
+	readonly accountPool: AccountPoolPicker;
 
 	private constructor(
 		private readonly options: RegistryOptions,
@@ -316,6 +318,19 @@ export class SessionRegistry {
 		this.accounts = new AccountRegistry(modelRuntime, options.agentDir, this.magpie, () =>
 			this.broadcast({ type: "providers_changed" }),
 		);
+		this.accountPool = new AccountPoolPicker({
+			pool: (base) => this.accounts.pool(base),
+			candidates: (base) =>
+				this.modelRuntime
+					.getProviders()
+					.filter((p) => p.id === base || this.accounts.info(p.id).baseProvider === base)
+					.map((p) => p.id),
+			configured: (id) => this.modelRuntime.getProviderAuthStatus(id).configured,
+			hasModel: (provider, id) => !!this.modelRuntime.getModel(provider, id),
+			isPlugin: (id) => this.magpie.isPluginProvider(id),
+			usage: (id) => this.magpie.accountUsage(id),
+			remaining: (usage, id) => this.magpie.remaining(usage, id),
+		});
 		this.modelsConfig = new ModelsConfigStore(join(options.agentDir, "models.json"), modelRuntime, () => {
 			this.accounts.sync();
 			this.broadcast({ type: "providers_changed" });
@@ -917,7 +932,11 @@ export class SessionRegistry {
 	}
 
 	async setModel(sessionId: string, model: ModelRef): Promise<void> {
-		await this.require(sessionId).setModel(model, this.modelRuntime);
+		const resolved = model.pool
+			? this.accountPool.pick(model.provider, model.id)
+			: { model: { provider: model.provider, id: model.id }, pool: undefined };
+		await this.require(sessionId).setModel(resolved.model, this.modelRuntime, resolved.pool);
+		this.accounts.setPoolDefault(model.pool ? { provider: model.provider, id: model.id } : undefined);
 	}
 
 	async dispose(): Promise<void> {
@@ -972,6 +991,19 @@ export class SessionRegistry {
 				),
 		});
 		try {
+			const defaultPool = this.accounts.poolDefault;
+			const current = session.snapshot().state.model;
+			if (
+				target.kind === "new" &&
+				defaultPool &&
+				current &&
+				baseProviderOf(current.provider) === defaultPool.provider &&
+				current.id === defaultPool.id &&
+				this.accounts.pool(defaultPool.provider)?.enabled
+			) {
+				const resolved = this.accountPool.pick(defaultPool.provider, defaultPool.id);
+				await session.setModel(resolved.model, this.modelRuntime, resolved.pool);
+			}
 			// A trust request can land while this session is loading and still absent from the registry.
 			while (revision !== this.trustRevision || extensionRevision !== this.extensionConfig.revision) {
 				const reload = extensionRevision !== this.extensionConfig.revision;
@@ -1041,7 +1073,11 @@ export class SessionRegistry {
 		// Run state changes affect the session list (running dot, names, message counts).
 		session.subscribe((envelope) => {
 			const type = envelope.event.type;
-			if (type === "run_settled") void this.gitWatcher.turnEnded(session.snapshot().state.cwd);
+			if (type === "run_settled") {
+				const state = session.snapshot().state;
+				if (state.model) this.accountPool.stale(state.model.provider);
+				void this.gitWatcher.turnEnded(state.cwd);
+			}
 			if (type === "run_started" || type === "run_settled" || type === "name_changed") {
 				this.broadcast({ type: "sessions_changed" });
 			}

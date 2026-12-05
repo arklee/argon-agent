@@ -50,6 +50,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
  *   `ProviderInfo.lastCheckin`).
+ * - "providers.accountPool": account pools (decisions D31): `ProviderInfo.pool`, `accounts.setPool`,
+ *   `ModelRef.pool` in `sessions.setModel`, `SessionState.modelPool`.
  * - "providers.multiAccount": several accounts per provider (decisions D30): `accounts.add / rename /
  *   remove`, `ProviderInfo.baseProvider / accountLabel / multiAccount`. Each extra account is a provider of
  *   its own whose models are `<account provider id>/<model id>`.
@@ -80,6 +82,7 @@ export type Capability =
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
+	| "providers.accountPool"
 	| "sessions.tree"
 	| "sessions.trace"
 	| "resources.manage";
@@ -175,6 +178,11 @@ export interface SandboxSupport {
 export interface ModelRef {
 	provider: string;
 	id: string;
+	/**
+	 * `provider` is a base provider whose account pool picks the account (`providers.accountPool`,
+	 * decisions D31). Only `sessions.setModel` accepts it; backends without the capability ignore it.
+	 */
+	pool?: true;
 }
 
 export interface ModelInfo extends ModelRef {
@@ -752,6 +760,19 @@ export interface ProviderInfo {
 	accountLabel?: string;
 	/** On a base provider: `accounts.add` can add another account to it. */
 	multiAccount?: boolean;
+	/** On a base provider with an account pool configured (`providers.accountPool`). */
+	pool?: AccountPool;
+}
+
+/** How a base provider's account pool picks an account for a session (decisions D31). */
+export type AccountPoolStrategy = "quota" | "rotate";
+
+export interface AccountPool {
+	enabled: boolean;
+	/** "quota": most quota left first, needs plugin usage reads. "rotate": least recently picked first. */
+	strategy: AccountPoolStrategy;
+	/** Account provider ids (the base's own id included) left out of the pool. */
+	exclude: string[];
 }
 
 /** One quota/allowance window reported by a plugin provider's `auth.usage` hook. */
@@ -1422,6 +1443,8 @@ export interface SessionState {
 	/** Outcome of the most recent settled run, cleared when a new run starts. */
 	lastRunOutcome?: SessionRunOutcome;
 	model?: ModelRef;
+	/** Base provider whose account pool picked `model`'s account (`providers.accountPool`). */
+	modelPool?: string;
 	thinkingLevel: ThinkingLevel;
 	availableThinkingLevels: ThinkingLevel[];
 	permissionMode: PermissionMode;
@@ -1531,7 +1554,7 @@ export type SessionEvent =
 	| { type: "retry_started"; attempt: number; maxAttempts: number; errorMessage: string }
 	| { type: "retry_ended" }
 	| { type: "name_changed"; name?: string }
-	| { type: "model_changed"; model?: ModelRef }
+	| { type: "model_changed"; model?: ModelRef /** Set when an account pool picked the account. */; pool?: string }
 	| {
 			type: "thinking_level_changed";
 			level: ThinkingLevel;
@@ -2088,6 +2111,8 @@ export interface Methods {
 	 * no longer resolves. A base provider is refused (bad_request): use `auth.logout`.
 	 */
 	"accounts.remove": { params: { providerId: string }; result: Record<string, never> };
+	/** Configure `baseProvider`'s account pool (`providers.accountPool`); `null` removes it. */
+	"accounts.setPool": { params: { baseProvider: string; pool: AccountPool | null }; result: Record<string, never> };
 	/**
 	 * auth.json as text, for the raw editor (`text` is "" when the file does not exist).
 	 * `version` identifies the content (pass it back to `auth.config.set`).

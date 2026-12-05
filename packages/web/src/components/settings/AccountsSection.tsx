@@ -1,4 +1,5 @@
 import type {
+	AccountPool,
 	AuthFlow,
 	AuthPromptInfo,
 	AuthType,
@@ -20,6 +21,7 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
+	Shuffle,
 	X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -38,6 +40,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -528,6 +531,106 @@ function ProviderBlock({ tree, actions }: { tree: ProviderTree; actions: RowActi
 					<FlowPanel flow={flow} />
 				</div>
 			))}
+			{hasAccounts && <PoolPanel tree={tree} />}
+		</div>
+	);
+}
+
+function usePoolSupport() {
+	return useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.accountPool"),
+	);
+}
+
+const accountName = (p: ProviderInfo, base: ProviderInfo) =>
+	p.accountLabel || (p.id === base.id ? t("settings.accounts.multi.default") : t("settings.accounts.multi.unnamed"));
+
+/** A provider's account pool (decisions D31): new sessions on it pick one of its accounts. */
+function PoolPanel({ tree }: { tree: ProviderTree }) {
+	const { t } = useTranslation();
+	const supported = usePoolSupport();
+	const setPool = useSettings((s) => s.setPool);
+	if (!supported) return null;
+	const { base } = tree;
+	const quotaAvailable = base.origin === "plugin" && Boolean(base.accountFeatures?.usage);
+	const pool: AccountPool = base.pool ?? { enabled: false, strategy: quotaAvailable ? "quota" : "rotate", exclude: [] };
+	const members = [base, ...tree.accounts];
+	const included = members.filter((p) => !pool.exclude.includes(p.id) && p.auth.configured);
+	const update = (patch: Partial<AccountPool>) => void setPool(base.id, { ...pool, ...patch });
+	return (
+		<div className="ml-5 border-l pb-3 pl-4">
+			<div className="rounded-lg border bg-muted/30 p-3">
+				<div className="flex items-start gap-3">
+					<Shuffle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+					<div className="min-w-0 flex-1">
+						<div className="text-sm font-medium">{t("settings.accounts.pool.title")}</div>
+						<p className="text-xs text-muted-foreground">{t("settings.accounts.pool.description")}</p>
+					</div>
+					<Switch
+						checked={pool.enabled}
+						onCheckedChange={(enabled) => update({ enabled })}
+						aria-label={t("settings.accounts.pool.title")}
+					/>
+				</div>
+				{pool.enabled && (
+					<div className="mt-3 space-y-3 pl-7">
+						<div className="flex items-center gap-3">
+							<span className="text-sm">{t("settings.accounts.pool.strategy")}</span>
+							<Select
+								value={pool.strategy}
+								onValueChange={(strategy) => update({ strategy: strategy as AccountPool["strategy"] })}
+							>
+								<SelectTrigger size="sm" className="ml-auto w-44">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="quota" disabled={!quotaAvailable}>
+										{t("settings.accounts.pool.quota")}
+									</SelectItem>
+									<SelectItem value="rotate">{t("settings.accounts.pool.rotate")}</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+						<p className="text-xs text-muted-foreground">
+							{pool.strategy === "quota" && quotaAvailable
+								? t("settings.accounts.pool.quotaHint")
+								: t("settings.accounts.pool.rotateHint")}
+						</p>
+						<div className="space-y-1">
+							<div className="text-xs text-muted-foreground">{t("settings.accounts.pool.members")}</div>
+							{members.map((p) => {
+								const checked = !pool.exclude.includes(p.id);
+								return (
+									<label key={p.id} className="flex cursor-pointer items-center gap-2 py-0.5 text-sm">
+										<input
+											type="checkbox"
+											className="size-3.5 accent-primary"
+											checked={checked}
+											disabled={!p.auth.configured}
+											onChange={(e) =>
+												update({
+													exclude: e.target.checked
+														? pool.exclude.filter((id) => id !== p.id)
+														: [...pool.exclude, p.id],
+												})
+											}
+										/>
+										<span className={cn("truncate", !p.auth.configured && "text-muted-foreground")}>
+											{accountName(p, base)}
+										</span>
+										{!p.auth.configured && (
+											<span className="text-xs text-muted-foreground">{t("settings.accounts.pool.signedOut")}</span>
+										)}
+									</label>
+								);
+							})}
+						</div>
+						{included.length < 2 && (
+							<p className="text-xs text-amber-600 dark:text-amber-500">{t("settings.accounts.pool.tooFew")}</p>
+						)}
+					</div>
+				)}
+			</div>
 		</div>
 	);
 }

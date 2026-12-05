@@ -7,6 +7,17 @@ function run(events: SessionEvent[], state?: SessionState): SessionState {
 }
 
 describe("applySessionEvent", () => {
+	it("sets and clears the model pool immutably", () => {
+		const initial = run([]);
+		Object.freeze(initial);
+		const pooled = run([{ type: "model_changed", model: { provider: "p@a", id: "m" }, pool: "p" }], initial);
+		Object.freeze(pooled);
+		const concrete = run([{ type: "model_changed", model: { provider: "p@b", id: "m" } }], pooled);
+		expect(initial.modelPool).toBeUndefined();
+		expect(pooled.modelPool).toBe("p");
+		expect(pooled.model?.provider).toBe("p@a");
+		expect(concrete.modelPool).toBeUndefined();
+	});
 	it("adds, replaces and removes extension clients immutably", () => {
 		const namespace = "__proto__";
 		const original = { hash: "first", contributes: [] };

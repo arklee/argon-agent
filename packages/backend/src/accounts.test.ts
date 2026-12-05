@@ -38,6 +38,25 @@ function setup() {
 	return { dir, base, providers, runtime, magpie, registry: () => new AccountRegistry(runtime, dir, magpie, vi.fn()) };
 }
 describe("account providers", () => {
+	it("persists pools and defaults across account operations and validates base providers", async () => {
+		const s = setup(),
+			r = s.registry();
+		const pool = { enabled: true, strategy: "rotate" as const, exclude: [] };
+		r.setPool("openai", pool);
+		r.setPoolDefault({ provider: "openai", id: "test" });
+		const added = await r.add("openai", "api_key", "Work", { start: () => "flow" } as unknown as AuthFlows);
+		expect(() => r.setPool(added.providerId, pool)).toThrow("base provider");
+		expect(() => r.setPool("unknown", pool)).toThrow("base provider");
+		expect(() => r.setPool("openai", { ...pool, strategy: "bad" } as never)).toThrow("Invalid account pool");
+		await r.remove(added.providerId);
+		const restored = s.registry();
+		expect(restored.info("openai").pool).toEqual(pool);
+		expect(restored.poolDefault).toEqual({ provider: "openai", id: "test" });
+		restored.setPool("openai", null);
+		restored.setPoolDefault(undefined);
+		expect(s.registry().info("openai").pool).toBeUndefined();
+		expect(s.registry().poolDefault).toBeUndefined();
+	});
 	it("maps models in both directions and follows replacement bases", () => {
 		const s = setup();
 		const p = accountProvider(s.runtime, "openai", "openai@abc123");

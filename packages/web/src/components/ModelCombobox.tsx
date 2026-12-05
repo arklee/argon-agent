@@ -1,5 +1,5 @@
 import type { ModelInfo, ModelRef, ProviderInfo, ThinkingLevel } from "@argon/shared";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Search } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Search, Shuffle } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -7,7 +7,10 @@ import { cn } from "@/lib/utils";
 import { useApp, useModelScope } from "@/stores/app";
 import { openSettings, useSettings } from "@/stores/settings";
 
-const key = (m: ModelRef) => `${m.provider}/${m.id}`;
+/** Models offered through an account pool carry this provider prefix inside the picker only. */
+const POOL = "pool:";
+const key = (m: ModelRef) => `${m.pool ? POOL : ""}${m.provider}/${m.id}`;
+const poolBase = (provider: string) => (provider.startsWith(POOL) ? provider.slice(POOL.length) : undefined);
 /** Hovering a provider row this long switches the model column (moving diagonally to it doesn't). */
 const HOVER_DELAY = 120;
 
@@ -23,11 +26,18 @@ interface ProviderGroup {
 	name: string;
 	/** Account label, or a generic "Account" for an unnamed extra account. */
 	account?: string;
+	/** An account pool group: its models pick an account per session. */
+	pool?: boolean;
 	models: ModelInfo[];
 }
 
 /** Display name and account of a provider id; extra accounts take their base provider's name. */
 function describe(id: string, providers: ProviderInfo[] | undefined, unnamed: string): Omit<ProviderGroup, "models"> {
+	const pooled = poolBase(id);
+	if (pooled) {
+		const info = providers?.find((p) => p.id === pooled);
+		return { id, name: info?.name ?? pooled, pool: true };
+	}
 	const info = providers?.find((p) => p.id === id);
 	const base = info?.baseProvider ? providers?.find((p) => p.id === info.baseProvider) : undefined;
 	const name = base?.name ?? info?.name ?? info?.baseProvider ?? id;
@@ -37,7 +47,25 @@ function describe(id: string, providers: ProviderInfo[] | undefined, unnamed: st
 
 /** Order key that keeps a provider's accounts right after it. */
 const groupOrder = (id: string, providers: ProviderInfo[] | undefined) =>
-	providers?.find((p) => p.id === id)?.baseProvider ?? id;
+	poolBase(id) ?? providers?.find((p) => p.id === id)?.baseProvider ?? id;
+
+/** Base providers whose pool is in effect, with the signed-in accounts it picks from. */
+function activePools(providers: ProviderInfo[] | undefined): Map<string, string[]> {
+	const pools = new Map<string, string[]>();
+	for (const base of providers ?? []) {
+		if (!base.pool?.enabled) continue;
+		const members = (providers ?? []).filter(
+			(p) =>
+				(p.id === base.id || p.baseProvider === base.id) && p.auth.configured && !base.pool?.exclude.includes(p.id),
+		);
+		if (members.length >= 2)
+			pools.set(
+				base.id,
+				members.map((p) => p.id),
+			);
+	}
+	return pools;
+}
 
 /**
  * Model picker. With no query it browses providers (each account its own row) and shows the hovered
@@ -90,8 +118,10 @@ export function ModelCombobox({
 	useEffect(() => () => clearTimeout(hoverTimer.current), []);
 
 	const unnamed = t("models.account");
+	const pools = useMemo(() => activePools(providers), [providers]);
 	const label = (id: string) => {
 		const d = describe(id, providers, unnamed);
+		if (d.pool) return `${d.name} · ${t("models.pool")}`;
 		return d.account ? `${d.name} · ${d.account}` : d.name;
 	};
 
@@ -106,19 +136,30 @@ export function ModelCombobox({
 	const browseGroups = useMemo((): ProviderGroup[] => {
 		const map = new Map<string, ModelInfo[]>();
 		for (const m of models) map.set(m.provider, [...(map.get(m.provider) ?? []), m]);
+		// A pool offers the models of its first account that lists any, ahead of its accounts.
+		for (const [base, members] of pools) {
+			const source = members.map((id) => map.get(id)).find((list) => list?.length);
+			if (!source) continue;
+			const id = `${POOL}${base}`;
+			const list = source.map((m) => ({ ...m, provider: id }));
+			const at = [...map.keys()].indexOf(members.includes(base) ? base : (members[0] ?? base));
+			const entries = [...map.entries()];
+			entries.splice(Math.max(at, 0), 0, [id, list]);
+			map.clear();
+			for (const [k, v] of entries) map.set(k, v);
+		}
 		const ids = [...map.keys()];
 		const firstSeen = new Map(ids.map((id, i) => [id, i]));
 		const order = (id: string) => firstSeen.get(groupOrder(id, providers)) ?? firstSeen.get(id) ?? 0;
 		ids.sort((a, b) => {
 			const byBase = order(a) - order(b);
 			if (byBase) return byBase;
-			// Within one provider: the base (default account) first, then accounts in listing order.
-			const aExtra = groupOrder(a, providers) !== a;
-			const bExtra = groupOrder(b, providers) !== b;
-			return Number(aExtra) - Number(bExtra) || (firstSeen.get(a) ?? 0) - (firstSeen.get(b) ?? 0);
+			// Within one provider: its pool, the base (default account), then accounts in listing order.
+			const rank = (id: string) => (poolBase(id) ? 0 : groupOrder(id, providers) !== id ? 2 : 1);
+			return rank(a) - rank(b) || (firstSeen.get(a) ?? 0) - (firstSeen.get(b) ?? 0);
 		});
 		return ids.map((id) => ({ ...describe(id, providers, unnamed), models: map.get(id) ?? [] }));
-	}, [models, providers, unnamed]);
+	}, [models, providers, pools, unnamed]);
 
 	// The flat list of the enabled / search views, grouped under headings.
 	const flatGroups = useMemo((): [string | undefined, ModelInfo[]][] => {
@@ -127,7 +168,8 @@ export function ModelCombobox({
 		const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 		const out: [string, ModelInfo[]][] = [];
 		for (const group of browseGroups) {
-			const provider = `${group.id} ${group.name} ${group.account ?? ""}`.toLowerCase();
+			const provider =
+				`${group.id} ${group.name} ${group.account ?? ""} ${group.pool ? t("models.pool") : ""}`.toLowerCase();
 			const hits = group.models.filter((m) => {
 				const haystack = `${provider} ${m.name} ${m.id}`.toLowerCase();
 				return terms.every((term) => haystack.includes(term));
@@ -135,7 +177,7 @@ export function ModelCombobox({
 			if (hits.length) out.push([group.id, hits]);
 		}
 		return out;
-	}, [view, enabled, query, browseGroups]);
+	}, [view, enabled, query, browseGroups, t]);
 
 	const providerGroup = browseGroups.find((g) => g.id === activeProvider) ?? browseGroups[0];
 	/** Rows the arrow keys move through and Enter picks from. */
@@ -163,9 +205,11 @@ export function ModelCombobox({
 	const choose = (model: ModelInfo) => {
 		setOpen(false);
 		const thinkingLevel = scope?.scoped.find((ref) => key(ref) === key(model))?.thinkingLevel;
-		if (!value || key(model) !== key(value) || thinkingLevel) {
-			onChange({ provider: model.provider, id: model.id }, thinkingLevel);
-		}
+		const base = poolBase(model.provider);
+		const ref: ModelRef = base
+			? { provider: base, id: model.id, pool: true }
+			: { provider: model.provider, id: model.id };
+		if (!value || key(ref) !== key(value) || thinkingLevel) onChange(ref, thinkingLevel);
 	};
 	const showProvider = (id: string, delay = 0) => {
 		clearTimeout(hoverTimer.current);
@@ -204,7 +248,13 @@ export function ModelCombobox({
 		}
 	};
 
-	const current = value ? allModels.find((m) => key(m) === key(value)) : undefined;
+	const current = value
+		? allModels.find(
+				(m) =>
+					m.id === value.id &&
+					(m.provider === value.provider || (value.pool && m.provider.startsWith(`${value.provider}@`))),
+			)
+		: undefined;
 	const optionRow = (m: ModelInfo, i: number, caption?: ReactNode) => {
 		const selected = value !== undefined && key(m) === key(value);
 		const highlighted = i === active && (view !== "browse" || inModels);
@@ -251,7 +301,7 @@ export function ModelCombobox({
 				if (next) {
 					setQuery("");
 					setInModels(false);
-					setActiveProvider(value?.provider);
+					setActiveProvider(value ? (value.pool ? `${POOL}${value.provider}` : value.provider) : undefined);
 					// Start with the enabled models, unless the current model is not one of them.
 					setShowAll(value !== undefined && !enabled.some((m) => key(m) === key(value)));
 				}
@@ -296,7 +346,7 @@ export function ModelCombobox({
 							{browseGroups.length === 0 && empty}
 							{browseGroups.map((group) => {
 								const shown = group.id === providerGroup?.id;
-								const holdsValue = value?.provider === group.id;
+								const holdsValue = value !== undefined && key({ ...value, id: "" }) === `${group.id}/`;
 								return (
 									<div
 										key={group.id}
@@ -316,8 +366,15 @@ export function ModelCombobox({
 									>
 										<span className="min-w-0 flex-1">
 											<span className={cn("block truncate", holdsValue && "font-medium")}>{group.name}</span>
-											{group.account && (
-												<span className="block truncate text-xs text-muted-foreground">{group.account}</span>
+											{group.pool ? (
+												<span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+													<Shuffle className="size-3 shrink-0" />
+													{t("models.poolAccounts", { count: pools.get(poolBase(group.id) ?? "")?.length ?? 0 })}
+												</span>
+											) : (
+												group.account && (
+													<span className="block truncate text-xs text-muted-foreground">{group.account}</span>
+												)
 											)}
 										</span>
 										<span className="shrink-0 text-xs text-muted-foreground tabular-nums">{group.models.length}</span>

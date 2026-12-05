@@ -554,6 +554,9 @@ export const en = {
 		enabled: "Enabled models",
 		showAll: "Show all models",
 		showEnabled: "Show enabled models only",
+		pool: "Pool",
+		poolAccounts_one: "{{count}} account",
+		poolAccounts_other: "{{count}} accounts",
 		account: "Account",
 		providers: "Providers",
 		backToProviders: "Back to providers",
@@ -768,6 +771,18 @@ export const en = {
 		},
 		accounts: {
 			addProvider: "Add provider",
+			pool: {
+				title: "Account pool",
+				description: "New sessions on this provider's pool pick one of these accounts and keep it.",
+				strategy: "Pick by",
+				quota: "Most quota left",
+				rotate: "Rotation",
+				quotaHint: "Picks the account with the most quota left for the model, reading each account's usage.",
+				rotateHint: "Picks the account least recently used by the pool.",
+				members: "Accounts in the pool",
+				signedOut: "Not signed in",
+				tooFew: "Needs at least two signed-in accounts; until then sessions use the one there is.",
+			},
 			multi: {
 				add: "Add account…",
 				addTitle: "Add a {{name}} account",
