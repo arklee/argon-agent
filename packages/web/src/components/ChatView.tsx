@@ -1,5 +1,5 @@
 import type { SessionState } from "@argon/shared";
-import { ArrowLeft, Square } from "lucide-react";
+import { ArrowLeft, Minimize2, Square } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
@@ -112,6 +112,23 @@ export function ChatView({ session }: { session: SessionState }) {
 						{!session.readOnly && summary && (
 							<SessionMenu header session={summary} onRename={() => setRenaming(session.sessionId)} />
 						)}
+						{session.readOnly && hasParent && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-xs"
+								aria-label={t("tools.subagent.restoreToPanel")}
+								title={t("tools.subagent.restoreToPanel")}
+								onClick={() => {
+									const parentId =
+										useApp.getState().subagentParents[session.sessionId]?.sessionId ?? session.parentSessionId;
+									void returnToParent(session.sessionId);
+									if (parentId) useSidePanel.getState().inspectSubagentInPanel(parentId, session.sessionId);
+								}}
+							>
+								<Minimize2 />
+							</Button>
+						)}
 						<SidePanelToggle />
 					</div>
 				</header>
@@ -152,7 +169,7 @@ export function ChatView({ session }: { session: SessionState }) {
 												? findToolCallBlock(session.items, interaction.toolCallId)
 												: undefined
 										}
-										onRespond={(response) => void respond(interaction.id, response)}
+										onRespond={(response) => void respond(interaction.id, response, session.sessionId)}
 									/>
 								))}
 							</fieldset>
@@ -191,7 +208,7 @@ export function ChatView({ session }: { session: SessionState }) {
 								</div>
 								<div className="flex shrink-0 items-center gap-2">
 									{session.status === "running" && (
-										<Button type="button" variant="destructive" size="sm" onClick={() => void abort()}>
+										<Button type="button" variant="destructive" size="sm" onClick={() => void abort(session.sessionId)}>
 											<Square className="mr-1.5 size-3 fill-current" />
 											{t("tools.subagent.stop")}
 										</Button>

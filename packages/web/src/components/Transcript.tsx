@@ -708,7 +708,7 @@ const rowCaches = new Map<string, CacheSnapshot>();
 /** The user's open/closed choice per turn, by session; kept while switching sessions. */
 const turnOpenState = new Map<string, Map<string, boolean>>();
 
-export function Transcript({ session }: { session: SessionState }) {
+export function Transcript({ session, compact = false }: { session: SessionState; compact?: boolean }) {
 	const { t } = useTranslation();
 	const editMessage = useApp((s) => s.editMessage);
 	const nestedByParent = useMemo(() => {
@@ -980,9 +980,10 @@ export function Transcript({ session }: { session: SessionState }) {
 						<div
 							key={row ? row.key : "status"}
 							className={cn(
-								"mx-auto flow-root w-full max-w-3xl px-6",
+								"mx-auto flow-root w-full max-w-3xl",
+								compact ? "px-3" : "px-6",
 								rowSpacingClass(row, previous, index),
-								index === count - 1 && (notice ? "pb-9" : "pb-10"),
+								index === count - 1 && (compact ? "pb-6" : notice ? "pb-9" : "pb-10"),
 							)}
 						>
 							{row?.kind === "segment" ? (

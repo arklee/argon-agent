@@ -41,6 +41,12 @@ export const SIDE_PANEL_MIN_WIDTH = 320;
 /** Room the chat keeps beside the panel. */
 export const SIDE_PANEL_CHAT_MIN_WIDTH = 360;
 
+export const SUBAGENT_DETAIL_DEFAULT_HEIGHT = 360;
+export const SUBAGENT_DETAIL_MIN_HEIGHT = 180;
+export const SUBAGENT_LIST_MIN_HEIGHT = 40;
+export const SUBAGENT_LIST_COLLAPSE_ENTER = 96;
+export const SUBAGENT_LIST_COLLAPSE_EXIT = 132;
+
 const storageKey = "argon.sidePanel";
 /** Width saved by the file panel before D26. */
 const legacyWidthKey = "argon.filePanelWidth";
@@ -50,17 +56,24 @@ interface Stored {
 	tab: SidePanelTabId;
 	/** Set by dragging the panel's edge; unset is the CSS default. */
 	width?: number;
+	/** Height of the bottom subagent transcript pane when split in the Subagents tab. */
+	subagentDetailHeight?: number;
 }
 
 function read(): Stored {
 	try {
 		const stored = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
 		const width = typeof stored.width === "number" ? stored.width : Number(localStorage.getItem(legacyWidthKey));
+		const subagentDetailHeight =
+			typeof stored.subagentDetailHeight === "number" && Number.isFinite(stored.subagentDetailHeight)
+				? Math.max(SUBAGENT_DETAIL_MIN_HEIGHT, stored.subagentDetailHeight)
+				: undefined;
 		return {
 			open: stored.open === true,
 			// An unknown or unavailable tab falls back to the first shown one when rendered.
 			tab: typeof stored.tab === "string" && stored.tab ? stored.tab : "files",
 			width: width >= SIDE_PANEL_MIN_WIDTH ? width : undefined,
+			subagentDetailHeight,
 		};
 	} catch {
 		return { open: false, tab: "files" };
@@ -69,7 +82,15 @@ function read(): Stored {
 
 function write(state: Stored): void {
 	try {
-		localStorage.setItem(storageKey, JSON.stringify({ open: state.open, tab: state.tab, width: state.width }));
+		localStorage.setItem(
+			storageKey,
+			JSON.stringify({
+				open: state.open,
+				tab: state.tab,
+				width: state.width,
+				subagentDetailHeight: state.subagentDetailHeight,
+			}),
+		);
 		localStorage.removeItem(legacyWidthKey);
 	} catch {
 		// Kept for this page only.
@@ -79,7 +100,11 @@ function write(state: Stored): void {
 interface SidePanelState extends Stored {
 	byCwd: Record<string, CwdPanelState>;
 	treeExpandedSessionId?: string;
+	subagentDetailByParent: Record<string, string | undefined>;
 	setTreeExpanded(sessionId?: string): void;
+	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
+	setSubagentDetailHeight(height: number | undefined): void;
+	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
 	setOpen(open: boolean): void;
 	toggle(): void;
 	/** Open the panel on `tab`. */
@@ -116,7 +141,19 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		...read(),
 		byCwd: {},
 		treeExpandedSessionId: undefined,
+		subagentDetailByParent: {},
 		setTreeExpanded: (treeExpandedSessionId) => set({ treeExpandedSessionId }),
+		setSubagentDetail: (parentSessionId, childSessionId) =>
+			set((s) => ({
+				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
+			})),
+		setSubagentDetailHeight: (subagentDetailHeight) => update({ subagentDetailHeight }),
+		inspectSubagentInPanel: (parentSessionId, childSessionId) => {
+			set((s) => ({
+				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
+			}));
+			update({ open: true, tab: "subagents" });
+		},
 		setOpen: (open) => update({ open }),
 		toggle: () => update({ open: !get().open }),
 		show: (tab) => update({ open: true, tab }),

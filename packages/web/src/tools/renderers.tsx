@@ -25,7 +25,7 @@ import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
+import { useActiveSession, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import {
 	baseRendererFor,
@@ -381,8 +381,20 @@ function SubagentStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 
 function SubagentRunsInline({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
+	const active = useActiveSession();
+	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
 	const openSubagentSession = useApp((s) => s.openSubagentSession);
+	const inspectSubagentInPanel = useSidePanel((s) => s.inspectSubagentInPanel);
 	if (view.display.kind !== "subagent" || view.display.runs.length === 0) return null;
+
+	const handleOpen = async (sessionPath: string) => {
+		if (active && !active.readOnly) {
+			const state = await inspectSubagentSession(sessionPath);
+			if (state) inspectSubagentInPanel(active.sessionId, state.sessionId);
+			return;
+		}
+		await openSubagentSession(sessionPath);
+	};
 
 	return (
 		<div className="divide-y border-t">
@@ -397,7 +409,7 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 						disabled={!clickable}
 						title={clickable ? t("tools.subagent.openTranscript") : statusText}
 						onClick={() => {
-							if (run.sessionPath) void openSubagentSession(run.sessionPath);
+							if (run.sessionPath) void handleOpen(run.sessionPath);
 						}}
 						className={cn(
 							"flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",

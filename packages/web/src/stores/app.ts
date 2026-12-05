@@ -1,4 +1,5 @@
 import { t } from "@/i18n";
+import { useSidePanel } from "@/stores/side-panel";
 /**
  * App store. Holds UI-facing state only; session state comes from the shared SessionMirror,
  * which owns ordering, gap detection and resync. Nothing here does IO except through AgentClient.
@@ -111,6 +112,7 @@ interface AppState {
 	savePreset(preset: AgentPreset): Promise<boolean>;
 	deletePreset(id: ToolPresetId): Promise<boolean>;
 	openSession(summary: SessionSummary): Promise<void>;
+	inspectSubagentSession(sessionPath: string): Promise<SessionState | undefined>;
 	openSubagentSession(sessionPath: string): Promise<void>;
 	returnToParent(childSessionId: string): Promise<void>;
 	createSession(cwd: string): Promise<void>;
@@ -129,10 +131,15 @@ interface AppState {
 	 * shown only while the session still has `userCount` user messages: the real one replaces it.
 	 */
 	sendingPrompt: { sessionId: string; text: string; userCount: number } | undefined;
-	abort(): Promise<void>;
-	respond(interactionId: string, response: InteractionResponse): Promise<void>;
+	abort(sessionId?: string): Promise<void>;
+	respond(interactionId: string, response: InteractionResponse, sessionId?: string): Promise<void>;
 	/** Drive a `tui` interaction (decisions D27). Undefined when it could not be sent. */
-	tuiAction(interactionId: string, revision: number, action: TuiAction): Promise<TuiActionResult | undefined>;
+	tuiAction(
+		interactionId: string,
+		revision: number,
+		action: TuiAction,
+		sessionId?: string,
+	): Promise<TuiActionResult | undefined>;
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -598,6 +605,34 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 
+	async inspectSubagentSession(sessionPath) {
+		if (!mirror) return undefined;
+		const currentId = get().activeSessionId;
+		const currentState = currentId ? get().sessionStates[currentId] : undefined;
+		// When already inspecting a read-only subagent, keep its parent session rather than pointing child -> child.
+		const parentTarget = currentId
+			? currentState?.readOnly
+				? (get().subagentParents[currentId] ??
+					(currentState.parentSessionId ? { sessionId: currentState.parentSessionId } : undefined))
+				: { sessionId: currentId, sessionPath: currentState?.sessionPath }
+			: undefined;
+		const existing = Object.values(get().sessionStates).find(
+			(s) => s.sessionPath === sessionPath && !mirror?.isUnloaded(s.sessionId),
+		);
+		try {
+			const state = existing ?? (await mirror.open(sessionPath));
+			if (parentTarget && parentTarget.sessionId !== state.sessionId) {
+				set((s) => ({
+					subagentParents: { ...s.subagentParents, [state.sessionId]: parentTarget },
+				}));
+			}
+			return state;
+		} catch (error) {
+			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
+			return undefined;
+		}
+	},
+
 	async openSubagentSession(sessionPath) {
 		if (!mirror) return;
 		const currentId = get().activeSessionId;
@@ -609,9 +644,13 @@ export const useApp = create<AppState>((set, get) => ({
 					(currentState.parentSessionId ? { sessionId: currentState.parentSessionId } : undefined))
 				: { sessionId: currentId, sessionPath: currentState?.sessionPath }
 			: undefined;
-		set({ openingSession: true });
+		const existing = Object.values(get().sessionStates).find(
+			(s) => s.sessionPath === sessionPath && !mirror?.isUnloaded(s.sessionId),
+		);
+		set({ openingSession: !existing });
 		try {
-			const state = await mirror.open(sessionPath);
+			const state = existing ?? (await mirror.open(sessionPath));
+			useSidePanel.getState().setTreeExpanded(undefined);
 			set((s) => ({
 				activeSessionId: state.sessionId,
 				subagentParents:
@@ -642,7 +681,12 @@ export const useApp = create<AppState>((set, get) => ({
 			} else if (parentId) {
 				state = await mirror.attach(parentId);
 			}
-			if (state) set({ activeSessionId: state.sessionId });
+			if (state) {
+				if (useSidePanel.getState().treeExpandedSessionId === childSessionId) {
+					useSidePanel.getState().setTreeExpanded(undefined);
+				}
+				set({ activeSessionId: state.sessionId });
+			}
 		} catch (error) {
 			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
 		} finally {
@@ -918,29 +962,41 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 
-	async abort() {
-		const sessionId = get().activeSessionId;
-		if (!client || !sessionId || mirror?.isUnloaded(sessionId)) return;
-		await client.request("sessions.abort", { sessionId }).catch((e) => toast.error(errorMessage(e)));
+	async abort(sessionId) {
+		const targetSessionId = sessionId ?? get().activeSessionId;
+		if (!client || !targetSessionId || mirror?.isUnloaded(targetSessionId)) return;
+		await client.request("sessions.abort", { sessionId: targetSessionId }).catch((e) => toast.error(errorMessage(e)));
 	},
 
-	async respond(interactionId, response) {
-		const sessionId = get().activeSessionId;
+	async respond(interactionId, response, sessionId) {
+		const targetSessionId = sessionId ?? get().activeSessionId;
 		// A session still syncing may show an interaction that was already answered elsewhere.
-		if (!client || !sessionId || mirror?.isUnloaded(sessionId) || mirror?.isSyncing(sessionId)) return;
+		if (!client || !targetSessionId || mirror?.isUnloaded(targetSessionId) || mirror?.isSyncing(targetSessionId))
+			return;
 		try {
-			const { accepted } = await client.request("interactions.respond", { sessionId, interactionId, response });
+			const { accepted } = await client.request("interactions.respond", {
+				sessionId: targetSessionId,
+				interactionId,
+				response,
+			});
 			if (!accepted) toast.warning(t("notifications.answered"));
 		} catch (error) {
 			toast.error(errorMessage(error));
 		}
 	},
 
-	async tuiAction(interactionId, revision, action) {
-		const sessionId = get().activeSessionId;
-		if (!client || !sessionId || mirror?.isUnloaded(sessionId) || mirror?.isSyncing(sessionId)) return undefined;
+	async tuiAction(interactionId, revision, action, sessionId) {
+		const targetSessionId = sessionId ?? get().activeSessionId;
+		if (!client || !targetSessionId || mirror?.isUnloaded(targetSessionId) || mirror?.isSyncing(targetSessionId)) {
+			return undefined;
+		}
 		try {
-			const result = await client.request("interactions.tuiAction", { sessionId, interactionId, revision, action });
+			const result = await client.request("interactions.tuiAction", {
+				sessionId: targetSessionId,
+				interactionId,
+				revision,
+				action,
+			});
 			// stale: a newer snapshot is on its way; gone: another client (or the extension) closed it.
 			if (!result.ok && result.reason === "invalid") toast.error(result.message ?? t("tui.actionFailed"));
 			return result;
