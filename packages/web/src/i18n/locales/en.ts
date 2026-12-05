@@ -1592,6 +1592,12 @@ export const en = {
 			viewTitle: "View {{name}}",
 		},
 		title: "Settings",
+		groups: {
+			app: "App",
+			models: "Models",
+			agent: "Agent",
+			capabilities: "Capabilities",
+		},
 	},
 	shortcuts: {
 		focus: "Focus composer",

@@ -149,7 +149,7 @@ export default function activate(host) {
 | `sidePanel.tab`    | `id`、`title`、`component`、`order?`                 | `{ cwd }`：当前会话的项目路径 |
 | `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无                            |
 
-`id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在最后。
+`id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在左栏“能力”分组的末尾（内置分节的 order 决定分组，见 `SettingsDialog.tsx` 的 `groupOf`）。
 
 已知限制：受信模块只要被任一会话加载就会注册，所以它的侧栏 tab 不会随当前会话切换。没有任何已加载会话时，设置页里不会出现扩展的分节。
 

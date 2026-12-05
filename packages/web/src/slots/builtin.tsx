@@ -72,10 +72,10 @@ export function registerBuiltinSlots(): void {
 		component: SessionTreeTab,
 	});
 
-	// Settings: orders interleave with the dialog's fixed sections (multiples of 10, see SettingsDialog).
+	// Settings: orders interleave with the dialog's fixed sections and pick the sidebar group (see SettingsDialog).
 	registerSlot("settings.section", {
 		id: "mcp",
-		order: 55,
+		order: 75,
 		owner: { extension: "builtin:mcp" },
 		icon: Plug,
 		title: (t) => t("settings.mcp.title"),

@@ -1553,6 +1553,12 @@ export const zhCN = {
 			viewTitle: "查看 {{name}}",
 		},
 		title: "设置",
+		groups: {
+			app: "应用",
+			models: "模型",
+			agent: "Agent",
+			capabilities: "能力",
+		},
 	},
 	shortcuts: {
 		focus: "聚焦输入框",

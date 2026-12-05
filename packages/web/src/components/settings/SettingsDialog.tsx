@@ -65,7 +65,10 @@ import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
-/** The dialog's own sections. Slot sections (decisions D28) sort among them by `order` (these use multiples of 10). */
+/**
+ * The dialog's own sections. Slot sections (decisions D28) sort among them by `order`, which also
+ * picks their group in the sidebar (see `groupOf`).
+ */
 type FixedSectionId =
 	| "general"
 	| "presets"
@@ -77,21 +80,38 @@ type FixedSectionId =
 	| "resources"
 	| "archived"
 	| "about";
-const FIXED_SECTIONS: { id: FixedSectionId; icon: LucideIcon; component: ComponentType }[] = [
-	{ id: "general", icon: SlidersHorizontal, component: GeneralSection },
-	{ id: "presets", icon: Blocks, component: PresetsSection },
-	{ id: "appearance", icon: Palette, component: AppearanceSection },
-	{ id: "accounts", icon: KeyRound, component: AccountsSection },
-	{ id: "plugins", icon: Store, component: PluginsSection },
-	{ id: "permissions", icon: ShieldCheck, component: PermissionsSection },
-	{ id: "extensions", icon: Puzzle, component: ExtensionsSection },
-	{ id: "resources", icon: FolderTree, component: ResourcesSection },
-	{ id: "archived", icon: Archive, component: ArchivedSection },
-	{ id: "about", icon: Info, component: AboutSection },
+const FIXED_SECTIONS: { id: FixedSectionId; order: number; icon: LucideIcon; component: ComponentType }[] = [
+	{ id: "general", order: 10, icon: SlidersHorizontal, component: GeneralSection },
+	{ id: "appearance", order: 20, icon: Palette, component: AppearanceSection },
+	{ id: "accounts", order: 30, icon: KeyRound, component: AccountsSection },
+	{ id: "plugins", order: 40, icon: Store, component: PluginsSection },
+	{ id: "presets", order: 50, icon: Blocks, component: PresetsSection },
+	{ id: "permissions", order: 60, icon: ShieldCheck, component: PermissionsSection },
+	{ id: "extensions", order: 70, icon: Puzzle, component: ExtensionsSection },
+	{ id: "resources", order: 80, icon: FolderTree, component: ResourcesSection },
+	{ id: "archived", order: 90, icon: Archive, component: ArchivedSection },
+	{ id: "about", order: 100, icon: Info, component: AboutSection },
 ];
+
+type SectionGroup = "app" | "models" | "agent" | "capabilities" | "other";
+const GROUPS: SectionGroup[] = ["app", "models", "agent", "capabilities", "other"];
+
+/**
+ * Sidebar group by `order`: app < 30 ≤ models < 50 ≤ agent < 70 ≤ capabilities < 90 ≤ other < 1000.
+ * Extension sections (1000 and up) end the capabilities group.
+ */
+function groupOf(order: number): SectionGroup {
+	if (order >= 1000) return "capabilities";
+	if (order < 30) return "app";
+	if (order < 50) return "models";
+	if (order < 70) return "agent";
+	if (order < 90) return "capabilities";
+	return "other";
+}
 
 interface ShownSection {
 	id: string;
+	group: SectionGroup;
 	icon: LucideIcon;
 	title: string;
 	description: string;
@@ -101,8 +121,9 @@ interface ShownSection {
 function useSections(): ShownSection[] {
 	const { t } = useTranslation();
 	const slots = useSlot("settings.section", "global");
-	const fixed = FIXED_SECTIONS.map((x, index) => ({
-		order: (index + 1) * 10,
+	const fixed = FIXED_SECTIONS.map((x) => ({
+		order: x.order,
+		group: groupOf(x.order),
 		id: x.id,
 		icon: x.icon,
 		title: t(`settings.${x.id}.title`),
@@ -113,13 +134,14 @@ function useSections(): ShownSection[] {
 		.filter((x) => !FIXED_SECTIONS.some((f) => f.id === (x.id as FixedSectionId)))
 		.map((x) => ({
 			order: x.order ?? 1000,
+			group: groupOf(x.order ?? 1000),
 			id: x.id,
 			icon: x.icon,
 			title: x.title(t),
 			description: x.description(t),
 			component: x.component,
 		}));
-	return [...fixed, ...added].sort((a, b) => a.order - b.order);
+	return [...fixed, ...added].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || a.order - b.order);
 }
 
 export function SettingsDialog() {
@@ -136,29 +158,42 @@ export function SettingsDialog() {
 	return (
 		<Dialog open={open} onOpenChange={(next) => !next && close()}>
 			<DialogContent className="flex h-[min(720px,88vh)] gap-0 overflow-hidden p-0 sm:max-w-4xl">
-				<nav className="flex w-52 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-3">
-					<DialogTitle className="px-2 pt-1 pb-3 text-base">{t("settings.title")}</DialogTitle>
-					{sections.map(({ id, icon: Icon, title }) => (
-						<button
-							key={id}
-							type="button"
-							onClick={() => setSection(id)}
-							aria-current={id === current?.id ? "page" : undefined}
-							className={cn(
-								"flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-								id === current?.id && "bg-background font-medium text-foreground shadow-xs hover:bg-background",
-							)}
-						>
-							<Icon className="size-4" />
-							<span className="flex-1 truncate">{title}</span>
-							{id === "plugins" && pluginUpdates > 0 && (
-								<span
-									className="size-1.5 rounded-full bg-primary"
-									title={t("settings.plugins.updatesFound", { count: pluginUpdates })}
-								/>
-							)}
-						</button>
-					))}
+				<nav className="flex w-52 shrink-0 flex-col overflow-y-auto border-r bg-muted/40 p-3">
+					<DialogTitle className="px-2 pt-1 pb-2 text-base">{t("settings.title")}</DialogTitle>
+					{GROUPS.map((group) => {
+						const items = sections.filter((x) => x.group === group);
+						if (items.length === 0) return null;
+						return (
+							<div key={group} className={cn("flex flex-col gap-0.5 pt-3", group === "other" && "mt-1 border-t")}>
+								{group !== "other" && (
+									<div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">
+										{t(`settings.groups.${group}`)}
+									</div>
+								)}
+								{items.map(({ id, icon: Icon, title }) => (
+									<button
+										key={id}
+										type="button"
+										onClick={() => setSection(id)}
+										aria-current={id === current?.id ? "page" : undefined}
+										className={cn(
+											"flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+											id === current?.id && "bg-background font-medium text-foreground shadow-xs hover:bg-background",
+										)}
+									>
+										<Icon className="size-4" />
+										<span className="flex-1 truncate">{title}</span>
+										{id === "plugins" && pluginUpdates > 0 && (
+											<span
+												className="size-1.5 rounded-full bg-primary"
+												title={t("settings.plugins.updatesFound", { count: pluginUpdates })}
+											/>
+										)}
+									</button>
+								))}
+							</div>
+						);
+					})}
 				</nav>
 				<div className="flex min-w-0 flex-1 flex-col">
 					<header className="border-b px-6 py-4 pr-12">
