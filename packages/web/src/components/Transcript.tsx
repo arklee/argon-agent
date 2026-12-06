@@ -14,7 +14,17 @@ import {
 	Sparkles,
 	TerminalSquare,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+	memo,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+} from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
 import { AnsiBlock } from "@/components/AnsiBlock";
@@ -56,7 +66,7 @@ import {
 } from "@/lib/turns";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { displayFor } from "@/tools";
+import { artifactFor, displayFor, type ToolCallRef } from "@/tools";
 
 type Tools = SessionState["tools"];
 
@@ -258,6 +268,34 @@ function RequestFailure({ message, retry }: { message?: string; retry?: () => vo
 
 function groupCalls(group: readonly ProcessSegment[]): ToolCallBlock[] {
 	return group.flatMap((segment) => (segment.type === "tools" ? segment.calls : []));
+}
+
+function toolCallBlocks(items: readonly TranscriptItem[]): Map<string, ToolCallBlock> {
+	const blocks = new Map<string, ToolCallBlock>();
+	for (const item of items) {
+		if (item.kind !== "assistant") continue;
+		for (const block of item.blocks) if (block.type === "toolCall") blocks.set(block.toolCallId, block);
+	}
+	return blocks;
+}
+
+/** Finished outputs of a process group's calls and their nested calls, in call order. */
+function ArtifactsRow({ calls, tools }: { calls: readonly ToolCallBlock[]; tools: Tools }) {
+	const children = new Map<string, ToolCallState[]>();
+	for (const tool of Object.values(tools)) {
+		if (!tool.parentToolCallId) continue;
+		const list = children.get(tool.parentToolCallId);
+		if (list) list.push(tool);
+		else children.set(tool.parentToolCallId, [tool]);
+	}
+	const shown: ReactNode[] = [];
+	const add = (call: ToolCallRef) => {
+		const artifact = artifactFor(call, tools[call.toolCallId]);
+		if (artifact) shown.push(<artifact.Artifact key={call.toolCallId} view={artifact.view} />);
+		for (const child of children.get(call.toolCallId) ?? []) add(child);
+	};
+	for (const call of calls) add(call);
+	return <div className="space-y-2">{shown}</div>;
 }
 
 /**
@@ -694,6 +732,7 @@ function rowSpacingClass(row: TranscriptRow | undefined, previous: TranscriptRow
 		if (previous.kind === "segment" && previous.segment.type === "thinking") return "pt-2";
 		return "pt-3";
 	}
+	if (row.kind === "artifacts") return "pt-3";
 	// `row.kind === "segment"`
 	if (previous.kind === "turnHeader") return "pt-2";
 	if (row.segment.type === "text" || (previous.kind === "segment" && previous.segment.type === "text")) return "pt-3";
@@ -765,6 +804,30 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		}
 		return map;
 	}, [session.sessionId]);
+	// Top-level calls with a standalone artifact (theirs or a nested call's). Rows depend on this stable key
+	// rather than on `session.tools`, so streaming tool output does not rebuild them.
+	const artifactKey = useMemo(() => {
+		const roots = new Set<string>();
+		let blocks: Map<string, ToolCallBlock> | undefined;
+		for (const tool of Object.values(session.tools)) {
+			if (tool.status !== "done" || !tool.imageCount) continue;
+			let call: ToolCallRef | undefined = tool;
+			if (!tool.parentToolCallId) {
+				blocks ??= toolCallBlocks(session.items);
+				call = blocks.get(tool.toolCallId);
+			}
+			if (!call || !artifactFor(call, tool)) continue;
+			let root = tool;
+			while (root.parentToolCallId) {
+				const parent = session.tools[root.parentToolCallId];
+				if (!parent) break;
+				root = parent;
+			}
+			roots.add(root.parentToolCallId ?? root.toolCallId);
+		}
+		return [...roots].sort().join("\n");
+	}, [session.tools, session.items]);
+	const artifactRoots = useMemo(() => new Set(artifactKey ? artifactKey.split("\n") : []), [artifactKey]);
 	const rows = useMemo(() => {
 		void openVersion;
 		const split = processFold === "collapsed";
@@ -782,8 +845,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				return last ? defaultFold(turn, processFold) : "closed";
 			},
 			split,
+			(segments) => groupCalls(segments).some((call) => artifactRoots.has(call.toolCallId)),
 		);
-	}, [items, running, pendingApprovals, openChoices, openVersion, processFold]);
+	}, [items, running, pendingApprovals, openChoices, openVersion, processFold, artifactRoots]);
 	// The fold the user just opened: its rows ease in (rows mounting as the list scrolls do not).
 	const [justOpened, setJustOpened] = useState<string>();
 	useEffect(() => {
@@ -889,6 +953,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	);
 	const renderRowContent = (row: TranscriptRow) => {
 		switch (row.kind) {
+			case "artifacts":
+				return <ArtifactsRow calls={groupCalls(row.group)} tools={rowTools(groupCalls(row.group))} />;
 			case "item":
 				// The message being sent cannot be edited until it is real.
 				return <ItemRow item={row.item} idle={idle && row.item !== sendingItem} branch={branches.get(row.item.id)} />;

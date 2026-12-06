@@ -227,10 +227,9 @@ function ImagegenPrompt({ view }: { view: ToolView }) {
 	);
 }
 
-/** The generated image stays visible below the header, like an image in a chat reply. */
+/** Progress stays in the process card; successful images render as standalone artifacts. */
 function ImagegenInline({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
-	const sessionId = useApp((s) => s.activeSessionId);
 	const tool = view.tool;
 	if (tool?.status === "running") {
 		return (
@@ -240,15 +239,19 @@ function ImagegenInline({ view }: { view: ToolView }) {
 			</div>
 		);
 	}
+	return null;
+}
+
+function ImagegenArtifact({ view }: { view: ToolView }) {
+	const sessionId = useApp((s) => s.activeSessionId);
+	const tool = view.tool;
 	if (tool?.status !== "done" || !tool.imageCount || !sessionId) return null;
-	return (
-		<div className="border-t px-3 py-2">
-			<SessionImages sessionId={sessionId} toolCallId={tool.toolCallId} count={tool.imageCount} large />
-		</div>
-	);
+	// A standalone row, like an image in a chat reply: no card frame around it.
+	return <SessionImages sessionId={sessionId} toolCallId={tool.toolCallId} count={tool.imageCount} large />;
 }
 
 registerToolRenderer("codex_imagegen", {
+	Artifact: ImagegenArtifact,
 	summary: (view) => imagegenArgs(view).prompt?.split(/\r\n?|\n/, 1)[0] ?? view.display.summary ?? "",
 	Inline: ImagegenInline,
 	Body: ({ view }) => (

@@ -169,6 +169,30 @@ describe("buildTurn", () => {
 		const rows = transcriptRows([user, assistant("a1", [text("Hello")])], false, () => "closed");
 		expect(rows.map((r) => r.kind)).toEqual(["item", "answer"]);
 	});
+
+	it("artifacts remain outside a closed process fold for historical and live turns", () => {
+		for (const running of [false, true]) {
+			const rows = transcriptRows(
+				[user, assistant("a1", [call("1"), text("Done")])],
+				running,
+				() => "closed",
+				false,
+				() => true,
+			);
+			expect(rows.map((row) => row.kind)).toEqual(["item", "turnHeader", "artifacts", "answer"]);
+		}
+	});
+
+	it("split folds keep each group's artifacts right below that group", () => {
+		const rows = transcriptRows(
+			[user, assistant("a1", [call("1"), text("Next"), call("2"), text("Done")])],
+			false,
+			() => "closed",
+			true,
+			(segments) => segments.some((s) => s.type === "tools" && s.calls.some((c) => c.toolCallId === "1")),
+		);
+		expect(rows.map((row) => row.kind)).toEqual(["item", "turnHeader", "artifacts", "segment", "turnHeader", "answer"]);
+	});
 });
 
 describe("summaries", () => {

@@ -24,6 +24,8 @@ export interface ToolView {
 }
 
 export interface ToolRenderer {
+	/** Successful output shown independently of process folding. */
+	Artifact?: ComponentType<{ view: ToolView }>;
 	/** Header line next to the title. Defaults to `display.summary`. */
 	summary?: (view: ToolView) => string;
 	/** Expanded card content. */
@@ -81,6 +83,35 @@ export function rendererFor(view: ToolView): ToolRenderer {
 	const ext = view.tool?.extensionView;
 	if (extensionViewRenderer && (ext?.call?.length || ext?.result?.length)) return extensionViewRenderer;
 	return baseRendererFor(view);
+}
+
+/** What identifies a call: its transcript block, or for a nested call its own state. */
+export type ToolCallRef = Pick<ToolCallState, "toolCallId" | "name" | "args" | "display" | "source"> & {
+	argsText?: string;
+};
+
+/**
+ * The standalone output of a finished call, shown outside process folds, with the same view the call's
+ * card resolves (source override, inferred display). Undefined while the call has nothing to show.
+ */
+export function artifactFor(
+	call: ToolCallRef,
+	tool: ToolCallState | undefined,
+): { view: ToolView; Artifact: ComponentType<{ view: ToolView }> } | undefined {
+	if (tool?.status !== "done" || !tool.imageCount) return undefined;
+	const args = tool.args ?? call.args;
+	const view: ToolView = {
+		toolCallId: call.toolCallId,
+		name: call.name,
+		source: call.source ?? tool.source,
+		display: displayFor(call.name, args, call.display ?? tool.display, call.argsText),
+		args,
+		tool,
+		children: [],
+		renderChildren: () => null,
+	};
+	const Artifact = rendererFor(view).Artifact;
+	return Artifact ? { view, Artifact } : undefined;
 }
 
 /** The backend's description, or an inferred one while the call streams or when the backend sent none. */

@@ -1,6 +1,7 @@
 import "./renderers";
 
 export {
+	artifactFor,
 	childToolsOf,
 	compactArgs,
 	displayFor,
@@ -8,6 +9,7 @@ export {
 	registerKindRenderer,
 	registerToolRenderer,
 	rendererFor,
+	type ToolCallRef,
 	type ToolRenderer,
 	type ToolView,
 } from "./registry";

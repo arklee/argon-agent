@@ -33,6 +33,8 @@ export interface Turn {
 }
 
 export type TranscriptRow =
+	/** Finished outputs (e.g. generated images) of a process group, kept visible below its fold. */
+	| { kind: "artifacts"; key: string; turn: Turn; group: ProcessSegment[] }
 	| { kind: "item"; key: string; item: TranscriptItem }
 	/**
 	 * The fold line over a group of process segments: the whole process, or with `splitAtText` the
@@ -123,6 +125,7 @@ export function transcriptRows(
 	running: boolean,
 	resolveFold: ResolveFold,
 	splitAtText = false,
+	hasArtifacts: (segments: readonly ProcessSegment[]) => boolean = () => false,
 ): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
 	let user: UserItem | undefined;
@@ -139,9 +142,17 @@ export function transcriptRows(
 		const group: AssistantItem[] = [];
 		while (items[index]?.kind === "assistant") group.push(items[index++] as AssistantItem);
 		const turn = buildTurn(group, user, running && index === items.length);
-		if (splitAtText) pushSplit(rows, turn, resolveFold);
+		if (splitAtText) pushSplit(rows, turn, resolveFold, hasArtifacts);
 		else if (turn.process.length > 0)
-			pushGroup(rows, turn, { id: turn.id, segments: turn.process, live: turn.live }, true, true, resolveFold);
+			pushGroup(
+				rows,
+				turn,
+				{ id: turn.id, segments: turn.process, live: turn.live },
+				true,
+				true,
+				resolveFold,
+				hasArtifacts,
+			);
 		if (hasAnswerRow(turn)) rows.push({ kind: "answer", key: `answer-${turn.id}`, turn });
 	}
 	return rows;
@@ -162,6 +173,21 @@ function isLoneFinishedThought(segments: readonly ProcessSegment[], live: boolea
 }
 
 function pushGroup(
+	rows: TranscriptRow[],
+	turn: Turn,
+	group: ProcessGroup,
+	first: boolean,
+	last: boolean,
+	resolveFold: ResolveFold,
+	hasArtifacts: (segments: readonly ProcessSegment[]) => boolean = () => false,
+): boolean {
+	const folded = pushFold(rows, turn, group, first, last, resolveFold);
+	if (hasArtifacts(group.segments))
+		rows.push({ kind: "artifacts", key: `artifacts-${group.id}`, turn, group: group.segments });
+	return folded;
+}
+
+function pushFold(
 	rows: TranscriptRow[],
 	turn: Turn,
 	group: ProcessGroup,
@@ -197,7 +223,12 @@ function pushGroup(
 	return true;
 }
 
-function pushSplit(rows: TranscriptRow[], turn: Turn, resolveFold: ResolveFold): void {
+function pushSplit(
+	rows: TranscriptRow[],
+	turn: Turn,
+	resolveFold: ResolveFold,
+	hasArtifacts: (segments: readonly ProcessSegment[]) => boolean,
+): void {
 	// Runs of thinking / tools, with the texts between them.
 	const parts: (ProcessSegment[] | ProcessSegment)[] = [];
 	for (const segment of turn.process) {
@@ -218,7 +249,9 @@ function pushSplit(rows: TranscriptRow[], turn: Turn, resolveFold: ResolveFold):
 		// a text after it streams.
 		const live = turn.live && last;
 		const only = part[0];
-		if (pushGroup(rows, turn, { id: only?.key ?? turn.id, segments: part, live }, first, last, resolveFold)) {
+		if (
+			pushGroup(rows, turn, { id: only?.key ?? turn.id, segments: part, live }, first, last, resolveFold, hasArtifacts)
+		) {
 			first = false;
 		}
 	});
