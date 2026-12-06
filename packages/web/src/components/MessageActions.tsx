@@ -3,10 +3,9 @@ import { Check, Copy, Pencil, RotateCcw } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { PasteChips } from "@/components/PasteChips";
+import { ComposerEditor, type ComposerEditorHandle } from "@/components/ComposerEditor";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { foldForEditing, rememberSentFold, usePastes } from "@/lib/pastes";
+import { foldForEditing, rememberSentFold } from "@/lib/pastes";
 import { cn } from "@/lib/utils";
 
 export function assistantText(blocks: AssistantBlock[]): string {
@@ -79,13 +78,13 @@ export function MessageEditor({
 	// Large blocks of the sent text fold into paste markers again, as when they were pasted.
 	const [folded] = useState(() => foldForEditing(initial));
 	const [text, setText] = useState(folded.text);
-	const textarea = useRef<HTMLTextAreaElement>(null);
-	const pastes = usePastes(text, setText, textarea, folded.pastes);
+	const editorRef = useRef<ComposerEditorHandle>(null);
 	const [sending, setSending] = useState(false);
 	const submit = async () => {
-		const value = pastes.expand(text).trim();
+		const snapshot = editorRef.current?.getSnapshot();
+		const value = (snapshot?.expanded ?? text).trim();
 		if (!value || sending) return;
-		rememberSentFold(value, text.trim(), pastes.pastes);
+		if (snapshot) rememberSentFold(value, snapshot.text.trim(), snapshot.pastes);
 		setSending(true);
 		try {
 			await onSubmit(value);
@@ -95,23 +94,25 @@ export function MessageEditor({
 	};
 	return (
 		<div className="w-full max-w-[85%] rounded-2xl border bg-background p-2 shadow-sm">
-			<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
-			<Textarea
-				ref={textarea}
-				onPaste={pastes.onPaste}
-				value={text}
-				onChange={(e) => setText(e.target.value)}
+			<ComposerEditor
+				ref={editorRef}
+				initialText={folded.text}
+				initialPastes={folded.pastes}
+				onChange={(snapshot) => setText(snapshot.text)}
 				onKeyDown={(e) => {
-					if (e.nativeEvent.isComposing) return;
 					if (e.key === "Enter" && !e.shiftKey) {
 						e.preventDefault();
 						void submit();
-					} else if (e.key === "Escape") {
+						return true;
+					}
+					if (e.key === "Escape") {
 						e.preventDefault();
 						onCancel();
+						return true;
 					}
+					return false;
 				}}
-				className="field-sizing-content max-h-64 min-h-16 resize-none border-none text-[15px] shadow-none focus-visible:ring-0"
+				className="min-h-16 px-2 py-1 text-[15px]"
 				autoFocus
 			/>
 			<div className="mt-1 flex items-center justify-between gap-2">

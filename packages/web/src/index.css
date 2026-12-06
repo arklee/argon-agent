@@ -540,3 +540,11 @@ body {
 		padding-left: calc(var(--sidebar-toggle-space) + 4px);
 	}
 }
+
+.tiptap p.is-editor-empty:first-child::before {
+	content: attr(data-placeholder);
+	float: left;
+	height: 0;
+	pointer-events: none;
+	color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+}

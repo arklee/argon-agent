@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
 	activePastes,
 	collapseLargeBlocks,
+	deleteMarkerRange,
 	expandPastes,
 	foldForEditing,
 	isLargePaste,
 	type Paste,
 	rememberSentFold,
+	snapCaretOutOfMarker,
+	stepCaretOverMarker,
 } from "./pastes";
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
@@ -68,5 +71,68 @@ describe("foldForEditing", () => {
 		const big = lines(12);
 		const { pastes } = foldForEditing(`intro\n\n${big}`);
 		expect(pastes.map((p) => p.text)).toEqual([big]);
+	});
+});
+
+describe("atomic paste markers", () => {
+	const pastes: Paste[] = [
+		{ id: 1, text: "AAA", marker: "[paste #1 +12 lines]" },
+		{ id: 2, text: "BBB", marker: "[paste #2 +15 lines]" },
+	];
+	const sample = "hi [paste #1 +12 lines] and [paste #2 +15 lines]!";
+	const m1Start = sample.indexOf("[paste #1 +12 lines]");
+	const m1End = m1Start + "[paste #1 +12 lines]".length;
+	const m2Start = sample.indexOf("[paste #2 +15 lines]");
+
+	it("deletes the whole marker on Backspace at its end or inside it", () => {
+		expect(deleteMarkerRange(sample, m1End, m1End, "Backspace", pastes)).toEqual({
+			text: "hi  and [paste #2 +15 lines]!",
+			caret: m1Start,
+		});
+		expect(deleteMarkerRange(sample, m1Start + 5, m1Start + 5, "Backspace", pastes)).toEqual({
+			text: "hi  and [paste #2 +15 lines]!",
+			caret: m1Start,
+		});
+		// Backspace right at the start of the marker deletes the preceding space normally.
+		expect(deleteMarkerRange(sample, m1Start, m1Start, "Backspace", pastes)).toBeNull();
+	});
+
+	it("deletes the whole marker on Delete at its start or inside it", () => {
+		expect(deleteMarkerRange(sample, m1Start, m1Start, "Delete", pastes)).toEqual({
+			text: "hi  and [paste #2 +15 lines]!",
+			caret: m1Start,
+		});
+		expect(deleteMarkerRange(sample, m1Start + 5, m1Start + 5, "Delete", pastes)).toEqual({
+			text: "hi  and [paste #2 +15 lines]!",
+			caret: m1Start,
+		});
+		// Delete right at the end of the marker deletes the following space normally.
+		expect(deleteMarkerRange(sample, m1End, m1End, "Delete", pastes)).toBeNull();
+	});
+
+	it("expands a selection that partially overlaps markers", () => {
+		expect(deleteMarkerRange(sample, m1Start + 4, m2Start + 3, "Backspace", pastes)).toEqual({
+			text: "hi !",
+			caret: m1Start,
+		});
+		// Selection wholly outside markers leaves normal deletion to the browser.
+		expect(deleteMarkerRange(sample, 0, 2, "Backspace", pastes)).toBeNull();
+		// Selection already covering the exact marker needs no expansion.
+		expect(deleteMarkerRange(sample, m1Start, m1End, "Backspace", pastes)).toBeNull();
+	});
+
+	it("snaps a caret placed inside a marker to the closer boundary", () => {
+		expect(snapCaretOutOfMarker(sample, m1Start + 2, pastes)).toBe(m1Start);
+		expect(snapCaretOutOfMarker(sample, m1End - 2, pastes)).toBe(m1End);
+		expect(snapCaretOutOfMarker(sample, m1Start, pastes)).toBe(m1Start);
+		expect(snapCaretOutOfMarker(sample, m1End, pastes)).toBe(m1End);
+		expect(snapCaretOutOfMarker(sample, 1, pastes)).toBe(1);
+	});
+
+	it("steps the caret over a marker in one arrow press", () => {
+		expect(stepCaretOverMarker(sample, m1End, "left", pastes)).toBe(m1Start);
+		expect(stepCaretOverMarker(sample, m1Start, "left", pastes)).toBeNull();
+		expect(stepCaretOverMarker(sample, m1Start, "right", pastes)).toBe(m1End);
+		expect(stepCaretOverMarker(sample, m1End, "right", pastes)).toBeNull();
 	});
 });

@@ -45,6 +45,90 @@ export function expandPastes(text: string, pastes: readonly Paste[]): string {
 	return out;
 }
 
+export interface MarkerRange {
+	start: number;
+	end: number;
+	paste: Paste;
+}
+
+/** Find the first occurrence of each paste's marker in `text`, sorted by start offset. */
+export function findMarkerRanges(text: string, pastes: readonly Paste[]): MarkerRange[] {
+	const ranges: MarkerRange[] = [];
+	for (const paste of pastes) {
+		const start = text.indexOf(paste.marker);
+		if (start >= 0) {
+			ranges.push({ start, end: start + paste.marker.length, paste });
+		}
+	}
+	ranges.sort((a, b) => a.start - b.start);
+	return ranges;
+}
+
+/**
+ * Compute the result of Backspace or Delete when the caret or selection touches a paste marker.
+ * Returns `null` when normal browser editing should proceed.
+ */
+export function deleteMarkerRange(
+	text: string,
+	start: number,
+	end: number,
+	key: "Backspace" | "Delete",
+	pastes: readonly Paste[],
+): { text: string; caret: number } | null {
+	const ranges = findMarkerRanges(text, pastes);
+	if (ranges.length === 0) return null;
+
+	if (start === end) {
+		const hit =
+			key === "Backspace"
+				? ranges.find((r) => start > r.start && start <= r.end)
+				: ranges.find((r) => start >= r.start && start < r.end);
+		if (!hit) return null;
+		return {
+			text: text.slice(0, hit.start) + text.slice(hit.end),
+			caret: hit.start,
+		};
+	}
+
+	let delStart = start;
+	let delEnd = end;
+	for (const r of ranges) {
+		if (r.start < end && r.end > start) {
+			if (r.start < delStart) delStart = r.start;
+			if (r.end > delEnd) delEnd = r.end;
+		}
+	}
+	if (delStart === start && delEnd === end) return null;
+	return {
+		text: text.slice(0, delStart) + text.slice(delEnd),
+		caret: delStart,
+	};
+}
+
+/** If `pos` lies strictly inside a marker, snap it to the closer boundary. */
+export function snapCaretOutOfMarker(text: string, pos: number, pastes: readonly Paste[]): number {
+	for (const r of findMarkerRanges(text, pastes)) {
+		if (pos > r.start && pos < r.end) {
+			return pos - r.start < r.end - pos ? r.start : r.end;
+		}
+	}
+	return pos;
+}
+
+/** Move the caret across an adjacent marker in one step on ArrowLeft / ArrowRight, or `null` if not at a marker. */
+export function stepCaretOverMarker(
+	text: string,
+	pos: number,
+	direction: "left" | "right",
+	pastes: readonly Paste[],
+): number | null {
+	for (const r of findMarkerRanges(text, pastes)) {
+		if (direction === "left" && pos > r.start && pos <= r.end) return r.start;
+		if (direction === "right" && pos >= r.start && pos < r.end) return r.end;
+	}
+	return null;
+}
+
 /**
  * Fold the large blocks of an existing text again (editing a sent message, a restored queue, a fork):
  * fenced code blocks and blank-line separated paragraphs that pass the paste thresholds become pastes.
@@ -153,10 +237,61 @@ export function usePastes(
 		[text, setText],
 	);
 
+	const onKeyDown = useCallback(
+		(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+			if (e.nativeEvent.isComposing || active.length === 0) return false;
+			const el = e.currentTarget;
+
+			if ((e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey) {
+				const result = deleteMarkerRange(text, el.selectionStart, el.selectionEnd, e.key, active);
+				if (!result) return false;
+				e.preventDefault();
+				setText(() => result.text);
+				requestAnimationFrame(() => {
+					textarea.current?.setSelectionRange(result.caret, result.caret);
+				});
+				return true;
+			}
+
+			if (
+				(e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+				!e.shiftKey &&
+				!e.metaKey &&
+				!e.ctrlKey &&
+				!e.altKey &&
+				el.selectionStart === el.selectionEnd
+			) {
+				const next = stepCaretOverMarker(text, el.selectionStart, e.key === "ArrowLeft" ? "left" : "right", active);
+				if (next === null) return false;
+				e.preventDefault();
+				el.setSelectionRange(next, next);
+				return true;
+			}
+
+			return false;
+		},
+		[active, setText, text, textarea],
+	);
+
+	const onSelect = useCallback(
+		(e: React.SyntheticEvent<HTMLTextAreaElement>) => {
+			if (active.length === 0) return;
+			const el = e.currentTarget;
+			if (el.selectionStart !== el.selectionEnd) return;
+			const snapped = snapCaretOutOfMarker(text, el.selectionStart, active);
+			if (snapped !== el.selectionStart) {
+				el.setSelectionRange(snapped, snapped);
+			}
+		},
+		[active, text],
+	);
+
 	return {
 		/** Pastes whose marker is in the text, for the cards and the draft. */
 		pastes: active,
 		onPaste,
+		onKeyDown,
+		onSelect,
 		remove,
 		replaceText,
 		expand: useCallback((value: string) => expandPastes(value, active), [active]),

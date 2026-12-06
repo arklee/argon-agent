@@ -5,20 +5,26 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { AttachmentStrip, useAttachments } from "@/components/Attachments";
+import { ComposerEditor, type ComposerEditorHandle } from "@/components/ComposerEditor";
 import { ContextMeter } from "@/components/ContextMeter";
 import { DictationButton } from "@/components/DictationButton";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
 import { hasMcpPanel } from "@/components/McpPanel";
-import { PasteChips } from "@/components/PasteChips";
 import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
 import { onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
-import { serializePromptWithFiles, toPersistedFileAttachment } from "@/lib/file-attachments";
+import {
+	type FileAttachment,
+	fileReference,
+	hydrateFileAttachment,
+	serializePromptWithFiles,
+	toPersistedFileAttachment,
+} from "@/lib/file-attachments";
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
-import { rememberSentFold, usePastes } from "@/lib/pastes";
+import { collapseLargeBlocks, expandPastes, type Paste, rememberSentFold } from "@/lib/pastes";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
@@ -31,7 +37,18 @@ export function Composer({ session }: { session: SessionState }) {
 	const environmentId = useApp((s) => s.environment?.id);
 	const storedDraftKey = draftKey(session);
 	const [initialDraft] = useState(() => loadDraft(environmentId, storedDraftKey));
+	const [initialInlineFiles] = useState<FileAttachment[]>(() =>
+		initialDraft.files
+			.filter((f) => initialDraft.text.includes(fileReference(f.ref, f.isDir)))
+			.map(hydrateFileAttachment),
+	);
+	const [initialStripFiles] = useState(() =>
+		initialDraft.files.filter((f) => !initialDraft.text.includes(fileReference(f.ref, f.isDir))),
+	);
 	const [text, setText] = useState(initialDraft.text);
+	const [pastes, setPastes] = useState<Paste[]>(initialDraft.pastes);
+	const [inlineFiles, setInlineFiles] = useState<FileAttachment[]>(initialInlineFiles);
+	const [expandedText, setExpandedText] = useState(() => expandPastes(initialDraft.text, initialDraft.pastes));
 	const [sending, setSending] = useState(false);
 	const [promoting, setPromoting] = useState(false);
 	// Disconnected, or reconnected but this session is still catching up: no writes yet.
@@ -44,67 +61,45 @@ export function Composer({ session }: { session: SessionState }) {
 	const compact = useApp((s) => s.compact);
 	const renameSession = useApp((s) => s.renameSession);
 	const createSession = useApp((s) => s.createSession);
-	const ref = useRef<HTMLTextAreaElement>(null);
+	const editorRef = useRef<ComposerEditorHandle>(null);
 	const [cursor, setCursor] = useState(0);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const [dragging, setDragging] = useState(false);
 	// Inserts at the caret (uploads add @path references there).
 	const insertText = useCallback((insert: string) => {
-		const el = ref.current;
-		setText((current) => {
-			const at = el ? el.selectionStart : current.length;
-			const before = current.slice(0, at);
-			const spacer = before && !/\s$/.test(before) ? " " : "";
-			return before + spacer + insert + current.slice(at);
-		});
+		editorRef.current?.insertText(insert, { spacer: true });
 	}, []);
 	// Dictated text goes in at the caret. A space separates it from adjacent Latin words, but not from CJK text.
-	const pendingCaretRef = useRef<number | null>(null);
-	useEffect(() => {
-		const caret = pendingCaretRef.current;
-		if (caret === null) return;
-		pendingCaretRef.current = null;
-		const el = ref.current;
-		if (!el) return;
-		el.focus();
-		el.setSelectionRange(caret, caret);
-	});
 	const insertTranscript = useCallback((insert: string) => {
-		const el = ref.current;
-		setText((current) => {
-			const start = el ? el.selectionStart : current.length;
-			const end = el ? el.selectionEnd : current.length;
-			const before = current.slice(0, start);
-			const after = current.slice(end);
-			const latin = /[A-Za-z0-9]/;
-			const lead = latin.test(before.at(-1) ?? "") && latin.test(insert[0] ?? "") ? " " : "";
-			const trail = latin.test(after[0] ?? "") && latin.test(insert.at(-1) ?? "") ? " " : "";
-			pendingCaretRef.current = start + lead.length + insert.length;
-			return before + lead + insert + trail + after;
-		});
+		editorRef.current?.insertText(insert, { latinSpacing: true });
 	}, []);
-	const attachments = useAttachments({ initialFiles: initialDraft.files });
-	const pastes = usePastes(text, setText, ref, initialDraft.pastes);
+	const attachments = useAttachments({
+		initialFiles: initialStripFiles,
+		onFileReady: (file) => {
+			editorRef.current?.insertFile(file);
+			return true;
+		},
+	});
 	// Persist unsent text, folded pastes, and ready file attachments (debounced; flushed on unmount/key change).
 	const latest = useRef({
 		environmentId,
 		key: storedDraftKey,
 		text,
-		pastes: pastes.pastes,
-		files: attachments.readyFiles,
+		pastes,
+		files: [...attachments.readyFiles, ...inlineFiles],
 	});
 	latest.current = {
 		environmentId,
 		key: storedDraftKey,
 		text,
-		pastes: pastes.pastes,
-		files: attachments.readyFiles,
+		pastes,
+		files: [...attachments.readyFiles, ...inlineFiles],
 	};
 	useEffect(() => {
-		const persistedFiles = attachments.readyFiles.map(toPersistedFileAttachment);
-		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text, pastes.pastes, persistedFiles), 300);
+		const persistedFiles = [...attachments.readyFiles, ...inlineFiles].map(toPersistedFileAttachment);
+		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text, pastes, persistedFiles), 300);
 		return () => clearTimeout(timer);
-	}, [environmentId, storedDraftKey, text, pastes.pastes, attachments.readyFiles]);
+	}, [environmentId, storedDraftKey, text, pastes, attachments.readyFiles, inlineFiles]);
 	useEffect(() => {
 		const flush = () =>
 			saveDraft(
@@ -122,16 +117,16 @@ export function Composer({ session }: { session: SessionState }) {
 	}, []);
 	// Text handed over by the store (a fork's message): its large blocks fold like pastes.
 	const draft = useApp((s) => s.composerDrafts[session.sessionId]);
-	const replaceText = pastes.replaceText;
 	useEffect(() => {
 		if (draft === undefined) return;
-		replaceText(() => draft);
+		const folded = collapseLargeBlocks(draft, 1);
+		editorRef.current?.replaceContent(folded.text, folded.pastes);
 		useApp.setState((s) => {
 			const composerDrafts = { ...s.composerDrafts };
 			delete composerDrafts[session.sessionId];
 			return { composerDrafts };
 		});
-	}, [session.sessionId, draft, replaceText]);
+	}, [session.sessionId, draft]);
 	// Extension writes (pi's setEditorText / pasteToEditor). A paste goes in verbatim at the caret, replacing the
 	// selection: no spacer, which would break CJK text.
 	const writes = useApp((s) => s.editorWrites[session.sessionId]);
@@ -142,34 +137,20 @@ export function Composer({ session }: { session: SessionState }) {
 			delete editorWrites[session.sessionId];
 			return { editorWrites };
 		});
-		const el = ref.current;
-		const focused = el !== null && document.activeElement === el;
-		let next = text;
-		let caret: number | undefined;
 		for (const write of writes) {
 			if (write.op === "set") {
-				next = write.text;
-				caret = undefined;
-				continue;
+				const folded = collapseLargeBlocks(write.text, 1);
+				editorRef.current?.replaceContent(folded.text, folded.pastes);
+			} else {
+				editorRef.current?.insertText(write.text);
 			}
-			const start = caret ?? (focused ? el.selectionStart : next.length);
-			const end = caret ?? (focused ? el.selectionEnd : next.length);
-			next = next.slice(0, start) + write.text + next.slice(end);
-			caret = start + write.text.length;
 		}
-		// Large blocks fold like pastes; the caret then falls back to the end.
-		replaceText(() => next);
 		requestAnimationFrame(() => {
-			const node = ref.current;
-			if (!node) return;
-			node.focus();
-			const at = caret ?? node.value.length;
-			node.setSelectionRange(at, at);
+			editorRef.current?.focus();
 		});
-	}, [session.sessionId, writes, text, replaceText]);
+	}, [session.sessionId, writes]);
 	// The backend keeps the latest draft for extensions' getEditorText.
 	const reportEditorText = useApp((s) => s.reportEditorText);
-	const expandedText = pastes.expand(text);
 	useEffect(() => {
 		const timer = setTimeout(() => reportEditorText(session.sessionId, expandedText), 150);
 		return () => clearTimeout(timer);
@@ -178,7 +159,7 @@ export function Composer({ session }: { session: SessionState }) {
 		() =>
 			onComposerInsert((insert) => {
 				insertText(insert);
-				ref.current?.focus();
+				editorRef.current?.focus();
 			}),
 		[insertText],
 	);
@@ -193,12 +174,9 @@ export function Composer({ session }: { session: SessionState }) {
 	}, [suggestions.length, text]);
 
 	const pick = (suggestion: Suggestion) => {
-		const caret = suggestion.cursor ?? suggestion.apply.length;
-		setText(suggestion.apply);
-		setCursor(caret);
+		editorRef.current?.replaceContent(suggestion.apply);
 		requestAnimationFrame(() => {
-			ref.current?.focus();
-			ref.current?.setSelectionRange(caret, caret);
+			editorRef.current?.focus();
 		});
 	};
 	const running = session.status === "running";
@@ -215,7 +193,8 @@ export function Composer({ session }: { session: SessionState }) {
 
 	const submit = async (behavior?: "steer" | "followUp") => {
 		// Markers of folded pastes become the pasted text again: the model sees the original.
-		const expanded = pastes.expand(text).trim();
+		const snapshot = editorRef.current?.getSnapshot() ?? { text, expanded: expandedText, pastes, files: inlineFiles };
+		const expanded = snapshot.expanded.trim();
 		const value = serializePromptWithFiles(expanded, attachments.readyFiles);
 		const images = attachments.images;
 		const hasAttachments = images.length > 0 || attachments.readyFiles.length > 0;
@@ -223,7 +202,7 @@ export function Composer({ session }: { session: SessionState }) {
 		// The GUI has a real MCP manager; pi would only print a text status for a bare /mcp.
 		if (!hasAttachments && value === "/mcp" && hasMcpPanel(session.mcp)) {
 			setMcpPanelOpen(true);
-			setText("");
+			editorRef.current?.clear();
 			return;
 		}
 		const builtin = hasAttachments ? undefined : matchBuiltin(value, extensionNames);
@@ -232,7 +211,7 @@ export function Composer({ session }: { session: SessionState }) {
 			return;
 		}
 		if (builtin?.kind === "argon") {
-			setText("");
+			editorRef.current?.clear();
 			if (builtin.name === "compact") void compact(builtin.argument);
 			else if (builtin.name === "name") {
 				if (builtin.argument) void renameSession(builtin.argument);
@@ -242,7 +221,7 @@ export function Composer({ session }: { session: SessionState }) {
 		}
 		setSending(true);
 		// The message shows in the transcript at once, so it leaves the composer at once too.
-		setText("");
+		editorRef.current?.clear();
 		// Clear now: sending gives a new session its path, which changes the draft key before the debounce runs.
 		saveDraft(environmentId, storedDraftKey, "", [], []);
 		try {
@@ -252,14 +231,15 @@ export function Composer({ session }: { session: SessionState }) {
 				images.map(({ mimeType, data }) => ({ mimeType, data })),
 			);
 			attachments.clear();
-			rememberSentFold(expanded, text.trim(), pastes.pastes);
-			pastes.clear();
+			rememberSentFold(expanded, snapshot.text.trim(), snapshot.pastes);
 		} catch {
 			// toast shown by the store; put the text back (unless something new was typed) so nothing is lost
-			setText((current) => current || text);
+			if (!editorRef.current?.getSnapshot().text) {
+				editorRef.current?.replaceContent(snapshot.text, snapshot.pastes, snapshot.files);
+			}
 		} finally {
 			setSending(false);
-			ref.current?.focus();
+			editorRef.current?.focus();
 		}
 	};
 
@@ -313,8 +293,10 @@ export function Composer({ session }: { session: SessionState }) {
 							onClick={async () => {
 								const restored = await clearQueue();
 								if (restored.length === 0) return;
-								pastes.replaceText((current) => [...restored, current.trim()].filter(Boolean).join("\n\n"));
-								ref.current?.focus();
+								const combined = [...restored, text.trim()].filter(Boolean).join("\n\n");
+								const folded = collapseLargeBlocks(combined, 1);
+								editorRef.current?.replaceContent(folded.text, folded.pastes);
+								editorRef.current?.focus();
 							}}
 						>
 							<Pencil />
@@ -352,7 +334,7 @@ export function Composer({ session }: { session: SessionState }) {
 						if (dragged) {
 							e.preventDefault();
 							setDragging(false);
-							ref.current?.focus();
+							editorRef.current?.focus();
 							void attachments.addBackendPath(dragged);
 							return;
 						}
@@ -362,7 +344,6 @@ export function Composer({ session }: { session: SessionState }) {
 						void attachments.addFiles([...e.dataTransfer.files]);
 					}}
 				>
-					<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
 					<AttachmentStrip
 						images={attachments.images}
 						files={attachments.files}
@@ -385,27 +366,27 @@ export function Composer({ session }: { session: SessionState }) {
 							e.target.value = "";
 						}}
 					/>
-					<textarea
+					<ComposerEditor
 						id="argon-composer"
-						onPaste={(e) => {
-							const files = [...e.clipboardData.files];
-							if (files.length === 0) {
-								pastes.onPaste(e);
-								return;
-							}
-							e.preventDefault();
-							void attachments.addFiles(files);
+						ref={editorRef}
+						initialText={initialDraft.text}
+						initialPastes={initialDraft.pastes}
+						initialFiles={initialInlineFiles}
+						placeholder={
+							running ? t("composer.queueFollowUp", { shortcut: shortcutLabels.steer }) : t("composer.placeholder")
+						}
+						className="px-4 pt-4 pb-1.5 font-(family-name:--content-font) text-(length:--content-font-size) leading-relaxed"
+						autoFocus
+						onPasteFiles={(files) => void attachments.addFiles(files)}
+						onChange={(snapshot) => {
+							setText(snapshot.text);
+							setExpandedText(snapshot.expanded);
+							setPastes(snapshot.pastes);
+							setInlineFiles(snapshot.files);
+							setCursor(snapshot.cursor);
 						}}
-						ref={ref}
-						value={text}
-						onChange={(e) => {
-							setText(e.target.value);
-							setCursor(e.target.selectionStart);
-						}}
-						onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+						onCursorChange={setCursor}
 						onKeyDown={(e) => {
-							// Never act while an IME composition is active (Chinese/Japanese input).
-							if (e.nativeEvent.isComposing) return;
 							if (suggestions.length > 0) {
 								const current = suggestions[Math.min(activeIndex, suggestions.length - 1)];
 								if (!e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -413,12 +394,12 @@ export function Composer({ session }: { session: SessionState }) {
 									const step = e.key === "ArrowDown" ? 1 : -1;
 									setActiveIndex((i) => (i + step + suggestions.length) % suggestions.length);
 									setNavigated(true);
-									return;
+									return true;
 								}
 								if (e.key === "Escape") {
 									e.preventDefault();
 									dismiss();
-									return;
+									return true;
 								}
 								// Tab always accepts. Enter accepts a command name (unless already typed in full), but an
 								// argument only after the user picked one, so "/cmd ⏎" still sends "/cmd".
@@ -429,20 +410,16 @@ export function Composer({ session }: { session: SessionState }) {
 								if (current && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && enterAccepts))) {
 									e.preventDefault();
 									pick(current);
-									return;
+									return true;
 								}
 							}
 							if (e.key === "Enter" && !e.shiftKey) {
 								e.preventDefault();
 								void submit(e.altKey ? "steer" : "followUp");
+								return true;
 							}
+							return false;
 						}}
-						rows={1}
-						placeholder={
-							running ? t("composer.queueFollowUp", { shortcut: shortcutLabels.steer }) : t("composer.placeholder")
-						}
-						className="field-sizing-content max-h-64 min-h-14 w-full resize-none bg-transparent px-4 pt-4 pb-1.5 font-(family-name:--content-font) text-(length:--content-font-size) leading-relaxed outline-none placeholder:text-muted-foreground/70"
-						autoFocus
 					/>
 					<div className="@container/toolbar flex items-center gap-2 px-2.5 pt-0.5 pb-2.5">
 						<div className="flex shrink-0 items-center gap-0.5">
