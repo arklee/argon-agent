@@ -82,7 +82,7 @@ jobs:
           set -euo pipefail
           options=(--prerelease)
           shopt -s nullglob
-          assets=(artifacts/*.exe artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest*.yml artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
+          assets=(artifacts/*.AppImage artifacts/*.deb artifacts/*.pkg.tar.zst artifacts/*.exe artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest*.yml artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
           tag_notes="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")"
           if [[ -n "${tag_notes//[[:space:]]/}" ]]; then
             options+=(--notes "$tag_notes")
@@ -107,6 +107,6 @@ jobs:
             exit 0
           fi
           shopt -s nullglob
-          assets=(artifacts/*.exe artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest*.yml artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
+          assets=(artifacts/*.AppImage artifacts/*.deb artifacts/*.pkg.tar.zst artifacts/*.exe artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest*.yml artifacts/*.tar.gz artifacts/argon-runtime-manifest.json artifacts/*.sig)
           notes="$(gh release view "$TAG" --json body --jq .body || true)"
           node scripts/cnb-release.mjs --tag "$TAG" --notes "$notes" --assets "${assets[@]}"

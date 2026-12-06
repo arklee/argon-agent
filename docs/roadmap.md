@@ -90,6 +90,9 @@
 - [ ] 原生能力：系统通知（任务完成、等待审批）、全局快捷键、在 Finder / 编辑器中打开
 - [ ] 多窗口
 - [ ] 自动更新、代码签名和公证（macOS / Windows）
+- [ ] Linux 桌面第一版（D40）：AppImage / deb / pacman 打包与 CI、deb / pacman 声明系统依赖、AppImage 自动更新、"使用系统标题栏"设置与应用内窗口按钮、SNI 托盘检测与"关闭窗口后保留在后台"、Wayland 输入法
+- [ ] Linux 实机验收：Ubuntu 24.04 GNOME（含 AppImage 的 userns 问题）、KDE Plasma（X11 / Wayland）、Arch；fcitx5 中文输入、麦克风、SSH 密码存储（无 keyring 时）
+- [ ] Linux 后续：arm64、rpm、AUR、Flatpak
 - [ ] 缩减安装包体积：当前全部运行时依赖解包，缩减时需保留 worker、WASM、动态扩展及子进程路径兼容性
 
 ## 远程与 server 模式
@@ -121,7 +124,7 @@
 - [ ] OAuth：device code 登录；其他 provider、MCP 真实 OAuth 服务器、magpie 插件逐个验收（OpenAI Codex 浏览器 OAuth 已在本机和 SSH 通过）
 - [ ] 桌面异常恢复：真实运行中 backend 崩溃、连续启动失败、退出超时；启动失败后的原生错误提示与重试入口
 - [ ] Windows：中文/空格路径、Git Bash 工具审批、OAuth 回调、MCP 子进程退出、安装/卸载、托盘点击切换、关机/注销时不阻塞（`session-end`）；标题栏覆盖、DPI 缩放和系统贴靠；Magpie 插件安装与运行；Windows CI
-- [ ] Linux 桌面打包；Linux / Windows 上的终端（PTY）与打包后的桌面应用
+- [ ] Windows 上的终端（PTY）与打包后的桌面应用
 - [ ] 受限环境下 `fs.watch` 报 EMFILE 时 Git 面板靠轮询兜底
 
 ## 技术债与已知问题

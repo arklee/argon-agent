@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Welcome } from "@/components/Welcome";
+import { WindowControls } from "@/components/WindowControls";
 import { WslConnectionsDialog } from "@/components/WslConnectionsDialog";
 import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } from "@/lib/connection";
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
@@ -37,6 +38,7 @@ export function App() {
 	return (
 		<TooltipProvider delayDuration={300}>
 			<div className="window-drag-strip" aria-hidden="true" />
+			<WindowControls />
 			<RenderBoundary fallback={(error) => <AppCrashFallback error={error} />}>
 				<Shell />
 			</RenderBoundary>

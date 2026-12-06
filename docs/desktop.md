@@ -44,7 +44,7 @@ ARGON_DEV_REMOTE_SOCKET=<socket> ARGON_DEV_REMOTE_TOKEN=<token> npm run dev:desk
 
 `<socket>` 可用 `defaultSocketPath`（`backend/src/remote/paths.ts`）求得。打包版忽略这两个变量。不需要 Electron 时用 `npm run dev:remote`（浏览器经网关连 socket backend，`ARGON_REMOTE_THROTTLE_KBPS` 模拟慢链路）。
 
-后端崩溃最多重启三次，复用原端口和 token；web 通过既有离线提示和重连逻辑恢复。正在执行的任务不能恢复。退出时发消息等待 backend 关闭服务并 dispose 会话，十秒后强制终止兜底。应用退出还有同步 kill 兜底。macOS / Windows 关闭窗口时隐藏到托盘，renderer 和后端任务继续运行；托盘退出及 macOS Cmd+Q / Dock 退出仍会真正退出。Linux 关闭最后一个窗口即退出应用。
+后端崩溃最多重启三次，复用原端口和 token；web 通过既有离线提示和重连逻辑恢复。正在执行的任务不能恢复。退出时发消息等待 backend 关闭服务并 dispose 会话，十秒后强制终止兜底。应用退出还有同步 kill 兜底。macOS / Windows 关闭窗口时隐藏到托盘，renderer 和后端任务继续运行；托盘退出及 macOS Cmd+Q / Dock 退出仍会真正退出。Linux 启动时检测 StatusNotifierItem 托盘主机：可用时与 macOS / Windows 一致，不可用时关闭最后一个窗口即退出；“关闭窗口后保留在后台”可手动覆盖（D40）。
 
 ## 打包布局与验证
 
@@ -129,7 +129,7 @@ git push origin v0.1.1
 
 ## 集成窗口按钮
 
-macOS 和 Windows 使用 `titleBarStyle: hidden`，去掉独立系统标题栏。macOS 红黄绿按钮位于侧栏顶行，左侧预留 88px；Windows 用 `titleBarOverlay` 保留系统窗口按钮，颜色跟随系统主题，右侧按 Window Controls Overlay 的安全区留白。窄窗口下工具栏可横向滚动，不进入系统按钮区域。Linux 暂保留标准窗口边框。
+macOS 和 Windows 使用 `titleBarStyle: hidden`，去掉独立系统标题栏。macOS 红黄绿按钮位于侧栏顶行，左侧预留 88px；Windows 用 `titleBarOverlay` 保留系统窗口按钮，颜色跟随系统主题，右侧按 Window Controls Overlay 的安全区留白。窄窗口下工具栏可横向滚动，不进入系统按钮区域。Linux 默认使用系统标题栏；在“设置 → 通用”关闭“使用系统标题栏”后改为无边框窗口，最小化 / 最大化 / 关闭按钮由 web 端绘制在右侧（D40）。
 
 main 通过页面查询参数 `windowChrome` 传递纯显示提示，不暴露原生能力。普通浏览器没有该参数，布局保持原样。顶栏使用 CSS 拖拽区域，按钮、链接和输入框标记 no-drag；连接页顶部也保留拖拽带。实现参考 [Electron 自定义标题栏](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar)。
 
@@ -171,3 +171,7 @@ npmmirror 两个入口已检查 Windows x64 baseline 1.4.2 文件的 HEAD 可访
 不代表所有版本和平台均可用，也不代表已验证 Windows 运行。
 实现依赖 magpie-pi ≥ 0.3.2 的嵌入接口 `prepareBun` / `bunReady` / `findBun`（`backend/src/magpie-host.ts`）。
 Windows 上需要 ≥ 0.3.3：更早的版本启动插件宿主时会弹出一个控制台窗口。
+
+## Linux
+
+设计见 D40。安装包：AppImage（内置 rg / fd，electron-updater 原地更新）、deb 和 pacman（`.pkg.tar.zst`，rg / fd、git、ssh 作为系统依赖，更新走“下载安装包”）。三种包分开打，打包时通过 `extraMetadata.argonLinuxPackage` 写入包类型。Wayland 会话默认开启 `--enable-wayland-ime`。Ubuntu 24.04+ 上 AppImage 可能因 AppArmor 限制非特权 userns 而无法启动 Chromium 沙箱，此时建议安装 deb；不默认加 `--no-sandbox`。

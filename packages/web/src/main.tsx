@@ -9,7 +9,8 @@ import "./index.css";
 
 // Presentation-only hint from the desktop shell; grants no native capabilities.
 const windowChrome = new URLSearchParams(window.location.search).get("windowChrome");
-if (windowChrome === "darwin" || windowChrome === "win32") document.documentElement.dataset.windowChrome = windowChrome;
+if (windowChrome === "darwin" || windowChrome === "win32" || windowChrome === "linux")
+	document.documentElement.dataset.windowChrome = windowChrome;
 // macOS keeps its native overlay scrollbars; other platforms get the slim styled ones from index.css.
 const platform =
 	(navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;

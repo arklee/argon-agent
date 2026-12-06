@@ -8,6 +8,8 @@ import type { DesktopReleaseSource, DesktopUpdateState } from "@argon/shared";
 import { updateAvailable } from "./runtime/model.ts";
 import { RELEASE_DOWNLOAD_BASE } from "./runtime/package.ts";
 
+export type LinuxPackageKind = "appimage" | "deb" | "pacman";
+
 export interface UpdatePreferences {
 	autoCheck: boolean;
 	source: DesktopReleaseSource;
@@ -105,17 +107,20 @@ export function expectedInstallerName(
 	version: string,
 	platform: NodeJS.Platform = process.platform,
 	arch: string = process.arch,
+	linuxPackage: LinuxPackageKind = "appimage",
 ): string | undefined {
 	if (platform === "darwin") return `Argon-${version}-mac-${arch}.dmg`;
 	if (platform === "win32") return `Argon-${version}-win-${arch}.exe`;
-	if (platform === "linux") return `Argon-${version}-linux-${arch}.AppImage`;
+	if (platform === "linux")
+		return `Argon-${version}-linux-${arch}.${linuxPackage === "deb" ? "deb" : linuxPackage === "pacman" ? "pkg.tar.zst" : "AppImage"}`;
 	return undefined;
 }
 
-function installerSuffix(platform: NodeJS.Platform, arch: string): string | undefined {
+function installerSuffix(platform: NodeJS.Platform, arch: string, linuxPackage: LinuxPackageKind): string | undefined {
 	if (platform === "darwin") return `-mac-${arch}.dmg`;
 	if (platform === "win32") return `-win-${arch}.exe`;
-	if (platform === "linux") return `-linux-${arch}.AppImage`;
+	if (platform === "linux")
+		return `-linux-${arch}.${linuxPackage === "deb" ? "deb" : linuxPackage === "pacman" ? "pkg.tar.zst" : "AppImage"}`;
 	return undefined;
 }
 
@@ -138,6 +143,7 @@ export function parseReleasePayload(
 	source: DesktopReleaseSource,
 	platform: NodeJS.Platform = process.platform,
 	arch: string = process.arch,
+	linuxPackage: LinuxPackageKind = "appimage",
 ): ParsedRelease | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	const release = raw as RawRelease;
@@ -147,8 +153,8 @@ export function parseReleasePayload(
 	const version = tag.startsWith("v") ? tag.slice(1) : tag;
 	if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) return undefined;
 
-	const expectedName = expectedInstallerName(version, platform, arch);
-	const suffix = installerSuffix(platform, arch);
+	const expectedName = expectedInstallerName(version, platform, arch, linuxPackage);
+	const suffix = installerSuffix(platform, arch, linuxPackage);
 	const assets = Array.isArray(release.assets) ? (release.assets as RawReleaseAsset[]) : [];
 	const matched = assets.find((item) => {
 		if (!item || typeof item.name !== "string") return false;
@@ -223,6 +229,7 @@ export async function createUpdateManager(options: {
 	locale?: string;
 	platform?: NodeJS.Platform;
 	arch?: string;
+	linuxPackage?: LinuxPackageKind;
 	readOnlyLocation?: boolean;
 	nativeUpdater?: NativeAutoUpdater;
 	fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -274,13 +281,13 @@ export async function createUpdateManager(options: {
 			if (!Array.isArray(list)) return undefined;
 			for (const entry of list) {
 				if (entry && typeof entry === "object" && (entry as RawRelease).prerelease === true) continue;
-				const parsed = parseReleasePayload(entry, source, platform, arch);
+				const parsed = parseReleasePayload(entry, source, platform, arch, options.linuxPackage);
 				if (parsed) return parsed;
 			}
 			return undefined;
 		}
 		if (!response.ok) throw new Error(`Update check failed (${response.status})`);
-		return parseReleasePayload(await response.json(), source, platform, arch);
+		return parseReleasePayload(await response.json(), source, platform, arch, options.linuxPackage);
 	}
 
 	async function check(): Promise<DesktopUpdateState> {
@@ -312,7 +319,12 @@ export async function createUpdateManager(options: {
 					});
 				}
 				latestRelease = release;
-				const canAuto = Boolean(options.nativeUpdater && !readOnlyLocation && release.hasAutoUpdateManifest);
+				const canAuto = Boolean(
+					options.nativeUpdater &&
+						!readOnlyLocation &&
+						release.hasAutoUpdateManifest &&
+						(platform !== "linux" || (options.linuxPackage ?? "appimage") === "appimage"),
+				);
 				if (canAuto) {
 					const displayAsset =
 						release.autoUpdateAsset ??

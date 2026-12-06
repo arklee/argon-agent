@@ -1286,6 +1286,15 @@ export const zhCN = {
 			templateCustom: "自定义端点",
 		},
 		general: {
+			windowGroup: "窗口",
+			systemTitleBar: "使用系统标题栏",
+			systemTitleBarDescription: "关闭后由 Argon 绘制标题栏和窗口按钮。更改后窗口会重新打开。",
+			keepInBackground: "关闭窗口后保留在后台",
+			keepInBackgroundTray: "Argon 会留在系统托盘中，任务继续运行。",
+			keepInBackgroundNoTray: "未检测到系统托盘。窗口关闭后，只能通过再次启动 Argon 唤回。",
+			keepInBackgroundFollow: "跟随系统托盘",
+			keepInBackgroundOn: "始终",
+			keepInBackgroundOff: "从不",
 			agentEnvironment: "Agent 环境",
 			agentEnvironmentFailed: "无法从 {{shell}} 读取环境（{{reason}}），正在使用服务启动时的环境。",
 			agentEnvironmentInherit: "启动环境",
@@ -2333,6 +2342,12 @@ export const zhCN = {
 		untrusted: "未信任项目",
 		untrustedBadge: "未信任",
 		decidedBy: "由扩展 <path>{{path}}</path> 决定。",
+	},
+	window: {
+		close: "关闭",
+		maximize: "最大化",
+		minimize: "最小化",
+		restore: "还原",
 	},
 	welcome: {
 		connected: "已连接到 {{environment}}",
