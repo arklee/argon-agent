@@ -144,8 +144,13 @@ export function ChatView({ session }: { session: SessionState }) {
 									<AnsiBlock lines={session.extensionChrome.header} className="mb-4 max-w-full text-left" />
 								) : null}
 								<p className="text-lg font-medium">{t("chat.welcome")}</p>
-								<p className="font-mono text-xs text-muted-foreground">
-									{displayPath(session.cwd, environment?.homeDir)}
+								<p
+									className="font-mono text-xs text-muted-foreground"
+									title={displayPath(session.cwd, environment?.homeDir)}
+								>
+									{session.cwd === environment?.scratchDir
+										? t("common.general")
+										: displayPath(session.cwd, environment?.homeDir)}
 								</p>
 							</div>
 						) : (

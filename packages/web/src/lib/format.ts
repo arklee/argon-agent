@@ -7,9 +7,11 @@ export function basename(path: string): string {
 	return index === -1 ? trimmed : trimmed.slice(index + 1) || trimmed;
 }
 
-export function projectTitle(cwd: string, projects?: readonly ProjectPrefs[]): string {
+export function projectTitle(cwd: string, projects?: readonly ProjectPrefs[], scratchDir?: string): string {
 	const alias = projects?.find((p) => p.cwd === cwd)?.name?.trim();
-	return alias || basename(cwd) || cwd;
+	if (alias) return alias;
+	if (scratchDir && cwd === scratchDir) return t("common.general");
+	return basename(cwd) || cwd;
 }
 
 export function dirname(path: string): string {

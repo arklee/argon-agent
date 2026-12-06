@@ -291,7 +291,7 @@ export const useApp = create<AppState>((set, get) => ({
 	async newSession(cwd) {
 		const s = get();
 		if (s.openingSession) return;
-		const target = cwd ?? currentProject();
+		const target = cwd ?? currentProject() ?? s.environment?.scratchDir;
 		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
 		// Already on an empty session there: reuse it instead of piling up blank ones.
 		if (target && active?.cwd === target && active.items.length === 0 && active.status === "idle") {

@@ -116,6 +116,8 @@ export interface EnvironmentInfo {
 	id: string;
 	name: string;
 	hostname: string;
+	/** Backend-managed shared working directory for folderless ("General") sessions. */
+	scratchDir?: string;
 	platform: string;
 	homeDir: string;
 	argonVersion: string;

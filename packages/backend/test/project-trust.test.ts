@@ -206,3 +206,16 @@ it("lets user-level project_trust handlers decide undecided projects, after sess
 		await registry.dispose();
 	}
 });
+
+it("keeps the backend-managed scratch directory trusted even when settings exist", async () => {
+	vi.spyOn(SessionManager, "create").mockImplementation((path) => SessionManager.inMemory(path));
+	const scratchDir = join(root, "scratch");
+	addProjectSettings(scratchDir);
+	const registry = await SessionRegistry.create({ agentDir, argonHome: root, settings: new ArgonSettingsStore(root) });
+	try {
+		const session = await registry.create(scratchDir);
+		expect(session.snapshot().state.projectTrust).toEqual({ status: "not_required" });
+	} finally {
+		await registry.dispose();
+	}
+});

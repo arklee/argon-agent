@@ -5,6 +5,7 @@ import {
 	FolderOpen,
 	FolderPlus,
 	Loader2,
+	MessageSquare,
 	PanelLeft,
 	Pin,
 	Plus,
@@ -160,10 +161,11 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	const unseenOutcome = useApp((s) => s.unseenSessions[session.sessionId]);
 	const openSession = useApp((s) => s.openSession);
 	const projects = useApp((s) => s.projects);
+	const scratchDir = useApp((s) => s.environment?.scratchDir);
 	const { actions, onCloseAutoFocus, deleteDialog } = useSessionActions(session, () => setEditing(true));
 	const title = sessionTitle(session);
 	const archiveLabel = t("sessionMenu.archive");
-	const projectLabel = showProject ? projectTitle(session.cwd, projects) : undefined;
+	const projectLabel = showProject ? projectTitle(session.cwd, projects, scratchDir) : undefined;
 	// Archiving collapses the row first, then asks the backend; siblings slide up as the height animates to 0.
 	const [leaving, setLeaving] = useState(false);
 	const archive = async () => {
@@ -266,11 +268,23 @@ export function Sidebar() {
 	const search = useApp((s) => s.search);
 	const showHidden = useApp((s) => s.showHidden);
 	const updateProject = useApp((s) => s.updateProject);
+	const scratchDir = environment?.scratchDir;
+	// Built-in folderless project: always present when scratchDir is available, while preserving user prefs.
+	const effectiveProjects = useMemo(() => {
+		if (!scratchDir) return projects;
+		const existing = projects.find((p) => p.cwd === scratchDir);
+		if (existing?.addedAt) return projects;
+		if (existing) return projects.map((p) => (p.cwd === scratchDir ? { ...p, addedAt: 1 } : p));
+		return [...projects, { cwd: scratchDir, addedAt: 1 }];
+	}, [projects, scratchDir]);
 	// Archived sessions are not listed here; they live in Settings → Archived sessions.
-	const all = useMemo(() => groupByProject(sessions, projects, search), [sessions, projects, search]);
+	const all = useMemo(() => groupByProject(sessions, effectiveProjects, search), [sessions, effectiveProjects, search]);
 	const groups = visibleProjects(all, showHidden);
 	const hidden = all.filter((g) => g.hidden).length;
-	const pinned = useMemo(() => pinnedSessions(sessions, search, projects), [sessions, search, projects]);
+	const pinned = useMemo(
+		() => pinnedSessions(sessions, search, effectiveProjects),
+		[sessions, search, effectiveProjects],
+	);
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 	const [renamingCwd, setRenamingCwd] = useState<string>();
@@ -415,12 +429,15 @@ export function Sidebar() {
 								collapsible && !open
 									? collapsedSessions(group.sessions, COLLAPSED_SESSIONS, activeSessionId).length
 									: group.sessions.length;
-							const displayName = group.name?.trim() || basename(group.cwd) || group.cwd;
+							const isScratch = Boolean(scratchDir && group.cwd === scratchDir);
+							const GroupIcon = isScratch ? MessageSquare : FolderOpen;
+							const displayName =
+								group.name?.trim() || (isScratch ? t("common.general") : basename(group.cwd) || group.cwd);
 							return (
 								<section key={group.cwd} className="mb-4">
 									{renamingCwd === group.cwd ? (
 										<div className="flex items-center gap-1.5 py-0.5 pr-1 pl-2">
-											<FolderOpen className="size-3.5 shrink-0 text-muted-foreground/75" />
+											<GroupIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
 											<ProjectNameInput
 												cwd={group.cwd}
 												initialName={group.name}
@@ -435,7 +452,7 @@ export function Sidebar() {
 														className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground/90"
 														title={group.name ? `${displayName}\n${group.cwd}` : group.cwd}
 													>
-														<FolderOpen className="size-3.5 shrink-0 text-muted-foreground/75" />
+														<GroupIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
 														<span className="truncate">{displayName}</span>
 														{group.pinned && <Pin className="size-3 shrink-0 text-muted-foreground" />}
 													</span>
@@ -478,7 +495,7 @@ export function Sidebar() {
 												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}>
 													{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
 												</ContextMenuItem>
-												{group.addedAt !== undefined && group.sessions.length === 0 && !search && (
+												{!isScratch && group.addedAt !== undefined && group.sessions.length === 0 && !search && (
 													<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
 														{t("sidebar.remove")}
 													</ContextMenuItem>

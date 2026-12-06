@@ -43,7 +43,7 @@ import { createLogger } from "./log.ts";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
 import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
 import { PROFILE_TEMPLATES } from "./profile-templates.ts";
-import { supportsNativeWebSearch } from "./web-search.ts";
+import { supportsNativeWebSearch } from "./web-search/index.ts";
 
 const log = createLogger("registry");
 
@@ -467,6 +467,10 @@ export class SessionRegistry {
 		if (update.argon?.autoCheckin === true) this.autoCheckin.triggerSoon(0);
 	}
 
+	refreshWebSearchFeatures(): void {
+		for (const session of this.sessions.values()) session.refreshToolSet();
+	}
+
 	listPresets(sessionId?: string): MethodResult<"presets.list"> {
 		const session =
 			(sessionId ? this.sessions.get(sessionId) : undefined) ??
@@ -545,7 +549,12 @@ export class SessionRegistry {
 		return this.resolveTrust(cwd, defaultTrust.getDefaultProjectTrust()).trusted;
 	}
 
+	private isScratchDir(cwd: string): boolean {
+		return canonicalProjectPath(cwd) === canonicalProjectPath(join(this.options.argonHome, "scratch"));
+	}
+
 	private resolveTrust(cwd: string, defaultTrust: DefaultProjectTrust) {
+		if (this.isScratchDir(cwd)) return { trusted: true, info: { status: "not_required" as const } };
 		return resolveProjectTrust(cwd, this.projectTrustStore, this.sessionTrustDecisions, defaultTrust);
 	}
 
@@ -1069,21 +1078,23 @@ export class SessionRegistry {
 			extensionConfig: this.extensionConfig,
 			sessionHost: this.sessionHost,
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>
-				resolveProjectTrustWithExtensions(
-					cwd,
-					this.projectTrustStore,
-					this.sessionTrustDecisions,
-					defaultTrust,
-					extensions
-						? {
-								...extensions,
-								extensions: extensions.extensions.filter((extension) =>
-									this.extensionConfig.allowsLoaded(extension.path),
-								),
-							}
-						: undefined,
-					onError,
-				),
+				this.isScratchDir(cwd)
+					? Promise.resolve({ trusted: true, info: { status: "not_required" } })
+					: resolveProjectTrustWithExtensions(
+							cwd,
+							this.projectTrustStore,
+							this.sessionTrustDecisions,
+							defaultTrust,
+							extensions
+								? {
+										...extensions,
+										extensions: extensions.extensions.filter((extension) =>
+											this.extensionConfig.allowsLoaded(extension.path),
+										),
+									}
+								: undefined,
+							onError,
+						),
 		});
 		try {
 			const defaultPool = this.accounts.poolDefault;

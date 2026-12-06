@@ -22,6 +22,7 @@ export { ARGON_VERSION } from "./version.ts";
 export interface BackendConfig {
 	argonHome: string;
 	agentDir: string;
+	scratchDir: string;
 	host: string;
 	port: number;
 	socketPath?: string;
@@ -82,6 +83,8 @@ export function friendlyHostName(
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig {
 	const argonHome = resolve(env.ARGON_HOME ?? join(homedir(), ".argon"));
 	mkdirSync(argonHome, { recursive: true, mode: 0o700 });
+	const scratchDir = join(argonHome, "scratch");
+	mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
 	const port = Number(env.ARGON_PORT ?? 7878);
 	const host = env.ARGON_HOST ?? "127.0.0.1";
 	const token = env.ARGON_TOKEN ?? randomBytes(24).toString("base64url");
@@ -98,6 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig 
 	return {
 		argonHome,
 		agentDir: join(argonHome, "agent"),
+		scratchDir,
 		host,
 		port,
 		socketPath: env.ARGON_SOCKET,
@@ -110,6 +114,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig 
 			hostname: hostname(),
 			platform: platform(),
 			homeDir: homedir(),
+			scratchDir,
 			argonVersion: ARGON_VERSION,
 			piVersion: PI_VERSION,
 			shellEnvironment: getServiceShellEnvironmentStatus(),

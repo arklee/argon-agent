@@ -7,6 +7,7 @@ export function Welcome() {
 	const { t } = useTranslation();
 	const environment = useApp((s) => s.environment);
 	const hasProjects = useApp((s) => s.sessions.length > 0 || s.projects.some((p) => p.addedAt && !p.hidden));
+	const canStartSession = hasProjects || Boolean(environment?.scratchDir);
 	const newSession = useApp((s) => s.newSession);
 	const promptAddProject = useApp((s) => s.promptAddProject);
 	return (
@@ -18,14 +19,14 @@ export function Welcome() {
 				</p>
 			</div>
 			<div className="flex gap-2">
-				{hasProjects && (
+				{canStartSession && (
 					<Button size="lg" onClick={() => void newSession()} disabled={!environment}>
 						<SquarePen /> {t("common.newSession")}
 					</Button>
 				)}
 				<Button
 					size="lg"
-					variant={hasProjects ? "outline" : "default"}
+					variant={canStartSession ? "outline" : "default"}
 					onClick={() => void promptAddProject()}
 					disabled={!environment}
 				>
