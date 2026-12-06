@@ -2,6 +2,7 @@ import type { Interaction, InteractionResponse } from "@argon/shared";
 import { Check, ChevronLeft, ChevronRight, MessageCircleQuestion, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ASK_TEXT_LIMIT, type AskDraft, prepareAskAnswer } from "@/lib/ask-answer";
@@ -137,13 +138,18 @@ export function AskCard({
 		<section
 			ref={sectionRef}
 			tabIndex={-1}
-			className="rounded-2xl border bg-card/95 p-4 shadow-md outline-none"
+			className="rounded-xl border bg-card p-3 shadow-sm outline-none"
 			aria-label={t("ask.title")}
 		>
-			<div className="mb-3 flex flex-wrap items-center gap-2">
+			<div className="mb-2 flex flex-wrap items-center gap-2">
 				<div className="flex items-center gap-2 text-sm font-medium">
 					<MessageCircleQuestion className="size-4 shrink-0 text-primary" />
 					<span>{t("ask.title")}</span>
+					{prompt.choices.length > 0 && (
+						<span className="text-xs font-normal text-muted-foreground">
+							· {t(prompt.multiple ? "ask.multiple" : "ask.single")}
+						</span>
+					)}
 				</div>
 				{answers.length > 1 ? (
 					<div className="ml-auto flex items-center gap-1" role="tablist" aria-label={t("ask.title")}>
@@ -177,84 +183,91 @@ export function AskCard({
 
 			<div key={prompt.id} className="max-h-[45vh] overflow-y-auto overscroll-contain pr-1">
 				<fieldset key={prompt.id} className="min-w-0 space-y-2">
-					<legend className="mb-1 whitespace-pre-wrap break-words text-sm font-medium leading-snug">
+					<legend className="mb-1 select-text whitespace-pre-wrap break-words text-sm font-medium leading-snug">
 						{prompt.title}
 					</legend>
 					{prompt.body && (
-						<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-							{prompt.body}
-						</p>
-					)}
-					{prompt.choices.length > 0 && (
-						<p className="text-xs text-muted-foreground">{t(prompt.multiple ? "ask.multiple" : "ask.single")}</p>
+						<div className="select-text text-xs leading-relaxed text-muted-foreground">
+							<Markdown text={prompt.body} />
+						</div>
 					)}
 
-					<div className="space-y-1.5" role={prompt.multiple ? "group" : "radiogroup"}>
-						{prompt.choices.map((choice, idx) => {
-							const selected = answer.selections.includes(choice.id);
-							const recommended = isRecommendedChoice(choice);
-							const label = stripRecommendedMarker(choice.label);
-							return (
-								<button
-									key={choice.id}
-									type="button"
-									aria-pressed={selected}
-									onClick={() => toggleChoice(choice.id)}
-									className={cn(
-										"group flex w-full cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors",
-										selected
-											? "border-primary bg-primary/8 text-foreground"
-											: "border-border bg-background/60 hover:border-border/80 hover:bg-accent/60",
-									)}
-								>
-									<span
-										aria-hidden
+					{prompt.choices.length > 0 && (
+						<div
+							className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/80 bg-background/40"
+							role="listbox"
+							aria-multiselectable={prompt.multiple}
+						>
+							{prompt.choices.map((choice, idx) => {
+								const selected = answer.selections.includes(choice.id);
+								const recommended = isRecommendedChoice(choice);
+								const label = stripRecommendedMarker(choice.label);
+								return (
+									<div
+										key={choice.id}
+										role="option"
+										aria-selected={selected}
+										tabIndex={0}
+										onClick={() => {
+											if (window.getSelection()?.toString()) return;
+											toggleChoice(choice.id);
+										}}
+										onKeyDown={(event) => {
+											if (event.key === " ") {
+												event.preventDefault();
+												toggleChoice(choice.id);
+											}
+										}}
 										className={cn(
-											"mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-colors",
-											prompt.multiple ? "rounded-[4px]" : "rounded-full",
-											selected
-												? "border-primary bg-primary text-primary-foreground"
-												: "border-muted-foreground/40 bg-background group-hover:border-muted-foreground",
+											"group flex w-full cursor-pointer select-text items-start gap-2.5 px-2.5 py-2 text-left text-sm transition-colors outline-none focus-visible:bg-accent/60",
+											selected ? "bg-primary/8 text-foreground" : "hover:bg-accent/50",
 										)}
 									>
-										{selected &&
-											(prompt.multiple ? (
-												<Check className="size-3 stroke-[2.5]" />
-											) : (
-												<span className="size-1.5 rounded-full bg-primary-foreground" />
-											))}
-									</span>
-									<span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-										<span className="flex flex-wrap items-center gap-1.5">
-											<span className="font-medium leading-snug">{label}</span>
-											{recommended && (
-												<span className="inline-flex items-center rounded-md bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-													{t("ask.recommended")}
+										<span
+											aria-hidden
+											className={cn(
+												"mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-colors",
+												prompt.multiple ? "rounded-[4px]" : "rounded-full",
+												selected
+													? "border-primary bg-primary text-primary-foreground"
+													: "border-muted-foreground/40 bg-background group-hover:border-muted-foreground",
+											)}
+										>
+											{selected &&
+												(prompt.multiple ? (
+													<Check className="size-3 stroke-[2.5]" />
+												) : (
+													<span className="size-1.5 rounded-full bg-primary-foreground" />
+												))}
+										</span>
+										<span className="min-w-0 flex-1 select-text whitespace-pre-wrap break-words">
+											<span className="flex flex-wrap items-center gap-1.5">
+												<span className="font-medium leading-snug">{label}</span>
+												{recommended && (
+													<span className="inline-flex items-center rounded-md bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+														{t("ask.recommended")}
+													</span>
+												)}
+											</span>
+											{choice.description && (
+												<span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+													{choice.description}
 												</span>
 											)}
 										</span>
-										{choice.description && (
-											<span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-												{choice.description}
-											</span>
+										{idx < 9 && (
+											<kbd className="mt-0.5 hidden shrink-0 rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-block">
+												{idx + 1}
+											</kbd>
 										)}
-									</span>
-									{idx < 9 && (
-										<kbd className="mt-0.5 hidden shrink-0 rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-block">
-											{idx + 1}
-										</kbd>
-									)}
-								</button>
-							);
-						})}
+									</div>
+								);
+							})}
 
-						{prompt.choices.length > 0 && (
 							<div
 								className={cn(
-									"flex items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors",
-									answer.other
-										? "border-primary bg-primary/8"
-										: "border-border bg-background/60 hover:border-border/80 hover:bg-accent/60",
+									"flex items-center gap-2.5 px-2.5 py-2 transition-colors",
+									answer.other ? "bg-primary/8" : "hover:bg-accent/50",
 								)}
 							>
 								<button
@@ -305,8 +318,8 @@ export function AskCard({
 									className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
 								/>
 							</div>
-						)}
-					</div>
+						</div>
+					)}
 
 					{prompt.choices.length === 0 && (
 						<div className="space-y-1.5">
@@ -319,7 +332,7 @@ export function AskCard({
 								maxLength={ASK_TEXT_LIMIT}
 								placeholder={prompt.placeholder ?? t("ask.text")}
 								onChange={(event) => update(prompt.id, { customAnswer: event.target.value })}
-								className="min-h-20 rounded-xl text-sm"
+								className="min-h-20 rounded-lg text-sm"
 								autoFocus
 							/>
 						</div>
@@ -337,7 +350,7 @@ export function AskCard({
 									<span>{t("ask.addNotes")}</span>
 								</button>
 							) : (
-								<div className="space-y-1.5 rounded-xl border bg-muted/30 p-2.5">
+								<div className="space-y-1.5 rounded-lg border bg-muted/20 p-2">
 									<div className="flex items-center justify-between">
 										<label htmlFor={`${inputId}-notes`} className="text-xs font-medium text-muted-foreground">
 											{t("ask.notes")}
@@ -356,7 +369,7 @@ export function AskCard({
 										value={answer.notes ?? ""}
 										maxLength={ASK_TEXT_LIMIT}
 										onChange={(event) => update(prompt.id, { notes: event.target.value })}
-										className="min-h-16 bg-background text-sm"
+										className="min-h-14 bg-background text-sm"
 										autoFocus
 									/>
 								</div>
@@ -372,7 +385,7 @@ export function AskCard({
 				</fieldset>
 			</div>
 
-			<div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
+			<div className="mt-2.5 flex flex-wrap items-center gap-2 border-t pt-2.5">
 				<Button variant="ghost" size="sm" onClick={() => onRespond({ cancelled: true })}>
 					{t("common.cancel")}
 				</Button>

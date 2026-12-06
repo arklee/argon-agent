@@ -14,10 +14,14 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 				name: "ask",
 				label: "Ask",
 				description:
-					"Ask the user one or more questions and wait for their answers. Supports single choice, multiple choice and free text. The user can always write their own answer or cancel.",
-				promptSnippet: "Ask the user for decisions or missing information",
+					"Ask the user 1-3 focused questions and wait for their answers when blocked by genuine ambiguity, meaningful tradeoffs, or missing external information. Supports single choice, multiple choice, and free-form text; the UI automatically adds an 'Other' option for choice questions and a cancel action.",
+				promptSnippet: "Ask the user for decisions or missing external information",
 				promptGuidelines: [
-					"Use ask when user input is needed before proceeding. Group related questions. Provide concise, mutually exclusive choices and mark the recommended option with recommended: true when there is a clear default. Do not interpret cancellation as approval or repeatedly ask the same cancelled question.",
+					"When to ask: only call ask when blocked by genuine product/architecture ambiguity, multiple valid approaches with meaningful tradeoffs, or missing external information (credentials, environment details, user preference) that cannot be discovered from the codebase or read-only tools.",
+					"When NOT to ask: do not ask questions you can answer by reading files or running read-only checks. Do not ask trivial 'should I proceed?' confirmations or use ask as a substitute for tool approval. If an obvious safe default exists, proceed with it and mention it instead of blocking.",
+					"Question design: group 1-3 related questions into one call. Keep title to a short single sentence. Put longer context, commands, or code snippets in body (Markdown supported, including fenced code blocks so the user can copy them) — never stuff long commands or multi-line text into choice labels.",
+					"Choices vs. free text: provide 2-4 concise, mutually exclusive choices for discrete decisions; put the recommended option first with recommended: true, keep label short (1-5 words), and explain impact or tradeoffs in description (one short sentence). Never include an 'Other' or 'Custom' choice — the UI adds a free-form 'Other' input automatically. Omit choices (and set a helpful placeholder) when asking for open-ended input such as names, paths, or custom rules.",
+					"Do not interpret cancellation as approval or repeatedly ask the same cancelled question.",
 				],
 				executionMode: "sequential",
 				parameters: Type.Object(
@@ -25,27 +29,67 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 						prompts: Type.Array(
 							Type.Object(
 								{
-									title: Type.String({ minLength: 1, maxLength: 1000 }),
-									body: Type.Optional(Type.String({ maxLength: 10000 })),
-									placeholder: Type.Optional(Type.String({ maxLength: 500 })),
-									multiple: Type.Optional(Type.Boolean()),
+									title: Type.String({
+										minLength: 1,
+										maxLength: 1000,
+										description: "Short, single-sentence question shown to the user.",
+									}),
+									body: Type.Optional(
+										Type.String({
+											maxLength: 10000,
+											description:
+												"Optional Markdown context, commands, or code snippets (use fenced code blocks for copyable commands).",
+										}),
+									),
+									placeholder: Type.Optional(
+										Type.String({
+											maxLength: 500,
+											description: "Hint shown in the free-text input or the 'Other' input.",
+										}),
+									),
+									multiple: Type.Optional(
+										Type.Boolean({
+											description: "Allow selecting multiple choices (default false).",
+										}),
+									),
 									choices: Type.Optional(
 										Type.Array(
 											Type.Object(
 												{
-													label: Type.String({ minLength: 1, maxLength: 1000 }),
-													description: Type.Optional(Type.String({ maxLength: 4000 })),
-													recommended: Type.Optional(Type.Boolean()),
+													label: Type.String({
+														minLength: 1,
+														maxLength: 1000,
+														description: "Concise user-facing option label (1-5 words). Do not include commands here.",
+													}),
+													description: Type.Optional(
+														Type.String({
+															maxLength: 4000,
+															description: "One short sentence explaining impact or tradeoff if selected.",
+														}),
+													),
+													recommended: Type.Optional(
+														Type.Boolean({
+															description: "Mark true for the recommended default option and place it first.",
+														}),
+													),
 												},
 												{ additionalProperties: false },
 											),
-											{ maxItems: 20 },
+											{
+												maxItems: 20,
+												description:
+													"2-4 mutually exclusive choices for discrete decisions. Omit for open-ended free-text questions. Never include an 'Other' option.",
+											},
 										),
 									),
 								},
 								{ additionalProperties: false },
 							),
-							{ minItems: 1, maxItems: 20 },
+							{
+								minItems: 1,
+								maxItems: 20,
+								description: "1-3 focused questions to ask the user.",
+							},
 						),
 					},
 					{ additionalProperties: false },
