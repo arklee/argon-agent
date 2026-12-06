@@ -1,5 +1,6 @@
 import type { DesktopLinkFailure, ProtocolError, SshTarget } from "@argon/shared";
 import { Laptop, RefreshCw, ShieldAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { InstallRuntimeAction } from "@/components/RuntimeInstall";
@@ -116,8 +117,20 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 	const rawFailure = link?.state === "lost" ? link.failure : undefined;
 	const failure: DesktopLinkFailure | undefined =
 		rawFailure ?? (error.message === "Stop not confirmed" ? "stop_unconfirmed" : undefined);
-	const installable = useDesktop((s) => s.runtime?.available !== undefined);
+	const runtime = useDesktop((s) => s.runtime);
+	const refreshRuntime = useDesktop((s) => s.refreshRuntime);
+	const installable = runtime?.available !== undefined;
 	const isRemote = active !== undefined && active.id !== "local";
+	const needsRuntime = failure === "runtime_missing" || failure === "unsupported";
+	const refreshedKey = useRef<string | undefined>(undefined);
+
+	useEffect(() => {
+		if (!needsRuntime || !isRemote || !runtime || runtime.available) return;
+		const key = `${active?.id ?? ""}:${failure}`;
+		if (refreshedKey.current === key) return;
+		refreshedKey.current = key;
+		void refreshRuntime();
+	}, [needsRuntime, isRemote, runtime, active?.id, failure, refreshRuntime]);
 
 	return (
 		<div className="flex h-full items-center justify-center p-6">
@@ -134,7 +147,15 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 					</p>
 				)}
 				{failure === "identity_changed" && <IdentityChange />}
-				{installable && (failure === "runtime_missing" || failure === "unsupported") && <InstallRuntimeAction />}
+				{installable && needsRuntime && <InstallRuntimeAction />}
+				{isRemote && needsRuntime && !installable && runtime?.manifestError && (
+					<div>
+						<Button size="sm" variant="outline" onClick={() => void refreshRuntime()}>
+							<RefreshCw />
+							{t("runtime.checkManifest")}
+						</Button>
+					</div>
+				)}
 				<div className="flex flex-wrap items-center gap-2">
 					<Button variant="default" onClick={() => void retryConnection()}>
 						<RefreshCw />

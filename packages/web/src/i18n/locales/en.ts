@@ -860,6 +860,7 @@ export const en = {
 		stopRunning: "This interrupts {{count}} running tasks and returns to this computer.",
 		failed: "Operation failed: {{message}}",
 		install: "Install Argon",
+		reinstall: "Reinstall runtime",
 		installedRestart: "Argon {{version}} is installed on {{name}}. Restart the remote service to use it.",
 		installPrompt:
 			"Install Argon {{version}} on {{name}} ({{size}} download, transferred to this environment; it does not need internet access).",

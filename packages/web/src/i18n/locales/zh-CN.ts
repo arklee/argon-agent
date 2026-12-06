@@ -846,6 +846,7 @@ export const zhCN = {
 		stopRunning: "这会中断 {{count}} 个运行中的任务，并返回本机。",
 		failed: "操作失败：{{message}}",
 		install: "安装 Argon",
+		reinstall: "重新安装运行环境",
 		installedRestart: "{{name}} 上已安装 Argon {{version}}，重启远端服务后生效。",
 		installPrompt: "在 {{name}} 上安装 Argon {{version}}（下载 {{size}}，经本地通道上传，远端无需联网）。",
 		phase: {

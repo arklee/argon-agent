@@ -56,6 +56,7 @@ export function EnvironmentSwitcher() {
 		wslAvailable,
 		runtime,
 		install,
+		installRuntime,
 		updateAndRestartRuntime,
 		refreshRuntime,
 	} = useDesktop();
@@ -182,6 +183,12 @@ export function EnvironmentSwitcher() {
 								<DropdownMenuItem disabled={busy} onSelect={() => void refreshRuntime()}>
 									<RefreshCw className="size-3.5" />
 									{t("runtime.checkManifest")}
+								</DropdownMenuItem>
+							)}
+							{runtime?.available && status !== "update_available" && (
+								<DropdownMenuItem disabled={busy} onSelect={() => void installRuntime()}>
+									<Download className="size-3.5" />
+									{t("runtime.reinstall")}
 								</DropdownMenuItem>
 							)}
 							<DropdownMenuItem disabled={busy} onSelect={() => setRestarting(true)}>

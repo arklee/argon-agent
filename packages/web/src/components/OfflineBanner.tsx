@@ -1,9 +1,11 @@
 import type { DesktopLinkFailure } from "@argon/shared";
-import { Laptop, LoaderCircle, RefreshCw } from "lucide-react";
+import { Download, Laptop, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { installBusy } from "@/components/RuntimeInstall";
 import { Button } from "@/components/ui/button";
 import { t as translate } from "@/i18n";
+import { formatBytes } from "@/lib/format";
 import { useApp } from "@/stores/app";
 import { useActiveConnection, useDesktop } from "@/stores/desktop";
 
@@ -46,7 +48,9 @@ export function OfflineBanner() {
 	const environmentName = useApp((s) => s.environment?.name);
 	const desktopAvailable = useDesktop((s) => s.available);
 	const link = useDesktop((s) => s.link);
+	const runtime = useDesktop((s) => s.runtime);
 	const install = useDesktop((s) => s.install);
+	const installRuntime = useDesktop((s) => s.installRuntime);
 	const switching = useDesktop((s) => s.switching);
 	const switchTo = useDesktop((s) => s.switchTo);
 	const activeConnection = useActiveConnection();
@@ -94,6 +98,26 @@ export function OfflineBanner() {
 							name,
 						})}
 					</span>
+				</span>
+				{returnToLocalButton}
+			</div>
+		);
+	}
+
+	if (install && installBusy(install)) {
+		return (
+			<div
+				role="status"
+				className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/60 px-4 py-1.5 text-sm text-muted-foreground"
+			>
+				<span className="flex min-w-0 items-center gap-2">
+					<LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+					<span className="truncate">{t(`runtime.phase.${install.phase}`)}</span>
+					{install.total !== undefined && (
+						<span className="shrink-0 tabular-nums">
+							{formatBytes(install.done ?? 0)} / {formatBytes(install.total)}
+						</span>
+					)}
 				</span>
 				{returnToLocalButton}
 			</div>
@@ -154,6 +178,15 @@ export function OfflineBanner() {
 					: t("connection.retrying")
 			: undefined;
 
+	const canReinstall =
+		desktopAvailable &&
+		isRemote &&
+		runtime?.available !== undefined &&
+		(effectiveFailure?.failure === "service_failed" ||
+			effectiveFailure?.failure === "remote_ended" ||
+			effectiveFailure?.failure === "unreachable" ||
+			effectiveFailure?.failure === "start_timeout");
+
 	return (
 		<div
 			role="status"
@@ -173,6 +206,12 @@ export function OfflineBanner() {
 					<Button size="xs" variant="outline" onClick={() => reconnectNow()}>
 						<RefreshCw />
 						{t("connection.retryNow")}
+					</Button>
+				)}
+				{canReinstall && (
+					<Button size="xs" variant="outline" disabled={installBusy(install)} onClick={() => void installRuntime()}>
+						<Download />
+						{t("runtime.reinstall")}
 					</Button>
 				)}
 				{returnToLocalButton}

@@ -997,11 +997,7 @@ void app
 					window.webContents.send("argon:connections:install-state", state);
 			},
 			reload: (id, restart) => {
-				if (
-					id === activeId &&
-					(restart ||
-						(link?.state === "lost" && (link.failure === "runtime_missing" || link.failure === "unsupported")))
-				)
+				if (id === activeId && (restart || link?.state === "lost"))
 					void loadWindow().catch(() => console.error("Could not load environment window"));
 			},
 		});
