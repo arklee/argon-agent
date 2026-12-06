@@ -260,6 +260,7 @@
 
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement
+- [x] 修复语音音量条随上传积压改变刷新频率的问题：显示按独立的 100ms 音频窗口采样，避免开头粗、后面细
 - [x] 语音输入加上 xAI、Gemini 转写来源和"语音转文字"来源设置（D38 修订）
 - [x] S1 前端 slot 注册表（`packages/web/src/slots/`）。已实现 `sidePanel.tab`、`settings.section`、`composer.status`、`composer.action`；D28 规划的 `chat.header.action`、`tool.renderer` 还没做
 - [x] `composer.action` / `composer.status` 开放给受信模块（宿主 API v1 新增，组件收到 `{ sessionId }`，只在加载了该扩展的会话里显示）

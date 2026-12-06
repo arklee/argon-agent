@@ -103,6 +103,7 @@ export async function startDictation(
 	let pending: Uint8Array[] = [];
 	let pendingBytes = 0;
 	let peak = 0;
+	let levelBytes = 0;
 	let closed = false;
 	let cancelled = false;
 	let failed: unknown;
@@ -192,11 +193,14 @@ export async function startDictation(
 		pending.push(bytes);
 		pendingBytes += bytes.length;
 		peak = Math.max(peak, event.data.peak);
-		if (pendingBytes >= chunkBytes) {
+		// Meter cadence must not depend on the upload backlog (or network latency).
+		levelBytes += bytes.length;
+		if (levelBytes >= chunkBytes) {
 			options.onLevel?.(peak);
 			peak = 0;
-			drain();
+			levelBytes = 0;
 		}
+		if (pendingBytes >= chunkBytes) drain();
 	};
 
 	if (hasStartError) {

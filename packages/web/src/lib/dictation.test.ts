@@ -130,6 +130,7 @@ describe("startDictation", () => {
 		let appendCount = 0;
 		const appendedByteLengths: number[] = [];
 		const calls: string[] = [];
+		const onLevel = vi.fn();
 
 		const client = {
 			request: vi.fn((method: string, params: { streamId?: string; data?: string }) => {
@@ -145,7 +146,7 @@ describe("startDictation", () => {
 			}),
 		} as unknown as AgentClient;
 
-		const pending = startDictation(client);
+		const pending = startDictation(client, { onLevel });
 		env.grantMic();
 		const dictation = await pending;
 
@@ -158,15 +159,20 @@ describe("startDictation", () => {
 		env.emitPcm(2400);
 		env.emitPcm(2400);
 		expect(appendCount).toBe(1);
+		expect(onLevel).toHaveBeenCalledTimes(3);
+		// A stalled upload must not turn each audio render quantum into a meter bar.
+		env.emitPcm(128);
+		env.emitPcm(128);
+		expect(onLevel).toHaveBeenCalledTimes(3);
 
 		const finishing = dictation.finish();
 		append1.resolve({});
 		await Promise.resolve();
 		await Promise.resolve();
 
-		// Both buffered chunks should be coalesced into a single second audio.append (9600 bytes).
+		// Buffered chunks and the two render quanta should be coalesced into one append.
 		expect(appendCount).toBe(2);
-		expect(appendedByteLengths).toEqual([4800, 9600]);
+		expect(appendedByteLengths).toEqual([4800, 10112]);
 
 		append2.resolve({});
 		await expect(finishing).resolves.toBe("hello world");
