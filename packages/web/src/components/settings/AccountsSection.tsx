@@ -457,8 +457,11 @@ function EndpointMenu({ provider, actions }: { provider: ProviderInfo; actions: 
 }
 
 function methodLabel(provider: ProviderInfo, method: ProviderInfo["methods"][number]): string {
-	if (method.type === "api_key")
+	if (method.type === "api_key") {
+		if (provider.origin === "plugin")
+			return provider.stored ? t("settings.accounts.reconnect") : t("settings.accounts.connect");
 		return provider.stored === "api_key" ? t("settings.accounts.replaceKey") : t("settings.accounts.addKey");
+	}
 	if (provider.stored === "oauth") return t("settings.accounts.signInAgain");
 	return method.label ?? t("settings.accounts.signInWith", { name: method.name });
 }
@@ -495,8 +498,12 @@ function AccountRow({
 	const features = supportsAccount && configured ? provider.accountFeatures : undefined;
 	const hasUsage = features?.usage === true;
 	const hasCheckin = features?.checkin === true;
-	const showAccountPanel = Boolean(features && (detailsOpen || accountState?.checkin || accountState?.checkinError));
-	const summaryCheckin = hasCheckin && !accountState?.checkin ? provider.lastCheckin : undefined;
+	const showAccountPanel = Boolean(features && detailsOpen);
+	const latestCheckin = hasCheckin
+		? accountState?.checkin
+			? { result: accountState.checkin, source: "manual" as const }
+			: provider.lastCheckin
+		: undefined;
 	const canAdd = multiAccount && !extra && base.multiAccount === true;
 	const canRename = multiAccount && (extra || hasAccounts || canAdd);
 	const name =
@@ -514,22 +521,25 @@ function AccountRow({
 				<div className="min-w-0 flex-1">
 					<div className="truncate text-sm font-medium">{name}</div>
 					<div className="text-xs text-muted-foreground">{statusText(provider)}</div>
-					{summaryCheckin && (
+					{latestCheckin && (
 						<div
 							className={cn(
 								"mt-0.5 flex items-center gap-1.5 text-xs",
-								summaryCheckin.result.outcome === "failed" || summaryCheckin.result.outcome === "captcha"
+								latestCheckin.result.outcome === "failed" || latestCheckin.result.outcome === "captcha"
 									? "text-destructive"
 									: "text-muted-foreground",
 							)}
 						>
-							{summaryCheckin.source === "auto" && (
+							{latestCheckin.source === "auto" && (
 								<Badge variant="outline" className="h-4 px-1 text-[10px]">
 									{t("settings.accounts.account.autoCheckinSource")}
 								</Badge>
 							)}
-							<span className="truncate">{checkinText(summaryCheckin.result)}</span>
+							<span className="truncate">{checkinText(latestCheckin.result)}</span>
 						</div>
+					)}
+					{accountState?.checkinError && !latestCheckin && (
+						<div className="mt-0.5 truncate text-xs text-destructive">{accountState.checkinError}</div>
 					)}
 				</div>
 				<div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
@@ -596,7 +606,11 @@ function AccountRow({
 											setBusy(false);
 										}}
 									>
-										{provider.stored === "oauth" ? t("common.signOut") : t("settings.accounts.removeKey")}
+										{provider.origin === "plugin"
+											? t("settings.accounts.disconnect")
+											: provider.stored === "oauth"
+												? t("common.signOut")
+												: t("settings.accounts.removeKey")}
 									</DropdownMenuItem>
 								)}
 								{(menuMethods.length > 0 || provider.stored) && (canRename || extra) && <DropdownMenuSeparator />}
@@ -615,13 +629,7 @@ function AccountRow({
 					)}
 				</div>
 			</div>
-			{showAccountPanel && !showFlow && (
-				<AccountDetailsPanel
-					providerId={provider.id}
-					lastCheckin={provider.lastCheckin?.result}
-					loadUsage={hasUsage && detailsOpen}
-				/>
-			)}
+			{showAccountPanel && !showFlow && <AccountDetailsPanel providerId={provider.id} />}
 			{showFlow && <FlowPanel flow={flow} />}
 		</div>
 	);
@@ -631,7 +639,8 @@ function statusText(provider: ProviderInfo): string {
 	if (!provider.auth.configured)
 		return provider.origin === "custom" ? t("settings.accounts.noKeyCustom") : t("settings.accounts.notConnected");
 	if (provider.stored === "oauth") return t("settings.accounts.signedIn");
-	if (provider.stored === "api_key") return t("settings.accounts.keySaved");
+	if (provider.stored === "api_key")
+		return provider.origin === "plugin" ? t("settings.accounts.connected") : t("settings.accounts.keySaved");
 	if (provider.config?.apiKey) return t("settings.accounts.keyInModelsJson");
 	return provider.auth.label
 		? t("settings.accounts.from", { name: provider.auth.label })
@@ -988,8 +997,50 @@ function resetCountdown(iso: string, secs: number): string {
 	return t("settings.accounts.account.resetsInMinutes", { count: minutes });
 }
 
+const WINDOW_LABELS: Record<string, () => string> = {
+	credits: () => t("settings.accounts.account.windows.credits"),
+	"extra credits": () => t("settings.accounts.account.windows.extraCredits"),
+	"total credits": () => t("settings.accounts.account.windows.totalCredits"),
+	daily: () => t("settings.accounts.account.windows.daily"),
+	"daily credits": () => t("settings.accounts.account.windows.dailyCredits"),
+	weekly: () => t("settings.accounts.account.windows.weekly"),
+	"weekly credits": () => t("settings.accounts.account.windows.weeklyCredits"),
+	monthly: () => t("settings.accounts.account.windows.monthly"),
+	"monthly credits": () => t("settings.accounts.account.windows.monthlyCredits"),
+	session: () => t("settings.accounts.account.windows.session"),
+	"free model tokens": () => t("settings.accounts.account.windows.freeModelTokens"),
+};
+
+function localizeWindowName(name: string): string {
+	if (!name) return t("settings.accounts.account.windowFallback");
+	const translate = WINDOW_LABELS[name.trim().toLowerCase()];
+	return translate ? translate() : name;
+}
+
+function localizePlanName(plan: string): string {
+	const normalized = plan.trim().toLowerCase();
+	if (normalized === "free plan" || normalized === "free") return t("settings.accounts.account.freePlan");
+	return plan;
+}
+
+const PROMPT_LABELS: Record<string, () => string> = {
+	"sign-in method": () => t("settings.accounts.prompt.signInMethod"),
+	"api key": () => t("settings.accounts.prompt.apiKey"),
+	"authorization code": () => t("settings.accounts.prompt.authorizationCode"),
+};
+
+function localizePromptMessage(message: string): string {
+	const translate = PROMPT_LABELS[message.trim().toLowerCase()];
+	return translate ? translate() : message;
+}
+
 function windowAmountText(w: ProviderUsageWindow): string {
-	if (w.display) return w.display;
+	if (w.display) {
+		if (w.used !== null && !w.display.includes("%")) {
+			return `${w.display} · ${t("settings.accounts.account.usedPercent", { percent: Math.round(w.used) })}`;
+		}
+		return w.display;
+	}
 	if (w.used !== null) return t("settings.accounts.account.usedPercent", { percent: Math.round(w.used) });
 	if (w.balance !== null) return t("settings.accounts.account.walletLeft", { balance: w.balance, unit: w.unit });
 	return "";
@@ -1013,30 +1064,21 @@ export function checkinText(result: ProviderCheckinResult): string {
 	return [status, bonus && `(${bonus})`, result.message && `— ${result.message}`].filter(Boolean).join(" ");
 }
 
-function AccountDetailsPanel({
-	providerId,
-	lastCheckin,
-	loadUsage,
-}: {
-	providerId: string;
-	lastCheckin?: ProviderCheckinResult;
-	loadUsage: boolean;
-}) {
+function AccountDetailsPanel({ providerId }: { providerId: string }) {
 	const { t } = useTranslation();
 	const state = useSettings((s) => s.providerAccounts[providerId]);
 	const loadAccountUsage = useSettings((s) => s.loadAccountUsage);
-	const displayCheckin = state?.checkin ?? lastCheckin;
 
 	useEffect(() => {
-		if (loadUsage && !state?.usage && !state?.loading && !state?.error) {
+		if (!state?.usage && !state?.loading && !state?.error) {
 			void loadAccountUsage(providerId);
 		}
-	}, [loadUsage, providerId, state?.usage, state?.loading, state?.error, loadAccountUsage]);
+	}, [providerId, state?.usage, state?.loading, state?.error, loadAccountUsage]);
 
 	const usage = state?.usage;
 	const meta = usage
 		? [
-				usage.plan && t("settings.accounts.account.plan", { plan: usage.plan }),
+				usage.plan && t("settings.accounts.account.plan", { plan: localizePlanName(usage.plan) }),
 				usage.user && t("settings.accounts.account.account", { user: usage.user }),
 				usage.until &&
 					(usage.renew === "auto"
@@ -1053,97 +1095,77 @@ function AccountDetailsPanel({
 
 	return (
 		<div className="mt-3 ml-5 space-y-2.5 rounded-lg bg-muted/50 p-3 text-xs">
-			{displayCheckin && (
-				<p
-					className={cn(
-						"whitespace-pre-wrap",
-						displayCheckin.outcome === "failed" || displayCheckin.outcome === "captcha"
-							? "text-destructive"
-							: "text-foreground",
-					)}
-				>
-					{checkinText(displayCheckin)}
+			{state?.loading && !usage && (
+				<p className="flex items-center gap-2 text-muted-foreground">
+					<Loader2 className="size-3.5 animate-spin" />
+					{t("settings.accounts.account.loading")}
 				</p>
 			)}
-			{state?.checkinError && !displayCheckin && (
-				<p className="whitespace-pre-wrap text-destructive">{state.checkinError}</p>
-			)}
 
-			{loadUsage && (
-				<>
-					{state?.loading && !usage && (
-						<p className="flex items-center gap-2 text-muted-foreground">
-							<Loader2 className="size-3.5 animate-spin" />
-							{t("settings.accounts.account.loading")}
-						</p>
+			{state?.error && <p className="whitespace-pre-wrap text-destructive">{state.error}</p>}
+
+			{usage && (
+				<div className="space-y-2.5">
+					<div className="flex items-start justify-between gap-2">
+						<div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+							{meta.map((item) => (
+								<span key={item}>{item}</span>
+							))}
+							{!hasBody && <span>{t("settings.accounts.account.empty")}</span>}
+						</div>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							disabled={state?.loading}
+							title={t("settings.accounts.account.refresh")}
+							aria-label={t("settings.accounts.account.refresh")}
+							onClick={() => void loadAccountUsage(providerId)}
+						>
+							<RefreshCw className={cn("size-3.5", state?.loading && "animate-spin")} />
+						</Button>
+					</div>
+
+					{usage.signIn === "expired" && (
+						<p className="text-destructive">{t("settings.accounts.account.sessionExpired")}</p>
 					)}
+					{usage.error && <p className="whitespace-pre-wrap text-destructive">{usage.error}</p>}
 
-					{state?.error && <p className="whitespace-pre-wrap text-destructive">{state.error}</p>}
-
-					{usage && (
-						<div className="space-y-2.5">
-							<div className="flex items-start justify-between gap-2">
-								<div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-									{meta.map((item) => (
-										<span key={item}>{item}</span>
-									))}
-									{!hasBody && <span>{t("settings.accounts.account.empty")}</span>}
-								</div>
-								<Button
-									variant="ghost"
-									size="icon-xs"
-									disabled={state?.loading}
-									title={t("settings.accounts.account.refresh")}
-									aria-label={t("settings.accounts.account.refresh")}
-									onClick={() => void loadAccountUsage(providerId)}
-								>
-									<RefreshCw className={cn("size-3.5", state?.loading && "animate-spin")} />
-								</Button>
-							</div>
-
-							{usage.signIn === "expired" && (
-								<p className="text-destructive">{t("settings.accounts.account.sessionExpired")}</p>
-							)}
-							{usage.error && <p className="whitespace-pre-wrap text-destructive">{usage.error}</p>}
-
-							{usage.windows.length > 0 && (
-								<div className="space-y-2">
-									{usage.windows.map((w, index) => {
-										const amount = windowAmountText(w);
-										const reset = resetCountdown(w.resetsAt, w.resetSecs);
-										const pct = w.used === null ? null : Math.min(100, Math.max(0, w.used));
-										return (
-											// biome-ignore lint/suspicious/noArrayIndexKey: plugin windows have no unique id
-											<div key={`${w.name}-${index}`} className="space-y-1">
-												<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-													<span className="font-medium text-foreground">
-														{w.name || t("settings.accounts.account.windowFallback")}
-													</span>
-													<span className="text-muted-foreground">{[amount, reset].filter(Boolean).join(" · ")}</span>
-												</div>
-												{pct !== null && (
-													<div className="h-1.5 overflow-hidden rounded-full bg-muted">
-														<div
-															className={cn(
-																"h-full rounded-full transition-all",
-																w.used !== null && w.used >= 95
-																	? "bg-destructive"
-																	: w.used !== null && w.used >= 80
-																		? "bg-amber-500"
-																		: "bg-primary",
-															)}
-															style={{ width: `${pct}%` }}
-														/>
-													</div>
-												)}
+					{usage.windows.length > 0 && (
+						<div className="space-y-2">
+							{usage.windows.map((w, index) => {
+								const amount = windowAmountText(w);
+								const reset = resetCountdown(w.resetsAt, w.resetSecs);
+								const pct = w.used === null ? null : Math.min(100, Math.max(0, w.used));
+								return (
+									// biome-ignore lint/suspicious/noArrayIndexKey: plugin windows have no unique id
+									<div key={`${w.name}-${index}`} className="space-y-1">
+										<div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+											<span className="font-medium text-foreground">{localizeWindowName(w.name)}</span>
+											<span className="tabular-nums text-muted-foreground">
+												{[amount, reset].filter(Boolean).join(" · ")}
+											</span>
+										</div>
+										{pct !== null && (
+											<div className="h-1.5 overflow-hidden rounded-full bg-muted">
+												<div
+													className={cn(
+														"h-full rounded-full transition-all",
+														w.used !== null && w.used >= 95
+															? "bg-destructive"
+															: w.used !== null && w.used >= 80
+																? "bg-amber-500"
+																: "bg-primary",
+													)}
+													style={{ width: `${pct}%` }}
+												/>
 											</div>
-										);
-									})}
-								</div>
-							)}
+										)}
+									</div>
+								);
+							})}
 						</div>
 					)}
-				</>
+				</div>
 			)}
 		</div>
 	);
@@ -1279,7 +1301,7 @@ function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo
 	if (prompt.type === "select") {
 		return (
 			<div className="space-y-2">
-				<p>{prompt.message}</p>
+				<p>{localizePromptMessage(prompt.message)}</p>
 				<div className="space-y-1">
 					{prompt.options?.map((option) => (
 						<button
@@ -1287,10 +1309,13 @@ function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo
 							type="button"
 							disabled={sending}
 							onClick={() => void submit(option.id)}
-							className="block w-full rounded-md border bg-background px-3 py-2 text-left hover:bg-muted disabled:opacity-50"
+							className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-left transition-colors hover:bg-muted disabled:opacity-50"
 						>
-							<div>{option.label}</div>
-							{option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
+							<div className="min-w-0 flex-1">
+								<div>{option.label}</div>
+								{option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
+							</div>
+							<ChevronRight className="size-4 shrink-0 text-muted-foreground" />
 						</button>
 					))}
 				</div>
@@ -1307,7 +1332,7 @@ function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo
 			}}
 		>
 			<label htmlFor={`prompt-${prompt.id}`} className="block whitespace-pre-wrap">
-				{prompt.message}
+				{localizePromptMessage(prompt.message)}
 			</label>
 			{remoteName && prompt.type === "manual_code" && (
 				<p className="text-xs text-muted-foreground">{t("settings.accounts.remoteCallback", { name: remoteName })}</p>
