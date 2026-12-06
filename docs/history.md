@@ -97,6 +97,9 @@
 
 ## 阶段 2：Electron 桌面壳
 
+- [x] Linux 打包命名回归保护：保留显式 `linux.executableName: "argon"`，避免 scoped npm 包名触发 AppImage 路径校验失败；补齐 `desktopName: "argon.desktop"` 和 `linux.syncDesktopName`，统一 Electron 窗口身份与桌面启动项文件名。
+- [x] 新增 Linux arm64 与 Windows arm64 桌面打包、CI、自动更新清单解析及发布产物 `latest.yml` 合并支持（macOS 仍仅保留 arm64）。
+
 - [x] **打包冒烟**：`packages/desktop`（electron-vite + electron-builder），main 拉起 utilityProcess backend，renderer 复用 web；已产出 macOS arm64 `.app` / DMG。`npm run smoke:desktop` 覆盖 ESM、Codemode / 图像 worker、QuickJS / Photon WASM、jiti 用户 TS 扩展、MCP 子进程及退出清理。backend 和依赖显式 asarUnpack，见 [桌面开发与打包](desktop.md) 和 D14
 - [x] 确认 Electron 自带的 Node 版本 ≥ 22.19：Electron 45.5.0 的实际 utilityProcess 为 Node 24.22.3
 - [x] backend 基础生命周期：崩溃最多重启三次，复用原端口/token，由前端既有离线提示和 SessionMirror 重连；退出等待 dispose，十秒超时 kill，加应用退出同步兜底。冒烟验证 session_shutdown 和 MCP 清理

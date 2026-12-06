@@ -124,10 +124,13 @@ function installerSuffix(platform: NodeJS.Platform, arch: string, linuxPackage: 
 	return undefined;
 }
 
-export function autoUpdateManifestName(platform: NodeJS.Platform = process.platform): string | undefined {
+export function autoUpdateManifestName(
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): string | undefined {
 	if (platform === "darwin") return "latest-mac.yml";
 	if (platform === "win32") return "latest.yml";
-	if (platform === "linux") return "latest-linux.yml";
+	if (platform === "linux") return arch === "x64" ? "latest-linux.yml" : `latest-linux-${arch}.yml`;
 	return undefined;
 }
 
@@ -191,7 +194,7 @@ export function parseReleasePayload(
 			? release.html_url
 			: RELEASE_PAGE_URL[source](tag);
 	const notes = typeof release.body === "string" && release.body.trim() ? release.body.trim() : undefined;
-	const manifestName = autoUpdateManifestName(platform);
+	const manifestName = autoUpdateManifestName(platform, arch);
 	const hasAutoUpdateManifest =
 		manifestName !== undefined &&
 		assets.some((item) => item && typeof item.name === "string" && basename(item.name) === manifestName);

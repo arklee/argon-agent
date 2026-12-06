@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { cnbApiRequest, ensureCnbRelease, uploadCnbReleaseAsset } from "../../../scripts/cnb-release.mjs";
 import {
+	autoUpdateManifestName,
 	createUpdateManager,
 	defaultReleaseSource,
 	expectedInstallerName,
@@ -605,4 +606,39 @@ it("selects the Linux package matching the installation", () => {
 			`Argon-0.2.0-linux-x64.${ext}`,
 		);
 	}
+});
+
+it("resolves auto-update manifests and assets for linux-arm64 and win32-arm64", () => {
+	expect(autoUpdateManifestName("linux", "x64")).toBe("latest-linux.yml");
+	expect(autoUpdateManifestName("linux", "arm64")).toBe("latest-linux-arm64.yml");
+	expect(autoUpdateManifestName("win32", "arm64")).toBe("latest.yml");
+
+	const linuxPayload = {
+		tag_name: "v0.2.0",
+		assets: [
+			{ name: "latest-linux-arm64.yml", size: 200 },
+			{ name: "Argon-0.2.0-linux-arm64.AppImage", size: 1000 },
+			{ name: "Argon-0.2.0-linux-arm64.deb", size: 900 },
+		],
+	};
+	const linuxArm = parseReleasePayload(linuxPayload, "github", "linux", "arm64", "appimage");
+	expect(linuxArm?.hasAutoUpdateManifest).toBe(true);
+	expect(linuxArm?.autoUpdateAsset).toEqual({ name: "Argon-0.2.0-linux-arm64.AppImage", size: 1000 });
+	expect(linuxArm?.asset?.name).toBe("Argon-0.2.0-linux-arm64.AppImage");
+	expect(parseReleasePayload(linuxPayload, "github", "linux", "arm64", "deb")?.asset?.name).toBe(
+		"Argon-0.2.0-linux-arm64.deb",
+	);
+
+	const winPayload = {
+		tag_name: "v0.2.0",
+		assets: [
+			{ name: "latest.yml", size: 300 },
+			{ name: "Argon-0.2.0-win-x64.exe", size: 2000 },
+			{ name: "Argon-0.2.0-win-arm64.exe", size: 2100 },
+		],
+	};
+	const winArm = parseReleasePayload(winPayload, "github", "win32", "arm64");
+	expect(winArm?.hasAutoUpdateManifest).toBe(true);
+	expect(winArm?.autoUpdateAsset).toEqual({ name: "Argon-0.2.0-win-arm64.exe", size: 2100 });
+	expect(winArm?.asset?.name).toBe("Argon-0.2.0-win-arm64.exe");
 });

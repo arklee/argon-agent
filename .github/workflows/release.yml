@@ -62,8 +62,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: argon-*
-          path: artifacts
-          merge-multiple: true
+          path: artifacts-raw
+      - name: Merge release artifacts
+        run: node scripts/merge-release-artifacts.mjs --input artifacts-raw --output artifacts
       - name: Generate and sign runtime manifest
         env:
           ARGON_RUNTIME_SIGNING_KEY: ${{ secrets.ARGON_RUNTIME_SIGNING_KEY }}

@@ -5,6 +5,7 @@
 	"license": "MIT",
 	"type": "module",
 	"description": "Argon desktop application",
+	"desktopName": "argon.desktop",
 	"main": "out/main/index.js",
 	"scripts": {
 		"dev": "electron-vite dev",
@@ -94,23 +95,27 @@
 				{
 					"target": "AppImage",
 					"arch": [
-						"x64"
+						"x64",
+						"arm64"
 					]
 				},
 				{
 					"target": "deb",
 					"arch": [
-						"x64"
+						"x64",
+						"arm64"
 					]
 				},
 				{
 					"target": "pacman",
 					"arch": [
-						"x64"
+						"x64",
+						"arm64"
 					]
 				}
 			],
 			"category": "Development",
+			"syncDesktopName": true,
 			"maintainer": "arklee <arklee@users.noreply.github.com>",
 			"executableName": "argon"
 		},
@@ -142,7 +147,7 @@
 				"git",
 				"openssh-client"
 			],
-			"artifactName": "Argon-${version}-linux-x64.deb"
+			"artifactName": "Argon-${version}-linux-${arch}.deb"
 		},
 		"pacman": {
 			"depends": [
@@ -161,11 +166,11 @@
 				"git",
 				"openssh"
 			],
-			"artifactName": "Argon-${version}-linux-x64.pkg.tar.zst",
+			"artifactName": "Argon-${version}-linux-${arch}.pkg.tar.zst",
 			"compression": "zstd"
 		},
 		"appImage": {
-			"artifactName": "Argon-${version}-linux-x64.AppImage"
+			"artifactName": "Argon-${version}-linux-${arch}.AppImage"
 		}
 	},
 	"homepage": "https://github.com/arklee/argon-agent",

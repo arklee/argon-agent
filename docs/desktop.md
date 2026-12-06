@@ -100,11 +100,11 @@ npm run smoke:desktop
 
 pi 会寻找 Git for Windows 提供的 Bash；非默认安装无法自动识别时，可在 Argon 设置中配置 `shellPath`，例如 `C:\Program Files\Git\bin\bash.exe`。不要把 WSL 项目路径直接当作 Windows backend 的项目路径：本机 backend 运行在原生 Windows；WSL 2 项目请从环境菜单 →“WSL 连接…”选择发行版和 Linux 用户。桌面可安装 Linux runtime、保持后台运行，并提供“停止服务”。Windows 首版仍不支持 SSH 连接。
 
-`.github/workflows/desktop.yml` 在 Windows x64、macOS arm64 runner 上生成 NSIS / DMG 安装包、运行安全与路径测试以及无凭据的桌面冒烟，再上传安装包。该工作流仅由版本发布流程调用；普通分支推送和 PR 只运行 CI，不打包，也不发布 Release。工作流已配置，仍需 GitHub 实跑及实机验收。
+`.github/workflows/desktop.yml` 在 Windows x64 / arm64、Linux x64 / arm64、macOS arm64 runner 上生成 NSIS / AppImage / deb / pacman / DMG 安装包、运行安全与路径测试以及无凭据的桌面冒烟，再上传安装包。该工作流仅由版本发布流程或 desktop 改动触发；普通分支推送只运行 CI，不打包，也不发布 Release。工作流已配置，仍需 GitHub 实跑及实机验收。
 
 ## 自动发布 Release
 
-`.github/workflows/release.yml` 只在推送 `v*` tag 时运行：校验 tag 与 `packages/desktop/package.json` 的版本一致 → 完整 CI → 三个平台打包及离线冒烟 → 创建 Release、生成更新说明并附上安装包。任何前置任务失败都不会发布。Linux 暂不加入。
+`.github/workflows/release.yml` 只在推送 `v*` tag 时运行：校验 tag 与 `packages/desktop/package.json` 的版本一致 → 完整 CI → 各平台（Linux x64/arm64、Windows x64/arm64、macOS arm64）打包及离线冒烟 → 合并各平台产物与 Windows `latest.yml` → 创建 Release、生成更新说明并附上安装包。任何前置任务失败都不会发布。macOS 仅发布 Apple Silicon（arm64）版本，暂不支持 x64。
 
 例如发布 0.1.1（先确保工作区干净）：
 
