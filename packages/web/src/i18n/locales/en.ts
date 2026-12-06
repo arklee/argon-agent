@@ -130,6 +130,7 @@ export const en = {
 		retry: "Retry",
 		actionsFor: "Actions for {{name}}",
 		addProject: "Add project",
+		back: "Back",
 		cancel: "Cancel",
 		close: "Close",
 		copy: "Copy",

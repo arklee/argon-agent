@@ -18,7 +18,6 @@ import {
 	ProviderItem,
 	type RowActions,
 	treeSignedIn,
-	useExpanded,
 	useProviderDialogs,
 } from "@/components/settings/AccountsSection";
 import { DownloadProgress, Group, Loading, MirrorPicker, Row, Segmented } from "@/components/settings/parts";
@@ -383,7 +382,6 @@ function PluginAccountsTab({ onBrowse, actions }: { onBrowse(): void; actions: R
 	const checkinProvider = useSettings((s) => s.checkinProvider);
 	const capabilities = useApp((s) => (s.connection?.status === "connected" ? s.connection.capabilities : undefined));
 	const [checkingAll, setCheckingAll] = useState(false);
-	const { isExpanded, toggle, expand } = useExpanded();
 	if (!providers) return <Loading />;
 
 	const trees = buildProviderTrees(providers).filter((tree) => tree.base.origin === "plugin");
@@ -434,28 +432,14 @@ function PluginAccountsTab({ onBrowse, actions }: { onBrowse(): void; actions: R
 					}
 				>
 					{signedIn.map((tree) => (
-						<ProviderItem
-							key={tree.base.id}
-							tree={tree}
-							expanded={isExpanded(tree.base.id)}
-							onToggle={toggle}
-							onExpand={expand}
-							actions={actions}
-						/>
+						<ProviderItem key={tree.base.id} tree={tree} actions={actions} />
 					))}
 				</Group>
 			)}
 			{others.length > 0 && (
 				<Group title={t("settings.plugins.notSignedIn")}>
 					{others.map((tree) => (
-						<ProviderItem
-							key={tree.base.id}
-							tree={tree}
-							expanded={isExpanded(tree.base.id)}
-							onToggle={toggle}
-							onExpand={expand}
-							actions={actions}
-						/>
+						<ProviderItem key={tree.base.id} tree={tree} actions={actions} />
 					))}
 				</Group>
 			)}

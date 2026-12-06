@@ -1,7 +1,6 @@
 import type {
 	AccountPool,
 	AuthFlow,
-	AuthPromptInfo,
 	AuthType,
 	ProviderCheckinResult,
 	ProviderInfo,
@@ -13,18 +12,16 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
-	Copy,
-	ExternalLink,
 	Loader2,
 	MoreHorizontal,
 	Plus,
 	RefreshCw,
 	Shuffle,
-	X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AddProviderDialog } from "@/components/settings/AddProviderDialog";
+import { FlowPanel } from "@/components/settings/AuthFlowPanel";
 import { AuthJsonEditor, ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { ProviderEditor } from "@/components/settings/ProviderEditor";
 import { Group, Loading, Row } from "@/components/settings/parts";
@@ -44,7 +41,6 @@ import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
-import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { latestFlow, useSettings } from "@/stores/settings";
 
 export interface RowActions {
@@ -84,12 +80,18 @@ export function treeSignedIn(tree: ProviderTree): boolean {
 	return tree.base.auth.configured || tree.accounts.some((p) => p.auth.configured);
 }
 
-function useTreeFlowRunning(tree: ProviderTree): boolean {
-	const flows = useSettings((s) => s.flows);
-	const pending = useSettings((s) => s.pendingAccounts);
-	const ids = new Set([tree.base.id, ...tree.accounts.map((p) => p.id)]);
-	for (const [id, base] of Object.entries(pending)) if (base === tree.base.id) ids.add(id);
-	return [...ids].some((id) => latestFlow(flows, id)?.status === "running");
+export function isProviderShown(tree: ProviderTree, flows: Record<string, AuthFlow>): boolean {
+	const hasActiveFlow = [tree.base, ...tree.accounts].some((p) => {
+		const status = latestFlow(flows, p.id)?.status;
+		return status === "running" || status === "failed";
+	});
+	return (
+		treeSignedIn(tree) ||
+		tree.base.origin === "custom" ||
+		Boolean(tree.base.config) ||
+		tree.accounts.length > 0 ||
+		hasActiveFlow
+	);
 }
 
 /**
@@ -155,24 +157,13 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 	const flows = useSettings((s) => s.flows);
 	const setSection = useSettings((s) => s.setSection);
 	const openPlugins = onPlugins ?? (() => setSection("plugins"));
-	const login = useSettings((s) => s.login);
 	const { actions, dialogs } = useProviderDialogs();
 	const [adding, setAdding] = useState(false);
-	const { isExpanded, toggle, expand } = useExpanded();
 	if (!providers) return <Loading />;
 
 	const trees = buildProviderTrees(providers).filter((tree) => tree.base.origin !== "plugin");
-	const flowRunning = (tree: ProviderTree) =>
-		[tree.base, ...tree.accounts].some((p) => latestFlow(flows, p.id)?.status === "running");
-	// Set up: signed in, or added / changed by the user (a custom provider, an endpoint override, accounts).
-	const setUp = (tree: ProviderTree) =>
-		treeSignedIn(tree) ||
-		tree.base.origin === "custom" ||
-		Boolean(tree.base.config) ||
-		tree.accounts.length > 0 ||
-		flowRunning(tree);
-	const shown = trees.filter(setUp);
-	const available = trees.filter((tree) => !setUp(tree)).map((tree) => tree.base);
+	const shown = trees.filter((tree) => isProviderShown(tree, flows));
+	const available = trees.filter((tree) => !isProviderShown(tree, flows)).map((tree) => tree.base);
 	const hasPluginProviders = providers.some((p) => p.origin === "plugin");
 
 	return (
@@ -214,16 +205,7 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 						</Button>
 					</div>
 				) : (
-					shown.map((tree) => (
-						<ProviderItem
-							key={tree.base.id}
-							tree={tree}
-							expanded={isExpanded(tree.base.id)}
-							onToggle={toggle}
-							onExpand={expand}
-							actions={actions}
-						/>
-					))
+					shown.map((tree) => <ProviderItem key={tree.base.id} tree={tree} actions={actions} />)
 				)}
 			</Group>
 			{hasPluginProviders && (
@@ -240,11 +222,9 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 				open={adding}
 				onOpenChange={setAdding}
 				providers={available}
-				onPick={(provider) => {
+				onEditEndpoint={(provider) => {
 					setAdding(false);
-					expand(provider.id);
-					const [only] = provider.methods;
-					if (only && provider.methods.length === 1) void login(provider.id, only.type);
+					actions.edit(provider);
 				}}
 				onCustom={() => {
 					setAdding(false);
@@ -260,67 +240,42 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 	);
 }
 
-/** Which providers of a list are expanded (by base provider id). */
-export function useExpanded() {
-	const [ids, setIds] = useState<ReadonlySet<string>>(new Set());
-	const toggle = useCallback(
-		(id: string) =>
-			setIds((prev) => {
-				const next = new Set(prev);
-				if (!next.delete(id)) next.add(id);
-				return next;
-			}),
-		[],
-	);
-	const expand = useCallback((id: string) => setIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id))), []);
-	return { isExpanded: (id: string) => ids.has(id), toggle, expand };
-}
-
 /**
- * One provider in a list: its state at a glance; expands in place to its accounts, with the account
- * pool and endpoint behind buttons below them.
+ * One provider in a list: a flat row when it has a single account, or an expanded header + account
+ * list when multiple accounts (or a new account sign-in) are present.
  */
-export function ProviderItem({
-	tree,
-	expanded,
-	onToggle,
-	onExpand,
-	actions,
-}: {
-	tree: ProviderTree;
-	expanded: boolean;
-	onToggle(id: string): void;
-	onExpand(id: string): void;
-	actions: RowActions;
-}) {
+export function ProviderItem({ tree, actions }: { tree: ProviderTree; actions: RowActions }) {
 	const { t } = useTranslation();
 	const flows = useSettings((s) => s.flows);
 	const pending = useSettings((s) => s.pendingAccounts);
 	const multiAccount = useMultiAccount();
 	const poolSupported = usePoolSupport();
-	const running = useTreeFlowRunning(tree);
 	const [poolOpen, setPoolOpen] = useState(false);
 	const { base, accounts } = tree;
-	// A sign-in shows inside the row: open it when one starts.
-	useEffect(() => {
-		if (running) onExpand(base.id);
-	}, [running, onExpand, base.id]);
+	const hasAccounts = accounts.length > 0;
+
+	// The sign-in of an account that is not listed (yet, or no longer: it failed) shows under its base.
+	const listed = new Set(accounts.map((p) => p.id));
+	const orphanFlows = Object.entries(pending)
+		.filter(([accountId, baseId]) => baseId === base.id && !listed.has(accountId))
+		.flatMap(([accountId]) => latestFlow(flows, accountId) ?? [])
+		.filter((flow) => flow.status === "running" || flow.status === "failed");
+
+	if (!hasAccounts && orphanFlows.length === 0) {
+		return <SingleProviderRow provider={base} actions={actions} />;
+	}
 
 	const signedIn = treeSignedIn(tree);
 	const members = [base, ...accounts];
-	const hasAccounts = accounts.length > 0;
-	const parts: string[] = [];
-	if (running) parts.push(t("settings.accounts.signingIn"));
-	else if (hasAccounts)
-		parts.push(
-			t("settings.accounts.accountCount", {
-				count: members.length,
-				signedIn: members.filter((p) => p.auth.configured).length,
-			}),
-		);
-	else parts.push(statusText(base));
-	if (signedIn && base.modelCount > 0) parts.push(t("settings.accounts.modelCount", { count: base.modelCount }));
-	const checkin = !expanded && !hasAccounts && base.auth.configured ? base.lastCheckin : undefined;
+	const summary = [
+		t("settings.accounts.accountCount", {
+			count: members.length,
+			signedIn: members.filter((p) => p.auth.configured).length,
+		}),
+		signedIn && base.modelCount > 0 ? t("settings.accounts.modelCount", { count: base.modelCount }) : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
 
 	const canAdd = multiAccount && base.multiAccount === true;
 	const showPool = poolSupported && hasAccounts;
@@ -330,89 +285,234 @@ export function ProviderItem({
 					base.pool.strategy === "quota" ? t("settings.accounts.pool.quota") : t("settings.accounts.pool.rotate"),
 			})
 		: t("settings.accounts.pool.title");
-	// The sign-in of an account that is not listed (yet, or no longer: it failed) shows under its base.
-	const listed = new Set(accounts.map((p) => p.id));
-	const orphanFlows = Object.entries(pending)
-		.filter(([accountId, baseId]) => baseId === base.id && !listed.has(accountId))
-		.flatMap(([accountId]) => latestFlow(flows, accountId) ?? [])
-		.filter((flow) => flow.status === "running" || flow.status === "failed");
 
 	return (
 		<div>
-			<button
-				type="button"
-				aria-expanded={expanded}
-				onClick={() => onToggle(base.id)}
-				className="-mx-4 flex w-[calc(100%+2rem)] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40"
-			>
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-3 pb-2">
 				<span className={cn("size-2 shrink-0 rounded-full", signedIn ? "bg-emerald-500" : "bg-muted-foreground/30")} />
 				<div className="min-w-0 flex-1">
 					<div className="flex items-center gap-2">
 						<span className="truncate text-sm font-medium">{base.name}</span>
 						<OriginBadge provider={base} />
 					</div>
-					<div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-						{running && <Loader2 className="size-3 shrink-0 animate-spin" />}
-						<span className="truncate">{parts.join(" · ")}</span>
-						{base.pool?.enabled && hasAccounts && (
-							<Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]">
-								<Shuffle className="size-2.5" />
-								{poolLabel}
-							</Badge>
+					<div className="truncate text-xs text-muted-foreground">{summary}</div>
+				</div>
+				<div className="ml-auto flex shrink-0 items-center gap-1">
+					{showPool && (
+						<Button variant={base.pool?.enabled ? "secondary" : "ghost"} size="xs" onClick={() => setPoolOpen(true)}>
+							<Shuffle />
+							{poolLabel}
+						</Button>
+					)}
+					{canAdd && (
+						<Button variant="ghost" size="xs" onClick={() => actions.addAccount(base)}>
+							<Plus />
+							{t("settings.accounts.multi.addShort")}
+						</Button>
+					)}
+					{base.origin !== "plugin" && <EndpointMenu provider={base} actions={actions} />}
+				</div>
+			</div>
+			<div className="mb-3 ml-4 divide-y rounded-lg border bg-muted/20 px-3">
+				<AccountRow provider={base} base={base} hasAccounts actions={actions} />
+				{accounts.map((account) => (
+					<AccountRow key={account.id} provider={account} base={base} hasAccounts actions={actions} />
+				))}
+				{orphanFlows.map((flow) => (
+					<div key={flow.flowId} className="pb-3">
+						<FlowPanel flow={flow} />
+					</div>
+				))}
+			</div>
+			{showPool && <PoolDialog tree={tree} open={poolOpen} onOpenChange={setPoolOpen} />}
+		</div>
+	);
+}
+
+/** Flat row for a provider with a single account: status, direct actions, and one unified menu. */
+function SingleProviderRow({ provider, actions }: { provider: ProviderInfo; actions: RowActions }) {
+	const { t } = useTranslation();
+	const flows = useSettings((s) => s.flows);
+	const login = useSettings((s) => s.login);
+	const logout = useSettings((s) => s.logout);
+	const checkinProvider = useSettings((s) => s.checkinProvider);
+	const accountState = useSettings((s) => s.providerAccounts[provider.id]);
+	const multiAccount = useMultiAccount();
+	const supportsAccount = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.account"),
+	);
+	const [busy, setBusy] = useState(false);
+	const [detailsOpen, setDetailsOpen] = useState(false);
+
+	const flow = latestFlow(flows, provider.id);
+	const showFlow = flow && (flow.status === "running" || flow.status === "failed");
+	const running = flow?.status === "running";
+	const configured = provider.auth.configured;
+	const features = supportsAccount && configured ? provider.accountFeatures : undefined;
+	const hasUsage = features?.usage === true;
+	const hasCheckin = features?.checkin === true;
+	const showAccountPanel = Boolean(features && detailsOpen);
+	const latestCheckin = hasCheckin
+		? accountState?.checkin
+			? { result: accountState.checkin, source: "manual" as const }
+			: provider.lastCheckin
+		: undefined;
+
+	const canAdd = multiAccount && provider.multiAccount === true;
+	const canRename = multiAccount && provider.multiAccount === true;
+	const menuMethods = configured ? provider.methods : [];
+	const hasEndpoint = provider.origin !== "plugin";
+	const custom = provider.origin === "custom";
+	const hasGroup1 = menuMethods.length > 0 || canAdd || canRename;
+	const hasGroup3 = Boolean(provider.stored);
+	const hasMenu = hasGroup1 || hasEndpoint || hasGroup3;
+
+	const subtitle = [
+		statusText(provider),
+		configured && provider.modelCount > 0 ? t("settings.accounts.modelCount", { count: provider.modelCount }) : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
+
+	return (
+		<div className="py-3">
+			<div className="flex items-center gap-3">
+				<span
+					className={cn("size-2 shrink-0 rounded-full", configured ? "bg-emerald-500" : "bg-muted-foreground/30")}
+				/>
+				<div className="min-w-0 flex-1">
+					<div className="flex items-center gap-2">
+						<span className="truncate text-sm font-medium">{provider.name}</span>
+						<OriginBadge provider={provider} />
+						{provider.accountLabel && (
+							<span className="truncate text-xs text-muted-foreground">· {provider.accountLabel}</span>
 						)}
 					</div>
-					{checkin && (
+					<div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+						{running && <Loader2 className="size-3 shrink-0 animate-spin" />}
+						<span className="truncate">{running ? t("settings.accounts.signingIn") : subtitle}</span>
+					</div>
+					{latestCheckin && (
 						<div
 							className={cn(
-								"truncate text-xs",
-								checkin.result.outcome === "failed" || checkin.result.outcome === "captcha"
+								"mt-0.5 flex items-center gap-1.5 text-xs",
+								latestCheckin.result.outcome === "failed" || latestCheckin.result.outcome === "captcha"
 									? "text-destructive"
 									: "text-muted-foreground",
 							)}
 						>
-							{checkinText(checkin.result)}
+							{latestCheckin.source === "auto" && (
+								<Badge variant="outline" className="h-4 px-1 text-[10px]">
+									{t("settings.accounts.account.autoCheckinSource")}
+								</Badge>
+							)}
+							<span className="truncate">{checkinText(latestCheckin.result)}</span>
 						</div>
 					)}
-				</div>
-				<ChevronDown
-					className={cn("size-4 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-180")}
-				/>
-			</button>
-			{expanded && (
-				<div className="mb-3 ml-5 rounded-lg border bg-muted/20">
-					<div className="divide-y px-3">
-						<AccountRow provider={base} base={base} hasAccounts={hasAccounts} actions={actions} />
-						{accounts.map((account) => (
-							<AccountRow key={account.id} provider={account} base={base} hasAccounts actions={actions} />
-						))}
-						{orphanFlows.map((flow) => (
-							<div key={flow.flowId} className="pb-3">
-								<FlowPanel flow={flow} />
-							</div>
-						))}
-					</div>
-					{(canAdd || showPool || base.origin !== "plugin") && (
-						<div className="flex items-center gap-1.5 border-t px-3 py-2">
-							{canAdd && (
-								<Button variant="ghost" size="xs" onClick={() => actions.addAccount(base)}>
-									<Plus />
-									{t("settings.accounts.multi.addShort")}
-								</Button>
-							)}
-							{showPool && (
-								<Button variant="ghost" size="xs" onClick={() => setPoolOpen(true)}>
-									<Shuffle />
-									{poolLabel}
-								</Button>
-							)}
-							<div className="ml-auto">
-								<EndpointMenu provider={base} actions={actions} />
-							</div>
-						</div>
+					{accountState?.checkinError && !latestCheckin && (
+						<div className="mt-0.5 truncate text-xs text-destructive">{accountState.checkinError}</div>
 					)}
 				</div>
-			)}
-			{showPool && <PoolDialog tree={tree} open={poolOpen} onOpenChange={setPoolOpen} />}
+				<div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+					{!running && hasUsage && (
+						<Button variant="ghost" size="xs" onClick={() => setDetailsOpen((open) => !open)}>
+							{detailsOpen ? <ChevronUp /> : <ChevronDown />}
+							{t("settings.accounts.account.details")}
+						</Button>
+					)}
+					{!running && hasCheckin && (
+						<Button
+							variant="outline"
+							size="xs"
+							disabled={accountState?.checkingIn}
+							onClick={() => {
+								if (hasUsage) setDetailsOpen(true);
+								void checkinProvider(provider.id);
+							}}
+						>
+							{accountState?.checkingIn ? <Loader2 className="animate-spin" /> : <CalendarCheck />}
+							{t("settings.accounts.account.checkin")}
+						</Button>
+					)}
+					{!running &&
+						!configured &&
+						provider.methods.map((method) => (
+							<Button
+								key={method.type}
+								variant="outline"
+								size="xs"
+								onClick={() => void login(provider.id, method.type)}
+							>
+								{methodLabel(provider, method)}
+							</Button>
+						))}
+					{!configured && custom && (
+						<Button variant="outline" size="xs" onClick={() => actions.edit(provider)}>
+							{t("settings.accounts.editProvider")}
+						</Button>
+					)}
+					{!configured && provider.methods.length === 0 && !custom && (
+						<span className="text-xs text-muted-foreground">{t("settings.accounts.setupEnvironment")}</span>
+					)}
+					{busy && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+					{hasMenu && !running && (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button variant="ghost" size="icon-xs" aria-label={t("common.actionsFor", { name: provider.name })}>
+									<MoreHorizontal />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end" className="min-w-44">
+								{menuMethods.map((method) => (
+									<DropdownMenuItem key={method.type} onSelect={() => void login(provider.id, method.type)}>
+										{methodLabel(provider, method)}
+									</DropdownMenuItem>
+								))}
+								{canAdd && (
+									<DropdownMenuItem onSelect={() => actions.addAccount(provider)}>
+										{t("settings.accounts.multi.add")}
+									</DropdownMenuItem>
+								)}
+								{canRename && (
+									<DropdownMenuItem onSelect={() => actions.renameAccount(provider)}>
+										{t("settings.accounts.multi.rename")}
+									</DropdownMenuItem>
+								)}
+								{hasGroup1 && (hasEndpoint || hasGroup3) && <DropdownMenuSeparator />}
+								{hasEndpoint && (
+									<DropdownMenuItem onSelect={() => actions.edit(provider)}>
+										{custom ? t("settings.accounts.editProvider") : t("settings.accounts.editEndpoint")}
+									</DropdownMenuItem>
+								)}
+								{hasEndpoint && (custom || provider.config) && (
+									<DropdownMenuItem variant="destructive" onSelect={() => actions.remove(provider)}>
+										{custom ? t("settings.accounts.deleteProvider") : t("settings.accounts.resetEndpoint")}
+									</DropdownMenuItem>
+								)}
+								{hasEndpoint && hasGroup3 && <DropdownMenuSeparator />}
+								{provider.stored && (
+									<DropdownMenuItem
+										onSelect={async () => {
+											setBusy(true);
+											setDetailsOpen(false);
+											await logout(provider.id);
+											setBusy(false);
+										}}
+									>
+										{provider.origin === "plugin"
+											? t("settings.accounts.disconnect")
+											: provider.stored === "oauth"
+												? t("common.signOut")
+												: t("settings.accounts.removeKey")}
+									</DropdownMenuItem>
+								)}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					)}
+				</div>
+			</div>
+			{showAccountPanel && !showFlow && <AccountDetailsPanel providerId={provider.id} />}
+			{showFlow && <FlowPanel flow={flow} />}
 		</div>
 	);
 }
@@ -1023,17 +1123,6 @@ function localizePlanName(plan: string): string {
 	return plan;
 }
 
-const PROMPT_LABELS: Record<string, () => string> = {
-	"sign-in method": () => t("settings.accounts.prompt.signInMethod"),
-	"api key": () => t("settings.accounts.prompt.apiKey"),
-	"authorization code": () => t("settings.accounts.prompt.authorizationCode"),
-};
-
-function localizePromptMessage(message: string): string {
-	const translate = PROMPT_LABELS[message.trim().toLowerCase()];
-	return translate ? translate() : message;
-}
-
 function windowAmountText(w: ProviderUsageWindow): string {
 	if (w.display) {
 		if (w.used !== null && !w.display.includes("%")) {
@@ -1094,7 +1183,7 @@ function AccountDetailsPanel({ providerId }: { providerId: string }) {
 		usage && (meta.length > 0 || usage.windows.length > 0 || Boolean(usage.error) || usage.signIn === "expired");
 
 	return (
-		<div className="mt-3 ml-5 space-y-2.5 rounded-lg bg-muted/50 p-3 text-xs">
+		<div className="mt-3 space-y-2.5 rounded-lg bg-muted/50 p-3 text-xs">
 			{state?.loading && !usage && (
 				<p className="flex items-center gap-2 text-muted-foreground">
 					<Loader2 className="size-3.5 animate-spin" />
@@ -1168,194 +1257,5 @@ function AccountDetailsPanel({ providerId }: { providerId: string }) {
 				</div>
 			)}
 		</div>
-	);
-}
-
-function CopyButton({ text }: { text: string }) {
-	const { t } = useTranslation();
-	const [copied, setCopied] = useState(false);
-	return (
-		<Button
-			variant="ghost"
-			size="icon-xs"
-			aria-label={t("common.copy")}
-			onClick={() => {
-				void navigator.clipboard.writeText(text).then(() => {
-					setCopied(true);
-					setTimeout(() => setCopied(false), 1500);
-				});
-			}}
-		>
-			{copied ? <Check /> : <Copy />}
-		</Button>
-	);
-}
-
-/** A login in progress: links and codes from the provider, and the question it waits on. */
-function FlowPanel({ flow }: { flow: AuthFlow }) {
-	const { t } = useTranslation();
-	const cancelFlow = useSettings((s) => s.cancelFlow);
-	const dismissFlow = useSettings((s) => s.dismissFlow);
-	const running = flow.status === "running";
-	// Latest link / code wins; progress shows only its newest message.
-	const authUrl = flow.events.findLast((e) => e.type === "auth_url");
-	const deviceCode = flow.events.findLast((e) => e.type === "device_code");
-	const progress = flow.events.findLast((e) => e.type === "progress");
-	const infos = flow.events.filter((e) => e.type === "info");
-
-	return (
-		<div className="mt-3 ml-5 space-y-3 rounded-lg bg-muted/50 p-3 text-sm">
-			{infos.map((info, i) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: append-only event list
-				<div key={i} className="space-y-1">
-					<p className="whitespace-pre-wrap">{info.message}</p>
-					{info.links?.map((link) => (
-						<a
-							key={link.url}
-							href={link.url}
-							target="_blank"
-							rel="noopener noreferrer"
-							className="flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline"
-						>
-							<ExternalLink className="size-3" />
-							{link.label ?? link.url}
-						</a>
-					))}
-				</div>
-			))}
-
-			{running && deviceCode && (
-				<div className="space-y-2">
-					<p className="text-muted-foreground">{t("settings.accounts.deviceCode")}</p>
-					<div className="flex items-center gap-2">
-						<code className="rounded-md border bg-background px-3 py-1.5 font-mono text-lg tracking-widest">
-							{deviceCode.userCode}
-						</code>
-						<CopyButton text={deviceCode.userCode} />
-					</div>
-					<Button size="sm" asChild>
-						<a href={deviceCode.verificationUri} target="_blank" rel="noopener noreferrer">
-							<ExternalLink />
-							{t("settings.accounts.openHost", { host: new URL(deviceCode.verificationUri).host })}
-						</a>
-					</Button>
-				</div>
-			)}
-
-			{running && authUrl && !deviceCode && (
-				<div className="space-y-2">
-					<p className="text-muted-foreground">{authUrl.instructions ?? t("settings.accounts.finishInBrowser")}</p>
-					<Button size="sm" asChild>
-						<a href={authUrl.url} target="_blank" rel="noopener noreferrer">
-							<ExternalLink />
-							{t("common.openSignIn")}
-						</a>
-					</Button>
-				</div>
-			)}
-
-			{running && flow.prompt && <PromptForm key={flow.prompt.id} flowId={flow.flowId} prompt={flow.prompt} />}
-
-			{running && !flow.prompt && (
-				<p className="flex items-center gap-2 text-xs text-muted-foreground">
-					<Loader2 className="size-3.5 animate-spin" />
-					{progress?.message ??
-						(authUrl || deviceCode ? t("settings.accounts.waiting") : t("settings.accounts.starting"))}
-				</p>
-			)}
-
-			{flow.status === "failed" && (
-				<p className="text-xs whitespace-pre-wrap text-destructive">
-					{t("settings.accounts.signInFailed", { error: flow.error ?? t("settings.accounts.unknownError") })}
-				</p>
-			)}
-
-			<div className="flex justify-end">
-				{running ? (
-					<Button variant="ghost" size="xs" onClick={() => void cancelFlow(flow.flowId)}>
-						{t("common.cancel")}
-					</Button>
-				) : (
-					<Button variant="ghost" size="xs" onClick={() => dismissFlow(flow.flowId)}>
-						<X />
-						{t("settings.accounts.dismiss")}
-					</Button>
-				)}
-			</div>
-		</div>
-	);
-}
-
-function PromptForm({ flowId, prompt }: { flowId: string; prompt: AuthPromptInfo }) {
-	const { t } = useTranslation();
-	const respondFlow = useSettings((s) => s.respondFlow);
-	const [value, setValue] = useState("");
-	const [sending, setSending] = useState(false);
-	const remoteName = useRemoteEnvironmentName();
-	const submit = async (answer: string) => {
-		setSending(true);
-		await respondFlow(flowId, prompt.id, answer);
-		setSending(false);
-	};
-
-	if (prompt.type === "select") {
-		return (
-			<div className="space-y-2">
-				<p>{localizePromptMessage(prompt.message)}</p>
-				<div className="space-y-1">
-					{prompt.options?.map((option) => (
-						<button
-							key={option.id}
-							type="button"
-							disabled={sending}
-							onClick={() => void submit(option.id)}
-							className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-left transition-colors hover:bg-muted disabled:opacity-50"
-						>
-							<div className="min-w-0 flex-1">
-								<div>{option.label}</div>
-								{option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
-							</div>
-							<ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-						</button>
-					))}
-				</div>
-			</div>
-		);
-	}
-
-	return (
-		<form
-			className="space-y-2"
-			onSubmit={(e) => {
-				e.preventDefault();
-				if (value.trim()) void submit(value.trim());
-			}}
-		>
-			<label htmlFor={`prompt-${prompt.id}`} className="block whitespace-pre-wrap">
-				{localizePromptMessage(prompt.message)}
-			</label>
-			{remoteName && prompt.type === "manual_code" && (
-				<p className="text-xs text-muted-foreground">{t("settings.accounts.remoteCallback", { name: remoteName })}</p>
-			)}
-			<div className="flex gap-2">
-				<Input
-					id={`prompt-${prompt.id}`}
-					type={prompt.type === "secret" ? "password" : "text"}
-					autoComplete="off"
-					value={value}
-					onChange={(e) => setValue(e.target.value)}
-					onKeyDown={(e) => {
-						if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault();
-					}}
-					placeholder={prompt.placeholder ?? (prompt.type === "manual_code" ? t("settings.accounts.pasteCode") : "")}
-					className="h-8 flex-1 bg-background font-mono text-xs"
-					autoFocus
-				/>
-				<Button type="submit" size="sm" disabled={!value.trim() || sending}>
-					{sending && <Loader2 className="animate-spin" />}
-					{prompt.type === "secret" ? t("common.save") : t("settings.accounts.continue")}
-				</Button>
-			</div>
-		</form>
 	);
 }

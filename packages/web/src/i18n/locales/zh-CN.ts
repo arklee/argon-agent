@@ -132,6 +132,7 @@ export const zhCN = {
 		retry: "重试",
 		actionsFor: "{{name}} 的操作",
 		addProject: "添加项目",
+		back: "返回",
 		cancel: "取消",
 		close: "关闭",
 		copy: "复制",
