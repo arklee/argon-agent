@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
 import { onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
+import { serializePromptWithFiles, toPersistedFileAttachment } from "@/lib/file-attachments";
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
 import { rememberSentFold, usePastes } from "@/lib/pastes";
 import { shortcutLabels } from "@/lib/shortcuts";
@@ -82,18 +83,37 @@ export function Composer({ session }: { session: SessionState }) {
 			return before + lead + insert + trail + after;
 		});
 	}, []);
-	const attachments = useAttachments(insertText);
+	const attachments = useAttachments({ initialFiles: initialDraft.files });
 	const pastes = usePastes(text, setText, ref, initialDraft.pastes);
-	// Persist unsent text and its folded pastes (debounced; flushed when the composer unmounts or the key changes).
-	const latest = useRef({ environmentId, key: storedDraftKey, text, pastes: pastes.pastes });
-	latest.current = { environmentId, key: storedDraftKey, text, pastes: pastes.pastes };
+	// Persist unsent text, folded pastes, and ready file attachments (debounced; flushed on unmount/key change).
+	const latest = useRef({
+		environmentId,
+		key: storedDraftKey,
+		text,
+		pastes: pastes.pastes,
+		files: attachments.readyFiles,
+	});
+	latest.current = {
+		environmentId,
+		key: storedDraftKey,
+		text,
+		pastes: pastes.pastes,
+		files: attachments.readyFiles,
+	};
 	useEffect(() => {
-		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text, pastes.pastes), 300);
+		const persistedFiles = attachments.readyFiles.map(toPersistedFileAttachment);
+		const timer = setTimeout(() => saveDraft(environmentId, storedDraftKey, text, pastes.pastes, persistedFiles), 300);
 		return () => clearTimeout(timer);
-	}, [environmentId, storedDraftKey, text, pastes.pastes]);
+	}, [environmentId, storedDraftKey, text, pastes.pastes, attachments.readyFiles]);
 	useEffect(() => {
 		const flush = () =>
-			saveDraft(latest.current.environmentId, latest.current.key, latest.current.text, latest.current.pastes);
+			saveDraft(
+				latest.current.environmentId,
+				latest.current.key,
+				latest.current.text,
+				latest.current.pastes,
+				latest.current.files.map(toPersistedFileAttachment),
+			);
 		window.addEventListener("pagehide", flush);
 		return () => {
 			window.removeEventListener("pagehide", flush);
@@ -195,16 +215,18 @@ export function Composer({ session }: { session: SessionState }) {
 
 	const submit = async (behavior?: "steer" | "followUp") => {
 		// Markers of folded pastes become the pasted text again: the model sees the original.
-		const value = pastes.expand(text).trim();
+		const expanded = pastes.expand(text).trim();
+		const value = serializePromptWithFiles(expanded, attachments.readyFiles);
 		const images = attachments.images;
+		const hasAttachments = images.length > 0 || attachments.readyFiles.length > 0;
 		if ((!value && images.length === 0) || sending || attachments.uploading || !connected) return;
 		// The GUI has a real MCP manager; pi would only print a text status for a bare /mcp.
-		if (value === "/mcp" && hasMcpPanel(session.mcp)) {
+		if (!hasAttachments && value === "/mcp" && hasMcpPanel(session.mcp)) {
 			setMcpPanelOpen(true);
 			setText("");
 			return;
 		}
-		const builtin = matchBuiltin(value, extensionNames);
+		const builtin = hasAttachments ? undefined : matchBuiltin(value, extensionNames);
 		if (builtin?.kind === "unsupported") {
 			toast.warning(t("composer.unsupportedCommand", { command: builtin.name }));
 			return;
@@ -222,7 +244,7 @@ export function Composer({ session }: { session: SessionState }) {
 		// The message shows in the transcript at once, so it leaves the composer at once too.
 		setText("");
 		// Clear now: sending gives a new session its path, which changes the draft key before the debounce runs.
-		saveDraft(environmentId, storedDraftKey, "");
+		saveDraft(environmentId, storedDraftKey, "", [], []);
 		try {
 			await sendPrompt(
 				value,
@@ -230,7 +252,7 @@ export function Composer({ session }: { session: SessionState }) {
 				images.map(({ mimeType, data }) => ({ mimeType, data })),
 			);
 			attachments.clear();
-			rememberSentFold(value, text.trim(), pastes.pastes);
+			rememberSentFold(expanded, text.trim(), pastes.pastes);
 			pastes.clear();
 		} catch {
 			// toast shown by the store; put the text back (unless something new was typed) so nothing is lost
@@ -343,8 +365,9 @@ export function Composer({ session }: { session: SessionState }) {
 					<PasteChips pastes={pastes.pastes} onRemove={pastes.remove} />
 					<AttachmentStrip
 						images={attachments.images}
-						uploading={attachments.uploading}
-						onRemove={attachments.remove}
+						files={attachments.files}
+						onRemoveImage={attachments.removeImage}
+						onRemoveFile={attachments.removeFile}
 					/>
 					<SlashCompletionMenu
 						suggestions={suggestions}
@@ -460,10 +483,16 @@ export function Composer({ session }: { session: SessionState }) {
 								size="icon-sm"
 								className={cn(
 									"rounded-full transition-opacity",
-									!text.trim() && attachments.images.length === 0 && "opacity-35",
+									!text.trim() &&
+										attachments.images.length === 0 &&
+										attachments.readyFiles.length === 0 &&
+										"opacity-35",
 								)}
 								disabled={
-									!connected || (!text.trim() && attachments.images.length === 0) || sending || attachments.uploading
+									!connected ||
+									(!text.trim() && attachments.images.length === 0 && attachments.readyFiles.length === 0) ||
+									sending ||
+									attachments.uploading
 								}
 								onClick={() => void submit()}
 								title={t("common.send")}

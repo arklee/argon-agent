@@ -59,6 +59,7 @@ export const zhCN = {
 		remove: "移除 {{file}}",
 		tooLarge: "{{file}} 超过 {{limit, number}}MB",
 		uploading: "正在上传…",
+		uploadingPercent: "正在上传 {{percent}}%",
 	},
 	chat: {
 		activity: {

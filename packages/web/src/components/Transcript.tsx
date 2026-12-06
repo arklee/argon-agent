@@ -28,6 +28,7 @@ import {
 import { Trans, useTranslation } from "react-i18next";
 import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
 import { AnsiBlock } from "@/components/AnsiBlock";
+import { FileTag } from "@/components/Attachments";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat, DiffView, diffsStats } from "@/components/DiffView";
 import { OpenFileButton, openFileInPanel } from "@/components/FileLink";
@@ -48,6 +49,7 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type Activity, callKind, liveActivity, thoughtTitle, turnStartedAt } from "@/lib/activity";
+import { extractLeadingFileRefs } from "@/lib/file-attachments";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
 import { useProcessFold } from "@/lib/process-fold";
 import {
@@ -184,6 +186,7 @@ function UserMessage({
 			</div>
 		);
 	}
+	const { refs, body } = extractLeadingFileRefs(item.text);
 	return (
 		<div className="group flex flex-col items-end">
 			{item.imageCount > 0 && sessionId && (
@@ -194,9 +197,23 @@ function UserMessage({
 					className="mb-1.5 max-w-[85%] justify-end"
 				/>
 			)}
-			{item.text && (
+			{refs.length > 0 && (
+				<div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
+					{refs.map((ref, i) => (
+						<FileTag
+							// biome-ignore lint/suspicious/noArrayIndexKey: parsed header refs are positional and immutable per message
+							key={`${ref.ref}-${i}`}
+							name={ref.name}
+							title={ref.ref}
+							openTarget={ref.isDir ? undefined : ref.ref}
+							isDir={ref.isDir}
+						/>
+					))}
+				</div>
+			)}
+			{body && (
 				<div className="max-w-[82%] select-text rounded-[20px] border border-border/40 bg-muted/80 px-4 py-2.5 leading-relaxed whitespace-pre-wrap">
-					{item.text}
+					{body}
 				</div>
 			)}
 			<div className="mt-1 flex items-center gap-1">

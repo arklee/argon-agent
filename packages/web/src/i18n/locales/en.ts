@@ -56,6 +56,7 @@ export const en = {
 		remove: "Remove {{file}}",
 		tooLarge: "{{file}} is larger than {{limit, number}} MB",
 		uploading: "Uploading…",
+		uploadingPercent: "Uploading {{percent}}%",
 	},
 	chat: {
 		activity: {

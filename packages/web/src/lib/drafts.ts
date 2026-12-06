@@ -5,18 +5,20 @@
  */
 
 import type { SessionState } from "@argon/shared";
+import { isPersistedFileAttachment, type PersistedFileAttachment } from "@/lib/file-attachments";
 import type { Paste } from "@/lib/pastes";
 
 const MAX_DRAFTS = 50;
 
 interface Stored {
 	/** `pastes`: folded large pastes whose markers are in `text` (lib/pastes.ts). */
-	[key: string]: { text: string; at: number; pastes?: Paste[] };
+	[key: string]: { text: string; at: number; pastes?: Paste[]; files?: PersistedFileAttachment[] };
 }
 
 export interface Draft {
 	text: string;
 	pastes: Paste[];
+	files: PersistedFileAttachment[];
 }
 
 const storageKey = (environmentId: string) => `argon.drafts.${environmentId}`;
@@ -40,17 +42,33 @@ function isPaste(value: unknown): value is Paste {
 }
 
 export function loadDraft(environmentId: string | undefined, key: string): Draft {
-	if (!environmentId) return { text: "", pastes: [] };
+	if (!environmentId) return { text: "", pastes: [], files: [] };
 	const entry = read(environmentId)[key];
-	if (typeof entry?.text !== "string") return { text: "", pastes: [] };
-	return { text: entry.text, pastes: Array.isArray(entry.pastes) ? entry.pastes.filter(isPaste) : [] };
+	if (typeof entry?.text !== "string") return { text: "", pastes: [], files: [] };
+	return {
+		text: entry.text,
+		pastes: Array.isArray(entry.pastes) ? entry.pastes.filter(isPaste) : [],
+		files: Array.isArray(entry.files) ? entry.files.filter(isPersistedFileAttachment) : [],
+	};
 }
 
-export function saveDraft(environmentId: string | undefined, key: string, text: string, pastes: Paste[] = []): void {
+export function saveDraft(
+	environmentId: string | undefined,
+	key: string,
+	text: string,
+	pastes: Paste[] = [],
+	files: PersistedFileAttachment[] = [],
+): void {
 	if (!environmentId) return;
 	const drafts = read(environmentId);
-	if (text.trim()) drafts[key] = { text, at: Date.now(), ...(pastes.length ? { pastes } : {}) };
-	else if (key in drafts) delete drafts[key];
+	if (text.trim() || files.length > 0) {
+		drafts[key] = {
+			text,
+			at: Date.now(),
+			...(pastes.length ? { pastes } : {}),
+			...(files.length ? { files } : {}),
+		};
+	} else if (key in drafts) delete drafts[key];
 	else return;
 	const keys = Object.keys(drafts);
 	if (keys.length > MAX_DRAFTS) {
