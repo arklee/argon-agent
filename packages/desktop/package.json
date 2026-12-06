@@ -111,7 +111,8 @@
 				}
 			],
 			"category": "Development",
-			"maintainer": "arklee <arklee@users.noreply.github.com>"
+			"maintainer": "arklee <arklee@users.noreply.github.com>",
+			"executableName": "argon"
 		},
 		"nsis": {
 			"oneClick": false,
@@ -140,7 +141,8 @@
 				"fd-find",
 				"git",
 				"openssh-client"
-			]
+			],
+			"artifactName": "Argon-${version}-linux-x64.deb"
 		},
 		"pacman": {
 			"depends": [
@@ -159,8 +161,11 @@
 				"git",
 				"openssh"
 			],
-			"artifactName": "Argon-${version}-linux-${arch}.pkg.tar.zst",
+			"artifactName": "Argon-${version}-linux-x64.pkg.tar.zst",
 			"compression": "zstd"
+		},
+		"appImage": {
+			"artifactName": "Argon-${version}-linux-x64.AppImage"
 		}
 	},
 	"homepage": "https://github.com/arklee/argon-agent",

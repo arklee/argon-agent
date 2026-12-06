@@ -73,7 +73,8 @@ jobs:
             rm -f "$APPLE_API_KEY"
           fi
       - name: Verify macOS signature and notarization
-        if: runner.os == 'macOS'
+        # electron-builder skips signing for pull requests.
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         shell: bash
         env:
           HAS_SIGNING: ${{ secrets.CSC_LINK != '' }}
