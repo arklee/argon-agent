@@ -401,6 +401,11 @@ body {
 }
 
 /* Desktop window controls overlay the app's existing 48px header row. */
+/* Keep Linux window buttons usable while trying window chrome in onboarding. */
+:root:has(.window-onboarding-drag) .window-controls {
+	z-index: 60;
+}
+
 :root[data-window-chrome] .window-onboarding-drag {
 	-webkit-app-region: drag;
 	user-select: none;

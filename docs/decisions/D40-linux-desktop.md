@@ -16,7 +16,7 @@ backend 早已能在 Linux 上运行（远程 runtime，D25），PTY、ssh、she
 1. **打包格式**：AppImage、deb、pacman（`.pkg.tar.zst`）。先只出 x64。暂不上传 AUR，也不做 rpm / Flatpak / Snap（Flatpak 的沙箱与"执行任意 shell 命令"冲突）。
 2. **系统依赖**：deb 和 pacman 包不内置 rg / fd，改为声明依赖（deb：`ripgrep`、`fd-find`；Arch：`ripgrep`、`fd`），另声明 `git`、ssh 客户端。pi 查找 fd 时已兼容 Debian 的 `fdfind`。AppImage 继续内置 rg / fd（D23）。Electron 本身、node-pty 等按 Electron ABI 编译的原生模块、Bun 在系统仓库里没有对应版本，仍随应用或按现有方式下载。
 3. **自动更新**：AppImage 用 electron-updater 原地更新；deb / pacman 只走现有"下载安装包"流程（下载对应格式的包，由用户自己安装）。运行时靠打包时写进 `package.json` 的包类型区分。
-4. **标题栏**：Linux 专属设置"使用系统标题栏"，默认开。开：系统边框，应用内不画窗口按钮。关：无边框窗口，web 端自己画最小化 / 最大化 / 关闭按钮，布局与 Windows 一致（右侧）。不用 Electron 的 `titleBarOverlay`（它在 Linux 上的按钮风格与 GNOME、KDE 都不搭）。切换后立即重建窗口。
+4. **标题栏**：Linux 专属设置"使用系统标题栏"，默认开。开：系统边框，应用内不画窗口按钮。关：无边框窗口，web 端自己画最小化 / 最大化 / 关闭按钮，布局与 Windows 一致（右侧）。不用 Electron 的 `titleBarOverlay`（它在 Linux 上的按钮风格与 GNOME、KDE 都不搭）。切换后立即重建窗口。首次引导的外观页也提供同一个开关，并指向“设置 → 外观 → 窗口”；重建窗口后保留在外观页。
 5. **托盘与后台**：启动时检测 SNI 主机。可用则建托盘，关窗即隐藏，与 macOS / Windows 一致；不可用则不建托盘，关闭最后一个窗口即退出。设置里提供"关闭窗口后保留在后台"，默认跟随检测结果；用户在托盘不可用时强行打开，提示只能通过再次启动应用唤回窗口（单实例会聚焦已有窗口）。
 6. **Wayland 输入法**：Wayland 会话下默认加 `--enable-wayland-ime`，保证 fcitx5 / ibus 中文输入。
 7. **CI**：桌面工作流加 linux-x64（ubuntu-22.04，保证较低的 glibc 下限），三种包都打，xvfb 下跑离线冒烟；发布流程纳入 Linux 安装包。

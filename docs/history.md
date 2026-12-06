@@ -288,6 +288,8 @@
 
 ## Profile 与首次启动引导（设计见 decisions D35，细节见 onboarding-profiles.md）
 
+- [x] Linux 桌面首次引导的外观页加入“使用系统标题栏”试用开关，默认仍开启；切换重建窗口后恢复到外观页，沿用设置 → 外观 → 窗口中的设备偏好。
+
 - [x] backend：六个模板、`presets.createFromTemplate`、`shellTool` / `editTool: "none"`、核心功能开关（子代理、todo、plan mode、ask、浏览器）、onboarding 状态与老用户迁移
 - [x] web：设置页 Profile 列表 / 新建向导 / 分标签编辑器（逐个工具开关、与模板差异标记）
 - [x] web：首次启动引导（欢迎、外观带预览、模型、Profile、权限、扩展、项目、完成），设置 → 关于 可重新运行

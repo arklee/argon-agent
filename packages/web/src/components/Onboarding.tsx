@@ -11,7 +11,10 @@ import { PluginsSection } from "@/components/settings/PluginsSection";
 import { FontInput } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from "@/i18n";
+import { desktopWindowBridge, useDesktopWindow } from "@/lib/desktop-window";
+import { resumeAppearance, setResumeAppearance } from "@/lib/onboarding-resume";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -20,6 +23,7 @@ import { useSettings } from "@/stores/settings";
 /** Appearance is a per-device preference (D35 item 5), so its onboarding flag lives in the browser. */
 const APPEARANCE_KEY = "argon.onboarding.appearance";
 const appearanceDone = () => {
+	if (resumeAppearance()) return false;
 	try {
 		return localStorage.getItem(APPEARANCE_KEY) === "1";
 	} catch {
@@ -27,6 +31,7 @@ const appearanceDone = () => {
 	}
 };
 const markAppearanceDone = () => {
+	setResumeAppearance(false);
 	try {
 		localStorage.setItem(APPEARANCE_KEY, "1");
 	} catch {}
@@ -34,6 +39,7 @@ const markAppearanceDone = () => {
 const RERUN_EVENT = "argon:onboarding-rerun";
 /** "Run onboarding again": clears the per-device flag and reopens the flow (the caller resets the backend). */
 export function resetAppearanceOnboarding(): void {
+	setResumeAppearance(false);
 	try {
 		localStorage.removeItem(APPEARANCE_KEY);
 	} catch {}
@@ -111,16 +117,20 @@ function OnboardingFlow({
 		() => [...(includeClient ? CLIENT_STEPS : ["welcome" as const]), ...(includeBackend ? BACKEND_STEPS : []), "done"],
 		[includeClient, includeBackend],
 	);
-	// Resume at the first backend step not yet completed (client steps always start over: they are quick).
+	// Resume the appearance page after the desktop shell recreates its window; otherwise use normal progress.
 	const [index, setIndex] = useState(() => {
-		if (includeClient) return 0;
+		if (includeClient) return resumeAppearance() ? steps.indexOf("appearance") : 0;
 		const first = steps.findIndex((s) => BACKEND_STEPS.includes(s) && !completed.includes(s));
 		return Math.max(first, 0);
 	});
 	const step = steps[index] ?? "done";
+	useEffect(() => {
+		if (step !== "appearance") setResumeAppearance(false);
+	}, [step]);
 	const [busy, setBusy] = useState(false);
 	const profileCommit = useRef<(() => Promise<boolean>) | undefined>(undefined);
 	const goToStep = (id: StepId) => {
+		if (busy) return;
 		const next = steps.indexOf(id);
 		if (next >= 0) setIndex(next);
 	};
@@ -144,6 +154,7 @@ function OnboardingFlow({
 	};
 
 	const skipAll = () => {
+		if (busy) return;
 		markAppearanceDone();
 		if (includeBackend) void updateOnboarding({ done: true });
 		onClose();
@@ -157,7 +168,7 @@ function OnboardingFlow({
 					{t("onboarding.skipAll")}
 				</button>
 			) : (
-				<Button variant="ghost" size="sm" onClick={() => setIndex((i) => Math.max(0, i - 1))}>
+				<Button variant="ghost" size="sm" disabled={busy} onClick={() => setIndex((i) => Math.max(0, i - 1))}>
 					{t("profiles.back")}
 				</Button>
 			)}
@@ -208,7 +219,9 @@ function OnboardingFlow({
 							<StepList
 								steps={steps.filter((id) => id !== "welcome").map((id) => ({ id, label: t(`onboarding.steps.${id}`) }))}
 								current={index - 1}
-								onSelect={(i) => setIndex(i + 1)}
+								onSelect={(i) => {
+									if (!busy) setIndex(i + 1);
+								}}
 							/>
 							<button
 								type="button"
@@ -230,7 +243,7 @@ function OnboardingFlow({
 									{t(`onboarding.${step}.title`)}
 								</h1>
 								<p className="mt-1 mb-5 text-sm text-muted-foreground">{t(`onboarding.${step}.subtitle`)}</p>
-								{step === "appearance" && <AppearanceStep />}
+								{step === "appearance" && <AppearanceStep onBusyChange={setBusy} />}
 								{step === "profiles" && <ProfilesStep commitRef={profileCommit} />}
 								{step === "permissions" && <PermissionsStep />}
 								{step === "extensions" && <ExtensionsStep />}
@@ -292,7 +305,7 @@ function WelcomeStep() {
 	);
 }
 
-function AppearanceStep() {
+function AppearanceStep({ onBusyChange }: { onBusyChange: (busy: boolean) => void }) {
 	const { t } = useTranslation();
 	const theme = useThemePreference();
 	return (
@@ -320,9 +333,53 @@ function AppearanceStep() {
 						</div>
 					))}
 				</div>
+				<OnboardingTitleBar onBusyChange={onBusyChange} />
 				<ColorSchemeGroup />
 			</div>
 			<AppearancePreview />
+		</div>
+	);
+}
+
+/** The bridge exists only in the Linux desktop shell. */
+function OnboardingTitleBar({ onBusyChange }: { onBusyChange: (busy: boolean) => void }) {
+	const { t } = useTranslation();
+	const state = useDesktopWindow();
+	const bridge = desktopWindowBridge();
+	const [busy, setBusy] = useState(false);
+	const [failed, setFailed] = useState(false);
+	if (!bridge || !state) return null;
+	return (
+		<div className="rounded-lg border px-4 py-3">
+			<div className="flex items-center justify-between gap-4">
+				<span className="text-sm">{t("settings.general.systemTitleBar")}</span>
+				<Switch
+					aria-label={t("settings.general.systemTitleBar")}
+					checked={state.systemTitleBar}
+					disabled={busy}
+					onCheckedChange={async (checked) => {
+						setBusy(true);
+						onBusyChange(true);
+						setFailed(false);
+						setResumeAppearance(true);
+						try {
+							await bridge.setPreferences({ systemTitleBar: checked });
+						} catch {
+							setResumeAppearance(false);
+							setFailed(true);
+						} finally {
+							setBusy(false);
+							onBusyChange(false);
+						}
+					}}
+				/>
+			</div>
+			<p className="mt-2 text-xs text-muted-foreground">{t("onboarding.appearance.titleBarDescription")}</p>
+			{failed && (
+				<p role="alert" className="mt-2 text-xs text-destructive">
+					{t("onboarding.appearance.titleBarError")}
+				</p>
+			)}
 		</div>
 	);
 }

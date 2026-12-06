@@ -734,6 +734,9 @@ export const en = {
 	},
 	onboarding: {
 		appearance: {
+			titleBarDescription:
+				"Turn off to use Argon’s window buttons. Change this later in Settings → Appearance → Window.",
+			titleBarError: "Could not change the title bar. Please try again.",
 			subtitle: "These settings apply to this device only.",
 			title: "Make it yours",
 		},
@@ -1314,7 +1317,7 @@ export const en = {
 			windowGroup: "Window",
 			systemTitleBar: "Use system title bar",
 			systemTitleBarDescription:
-				"Off: Argon draws its own title bar and window buttons. The window reopens when you change this.",
+				"Off: Argon draws its own title bar and window buttons. Behaviour varies across Linux desktops; try dragging, resizing and maximizing the window. The window reopens when you change this.",
 			keepInBackground: "Keep running after closing the window",
 			keepInBackgroundTray: "Argon stays in the system tray; tasks keep running.",
 			keepInBackgroundNoTray:
