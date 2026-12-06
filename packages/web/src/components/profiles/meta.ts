@@ -10,7 +10,7 @@ import type {
 import type { t as translate } from "@/i18n";
 
 /** Template ids Argon ships with (D35); unknown ids fall back to the backend's English text. */
-const KNOWN_TEMPLATES = ["standard", "codex", "minimal"] as const;
+const KNOWN_TEMPLATES = ["standard", "traditional", "codex", "minimal"] as const;
 type KnownTemplate = (typeof KNOWN_TEMPLATES)[number];
 const isKnownTemplate = (id: string): id is KnownTemplate => (KNOWN_TEMPLATES as readonly string[]).includes(id);
 

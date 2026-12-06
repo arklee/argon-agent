@@ -691,7 +691,7 @@ export const en = {
 		templates: {
 			codex: {
 				bestFor: "OpenAI / patch-based workflow",
-				description: "OpenAI features, apply_patch instead of edit/write, and codemode enabled by default.",
+				description: "OpenAI features, apply_patch instead of edit/write, and codemode-only mode by default.",
 				label: "Codex style",
 			},
 			minimal: {
@@ -704,6 +704,11 @@ export const en = {
 				description:
 					"Codemode scripts alongside the built-in tools, with subagents, web search, task list, browser, and ask.",
 				label: "Standard",
+			},
+			traditional: {
+				bestFor: "Models that do better with direct tool calls",
+				description: "Traditional tools without codemode, with subagents, web search, task list, browser, and ask.",
+				label: "Traditional",
 			},
 		},
 		untitled: "Untitled profile",

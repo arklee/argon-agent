@@ -51,7 +51,6 @@ export function ProfileWizard({
 		setDraft(
 			draftFromDefaults(tpl.defaults, {
 				name: templateLabel(tpl, t),
-				...(tpl.modeChoices?.[0] ? { mode: tpl.modeChoices[0] } : {}),
 			}),
 		);
 	};

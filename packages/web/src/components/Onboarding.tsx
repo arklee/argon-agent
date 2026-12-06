@@ -397,7 +397,6 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 	const build = (tpl: ProfileTemplateInfo): ProfileDraft =>
 		draftFromDefaults(tpl.defaults, {
 			name: templateLabel(tpl, t),
-			...(tpl.modeChoices?.[0] ? { mode: tpl.modeChoices[0] } : {}),
 		});
 	const [templateId, setTemplateId] = useState<string | undefined>(() =>
 		existing.length > 0 || !presetsEnabled

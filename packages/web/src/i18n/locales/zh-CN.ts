@@ -680,7 +680,7 @@ export const zhCN = {
 		templates: {
 			codex: {
 				bestFor: "OpenAI / 补丁编辑风格",
-				description: "启用 OpenAI 专属功能，用 apply_patch 替换 edit 和 write，并默认开启 codemode。",
+				description: "启用 OpenAI 专属功能，用 apply_patch 替换 edit 和 write，默认使用仅 Codemode 模式。",
 				label: "Codex 风格",
 			},
 			minimal: {
@@ -692,6 +692,11 @@ export const zhCN = {
 				bestFor: "通用默认配置",
 				description: "codemode 脚本配合基础工具，加上子代理、联网搜索、任务清单、浏览器控制和提问。",
 				label: "标准",
+			},
+			traditional: {
+				bestFor: "更适合直接调用工具的模型",
+				description: "使用传统工具，不启用 codemode，保留子代理、联网搜索、任务清单、浏览器控制和提问。",
+				label: "传统",
 			},
 		},
 		untitled: "未命名 Profile",

@@ -205,6 +205,7 @@
 
 ## 用户自定义预设（设计见 decisions D29）
 
+- [x] Profile 模板新增“传统”（与标准配置相同，仅改用传统工具模式）；Codex 风格默认改为“仅 Codemode”，已有 Profile 不变；新建 Profile 和首次启动引导不再用首个可选模式覆盖模板默认模式
 - [x] 1. 协议：`AgentPreset` / `ModePromptSlot` 类型，`presets.save` / `presets.delete`，预设系统总开关，`ToolPresetInfo` 加可选的 `mode` / `owner` / `unsandboxed`（不升版本）；旧的 `defaultToolPreset` / `argon.tool_preset` 迁移到新 id
 - [x] 2. backend 预设存储：内置预设只读，用户预设存 `$ARGON_HOME`；优先级沿用会话 > 项目 > 全局；全局关闭时跳过预设管理并隐藏前端切换器
 - [x] 3. 模式注册：`argon:mode:register` 事件通道（含 `promptSlots`）和 `activate` / `deactivate`；传统 / codemode / codemode only 改走这个接口

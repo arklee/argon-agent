@@ -30,7 +30,7 @@ afterEach(async () => {
 	await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-it("copies all three templates, validates modes, generates unique ids, and preserves template provenance", async () => {
+it("copies all four templates, validates modes, generates unique ids, and preserves template provenance", async () => {
 	const path = await home();
 	const store = new PresetStore(path);
 	await store.load();
@@ -76,7 +76,7 @@ it("copies all three templates, validates modes, generates unique ids, and prese
 		shellTool: "none",
 		editTool: "none",
 		templateId: "codex",
-		templateVersion: 1,
+		templateVersion: 2,
 	});
 	await reloaded.save({ id: first.id, name: "Reset", mode: "classic", shellTool: "bash", editTool: "auto" });
 	expect(reloaded.find(first.id)?.shellTool).toBe("bash");
@@ -84,6 +84,15 @@ it("copies all three templates, validates modes, generates unique ids, and prese
 		expect(reloaded.find(id)?.builtin).toBe(true);
 	await reloaded.save({ id: "plain", name: "Plain", mode: "classic", templateId: "forged", templateVersion: 1 });
 	expect(reloaded.find("plain")?.templateId).toBeUndefined();
+});
+
+it("keeps traditional equivalent to standard except for name and mode, and defaults Codex to codemode only", () => {
+	expect(PROFILE_TEMPLATES.map((template) => template.id)).toEqual(["standard", "traditional", "codex", "minimal"]);
+	const standard = PROFILE_TEMPLATES.find((template) => template.id === "standard")!;
+	const traditional = PROFILE_TEMPLATES.find((template) => template.id === "traditional")!;
+	expect(standard.defaults.mode).toBe("codemode");
+	expect(traditional.defaults).toEqual({ ...standard.defaults, name: "Traditional", mode: "classic" });
+	expect(PROFILE_TEMPLATES.find((template) => template.id === "codex")?.defaults.mode).toBe("codemode_only");
 });
 
 it("folds core tool include/exclude, with explicit feature choices winning", () => {
@@ -116,7 +125,7 @@ it("sets the global default and applies minimal/core controls to a real session,
 	});
 	expect(settings.get().defaultToolPreset).toBe(preset.id);
 	expect(JSON.parse(await readFile(join(path, "settings.json"), "utf8")).defaultToolPreset).toBe(preset.id);
-	expect(registry.listPresets().templates).toHaveLength(3);
+	expect(registry.listPresets().templates).toHaveLength(4);
 	expect(registry.listPresets().features?.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;

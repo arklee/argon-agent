@@ -30,14 +30,35 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		},
 	},
 	{
-		id: "codex",
+		id: "traditional",
 		version: 1,
+		label: "Traditional",
+		description: "Traditional tools without codemode, with subagents, web search, task list, browser, and ask.",
+		defaults: {
+			name: "Traditional",
+			mode: "classic",
+			editTool: "edit",
+			shellTool: "bash",
+			features: {
+				subagents: true,
+				"web-search": true,
+				todo: true,
+				"plan-mode": true,
+				browser: true,
+				ask: true,
+			},
+			prompt: { slots: { preamble: DEFAULT_PREAMBLE_TEXT } },
+		},
+	},
+	{
+		id: "codex",
+		version: 2,
 		label: "Codex style",
-		description: "OpenAI features with apply_patch and codemode enabled by default.",
+		description: "OpenAI features with apply_patch and codemode-only mode by default.",
 		modeChoices: ["codemode", "codemode_only"],
 		defaults: {
 			name: "Codex style",
-			mode: "codemode",
+			mode: "codemode_only",
 			editTool: "apply_patch",
 			shellTool: "bash",
 			features: {
