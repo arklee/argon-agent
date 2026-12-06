@@ -24,10 +24,16 @@ export type SessionNotificationListener = (
 	event: Extract<SessionEvent, { type: "notification" }>,
 ) => void;
 
+export type SessionEditorTextListener = (
+	sessionId: string,
+	event: Extract<SessionEvent, { type: "editor_text" }>,
+) => void;
+
 export class SessionMirror {
 	private readonly tracked = new Map<string, Tracked>();
 	private readonly listeners = new Set<SessionMirrorListener>();
 	private readonly notificationListeners = new Set<SessionNotificationListener>();
+	private readonly editorTextListeners = new Set<SessionEditorTextListener>();
 	private wasConnected = false;
 	private instanceId?: string;
 	private readonly disposers: Array<() => void> = [];
@@ -128,6 +134,11 @@ export class SessionMirror {
 		return () => this.notificationListeners.delete(listener);
 	}
 
+	onEditorText(listener: SessionEditorTextListener): () => void {
+		this.editorTextListeners.add(listener);
+		return () => this.editorTextListeners.delete(listener);
+	}
+
 	async create(cwd: string): Promise<SessionState> {
 		return this.adopt(await this.client.request("sessions.create", { cwd }));
 	}
@@ -154,6 +165,7 @@ export class SessionMirror {
 		this.tracked.clear();
 		this.listeners.clear();
 		this.notificationListeners.clear();
+		this.editorTextListeners.clear();
 	}
 
 	/** `force` replaces even a newer local state (the backend restarted and its seq began again). */
@@ -209,6 +221,9 @@ export class SessionMirror {
 		tracked.seq = envelope.seq;
 		if (envelope.event.type === "notification") {
 			for (const listener of this.notificationListeners) listener(envelope.sessionId, envelope.event);
+		}
+		if (envelope.event.type === "editor_text") {
+			for (const listener of this.editorTextListeners) listener(envelope.sessionId, envelope.event);
 		}
 	}
 

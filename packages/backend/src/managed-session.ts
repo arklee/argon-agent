@@ -244,6 +244,7 @@ export class ManagedSession {
 	private toolViews = new Map<string, ToolViewRow>();
 	private noticeViews = new Map<string, string[] | undefined>();
 	private disposeWidgets: () => void = () => {};
+	private updateEditorText: (text: string) => void = () => {};
 	/** When the session was created (its file header), for listing sessions that have no file yet. */
 	readonly createdAt: number;
 	private tuiHost?: TuiHost;
@@ -1882,6 +1883,10 @@ export class ManagedSession {
 		return Promise.resolve(undefined);
 	}
 
+	setReportedEditorText(text: string): void {
+		this.updateEditorText(text);
+	}
+
 	tuiAction(id: string, revision: number, action: TuiAction): TuiActionResult {
 		return this.tuiHost?.action(id, revision, action) ?? { ok: false, reason: "gone" };
 	}
@@ -1932,6 +1937,7 @@ export class ManagedSession {
 		this.resetFromSession();
 		const ui = createUIBridge(this.broker, (event) => this.emit(event));
 		this.disposeWidgets = ui.disposeWidgets;
+		this.updateEditorText = ui.setReportedEditorText;
 		this.tuiHost = ui.tuiHost;
 		await session.bindExtensions({
 			uiContext: ui,

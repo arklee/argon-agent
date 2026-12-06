@@ -84,6 +84,7 @@ it("negotiates ranges after authentication and answers application pings", async
 				"heartbeat",
 				"upload.chunked",
 				"interaction.ask",
+				"editor.text",
 				"fs.tree",
 				"fs.listDir.includeHidden",
 			]),
@@ -168,4 +169,22 @@ it("does not save defaults for handled/failed prompts, edits or read-only sessio
 	session.isReadOnly = true;
 	await expect(handlers["sessions.prompt"](params, {} as never)).rejects.toThrow("read-only");
 	expect(saveProjectDefaults).not.toHaveBeenCalled();
+});
+
+it("reports editor text to the requested session and propagates unknown-session errors", async () => {
+	const setReportedEditorText = vi.fn();
+	const missing = new Error("Session not found");
+	const requireSession = vi.fn((sessionId: string) => {
+		if (sessionId !== "s") throw missing;
+		return { setReportedEditorText };
+	});
+	const registry = { require: requireSession } as unknown as SessionRegistry;
+	const handler = createHandlers(registry, {} as never, {} as never)["sessions.reportEditorText"];
+	expect(await handler({ sessionId: "s", text: "draft" }, {} as never)).toEqual({});
+	expect(requireSession).toHaveBeenCalledWith("s");
+	expect(setReportedEditorText).toHaveBeenCalledExactlyOnceWith("draft");
+	await handler({ sessionId: "s", text: "" }, {} as never);
+	expect(setReportedEditorText).toHaveBeenLastCalledWith("");
+	await expect(handler({ sessionId: "missing", text: "ignored" }, {} as never)).rejects.toBe(missing);
+	expect(setReportedEditorText).toHaveBeenCalledTimes(2);
 });

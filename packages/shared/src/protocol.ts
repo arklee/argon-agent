@@ -67,6 +67,9 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   `SessionTreeStep.hasTrace`).
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
+ * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
+ *   setEditorText / pasteToEditor). Clients report their draft with `sessions.reportEditorText` and apply
+ *   `editor_text` events. Without it clients need not report drafts.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
@@ -98,6 +101,7 @@ export type Capability =
 	| "sessions.trace"
 	| "resources.manage"
 	| "profiles.templates"
+	| "editor.text"
 	| "onboarding";
 
 // ---------------------------------------------------------------------------
@@ -1746,6 +1750,11 @@ export type SessionEvent =
 	| { type: "extension_state_changed"; namespace: string; state?: unknown }
 	| { type: "extension_event"; namespace: string; name: string; data?: unknown }
 	| { type: "notification"; level: "info" | "warning" | "error"; message: string }
+	/**
+	 * An extension wrote to the composer (capability "editor.text"): `set` replaces the draft (setEditorText),
+	 * `insert` inserts at the caret (pasteToEditor). Transient like notifications: not part of SessionState.
+	 */
+	| { type: "editor_text"; op: "set" | "insert"; text: string }
 	| { type: "mcp_changed"; mcp: McpStatus }
 	| { type: "extensions_loaded"; ids: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
@@ -2203,6 +2212,12 @@ export interface Methods {
 	/** Remove every queued steering/follow-up message (pi has no per-message removal) and return them. */
 	"sessions.clearQueue": { params: { sessionId: string }; result: { steering: string[]; followUp: string[] } };
 	"sessions.abort": { params: { sessionId: string }; result: Record<string, never> };
+	/**
+	 * The client's current composer draft, with folded pastes expanded (capability "editor.text"). Clients send
+	 * it debounced while the user types and right after applying an `editor_text` event; the backend keeps the
+	 * last report per session for extensions' getEditorText. With several clients the last report wins.
+	 */
+	"sessions.reportEditorText": { params: { sessionId: string; text: string }; result: Record<string, never> };
 	"sessions.setModel": { params: { sessionId: string; model: ModelRef }; result: Record<string, never> };
 	"sessions.setThinkingLevel": {
 		params: { sessionId: string; level: ThinkingLevel };

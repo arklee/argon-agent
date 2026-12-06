@@ -82,6 +82,10 @@ interface AppState {
 	setPinned(summary: SessionSummary, pinned: boolean): Promise<void>;
 	clearDiagnostics(): Promise<void>;
 	composerDrafts: Record<string, string>;
+	/** Extension writes to a composer (capability "editor.text"), queued until that session's composer applies them. */
+	editorWrites: Record<string, { op: "set" | "insert"; text: string }[]>;
+	/** Tell the backend what a composer holds, for extensions' getEditorText (capability "editor.text"). */
+	reportEditorText(sessionId: string, text: string): void;
 	refreshProjects(): Promise<void>;
 	updateProject(prefs: ProjectPrefs): Promise<void>;
 	duplicateSession(summary: SessionSummary): Promise<void>;
@@ -323,6 +327,7 @@ export const useApp = create<AppState>((set, get) => ({
 	unseenSessions: {},
 	modelScopes: {},
 	composerDrafts: {},
+	editorWrites: {},
 	sessionStates: {},
 	activeSessionId: undefined,
 	subagentParents: {},
@@ -423,6 +428,14 @@ export const useApp = create<AppState>((set, get) => ({
 				flushPendingStates();
 				applyMirrorState(sessionId, state);
 			}),
+			m.onEditorText((sessionId, event) => {
+				set((s) => ({
+					editorWrites: {
+						...s.editorWrites,
+						[sessionId]: [...(s.editorWrites[sessionId] ?? []), { op: event.op, text: event.text }],
+					},
+				}));
+			}),
 			m.onNotification((_sessionId, event) => {
 				const show = event.level === "error" ? toast.error : event.level === "warning" ? toast.warning : toast;
 				show(event.message);
@@ -505,6 +518,7 @@ export const useApp = create<AppState>((set, get) => ({
 			unseenSessions: {},
 			modelScopes: {},
 			composerDrafts: {},
+			editorWrites: {},
 			sendingPrompt: undefined,
 		});
 	},
@@ -614,6 +628,11 @@ export const useApp = create<AppState>((set, get) => ({
 		} catch (error) {
 			toast.error(t("notifications.save", { error: errorMessage(error) }));
 		}
+	},
+
+	reportEditorText(sessionId, text) {
+		if (!client?.hasCapability("editor.text")) return;
+		client.request("sessions.reportEditorText", { sessionId, text }).catch(() => undefined);
 	},
 
 	hasCapability(capability) {

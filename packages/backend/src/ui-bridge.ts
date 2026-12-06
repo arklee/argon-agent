@@ -112,7 +112,8 @@ function dialogOptions(opts: ExtensionUIDialogOptions | undefined) {
 export function createUIBridge(
 	broker: InteractionBroker,
 	emit: (event: SessionEvent) => void,
-): ExtensionUIContext & { disposeWidgets(): void; tuiHost: TuiHost } {
+): ExtensionUIContext & { disposeWidgets(): void; tuiHost: TuiHost; setReportedEditorText(text: string): void } {
+	let draft = "";
 	const theme = createPlainTheme();
 	const tuiHost = new TuiHost(broker, emit);
 	const valueFrom = (r: InteractionResponse) => ("value" in r ? r.value : undefined);
@@ -277,9 +278,16 @@ export function createUIBridge(
 		setHeader: (factory) => mountChrome("header", factory),
 		setTitle() {},
 		custom: tuiHost.custom,
-		pasteToEditor() {},
-		setEditorText() {},
-		getEditorText: () => "",
+		pasteToEditor(text) {
+			// The client inserts at its caret and reports the resulting draft back.
+			draft += text;
+			emit({ type: "editor_text", op: "insert", text });
+		},
+		setEditorText(text) {
+			draft = text;
+			emit({ type: "editor_text", op: "set", text });
+		},
+		getEditorText: () => draft,
 		addAutocompleteProvider() {},
 		setEditorComponent() {},
 		getEditorComponent: () => undefined,
@@ -294,6 +302,9 @@ export function createUIBridge(
 	} as ExtensionUIContext;
 	return Object.assign(ui, {
 		tuiHost,
+		setReportedEditorText(text: string) {
+			draft = text;
+		},
 		disposeWidgets() {
 			for (const slot of ["header", "footer"] as const) unmountChrome(slot);
 			for (const key of [...components.keys()]) unmount(key);

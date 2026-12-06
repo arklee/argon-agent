@@ -333,7 +333,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		}
 		case "extension_event":
 		case "notification":
-			// Notifications are transient; clients surface them as toasts. Not part of state.
+		case "editor_text":
+			// Transient events are delivered to listeners, not stored in session state.
 			return state;
 		default: {
 			const exhaustive: never = event;

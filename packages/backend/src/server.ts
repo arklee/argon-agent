@@ -64,6 +64,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.open": "exclusive",
 	"sessions.attach": "free",
 	"sessions.detach": "free",
+	"sessions.reportEditorText": "free",
 	"sessions.prompt": "exclusive",
 	"sessions.getImages": "exclusive",
 	"files.upload": "free",
@@ -373,6 +374,10 @@ export function createHandlers(
 		},
 		"sessions.detach": async (params, conn) => {
 			conn.detach(params.sessionId);
+			return empty;
+		},
+		"sessions.reportEditorText": async (params) => {
+			registry.require(params.sessionId).setReportedEditorText(params.text);
 			return empty;
 		},
 		"sessions.prompt": async (params) => {
@@ -792,6 +797,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"upload.chunked",
 						"interaction.ask",
 						"interaction.tui",
+						"editor.text",
 						"ui.extensions",
 						"ui.extensions.client",
 						"ui.extensions.global",

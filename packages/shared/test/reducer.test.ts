@@ -7,6 +7,11 @@ function run(events: SessionEvent[], state?: SessionState): SessionState {
 }
 
 describe("applySessionEvent", () => {
+	it.each(["set", "insert"] as const)("ignores transient editor text %s events", (op) => {
+		const state = Object.freeze(run([]));
+		expect(applySessionEvent(state, { type: "editor_text", op, text: "你好\ntext" })).toBe(state);
+	});
+
 	it("sets and clears the model pool immutably", () => {
 		const initial = run([]);
 		Object.freeze(initial);

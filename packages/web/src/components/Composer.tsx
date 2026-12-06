@@ -86,6 +86,48 @@ export function Composer({ session }: { session: SessionState }) {
 			return { composerDrafts };
 		});
 	}, [session.sessionId, draft, replaceText]);
+	// Extension writes (pi's setEditorText / pasteToEditor). A paste goes in verbatim at the caret, replacing the
+	// selection: no spacer, which would break CJK text.
+	const writes = useApp((s) => s.editorWrites[session.sessionId]);
+	useEffect(() => {
+		if (!writes?.length) return;
+		useApp.setState((s) => {
+			const editorWrites = { ...s.editorWrites };
+			delete editorWrites[session.sessionId];
+			return { editorWrites };
+		});
+		const el = ref.current;
+		const focused = el !== null && document.activeElement === el;
+		let next = text;
+		let caret: number | undefined;
+		for (const write of writes) {
+			if (write.op === "set") {
+				next = write.text;
+				caret = undefined;
+				continue;
+			}
+			const start = caret ?? (focused ? el.selectionStart : next.length);
+			const end = caret ?? (focused ? el.selectionEnd : next.length);
+			next = next.slice(0, start) + write.text + next.slice(end);
+			caret = start + write.text.length;
+		}
+		// Large blocks fold like pastes; the caret then falls back to the end.
+		replaceText(() => next);
+		requestAnimationFrame(() => {
+			const node = ref.current;
+			if (!node) return;
+			node.focus();
+			const at = caret ?? node.value.length;
+			node.setSelectionRange(at, at);
+		});
+	}, [session.sessionId, writes, text, replaceText]);
+	// The backend keeps the latest draft for extensions' getEditorText.
+	const reportEditorText = useApp((s) => s.reportEditorText);
+	const expandedText = pastes.expand(text);
+	useEffect(() => {
+		const timer = setTimeout(() => reportEditorText(session.sessionId, expandedText), 150);
+		return () => clearTimeout(timer);
+	}, [session.sessionId, expandedText, reportEditorText]);
 	useEffect(
 		() =>
 			onComposerInsert((insert) => {
