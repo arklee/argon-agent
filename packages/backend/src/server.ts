@@ -39,6 +39,9 @@ import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 import { TranscriptionStreams, transcriptionStatus } from "./transcription.ts";
 
+import { webSearchKeys } from "./web-search/keys.ts";
+import { findService } from "./web-search/services/index.ts";
+
 // Keep every protocol method explicitly classified when Methods grows.
 export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"audio.transcriptionStatus": "free",
@@ -152,6 +155,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"plugins.checkUpdates": "free",
 	"plugins.change": "free",
 	"settings.get": "free",
+	"webSearch.services": "free",
+	"webSearch.setKey": "exclusive",
 	"settings.update": "exclusive",
 	"settings.updateProject": "exclusive",
 	"settings.config.getText": "exclusive",
@@ -294,6 +299,7 @@ export function createHandlers(
 	terminals?: TerminalManager,
 ): HandlerTable {
 	const empty = {} as Record<string, never>;
+	const searchKeys = () => webSearchKeys(config.argonHome);
 	const terminal = () => {
 		if (!terminals) throw new RequestError("internal", "Terminal support unavailable");
 		terminals.requireAvailable();
@@ -305,6 +311,15 @@ export function createHandlers(
 		return session;
 	};
 	return {
+		"webSearch.services": async () => ({ services: searchKeys().list() }),
+		"webSearch.setKey": async (params) => {
+			if (!findService(params.service)) throw new RequestError("bad_request", "Unknown web search service.");
+			if (params.key !== null && (typeof params.key !== "string" || !params.key.trim()))
+				throw new RequestError("bad_request", "Web search API key must not be empty.");
+			await searchKeys().set(params.service, params.key);
+			registry.refreshWebSearchFeatures();
+			return empty;
+		},
 		"audio.transcriptionStatus": async () =>
 			transcriptionStatus(registry.modelRuntime, registry.readSettings(undefined).argon.transcriptionSource),
 		"audio.start": async (p, conn) => conn.transcription.start(p.language),
@@ -816,6 +831,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					instanceId,
 					capabilities: [
 						"audio.transcribe",
+						"webSearch.services",
 						"heartbeat",
 						"profiles.templates",
 						"onboarding",

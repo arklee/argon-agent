@@ -669,7 +669,7 @@ export const en = {
 			subagents: { description: "Hand work to subagents", label: "Subagents" },
 			title: "Key features",
 			todo: { description: "Show a task list above the composer", label: "Task list" },
-			webSearch: { description: "Search the web through the model's provider", label: "Web search" },
+			webSearch: { description: "Search the web with a model or a search service", label: "Web search" },
 		},
 		legacy: "Built-in",
 		list: {
@@ -1414,15 +1414,31 @@ export const en = {
 			webSearchMode: "Search with",
 			webSearchModeCurrent: "Current model",
 			webSearchModeModel: "Another model",
+			webSearchModeService: "Search service",
 			webSearchModeDescription: {
 				current: "The chat model runs its provider's native search. Unavailable when that model doesn't support it.",
 				model:
 					"The model below runs the search on its provider's side and hands back cited results; usage is billed to that model. Works across providers, e.g. chat with OpenAI and search with Gemini.",
+				service:
+					"A standalone search API returns a list of results that the chat model reads itself. Needs that service's own API key; works with any chat model.",
 			},
 			webSearchModel: "Search model",
 			webSearchModelDescription:
 				"Only models with native web search are listed (Google Gemini, OpenAI / Codex / Azure / Copilot, Anthropic, DeepSeek, xAI Grok, OpenCode Zen/Go, Ollama Cloud). A fast, inexpensive model is usually enough.",
 			webSearchModelUnsupported: "The selected model doesn't support web search. Pick another one.",
+			webSearchService: "Service",
+			webSearchServiceDescription: "Searches and reads pages with this service.",
+			webSearchServiceNoFetch:
+				"This service only searches. Reading specific URLs uses the chat model's built-in search when it supports that.",
+			webSearchServiceNoKey: "{{name}} (no key)",
+			webSearchKey: "{{name}} API key",
+			webSearchKeyDescription: "Stored on the backend machine and never sent back to this app.",
+			webSearchKeySignup: "Get a {{name}} key",
+			webSearchKeyEnv: "Read from an environment variable on the backend machine.",
+			webSearchKeyPlaceholder: "Paste API key",
+			webSearchKeySet: "Key saved",
+			webSearchKeyReplace: "Replace",
+			webSearchKeyRemove: "Remove",
 			proxyStatusEnvironment: "Using {{url}} from environment variables.",
 			proxyStatusHost: "Using {{url}} inherited from the host system.",
 			proxyStatusManual: "Routing through {{url}}.",

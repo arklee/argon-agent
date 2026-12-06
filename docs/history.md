@@ -199,6 +199,7 @@
   - [x] opencode 的解析器改为 vendor（D18），只改一行 import，可用 `npm run vendor -- sync opencode-patch` 跟随上游
 - [x] 生图：vendor `@narumitw/pi-codex-imagegen`（D18，上游文件不改），工具 `codex_imagegen`；去掉终端菜单和 `/codex-imagegen` 命令，由统一的“OpenAI 专属功能”三态设置控制；输出路径按 write 走沙箱写检查；卡片在标题下直接显示生成的图片。需要 ChatGPT 登录并消耗额度；已用 GPT-6 Astra 在干净的 `ARGON_HOME` 实测（生成、自动放行、重新加载后图片仍在）
 - [x] Codex 远程压缩：vendor `@narumitw/pi-codex-compact`（D18，上游文件不改）；去掉 `settings-menu.ts`、pi-tui-kit 和 `/codex-compact` 命令，经工厂的 `settingsRuntime` 读取统一的“OpenAI 专属功能”三态设置；上游未按 `noUncheckedIndexedAccess` 写，backend 经 `entry.js` / `entry.d.ts` 引用，单独的 tsconfig 检查上游代码；压缩卡片对服务端 checkpoint 显示"已在服务端压缩上下文"和说明。已用 GPT-6 Astra 实测：两次连续远程压缩、压缩掉的内容能被模型回忆、重新加载后卡片正确
+- [x] 独立联网搜索服务（D39）：Brave、Tavily、博查共用 `web_search` / `url_context`，独立安全密钥存储与环境变量、服务能力发现及运行中会话可用性刷新；Tavily 支持网页提取。
 - [x] 联网搜索：vendor `@howaboua/pi-codex-web-run` 0.0.14 的请求、认证和 HTTP 核心（D18），工具 `web_run`；复用 Argon ModelRegistry 的 Codex 登录，支持其他聊天模型调用。由系统设置 → 常规 → 工具的“OpenAI 专属功能”统一控制；来源卡片提供可点击链接和完整检索内容，沿用工具输出保存历史。离线测试覆盖认证路由、开关、取消、失败和历史投影；真实账号搜索及服务端 ref_id 跨重启有效期尚未实测。
 - [x] OpenAI 专属功能统一配置：生图、联网搜索、服务端压缩共用“强制关闭 / 强制开启 / 仅 OpenAI”三态，默认仅 OpenAI（精确匹配 `openai` / `openai-codex`）。模型切换和设置修改即时生效，各会话独立判断；移除原来的三个布尔开关，旧配置缺少新字段时采用新默认值。
 

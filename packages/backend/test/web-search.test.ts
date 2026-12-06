@@ -2,7 +2,7 @@ import type { WebSearchSettings } from "@argon/shared";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ArgonSettingsStore } from "../src/settings.ts";
-import { createNativeWebSearchExtension, nativeSearchAvailability } from "../src/web-search.ts";
+import { createNativeWebSearchExtension, nativeSearchAvailability } from "../src/web-search/index.ts";
 
 const originalFetch = globalThis.fetch;
 const fetchMock = vi.fn<typeof globalThis.fetch>();

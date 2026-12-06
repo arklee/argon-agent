@@ -53,3 +53,4 @@
 | [D36](D36-authoring-skill.md)                | 让 agent 为 Argon 改造自己：内置的扩展编写 skill    | 部分实施                           |                                 |
 | [D37](D37-browser-control.md)                | 内置浏览器控制                                      | 已实施                             | 原文未编号，整理时补号          |
 | [D38](D38-voice-input.md)                    | 语音输入：前端录音，backend 转写                    | 第一版已实施                       |                                 |
+| [D39](D39-web-search-services.md)            | 联网搜索：模型自带搜索与独立搜索服务共用一个入口    | 已实施                             | 扩充 D19 后的搜索入口           |

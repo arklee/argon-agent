@@ -72,6 +72,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   `editor_text` events. Without it clients need not report drafts.
  * - "audio.transcribe": voice dictation (decisions D38): `audio.transcriptionStatus`, `audio.start / append /
  *   finish / cancel`. The client records; the backend streams the audio to a speech-to-text provider.
+ * - "webSearch.services": standalone search services (decisions D39): `webSearch.services`, `webSearch.setKey`,
+ *   and `WebSearchSettings.mode === "service"`. Without it clients offer only the model-backed modes.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
@@ -105,6 +107,7 @@ export type Capability =
 	| "profiles.templates"
 	| "editor.text"
 	| "audio.transcribe"
+	| "webSearch.services"
 	| "onboarding";
 
 // ---------------------------------------------------------------------------
@@ -116,10 +119,10 @@ export interface EnvironmentInfo {
 	id: string;
 	name: string;
 	hostname: string;
-	/** Backend-managed shared working directory for folderless ("General") sessions. */
-	scratchDir?: string;
 	platform: string;
 	homeDir: string;
+	/** Backend-managed shared working directory for folderless ("General") sessions. */
+	scratchDir?: string;
 	argonVersion: string;
 	piVersion: string;
 	/** Whether the OS sandbox (decisions D15) works on the backend machine. */
@@ -1347,9 +1350,30 @@ export interface WebSearchSettings {
 	 * - "current" (default): use the session's current model (when its provider supports native search).
 	 * - "model": always use the configured `model` (enables cross-provider search, e.g. chatting with OpenAI while searching via Google).
 	 */
-	mode?: "current" | "model";
+	mode?: "current" | "model" | "service";
 	/** Dedicated search model used when `mode === "model"`. */
 	model?: ModelRef;
+	/**
+	 * Standalone search service id (a `WebSearchServiceInfo.id`) used when `mode === "service"` (capability
+	 * "webSearch.services", decisions D39). Older backends drop `mode: "service"` and fall back to "current".
+	 */
+	service?: string;
+}
+
+/** A standalone search service the backend can call (capability "webSearch.services", decisions D39). */
+export interface WebSearchServiceInfo {
+	/** Stable id, e.g. "brave", "tavily", "bocha". */
+	id: string;
+	/** Display name (brand name, not translated). */
+	name: string;
+	/** A key is available: stored with `webSearch.setKey` or from the backend's environment. */
+	configured: boolean;
+	/** Where the key comes from; "env" keys cannot be removed from the client. */
+	keySource?: "stored" | "env";
+	/** `search`: backs `web_search`. `fetch`: can read pages, so it also backs `url_context`. */
+	capabilities: { search: boolean; fetch: boolean };
+	/** Where to get a key. */
+	signupUrl?: string;
 }
 
 /** Argon's own settings, per backend environment ($ARGON_HOME/settings.json). */
@@ -2043,6 +2067,13 @@ export interface Methods {
 	"audio.finish": { params: { streamId: string }; result: { text: string } };
 	/** Discard the stream. Unknown or already-closed streams are not an error. */
 	"audio.cancel": { params: { streamId: string }; result: Record<string, never> };
+	/** Standalone search services and whether each has a key (capability "webSearch.services"). */
+	"webSearch.services": { params: Record<string, never>; result: { services: WebSearchServiceInfo[] } };
+	/**
+	 * Store (`key` a non-empty string) or remove (`key` null) a service's API key on the backend machine. Keys are
+	 * never returned to clients. Fails with `bad_request` for an unknown service.
+	 */
+	"webSearch.setKey": { params: { service: string; key: string | null }; result: Record<string, never> };
 	"fs.listDir": {
 		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };

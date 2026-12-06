@@ -370,6 +370,7 @@ it("preserves the maintenance classification of every existing protocol method",
 		"extensions.clientModule",
 		"extensions.globalUi",
 		"settings.get",
+		"webSearch.services",
 		"projects.list",
 		"resources.list",
 		"resources.readText",
@@ -377,7 +378,7 @@ it("preserves the maintenance classification of every existing protocol method",
 	for (const method of free) expect(PACKAGE_LOCK[method as keyof typeof PACKAGE_LOCK]).toBe("free");
 	for (const [method, mode] of Object.entries(PACKAGE_LOCK)) {
 		const previouslyBlocked =
-			/^(sessions|extensions|settings|projects|mcp|resources)\./.test(method) && !free.has(method);
+			/^(sessions|extensions|settings|projects|mcp|resources|webSearch)\./.test(method) && !free.has(method);
 		expect(mode, method).toBe(previouslyBlocked ? "exclusive" : "free");
 	}
 });

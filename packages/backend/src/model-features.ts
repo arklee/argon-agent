@@ -28,8 +28,8 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 	{
 		category: "model",
 		id: "web-search",
-		label: "Native web search",
-		description: "Search using a supported search model.",
+		label: "Web search",
+		description: "Search the web with a model's built-in search or a search service.",
 		kind: "capability",
 		tools: ["web_search", "url_context"],
 	},

@@ -31,7 +31,7 @@ import { piMcp } from "./mcp-config.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
 import type { ToolPreset } from "./tool-presets.ts";
-import { createNativeWebSearchExtension } from "./web-search.ts";
+import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
 	try {

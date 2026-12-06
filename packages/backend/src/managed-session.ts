@@ -126,7 +126,7 @@ import {
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
-import { nativeSearchAvailability } from "./web-search.ts";
+import { webSearchAvailability } from "./web-search/index.ts";
 import { createWriteDiffExtension } from "./write-diff.ts";
 
 type RenderComponent = import("@earendil-works/pi-tui").Component;
@@ -1603,7 +1603,7 @@ export class ManagedSession {
 		const owned = nextMode?.ownsTools ?? false;
 		const openai = openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider);
 		const availability = this.settings
-			? nativeSearchAvailability(
+			? webSearchAvailability(
 					this.settings,
 					this.session.model,
 					this.session.extensionRunner?.createCommandContext?.()?.modelRegistry,
@@ -1612,7 +1612,7 @@ export class ManagedSession {
 		const features = reconcileFeatures({
 			openai,
 			search: availability.search,
-			dedicatedSearch: settings?.webSearch?.mode === "model",
+			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled,
 			owned,
 			overrides: preset.features,
@@ -1738,7 +1738,7 @@ export class ManagedSession {
 	getModelFeatures() {
 		const settings = this.settings?.get();
 		const availability = this.settings
-			? nativeSearchAvailability(
+			? webSearchAvailability(
 					this.settings,
 					this.session.model,
 					this.session.extensionRunner?.createCommandContext?.()?.modelRegistry,
@@ -1747,7 +1747,7 @@ export class ManagedSession {
 		const { scope } = reconcileFeatures({
 			openai: openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider),
 			search: availability.search,
-			dedicatedSearch: settings?.webSearch?.mode === "model",
+			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled: settings?.presetsEnabled !== false,
 			owned: this.modeRegistry.get(this.appliedToolPreset.mode ?? "classic")?.ownsTools ?? false,
 			overrides: this.appliedToolPreset.features,
