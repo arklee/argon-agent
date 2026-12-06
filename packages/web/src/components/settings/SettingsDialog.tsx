@@ -50,6 +50,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference, t } from "@/i18n";
+import { desktopWindowBridge, useDesktopWindow } from "@/lib/desktop-window";
 import {
 	clampFontSize,
 	DEFAULT_SIZE,
@@ -580,8 +581,52 @@ function AppearanceSection() {
 					</Row>
 				))}
 			</Group>
+			<LinuxWindowGroup />
 			<ColorSchemeGroup />
 		</>
+	);
+}
+
+/** Linux-only window chrome and background behaviour (decisions D40). */
+function LinuxWindowGroup() {
+	const { t } = useTranslation();
+	const state = useDesktopWindow();
+	const bridge = desktopWindowBridge();
+	if (!bridge || !state) return null;
+	const keep = state.keepInBackgroundExplicit ? (state.keepInBackground ? "on" : "off") : "auto";
+	return (
+		<Group title={t("settings.general.windowGroup")}>
+			<Row label={t("settings.general.systemTitleBar")} description={t("settings.general.systemTitleBarDescription")}>
+				<Switch
+					aria-label={t("settings.general.systemTitleBar")}
+					checked={state.systemTitleBar}
+					onCheckedChange={(checked) => void bridge.setPreferences({ systemTitleBar: checked })}
+				/>
+			</Row>
+			<Row
+				label={t("settings.general.keepInBackground")}
+				description={
+					state.keepInBackground && !state.trayAvailable
+						? t("settings.general.keepInBackgroundNoTray")
+						: state.trayAvailable
+							? t("settings.general.keepInBackgroundTray")
+							: undefined
+				}
+			>
+				<Choice<"auto" | "on" | "off">
+					ariaLabel={t("settings.general.keepInBackground")}
+					value={keep}
+					options={[
+						{ value: "auto", label: t("settings.general.keepInBackgroundFollow") },
+						{ value: "on", label: t("settings.general.keepInBackgroundOn") },
+						{ value: "off", label: t("settings.general.keepInBackgroundOff") },
+					]}
+					onChange={(value) =>
+						void bridge.setPreferences({ keepInBackground: value === "auto" ? null : value === "on" })
+					}
+				/>
+			</Row>
+		</Group>
 	);
 }
 

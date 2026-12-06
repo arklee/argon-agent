@@ -6,6 +6,7 @@ import type {
 	DesktopSshPrompt,
 	DesktopSshPromptReply,
 	DesktopUpdateState,
+	DesktopWindowState,
 } from "@argon/shared";
 import { contextBridge, ipcRenderer } from "electron";
 
@@ -17,6 +18,42 @@ const bridge: ArgonDesktopBridge = {
 			throw new TypeError("defaultPath must be a string");
 		return ipcRenderer.invoke("argon:pick-directory", defaultPath);
 	},
+	...(process.platform === "linux"
+		? {
+				window: {
+					get: () => ipcRenderer.invoke("argon:window:get"),
+					setPreferences: (patch: { systemTitleBar?: boolean; keepInBackground?: boolean | null }) => {
+						if (
+							!patch ||
+							typeof patch !== "object" ||
+							Array.isArray(patch) ||
+							Object.keys(patch).some((key) => !["systemTitleBar", "keepInBackground"].includes(key)) ||
+							(patch.systemTitleBar !== undefined && typeof patch.systemTitleBar !== "boolean") ||
+							(patch.keepInBackground !== undefined &&
+								patch.keepInBackground !== null &&
+								typeof patch.keepInBackground !== "boolean")
+						)
+							throw new TypeError("Invalid window preferences");
+						return ipcRenderer.invoke("argon:window:set-preferences", patch);
+					},
+					minimize: () => {
+						void ipcRenderer.invoke("argon:window:minimize");
+					},
+					toggleMaximize: () => {
+						void ipcRenderer.invoke("argon:window:toggle-maximize");
+					},
+					close: () => {
+						void ipcRenderer.invoke("argon:window:close");
+					},
+					onState: (listener: (state: DesktopWindowState) => void) => {
+						if (typeof listener !== "function") throw new TypeError("Listener must be a function");
+						const handler = (_event: Electron.IpcRendererEvent, state: DesktopWindowState) => listener(state);
+						ipcRenderer.on("argon:window:state", handler);
+						return () => ipcRenderer.removeListener("argon:window:state", handler);
+					},
+				},
+			}
+		: {}),
 	updates: {
 		get: () => ipcRenderer.invoke("argon:updates:get"),
 		setPreferences: (patch) => ipcRenderer.invoke("argon:updates:set-preferences", patch),

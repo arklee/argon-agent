@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, existsSync, constants as fsConstants } from "node:fs";
+import { accessSync, existsSync, constants as fsConstants, readFileSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,6 +9,7 @@ import type {
 	DesktopLinkState,
 	DesktopSshPrompt,
 	DesktopSshPromptReply,
+	DesktopWindowState,
 } from "@argon/shared";
 import {
 	app,
@@ -33,6 +34,13 @@ import { desktopShellEnvironment } from "../../backend/src/shell-environment.ts"
 import { en } from "../../web/src/i18n/locales/en.ts";
 import { zhCN } from "../../web/src/i18n/locales/zh-CN.ts";
 import { createConnections } from "./connections.ts";
+import {
+	detectTrayHost,
+	type LinuxWindowPreferences,
+	mergeWindowPreferences,
+	readWindowPreferences,
+	writeWindowPreferences,
+} from "./linux-window.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
 import { syncDesktopProxy } from "./proxy.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
@@ -55,6 +63,39 @@ const token = randomBytes(32).toString("base64url");
 let child: Electron.UtilityProcess | undefined;
 let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
+let linuxPreferences: LinuxWindowPreferences = {};
+let trayAvailable = false;
+let recreatingWindow = false;
+let preferenceUpdate = Promise.resolve();
+const linuxPackage = (() => {
+	try {
+		const value = JSON.parse(requirePackage());
+		return value.argonLinuxPackage === "deb" ||
+			value.argonLinuxPackage === "pacman" ||
+			value.argonLinuxPackage === "appimage"
+			? value.argonLinuxPackage
+			: undefined;
+	} catch {
+		return undefined;
+	}
+})();
+function requirePackage(): string {
+	return readFileSync(join(app.getAppPath(), "package.json"), "utf8");
+}
+function windowState(): DesktopWindowState {
+	return {
+		systemTitleBar: linuxPreferences.systemTitleBar ?? true,
+		keepInBackground: linuxPreferences.keepInBackground ?? trayAvailable,
+		keepInBackgroundExplicit: linuxPreferences.keepInBackground !== undefined,
+		trayAvailable,
+		maximized: window?.isMaximized() ?? false,
+	};
+}
+function emitWindowState(): void {
+	if (window && !window.isDestroyed()) window.webContents.send("argon:window:state", windowState());
+}
+if (process.platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY))
+	app.commandLine.appendSwitch("enable-wayland-ime");
 let quitRequested = false;
 let stopUpdateChecks: (() => void) | undefined;
 let quitting = false;
@@ -93,6 +134,61 @@ function workerPath(name: "backend" | "bridge" | "askpass"): string {
 function checkSender(event: Electron.IpcMainInvokeEvent): void {
 	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)
 		throw new Error("Unauthorized connection request");
+}
+ipcMain.handle("argon:window:get", (event) => {
+	checkSender(event);
+	return windowState();
+});
+ipcMain.handle("argon:window:set-preferences", (event, patch: unknown) => {
+	checkSender(event);
+	if (process.platform !== "linux" || !patch || typeof patch !== "object" || Array.isArray(patch))
+		throw new TypeError("Invalid window preferences");
+	const value = patch as Record<string, unknown>;
+	if (
+		Object.keys(value).some((key) => !["systemTitleBar", "keepInBackground"].includes(key)) ||
+		(value.systemTitleBar !== undefined && typeof value.systemTitleBar !== "boolean") ||
+		(value.keepInBackground !== undefined &&
+			value.keepInBackground !== null &&
+			typeof value.keepInBackground !== "boolean")
+	)
+		throw new TypeError("Invalid window preferences");
+	const update = preferenceUpdate.then(async () => {
+		const previous = linuxPreferences.systemTitleBar ?? true;
+		const next = mergeWindowPreferences(
+			linuxPreferences,
+			value as { systemTitleBar?: boolean; keepInBackground?: boolean | null },
+		);
+		await writeWindowPreferences(join(app.getPath("userData"), "window-preferences.json"), next);
+		linuxPreferences = next;
+		emitWindowState();
+		if (previous !== (next.systemTitleBar ?? true) && window && !window.isDestroyed()) {
+			recreatingWindow = true;
+			try {
+				const old = window;
+				old.close();
+				old.destroy();
+				await loadWindow();
+			} finally {
+				recreatingWindow = false;
+			}
+		}
+		return windowState();
+	});
+	preferenceUpdate = update.then(
+		() => {},
+		() => {},
+	);
+	return update;
+});
+for (const action of ["minimize", "toggle-maximize", "close"] as const) {
+	ipcMain.handle(`argon:window:${action}`, (event) => {
+		checkSender(event);
+		if (process.platform !== "linux" || !window) throw new Error("Window controls unavailable");
+		if (action === "minimize") window.minimize();
+		else if (action === "close") window.close();
+		else if (window.isMaximized()) window.unmaximize();
+		else window.maximize();
+	});
 }
 ipcMain.handle("argon:connections:list", (event): DesktopConnections => {
 	checkSender(event);
@@ -385,6 +481,9 @@ async function loadWindowNow(): Promise<void> {
 			...(integratedChrome ? { titleBarStyle: "hidden" as const } : {}),
 			...(process.platform === "darwin" ? { trafficLightPosition: { x: 12, y: 17 } } : {}),
 			...(process.platform === "win32" ? { titleBarOverlay: overlayColors(), autoHideMenuBar: true } : {}),
+			...(process.platform === "linux"
+				? { frame: linuxPreferences.systemTitleBar ?? true, autoHideMenuBar: true }
+				: {}),
 			...(windowMaterial
 				? {
 						backgroundColor: "#00000000",
@@ -408,11 +507,16 @@ async function loadWindowNow(): Promise<void> {
 		trackWindowState(window, screen, app, statePath, { bounds, maximized: saved?.maximized ?? false });
 		if (!process.env.ARGON_DESKTOP_SMOKE) window.show();
 		window.on("close", (event) => {
-			if (integratedChrome && !quitRequested) {
+			if (
+				(integratedChrome || (process.platform === "linux" && (windowState().keepInBackground || recreatingWindow))) &&
+				!quitRequested
+			) {
 				event.preventDefault();
 				window?.hide();
 			}
 		});
+		window.on("maximize", emitWindowState);
+		window.on("unmaximize", emitWindowState);
 		// Windows logoff/shutdown skips before-quit; without this the close handler above would block it.
 		window.on("session-end", () => {
 			quitRequested = true;
@@ -451,7 +555,8 @@ async function loadWindowNow(): Promise<void> {
 		});
 	}
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
-	if (integratedChrome) url.searchParams.set("windowChrome", process.platform);
+	if (integratedChrome || (process.platform === "linux" && !(linuxPreferences.systemTitleBar ?? true)))
+		url.searchParams.set("windowChrome", process.platform);
 	if (windowMaterial) url.searchParams.set("windowMaterial", "1");
 	// Changing only the fragment can be a same-document navigation. A remote id in the
 	// query ensures switching discards all renderer state, including service → embedded.
@@ -471,7 +576,9 @@ function startBackend(): void {
 		cwd: app.getPath("home"),
 		env: {
 			...backendEnvironment,
-			...(app.isPackaged ? { ARGON_BUNDLED_TOOLS: join(process.resourcesPath, "search-tools") } : {}),
+			...(app.isPackaged && existsSync(join(process.resourcesPath, "search-tools"))
+				? { ARGON_BUNDLED_TOOLS: join(process.resourcesPath, "search-tools") }
+				: {}),
 			ARGON_HOST: "127.0.0.1",
 			ARGON_PORT: backendUrl ? new URL(backendUrl).port : "0",
 			ARGON_TOKEN: token,
@@ -503,7 +610,15 @@ function startBackend(): void {
 		// Existing clients reconnect to the same address and recover via SessionMirror.
 		if (process.env.ARGON_DESKTOP_SMOKE) {
 			void import("./smoke.ts")
-				.then(({ smoke }) => smoke(backendUrl!, token, () => window, focusWindow))
+				.then(({ smoke }) =>
+					smoke(
+						backendUrl!,
+						token,
+						() => window,
+						focusWindow,
+						() => Boolean(tray),
+					),
+				)
 				.then(
 					() => app.quit(),
 					(error) => {
@@ -605,7 +720,12 @@ function isMacReadOnlyLocation(): boolean {
 
 async function createNativeAutoUpdater(): Promise<NativeAutoUpdater | undefined> {
 	if (!app.isPackaged || process.env.ARGON_DESKTOP_SMOKE) return undefined;
-	if (process.platform !== "darwin" && process.platform !== "win32") return undefined;
+	if (
+		process.platform !== "darwin" &&
+		process.platform !== "win32" &&
+		!(process.platform === "linux" && linuxPackage === "appimage" && process.env.APPIMAGE)
+	)
+		return undefined;
 	try {
 		const mod = await import("electron-updater");
 		const { autoUpdater } = mod.default ?? mod;
@@ -666,7 +786,7 @@ app.on("before-quit", (event) => {
 });
 app.on("quit", () => child?.kill());
 app.on("window-all-closed", () => {
-	if (!integratedChrome) app.quit();
+	if (!integratedChrome && !recreatingWindow) app.quit();
 });
 app.on("activate", () => focusWindow());
 
@@ -674,9 +794,13 @@ void app
 	.whenReady()
 	.then(async () => {
 		if (!primary) return;
+		if (process.platform === "linux") {
+			linuxPreferences = await readWindowPreferences(join(app.getPath("userData"), "window-preferences.json"));
+			trayAvailable = await detectTrayHost();
+		}
 		// Packaged builds get the icon from the bundle; in dev the Dock would show Electron's.
 		if (!app.isPackaged) app.dock?.setIcon(resolve(directory, "../../build/icon.png"));
-		if (integratedChrome) {
+		if (integratedChrome || trayAvailable) {
 			const resources = resolve(app.isPackaged ? app.getAppPath() : resolve(directory, "../.."), "resources");
 			const icon = nativeImage.createFromPath(
 				resolve(resources, process.platform === "darwin" ? "trayTemplate.png" : "tray.png"),
@@ -699,7 +823,7 @@ void app
 					{ label: labels.quit, click: () => app.quit() },
 				]),
 			);
-			if (process.platform === "win32") {
+			if (process.platform === "win32" || process.platform === "linux") {
 				tray.on("click", () => {
 					if (window && !window.isDestroyed() && window.isVisible() && window.isFocused()) window.hide();
 					else focusWindow();
@@ -818,6 +942,7 @@ void app
 		const nativeUpdater = readOnlyLocation ? undefined : await createNativeAutoUpdater();
 		updater = await createUpdateManager({
 			currentVersion: app.getVersion(),
+			linuxPackage,
 			preferencesPath: join(app.getPath("userData"), "updates.json"),
 			downloadsDir: () => app.getPath("downloads"),
 			locale: app.getLocale(),

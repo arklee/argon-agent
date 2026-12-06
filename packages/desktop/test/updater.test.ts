@@ -591,3 +591,18 @@ it("periodic update checks respect cooldown, autoCheck, and active update states
 		vi.useRealTimers();
 	}
 });
+
+it("selects the Linux package matching the installation", () => {
+	const assets = ["AppImage", "deb", "pkg.tar.zst"].map((ext) => ({ name: `Argon-0.2.0-linux-x64.${ext}`, size: 10 }));
+	const payload = { tag_name: "v0.2.0", assets };
+	for (const [kind, ext] of [
+		["appimage", "AppImage"],
+		["deb", "deb"],
+		["pacman", "pkg.tar.zst"],
+	] as const) {
+		expect(expectedInstallerName("0.2.0", "linux", "x64", kind)).toBe(`Argon-0.2.0-linux-x64.${ext}`);
+		expect(parseReleasePayload(payload, "github", "linux", "x64", kind)?.asset?.name).toBe(
+			`Argon-0.2.0-linux-x64.${ext}`,
+		);
+	}
+});

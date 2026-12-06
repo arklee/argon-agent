@@ -478,16 +478,20 @@ body {
 	);
 }
 
-:root[data-window-chrome="win32"] .window-chat-header {
+:root[data-window-chrome="linux"] {
+	/* Three 40px buttons, gaps and the right inset of .window-controls. */
+	--window-controls-space: 140px;
+}
+:root:is([data-window-chrome="win32"], [data-window-chrome="linux"]) .window-chat-header {
 	padding-right: var(--window-controls-space);
 }
-:root[data-window-chrome="win32"] [data-side-panel-open="true"] .window-chat-header {
+:root:is([data-window-chrome="win32"], [data-window-chrome="linux"]) [data-side-panel-open="true"] .window-chat-header {
 	padding-right: 1rem;
 }
-:root[data-window-chrome="win32"] .window-side-panel-header {
+:root:is([data-window-chrome="win32"], [data-window-chrome="linux"]) .window-side-panel-header {
 	padding-right: var(--window-controls-space);
 }
-:root[data-window-chrome="win32"] .window-offline-banner {
+:root:is([data-window-chrome="win32"], [data-window-chrome="linux"]) .window-offline-banner {
 	padding-right: var(--window-controls-space);
 }
 

@@ -1310,6 +1310,17 @@ export const en = {
 			templateCustom: "Custom endpoint",
 		},
 		general: {
+			windowGroup: "Window",
+			systemTitleBar: "Use system title bar",
+			systemTitleBarDescription:
+				"Off: Argon draws its own title bar and window buttons. The window reopens when you change this.",
+			keepInBackground: "Keep running after closing the window",
+			keepInBackgroundTray: "Argon stays in the system tray; tasks keep running.",
+			keepInBackgroundNoTray:
+				"No system tray was found. Once closed, the window can only be brought back by launching Argon again.",
+			keepInBackgroundFollow: "Follow system tray",
+			keepInBackgroundOn: "Always",
+			keepInBackgroundOff: "Never",
 			agentEnvironment: "Agent environment",
 			agentEnvironmentFailed:
 				"Couldn’t load the environment from {{shell}} ({{reason}}); the service’s launch environment is in use.",
@@ -2384,6 +2395,12 @@ export const en = {
 		untrusted: "Project not trusted",
 		untrustedBadge: "Untrusted",
 		decidedBy: "Decided by the extension <path>{{path}}</path>.",
+	},
+	window: {
+		close: "Close",
+		maximize: "Maximize",
+		minimize: "Minimize",
+		restore: "Restore",
 	},
 	welcome: {
 		connected: "Connected to {{environment}}",

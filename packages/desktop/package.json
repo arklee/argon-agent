@@ -10,10 +10,11 @@
 		"dev": "electron-vite dev",
 		"build": "electron-vite build",
 		"pack": "npm run build && node scripts/fetch-search-tools.mjs && electron-builder --dir",
-		"dist": "npm run build && node scripts/fetch-search-tools.mjs && electron-builder",
+		"dist": "npm run build && node scripts/fetch-search-tools.mjs && node scripts/dist.mjs",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run --passWithNoTests",
-		"icons": "electron scripts/icons.mjs"
+		"icons": "electron scripts/icons.mjs",
+		"dist:linux": "node scripts/dist-linux.mjs"
 	},
 	"dependencies": {
 		"@argon/backend": "*",
@@ -90,8 +91,28 @@
 		},
 		"linux": {
 			"target": [
-				"AppImage"
-			]
+				{
+					"target": "AppImage",
+					"arch": [
+						"x64"
+					]
+				},
+				{
+					"target": "deb",
+					"arch": [
+						"x64"
+					]
+				},
+				{
+					"target": "pacman",
+					"arch": [
+						"x64"
+					]
+				}
+			],
+			"category": "Development",
+			"maintainer": "arklee <arklee@users.noreply.github.com>",
+			"executableName": "argon"
 		},
 		"nsis": {
 			"oneClick": false,
@@ -104,6 +125,52 @@
 				"from": ".search-tools",
 				"to": "search-tools"
 			}
-		]
+		],
+		"deb": {
+			"depends": [
+				"libgtk-3-0",
+				"libnotify4",
+				"libnss3",
+				"libxss1",
+				"libxtst6",
+				"xdg-utils",
+				"libatspi2.0-0",
+				"libuuid1",
+				"libsecret-1-0",
+				"ripgrep",
+				"fd-find",
+				"git",
+				"openssh-client"
+			],
+			"artifactName": "Argon-${version}-linux-x64.deb"
+		},
+		"pacman": {
+			"depends": [
+				"gtk3",
+				"nss",
+				"alsa-lib",
+				"libxss",
+				"libxtst",
+				"libnotify",
+				"libsecret",
+				"xdg-utils",
+				"at-spi2-core",
+				"util-linux-libs",
+				"ripgrep",
+				"fd",
+				"git",
+				"openssh"
+			],
+			"artifactName": "Argon-${version}-linux-x64.pkg.tar.zst",
+			"compression": "zstd"
+		},
+		"appImage": {
+			"artifactName": "Argon-${version}-linux-x64.AppImage"
+		}
+	},
+	"homepage": "https://github.com/arklee/argon-agent",
+	"author": {
+		"name": "arklee",
+		"email": "arklee@users.noreply.github.com"
 	}
 }

@@ -2,6 +2,11 @@ name: Desktop packages
 
 on:
   workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packages/desktop/**"
+      - ".github/workflows/desktop.yml"
 
 permissions:
   contents: read
@@ -13,6 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: linux-x64
+            runner: ubuntu-22.04
           - platform: windows-x64
             runner: windows-latest
           - platform: macos-arm64
@@ -25,6 +32,9 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools xvfb zstd
       - run: npm ci
       - run: node node_modules/electron/install.js
       - run: npm run typecheck
@@ -63,7 +73,8 @@ jobs:
             rm -f "$APPLE_API_KEY"
           fi
       - name: Verify macOS signature and notarization
-        if: runner.os == 'macOS'
+        # electron-builder skips signing for pull requests.
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         shell: bash
         env:
           HAS_SIGNING: ${{ secrets.CSC_LINK != '' }}
@@ -80,11 +91,21 @@ jobs:
             spctl --assess --type execute --verbose "$app_path"
             xcrun stapler validate "$app_path"
           fi
-      - run: npm run smoke:desktop
+      - name: Smoke desktop on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          xvfb-run -a npm run smoke:desktop
+      - name: Smoke desktop
+        if: runner.os != 'Linux'
+        run: npm run smoke:desktop
       - uses: actions/upload-artifact@v4
         with:
           name: argon-${{ matrix.platform }}
           path: |
+            packages/desktop/dist/*.AppImage
+            packages/desktop/dist/*.deb
+            packages/desktop/dist/*.pkg.tar.zst
             packages/desktop/dist/*.exe
             packages/desktop/dist/*.dmg
             packages/desktop/dist/*.zip

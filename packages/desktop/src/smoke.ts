@@ -11,6 +11,7 @@ export async function smoke(
 	token: string,
 	getWindow: () => BrowserWindow | undefined,
 	focusWindow: () => void,
+	hasTray: () => boolean,
 ): Promise<void> {
 	const client = new WebSocketAgentClient({ url, token, clientName: "desktop-smoke" });
 	try {
@@ -107,7 +108,7 @@ export async function smoke(
 			}
 		}
 		console.error("DESKTOP_THEME_OK: light, dark and system stay synchronized");
-		if (process.platform === "darwin" || process.platform === "win32") {
+		if (process.platform === "darwin" || process.platform === "win32" || (process.platform === "linux" && hasTray())) {
 			const window = getWindow()!;
 			focusWindow();
 			assert(window.isVisible(), "Window shown before close");
