@@ -11,8 +11,13 @@ import { openSettings, useSettings } from "@/stores/settings";
 const POOL = "pool:";
 const key = (m: ModelRef) => `${m.pool ? POOL : ""}${m.provider}/${m.id}`;
 const poolBase = (provider: string) => (provider.startsWith(POOL) ? provider.slice(POOL.length) : undefined);
-/** Hovering a provider row this long switches the model column (moving diagonally to it doesn't). */
-const HOVER_DELAY = 120;
+/**
+ * Menu aim: while the pointer heads for the model column, hovering another provider row on the way
+ * doesn't switch it; the switch is retried after this long and happens once the pointer settles.
+ */
+const AIM_DELAY = 80;
+type Point = { x: number; y: number };
+const slope = (a: Point, b: Point) => (b.y - a.y) / (b.x - a.x);
 
 /**
  * "enabled": the project's enabled models (pi's enabledModels), flat.
@@ -110,6 +115,8 @@ export function ModelCombobox({
 	const [inModels, setInModels] = useState(false);
 	const listRef = useRef<HTMLDivElement>(null);
 	const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	/** Recent pointer positions over the provider column (newest last). */
+	const trail = useRef<Point[]>([]);
 
 	// Display names ("OpenAI Codex") and accounts come from providers.list; loaded once, on first open.
 	useEffect(() => {
@@ -211,10 +218,29 @@ export function ModelCombobox({
 			: { provider: model.provider, id: model.id };
 		if (!value || key(ref) !== key(value) || thinkingLevel) onChange(ref, thinkingLevel);
 	};
-	const showProvider = (id: string, delay = 0) => {
+	const showProvider = (id: string) => {
 		clearTimeout(hoverTimer.current);
-		if (delay) hoverTimer.current = setTimeout(() => setActiveProvider(id), delay);
-		else setActiveProvider(id);
+		setActiveProvider(id);
+	};
+	/** Whether the pointer is moving into the triangle between it and the model column's left edge. */
+	const aiming = () => {
+		const column = listRef.current?.getBoundingClientRect();
+		const cur = trail.current.at(-1);
+		const prev = trail.current[0];
+		if (!column || !cur || !prev || cur === prev || cur.x >= column.left) return false;
+		const upper = { x: column.left, y: column.top - 20 };
+		const lower = { x: column.left, y: column.bottom + 20 };
+		return slope(cur, upper) < slope(prev, upper) && slope(cur, lower) > slope(prev, lower);
+	};
+	const hoverProvider = (id: string) => {
+		clearTimeout(hoverTimer.current);
+		if (!aiming()) return setActiveProvider(id);
+		const at = trail.current.at(-1);
+		// Still heading over: check again; stopped (no new position): switch.
+		hoverTimer.current = setTimeout(() => {
+			if (trail.current.at(-1) === at) setActiveProvider(id);
+			else hoverProvider(id);
+		}, AIM_DELAY);
 	};
 	const moveProvider = (step: number) => {
 		const count = browseGroups.length;
@@ -341,6 +367,9 @@ export function ModelCombobox({
 							role="listbox"
 							aria-label={t("models.providers")}
 							className="w-56 shrink-0 overflow-y-auto border-r p-1"
+							onMouseMove={(e) => {
+								trail.current = [...trail.current.slice(-2), { x: e.clientX, y: e.clientY }];
+							}}
 							onMouseLeave={() => clearTimeout(hoverTimer.current)}
 						>
 							{browseGroups.length === 0 && empty}
@@ -353,7 +382,7 @@ export function ModelCombobox({
 										role="option"
 										aria-selected={shown}
 										tabIndex={-1}
-										onMouseEnter={() => showProvider(group.id, HOVER_DELAY)}
+										onMouseEnter={() => hoverProvider(group.id)}
 										onClick={() => {
 											showProvider(group.id);
 											setInModels(true);
@@ -361,7 +390,7 @@ export function ModelCombobox({
 										onKeyDown={() => undefined}
 										className={cn(
 											"flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-											shown && (inModels ? "bg-muted" : "bg-accent text-accent-foreground"),
+											shown ? (inModels ? "bg-muted" : "bg-accent text-accent-foreground") : "hover:bg-muted/60",
 										)}
 									>
 										<span className="min-w-0 flex-1">
