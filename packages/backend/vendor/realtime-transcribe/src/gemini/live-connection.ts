@@ -44,10 +44,11 @@ export class GeminiLiveConnection {
 				socket.addEventListener("message", (raw) => {
 					if (this.state === "closed") return;
 					try {
-						// Argon: undici can deliver Live JSON as binary frames; bound before parsing.
+						// Argon: undici can deliver Live JSON as binary frames; bound before decoding/parsing.
 						if (!isRecord(raw) || !(typeof raw.data === "string" || raw.data instanceof ArrayBuffer)) throw new Error();
+						if (raw.data instanceof ArrayBuffer && raw.data.byteLength > 72 * 1024) throw new Error();
 						const data = typeof raw.data === "string" ? raw.data : Buffer.from(raw.data).toString("utf8");
-						if (Buffer.byteLength(data) > 72 * 1024) throw new Error();
+						if (typeof raw.data === "string" && Buffer.byteLength(data) > 72 * 1024) throw new Error();
 						const message: unknown = JSON.parse(data);
 						if (!isRecord(message) || "error" in message) throw new Error();
 						if (this.state === "connecting") {

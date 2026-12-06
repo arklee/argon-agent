@@ -55,11 +55,28 @@ export function DictationButton({ onTranscript }: { onTranscript: (text: string)
 	const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
 	const [now, setNow] = useState(0);
 	const dictation = useRef<Dictation | undefined>(undefined);
+	const mounted = useRef(true);
 	const onTranscriptRef = useRef(onTranscript);
 	onTranscriptRef.current = onTranscript;
 
 	// Leaving the session (or unmounting) discards a recording in progress.
-	useEffect(() => () => dictation.current?.cancel(), []);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			dictation.current?.cancel();
+			dictation.current = undefined;
+		};
+	}, []);
+
+	// Stop recording immediately if the connection drops or dictation becomes unavailable.
+	useEffect(() => {
+		if (!available && dictation.current) {
+			dictation.current.cancel();
+			dictation.current = undefined;
+			setPhase({ kind: "idle" });
+		}
+	}, [available]);
 
 	const recording = phase.kind === "recording";
 	const cancelRef = useRef<() => void>(() => {});
@@ -86,20 +103,27 @@ export function DictationButton({ onTranscript }: { onTranscript: (text: string)
 		setLevels(Array(BARS).fill(0));
 		try {
 			// No language hint: people often mix languages, and the provider detects it.
-			dictation.current = await startDictation(getClient(), {
+			const started = await startDictation(getClient(), {
 				onLevel: (peak) => setLevels((list) => [...list.slice(1), Math.min(1, peak * 1.6)]),
 				onError: (error) => {
 					dictation.current?.cancel();
 					dictation.current = undefined;
+					if (!mounted.current) return;
 					setPhase({ kind: "idle" });
 					toast.error(t("dictation.failed", { error: errorText(error) }));
 				},
 			});
+			if (!mounted.current) {
+				started.cancel();
+				return;
+			}
+			dictation.current = started;
 			const since = Date.now();
 			setNow(since);
 			setPhase({ kind: "recording", since });
 		} catch (error) {
 			dictation.current = undefined;
+			if (!mounted.current) return;
 			setPhase({ kind: "idle" });
 			const denied =
 				error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
@@ -114,12 +138,14 @@ export function DictationButton({ onTranscript }: { onTranscript: (text: string)
 		setPhase({ kind: "transcribing" });
 		try {
 			const text = (await current.finish()).trim();
+			if (!mounted.current) return;
 			if (text) onTranscriptRef.current(text);
 			else toast(t("dictation.empty"));
 		} catch (error) {
+			if (!mounted.current) return;
 			toast.error(t("dictation.failed", { error: errorText(error) }));
 		} finally {
-			setPhase({ kind: "idle" });
+			if (mounted.current) setPhase({ kind: "idle" });
 		}
 	};
 

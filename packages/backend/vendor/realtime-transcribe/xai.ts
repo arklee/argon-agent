@@ -13,6 +13,7 @@ export class XaiDictation {
 	private readonly done = Promise.withResolvers<string>();
 	private readonly input = new Pcm24To16();
 	private readonly segments: string[] = [];
+	private hasAudio = false;
 	private closed = false;
 	private timer?: ReturnType<typeof setTimeout>;
 	constructor(
@@ -59,10 +60,15 @@ export class XaiDictation {
 
 	append(pcm: Buffer): void {
 		if (this.closed) throw new Error("Voice session closed");
+		if (pcm.length > 0) this.hasAudio = true;
 		this.sendAudio(this.input.convert(pcm));
 	}
 
 	async finish(): Promise<string> {
+		if (!this.hasAudio) {
+			this.close();
+			return "";
+		}
 		this.sendAudio(this.input.flush());
 		this.timer = setTimeout(() => this.fail(), 10_000);
 		this.socket!.send(JSON.stringify({ type: "audio.done" }));

@@ -19,27 +19,39 @@ export function DictationSettingsGroup() {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-check after the setting changes
 	useEffect(() => {
-		if (!supported) return;
+		if (!supported) {
+			setStatus(undefined);
+			return;
+		}
 		let live = true;
-		getClient()
-			.request("audio.transcriptionStatus", {})
-			.then((r) => live && setStatus(r))
-			.catch(() => live && setStatus({}));
+		const check = () =>
+			getClient()
+				.request("audio.transcriptionStatus", {})
+				.then((r) => live && setStatus(r))
+				.catch(() => live && setStatus({}));
+		void check();
+		const off = getClient().onGlobalEvent((event) => {
+			if (event.type === "providers_changed") void check();
+		});
 		return () => {
 			live = false;
+			off();
 		};
 	}, [supported, value]);
 
 	if (!supported) return null;
 	// Older backends do not list sources: then only the one in use is known to work.
 	const available = status?.sources ?? (status?.source ? [status.source] : []);
-	const label = (source: TranscriptionSource) => t(`settings.general.dictationSources.${source}`);
+	const label = (source: TranscriptionSource) =>
+		t(`settings.general.dictationSources.${source}`, { defaultValue: source });
 	const description =
-		available.length === 0
-			? t("settings.general.dictationNone")
-			: status?.source
-				? t("settings.general.dictationUsing", { source: label(status.source) })
-				: t("settings.general.dictationDescription");
+		status === undefined
+			? t("settings.general.dictationDescription")
+			: available.length === 0
+				? t("settings.general.dictationNone")
+				: status.source
+					? t("settings.general.dictationUsing", { source: label(status.source) })
+					: t("settings.general.dictationDescription");
 
 	return (
 		<Group title={t("settings.general.dictation")}>

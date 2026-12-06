@@ -6,7 +6,10 @@ import { CodexDictationTranscriber as DictationTranscriber } from "../vendor/rea
 import { GeminiDictation } from "../vendor/realtime-transcribe/src/gemini/dictation.ts";
 import { connectWebSocket } from "../vendor/realtime-transcribe/websocket.ts";
 import { XaiDictation } from "../vendor/realtime-transcribe/xai.ts";
+import { createLogger } from "./log.ts";
 import { RequestError } from "./request-error.ts";
+
+const log = createLogger("transcription");
 
 export type TranscriptionRuntime = Pick<ModelRuntime, "getProviderAuthStatus" | "getProvider" | "isUsingOAuth"> & {
 	getAuth(providerId: string): ReturnType<ModelRuntime["getAuth"]>;
@@ -20,12 +23,17 @@ function environmentKey(): string | undefined {
 	return process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || undefined;
 }
 const PROVIDERS = { chatgpt: "openai-codex", openai: "openai", xai: "xai", gemini: "google" } as const;
-const DEFAULT_URLS = { chatgpt: "https://chatgpt.com/backend-api", openai: "https://api.openai.com/v1" };
+const DEFAULT_URLS: Record<TranscriptionSource, string> = {
+	chatgpt: "https://chatgpt.com/backend-api",
+	openai: "https://api.openai.com/v1",
+	xai: "https://api.x.ai/v1",
+	gemini: "https://generativelanguage.googleapis.com/v1beta",
+};
 export const MAX_AUDIO_APPEND_LENGTH = 1024 * 1024;
 export const MAX_TRANSCRIPTION_LIFETIME_MS = 10 * 60 * 1000;
 
 // pi 1.8 uses /backend-api; the upstream transcriber also accepts /backend-api/codex.
-function officialUrl(source: "chatgpt" | "openai", value: string): boolean {
+function officialUrl(source: TranscriptionSource, value: string): boolean {
 	try {
 		const url = new URL(value);
 		const expected = new URL(DEFAULT_URLS[source]);
@@ -48,13 +56,10 @@ function eligible(runtime: TranscriptionRuntime, source: TranscriptionSource): b
 	const provider = PROVIDERS[source];
 	if (source === "gemini" && environmentKey()) return true;
 	const status = runtime.getProviderAuthStatus(provider);
-	if (source === "gemini") return status.configured && !runtime.isUsingOAuth(provider);
-	if (source === "xai") return status.configured;
-	return (
-		status.configured &&
-		(source !== "openai" || !runtime.isUsingOAuth(provider)) &&
-		officialUrl(source, runtime.getProvider(provider)?.baseUrl ?? DEFAULT_URLS[source])
-	);
+	const isOfficial = officialUrl(source, runtime.getProvider(provider)?.baseUrl ?? DEFAULT_URLS[source]);
+	if (source === "gemini") return status.configured && !runtime.isUsingOAuth(provider) && isOfficial;
+	if (source === "xai") return status.configured && isOfficial;
+	return status.configured && (source !== "openai" || !runtime.isUsingOAuth(provider)) && isOfficial;
 }
 
 /** Cheap snapshot; OAuth refresh and secret resolution happen only when recording starts. */
@@ -88,6 +93,8 @@ export async function resolveTranscriptionAuth(
 			// Deliberately use the base provider, never a pool or account alias.
 			const resolved = await runtime.getAuth(PROVIDERS[source]);
 			const token = resolved?.auth.apiKey;
+			const baseUrl = resolved?.auth.baseUrl ?? runtime.getProvider(PROVIDERS[source])?.baseUrl ?? DEFAULT_URLS[source];
+			if (!officialUrl(source, baseUrl)) continue;
 			if (source === "gemini") {
 				if (
 					!token?.trim() ||
@@ -104,15 +111,7 @@ export async function resolveTranscriptionAuth(
 				if (!token) continue;
 				return { source, headers: new Headers({ authorization: `Bearer ${token}` }), officialCodex: false };
 			}
-			if (
-				!resolved ||
-				!token ||
-				!officialUrl(
-					source,
-					resolved.auth.baseUrl ?? runtime.getProvider(PROVIDERS[source])?.baseUrl ?? DEFAULT_URLS[source],
-				)
-			)
-				continue;
+			if (!resolved || !token) continue;
 			const headers = new Headers();
 			for (const [name, value] of Object.entries(resolved.auth.headers ?? {})) {
 				if (value !== null) headers.set(name, value);
@@ -175,9 +174,11 @@ function createAdapter(
 }
 
 type Stream = {
+	source?: TranscriptionSource;
 	transcriber?: TranscriptionAdapter;
 	timer: ReturnType<typeof setTimeout>;
 	state: "starting" | "recording" | "finishing";
+	cancelled?: boolean;
 };
 
 /** One instance per connection; no stream or credential survives disconnect. */
@@ -203,14 +204,18 @@ export class TranscriptionStreams {
 		try {
 			const auth = await resolveTranscriptionAuth(this.runtime, this.getSource());
 			this.require(streamId);
-			stream.transcriber = createAdapter(auth, language, this.connector, () => this.cancel(streamId));
+			stream.source = auth.source;
+			stream.transcriber = createAdapter(auth, language, this.connector, () => this.cancel(streamId, true));
 			await stream.transcriber.start();
 			this.require(streamId);
 			stream.state = "recording";
 			return { streamId };
 		} catch (error) {
+			const cancelled = stream.cancelled;
+			const source = stream.source;
 			this.cancel(streamId);
 			if (error instanceof RequestError) throw error;
+			if (!cancelled) log.warn("transcription failed", { source, stage: "start" });
 			throw new RequestError("internal", "Could not start voice dictation");
 		}
 	}
@@ -225,10 +230,14 @@ export class TranscriptionStreams {
 			!/^[A-Za-z0-9+/]*={0,2}$/.test(data)
 		)
 			throw new RequestError("bad_request", "Invalid or oversized base64 audio chunk");
+		const pcm = Buffer.from(data, "base64");
+		if (pcm.byteLength % 2 !== 0) throw new RequestError("bad_request", "Expected 16-bit PCM audio");
 		try {
-			stream.transcriber!.append(Buffer.from(data, "base64"));
+			stream.transcriber!.append(pcm);
 		} catch {
+			const cancelled = stream.cancelled;
 			this.cancel(streamId);
+			if (!cancelled) log.warn("transcription failed", { source: stream.source, stage: "append" });
 			throw new RequestError("internal", "Could not append dictation audio");
 		}
 	}
@@ -240,15 +249,18 @@ export class TranscriptionStreams {
 		try {
 			return { text: (await stream.transcriber!.finish()) ?? "" };
 		} catch {
+			if (stream.cancelled) return { text: "" };
+			log.warn("transcription failed", { source: stream.source, stage: "finish" });
 			throw new RequestError("internal", "Voice transcription failed");
 		} finally {
 			this.cancel(streamId);
 		}
 	}
 
-	cancel(streamId: string): void {
+	cancel(streamId: string, fromError = false): void {
 		const stream = this.streams.get(streamId);
 		if (!stream) return;
+		if (!fromError) stream.cancelled = true;
 		this.streams.delete(streamId);
 		clearTimeout(stream.timer);
 		void stream.transcriber?.close();

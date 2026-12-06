@@ -8,6 +8,8 @@ import type { AgentClient } from "@argon/shared";
 const SAMPLE_RATE = 24_000;
 /** Audio is sent in chunks of about this many milliseconds. */
 const CHUNK_MS = 100;
+/** Cap each `audio.append` payload (even byte count, well below backend's 1 MiB base64 limit). */
+const MAX_APPEND_BYTES = 256 * 1024;
 
 // Runs on the audio thread: converts each render quantum to Int16 and posts it to the main thread.
 const WORKLET = `
@@ -55,7 +57,12 @@ export async function startDictation(
 	// Ask the backend for a stream while the microphone opens: connecting to the provider takes about a second, and
 	// people start talking as soon as they click. Audio recorded meanwhile is buffered and sent once the stream exists.
 	const opening = client.request("audio.start", options.language ? { language: options.language } : {});
-	opening.catch(() => undefined);
+	let startError: unknown;
+	let hasStartError = false;
+	opening.catch((error) => {
+		startError = error;
+		hasStartError = true;
+	});
 	let stream: MediaStream;
 	try {
 		stream = await navigator.mediaDevices.getUserMedia({
@@ -81,6 +88,7 @@ export async function startDictation(
 		} finally {
 			URL.revokeObjectURL(url);
 		}
+		if (context.state === "suspended") await context.resume();
 		source = context.createMediaStreamSource(stream);
 		node = new AudioWorkletNode(context, "argon-pcm-capture");
 		source.connect(node);
@@ -91,60 +99,19 @@ export async function startDictation(
 	}
 
 	const chunkBytes = (SAMPLE_RATE * 2 * CHUNK_MS) / 1000;
+	let streamId: string | undefined;
 	let pending: Uint8Array[] = [];
 	let pendingBytes = 0;
 	let peak = 0;
 	let closed = false;
+	let cancelled = false;
 	let failed: unknown;
-	// Appends go out one at a time, after the stream opens, so the backend receives the audio in order.
-	let sending: Promise<string | undefined> = opening.then(
-		({ streamId }) => streamId,
-		(error) => {
-			failed ??= error;
-			return undefined;
-		},
-	);
-	const flush = () => {
-		if (pendingBytes === 0) return;
-		const chunk = new Uint8Array(pendingBytes);
-		let offset = 0;
-		for (const part of pending) {
-			chunk.set(part, offset);
-			offset += part.length;
-		}
-		pending = [];
-		pendingBytes = 0;
-		const data = toBase64(chunk);
-		sending = sending.then(async (id) => {
-			if (failed !== undefined || id === undefined) return id;
-			try {
-				await client.request("audio.append", { streamId: id, data });
-			} catch (error) {
-				failed = error;
-				options.onError?.(error);
-			}
-			return id;
-		});
-	};
-	// A stream that cannot open fails the recording at once, not only when it is finished.
-	// (Before startDictation returns, the failure is thrown instead.)
+	let hasFailed = false;
+	let inFlight: Promise<void> | undefined;
 	let returned = false;
-	void sending.then(() => {
-		if (failed !== undefined && !closed && returned) options.onError?.(failed);
-	});
-	node.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; peak: number }>) => {
-		if (closed) return;
-		const bytes = new Uint8Array(event.data.pcm.buffer);
-		pending.push(bytes);
-		pendingBytes += bytes.length;
-		peak = Math.max(peak, event.data.peak);
-		if (pendingBytes >= chunkBytes) {
-			options.onLevel?.(peak);
-			peak = 0;
-			flush();
-		}
-	};
+
 	const stop = () => {
+		if (closed) return;
 		closed = true;
 		node.port.onmessage = null;
 		source.disconnect();
@@ -152,29 +119,112 @@ export async function startDictation(
 		stopCapture();
 	};
 
-	if (failed !== undefined) {
+	const takeBatch = (): Uint8Array => {
+		const size = Math.min(pendingBytes, MAX_APPEND_BYTES);
+		const chunk = new Uint8Array(size);
+		let offset = 0;
+		while (offset < size && pending.length > 0) {
+			const head = pending[0]!;
+			const need = size - offset;
+			if (head.length <= need) {
+				chunk.set(head, offset);
+				offset += head.length;
+				pending.shift();
+			} else {
+				chunk.set(head.subarray(0, need), offset);
+				pending[0] = head.subarray(need);
+				offset += need;
+			}
+		}
+		pendingBytes -= offset;
+		return chunk;
+	};
+
+	// Appends go out one at a time, coalescing any chunks buffered while the previous request was in flight.
+	const drain = () => {
+		if (inFlight || cancelled || hasFailed || streamId === undefined || pendingBytes === 0) return;
+		const id = streamId;
+		const data = toBase64(takeBatch());
+		const current = client
+			.request("audio.append", { streamId: id, data })
+			.then(
+				() => undefined,
+				(error) => {
+					if (!cancelled && !hasFailed) {
+						hasFailed = true;
+						failed = error;
+						stop();
+						options.onError?.(error);
+					}
+				},
+			)
+			.finally(() => {
+				if (inFlight === current) inFlight = undefined;
+				drain();
+			});
+		inFlight = current;
+	};
+
+	void opening.then(
+		(res) => {
+			if (cancelled) {
+				void client.request("audio.cancel", { streamId: res.streamId }).catch(() => undefined);
+				return;
+			}
+			streamId = res.streamId;
+			drain();
+		},
+		(error) => {
+			if (!cancelled && !hasFailed) {
+				hasFailed = true;
+				failed = error;
+				if (returned) {
+					stop();
+					options.onError?.(error);
+				}
+			}
+		},
+	);
+
+	node.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; peak: number }>) => {
+		if (closed || cancelled || hasFailed) return;
+		const bytes = new Uint8Array(event.data.pcm.buffer);
+		pending.push(bytes);
+		pendingBytes += bytes.length;
+		peak = Math.max(peak, event.data.peak);
+		if (pendingBytes >= chunkBytes) {
+			options.onLevel?.(peak);
+			peak = 0;
+			drain();
+		}
+	};
+
+	if (hasStartError) {
 		stop();
-		throw failed;
+		throw startError;
 	}
 	returned = true;
 	return {
 		async finish() {
 			if (closed) return "";
-			flush();
 			stop();
-			const id = await sending;
-			if (failed !== undefined || id === undefined) {
-				if (id !== undefined) void client.request("audio.cancel", { streamId: id }).catch(() => undefined);
+			await opening.catch(() => undefined);
+			drain();
+			while (inFlight) await inFlight;
+			if (cancelled) return "";
+			if (hasFailed || streamId === undefined) {
+				if (streamId !== undefined) void client.request("audio.cancel", { streamId }).catch(() => undefined);
 				throw failed;
 			}
-			return (await client.request("audio.finish", { streamId: id })).text;
+			return (await client.request("audio.finish", { streamId })).text;
 		},
 		cancel() {
-			if (closed) return;
+			if (cancelled) return;
+			cancelled = true;
+			pending = [];
+			pendingBytes = 0;
 			stop();
-			void sending.then((id) => {
-				if (id !== undefined) client.request("audio.cancel", { streamId: id }).catch(() => undefined);
-			});
+			if (streamId !== undefined) void client.request("audio.cancel", { streamId }).catch(() => undefined);
 		},
 	};
 }

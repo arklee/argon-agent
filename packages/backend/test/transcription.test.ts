@@ -16,12 +16,15 @@ function runtime(credentials: Record<string, AuthResult> = { openai: { auth: { a
 	return {
 		getAuth: vi.fn(async (id: string) => credentials[id]),
 		getProviderAuthStatus: vi.fn((id: string) => ({ configured: !!credentials[id] })),
-		getProvider: vi.fn(
-			(id: string) =>
-				({
-					baseUrl: id === "openai-codex" ? "https://chatgpt.com/backend-api" : "https://api.openai.com/v1",
-				}) as ReturnType<TranscriptionRuntime["getProvider"]>,
-		),
+		getProvider: vi.fn((id: string) => {
+			const baseUrls: Record<string, string> = {
+				"openai-codex": "https://chatgpt.com/backend-api",
+				openai: "https://api.openai.com/v1",
+				xai: "https://api.x.ai/v1",
+				google: "https://generativelanguage.googleapis.com/v1beta",
+			};
+			return { baseUrl: baseUrls[id] } as ReturnType<TranscriptionRuntime["getProvider"]>;
+		}),
 		isUsingOAuth: vi.fn(() => false),
 	} satisfies TranscriptionRuntime;
 }
@@ -182,6 +185,29 @@ describe("transcription credentials", () => {
 		const auth = runtime({ openai: { auth: { apiKey: "key", baseUrl: "https://custom.example/v1" } } });
 		await expect(resolveTranscriptionAuth(auth)).rejects.toMatchObject({ code: "bad_request" });
 	});
+
+	it("rejects custom baseUrl on xai and google while still allowing GOOGLE_API_KEY env", async () => {
+		for (const [source, provider] of [
+			["xai", "xai"],
+			["gemini", "google"],
+		] as const) {
+			const auth = runtime({ [provider]: { auth: { apiKey: "key" } } });
+			auth.getProvider.mockReturnValue({ baseUrl: "https://proxy.example/v1" } as ReturnType<
+				TranscriptionRuntime["getProvider"]
+			>);
+			expect(transcriptionStatus(auth, source)).toEqual({ available: false, sources: [] });
+			await expect(resolveTranscriptionAuth(auth, source)).rejects.toMatchObject({ code: "bad_request" });
+		}
+		const googleAuth = runtime({ google: { auth: { apiKey: "key", baseUrl: "https://proxy.example/v1beta" } } });
+		await expect(resolveTranscriptionAuth(googleAuth, "gemini")).rejects.toMatchObject({ code: "bad_request" });
+		vi.stubEnv("GOOGLE_API_KEY", "env-key");
+		expect(transcriptionStatus(googleAuth, "gemini")).toEqual({
+			available: true,
+			source: "gemini",
+			sources: ["gemini"],
+		});
+		expect((await resolveTranscriptionAuth(googleAuth, "gemini")).key).toBe("env-key");
+	});
 });
 
 describe("additional streaming sources", () => {
@@ -301,6 +327,32 @@ describe("additional streaming sources", () => {
 		expect(socket.close).toHaveBeenCalledOnce();
 		expect(vi.getTimerCount()).toBe(0);
 	});
+
+	it("returns empty text immediately when xai finishes with no audio", async () => {
+		const { streams, socket, streamId } = await start("xai");
+		await expect(streams.finish(streamId)).resolves.toEqual({ text: "" });
+		expect(socket.sent).toEqual([]);
+		expect(socket.close).toHaveBeenCalledOnce();
+	});
+
+	it.each(["openai", "xai", "gemini"] as const)(
+		"resolves empty text consistently when %s is cancelled during finish",
+		async (source) => {
+			const ctx =
+				source === "openai"
+					? await (async () => {
+							const s = setup();
+							const { streamId } = await s.streams.start();
+							return { ...s, streamId };
+						})()
+					: await start(source);
+			ctx.streams.append(ctx.streamId, Buffer.alloc(4800).toString("base64"));
+			const result = ctx.streams.finish(ctx.streamId);
+			ctx.streams.cancel(ctx.streamId);
+			await expect(result).resolves.toEqual({ text: "" });
+			expect(ctx.socket.close).toHaveBeenCalledOnce();
+		},
+	);
 });
 
 describe("connection-owned dictation streams", () => {
@@ -360,6 +412,9 @@ describe("connection-owned dictation streams", () => {
 		for (const data of ["!invalid", "a", "=aaa", "A".repeat(MAX_AUDIO_APPEND_LENGTH + 4)]) {
 			expect(() => first.streams.append(streamId, data)).toThrow("Invalid");
 		}
+		expect(() => first.streams.append(streamId, Buffer.from([1, 2, 3]).toString("base64"))).toThrow(
+			"Expected 16-bit PCM audio",
+		);
 		first.streams.append(streamId, "A".repeat(MAX_AUDIO_APPEND_LENGTH));
 		expect(() => second.streams.append(streamId, "")).toThrow("Unknown");
 		second.streams.cancel(streamId);

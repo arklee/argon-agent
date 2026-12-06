@@ -58,6 +58,16 @@ export function Composer({ session }: { session: SessionState }) {
 		});
 	}, []);
 	// Dictated text goes in at the caret. A space separates it from adjacent Latin words, but not from CJK text.
+	const pendingCaretRef = useRef<number | null>(null);
+	useEffect(() => {
+		const caret = pendingCaretRef.current;
+		if (caret === null) return;
+		pendingCaretRef.current = null;
+		const el = ref.current;
+		if (!el) return;
+		el.focus();
+		el.setSelectionRange(caret, caret);
+	});
 	const insertTranscript = useCallback((insert: string) => {
 		const el = ref.current;
 		setText((current) => {
@@ -65,15 +75,10 @@ export function Composer({ session }: { session: SessionState }) {
 			const end = el ? el.selectionEnd : current.length;
 			const before = current.slice(0, start);
 			const after = current.slice(end);
-			const word = /[\p{L}\p{N}]$/u;
 			const latin = /[A-Za-z0-9]/;
-			const lead = word.test(before) && latin.test(before.at(-1) ?? "") && latin.test(insert[0] ?? "") ? " " : "";
+			const lead = latin.test(before.at(-1) ?? "") && latin.test(insert[0] ?? "") ? " " : "";
 			const trail = latin.test(after[0] ?? "") && latin.test(insert.at(-1) ?? "") ? " " : "";
-			const caret = start + lead.length + insert.length;
-			requestAnimationFrame(() => {
-				el?.focus();
-				el?.setSelectionRange(caret, caret);
-			});
+			pendingCaretRef.current = start + lead.length + insert.length;
 			return before + lead + insert + trail + after;
 		});
 	}, []);
