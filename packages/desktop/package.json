@@ -5,11 +5,15 @@
 	"license": "MIT",
 	"type": "module",
 	"description": "Argon desktop application",
+	"desktopName": "argon.desktop",
 	"main": "out/main/index.js",
 	"scripts": {
+		"predev": "node ../../node_modules/electron/install.js",
 		"dev": "electron-vite dev",
 		"build": "electron-vite build",
+		"prepack": "node ../../node_modules/electron/install.js",
 		"pack": "npm run build && node scripts/fetch-search-tools.mjs && electron-builder --dir",
+		"predist": "node ../../node_modules/electron/install.js",
 		"dist": "npm run build && node scripts/fetch-search-tools.mjs && node scripts/dist.mjs",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run --passWithNoTests",
@@ -90,6 +94,8 @@
 			]
 		},
 		"linux": {
+			"icon": "build/icon-full.svg",
+			"syncDesktopName": true,
 			"target": [
 				{
 					"target": "AppImage",

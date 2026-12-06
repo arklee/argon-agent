@@ -97,6 +97,10 @@
 
 ## 阶段 2：Electron 桌面壳
 
+- [x] 桌面 dev / pack / dist 入口自动运行 Electron 幂等安装器，修复 Electron 45 npm 包不含 postinstall 导致重装依赖后反复缺失二进制的问题。
+
+- [x] 修复 Ubuntu 安装 `.deb` 后显示默认图标：将 Linux 应用图标装入 `hicolor/scalable/apps`，并统一 Electron 窗口标识与 `argon.desktop`。
+
 - [x] **打包冒烟**：`packages/desktop`（electron-vite + electron-builder），main 拉起 utilityProcess backend，renderer 复用 web；已产出 macOS arm64 `.app` / DMG。`npm run smoke:desktop` 覆盖 ESM、Codemode / 图像 worker、QuickJS / Photon WASM、jiti 用户 TS 扩展、MCP 子进程及退出清理。backend 和依赖显式 asarUnpack，见 [桌面开发与打包](desktop.md) 和 D14
 - [x] 确认 Electron 自带的 Node 版本 ≥ 22.19：Electron 45.5.0 的实际 utilityProcess 为 Node 24.22.3
 - [x] backend 基础生命周期：崩溃最多重启三次，复用原端口/token，由前端既有离线提示和 SessionMirror 重连；退出等待 dispose，十秒超时 kill，加应用退出同步兜底。冒烟验证 session_shutdown 和 MCP 清理

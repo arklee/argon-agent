@@ -13,7 +13,7 @@ node scripts/desktop-smoke.mjs /absolute/path/to/Argon
 ARGON_SMOKE_MODEL=openai-codex/gpt-6-luna npm run smoke:desktop
 ```
 
-首次安装需下载 Electron 二进制；如果 npm 的脚本策略跳过了下载，可运行 `node node_modules/electron/install.js`。
+Electron 45.5.0 的 npm 包不再提供自动下载二进制的 `postinstall`。桌面的 `dev`、`pack`、`dist` 入口通过 npm 前置脚本调用官方安装器：已有匹配版本时直接跳过，缺失或版本不匹配时才下载（优先使用 Electron 下载缓存）。因此重装依赖后无需手动补装；首次启动需联网。若下载失败，检查网络，或设置 `ELECTRON_MIRROR` 后重试。CI 和其他绕过这些 npm 入口的流程仍需显式执行 `node node_modules/electron/install.js`。
 
 ## 运行与安全
 
@@ -64,6 +64,7 @@ rg / fd（D23）：`pack` / `dist` 先运行 `scripts/fetch-search-tools.mjs`，
 
 - macOS 用 Icon Composer 文档 `build/Argon.icon`（`mac.icon`）：系统按图标外观切换浅色/深色版，染色和透明模式由深色版派生；旧版 macOS 用的 `.icns` 由 electron-builder 从同一文件生成。编译需要 Xcode 26+ 的 `actool`：本机 `xcode-select` 指向 Command Line Tools 时，打包前设 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`；CI 用 `macos-26` runner。可以用 Icon Composer 自带的 `ictool --export-image --rendition Default|Dark|TintedLight|…` 预览各模式。
 - Windows / Linux 和 apple-touch-icon 用深色版；favicon 是同时包含两套的 SVG，跟随 `prefers-color-scheme` 切换。
+- Linux 显式打包 `build/icon-full.svg`，安装到 `hicolor/scalable/apps/argon.svg`。不要改回单张 1024px PNG：Ubuntu 的 hicolor 主题没有注册 `1024x1024/apps`。`desktopName` 保留 `argon.desktop`，让运行窗口的标识与已安装的启动器匹配，也保留已有 Dock 固定项的桌面文件名。
 
 ## Windows（原生桌面）
 
