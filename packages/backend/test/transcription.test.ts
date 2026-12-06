@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AuthResult } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +11,7 @@ import {
 	TranscriptionStreams,
 	transcriptionStatus,
 } from "../src/transcription.ts";
+import { TranscriptionKeyStore } from "../src/transcription-services.ts";
 import type { WebSocketLike } from "../vendor/realtime-transcribe/src/openai/types.ts";
 import { Pcm24To16 } from "../vendor/realtime-transcribe/src/shared/pcm24-to-16.ts";
 
@@ -492,5 +496,83 @@ describe("connection-owned dictation streams", () => {
 		await result;
 		expect(socket.close).toHaveBeenCalledOnce();
 		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("supports standalone OpenAI-compatible HTTP services", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-stt-streams-"));
+		try {
+			const keyStore = new TranscriptionKeyStore(dir, { SILICONFLOW_API_KEY: "sf-key" });
+			const fetchImpl = vi.fn<typeof fetch>(async () => {
+				return new Response(JSON.stringify({ text: "你好 Argon" }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			});
+			expect(transcriptionStatus(runtime({}), "auto", keyStore)).toEqual({
+				available: true,
+				source: "siliconflow",
+				sources: ["siliconflow"],
+			});
+			expect(
+				transcriptionStatus(runtime({}), "custom", keyStore, {
+					baseUrl: "http://127.0.0.1:8000/v1",
+					model: "whisper-1",
+				}),
+			).toEqual({
+				available: true,
+				source: "custom",
+				sources: ["siliconflow", "custom"],
+			});
+
+			const streams = new TranscriptionStreams(
+				runtime({}),
+				undefined,
+				() => "siliconflow",
+				keyStore,
+				undefined,
+				fetchImpl,
+			);
+			managers.push(streams);
+			const { streamId } = await streams.start("zh");
+			streams.append(streamId, Buffer.alloc(9_600).toString("base64"));
+			expect(await streams.finish(streamId)).toEqual({ text: "你好 Argon" });
+			expect(fetchImpl).toHaveBeenCalledOnce();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("maps standalone service failures to actionable errors", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-stt-errors-"));
+		try {
+			const keyStore = new TranscriptionKeyStore(dir, { SILICONFLOW_API_KEY: "sf-key", ZHIPU_API_KEY: "zp-key" });
+			let status = 401;
+			const fetchImpl = vi.fn<typeof fetch>(async () => new Response("denied sf-key", { status }));
+			let source: "siliconflow" | "zhipu" = "siliconflow";
+			const streams = new TranscriptionStreams(runtime({}), undefined, () => source, keyStore, undefined, fetchImpl);
+			managers.push(streams);
+			const audio = Buffer.alloc(9_600).toString("base64");
+
+			for (const [code, expected] of [
+				[401, { code: "bad_request", message: expect.stringContaining("rejected the API key") }],
+				[429, { code: "bad_request", message: expect.stringContaining("HTTP 429") }],
+				[500, { code: "internal", message: "Transcription service error (HTTP 500)" }],
+			] as const) {
+				status = code;
+				const { streamId } = await streams.start();
+				streams.append(streamId, audio);
+				await expect(streams.finish(streamId)).rejects.toMatchObject(expected);
+			}
+
+			source = "zhipu";
+			const { streamId } = await streams.start();
+			const second = Buffer.alloc(48_000).toString("base64");
+			for (let i = 0; i < 30; i++) streams.append(streamId, second);
+			expect(() => streams.append(streamId, audio)).toThrow(
+				expect.objectContaining({ code: "bad_request", message: expect.stringContaining("at most 30 seconds") }),
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

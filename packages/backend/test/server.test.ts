@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -86,6 +87,7 @@ it("negotiates ranges after authentication and answers application pings", async
 				"interaction.ask",
 				"editor.text",
 				"audio.transcribe",
+				"audio.transcribe.services",
 				"fs.tree",
 				"fs.listDir.includeHidden",
 			]),
@@ -200,7 +202,11 @@ it("routes all audio handlers through the owning connection and disposes its str
 		},
 	} as unknown as SessionRegistry;
 	const conn = new Connection({} as never, 1, registry, {} as never);
-	const handlers = createHandlers(registry, {} as never, {} as never);
+	const handlers = createHandlers(
+		registry,
+		{ argonHome: mkdtempSync(join(tmpdir(), "argon-audio-")) } as never,
+		{} as never,
+	);
 	const start = vi.spyOn(conn.transcription, "start").mockResolvedValue({ streamId: "stream-1" });
 	const append = vi.spyOn(conn.transcription, "append").mockImplementation(() => {});
 	const finish = vi.spyOn(conn.transcription, "finish").mockResolvedValue({ text: "hello" });
@@ -217,4 +223,41 @@ it("routes all audio handlers through the owning connection and disposes its str
 	expect(cancel).toHaveBeenCalledWith("stream-1");
 	conn.dispose();
 	expect(dispose).toHaveBeenCalledOnce();
+});
+
+it("lists and updates standalone transcription service keys", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "argon-audio-rpc-"));
+	try {
+		const notifyProvidersChanged = vi.fn();
+		const registry = {
+			readSettings: () => ({ argon: { transcriptionSource: "auto" } }),
+			notifyProvidersChanged,
+			modelRuntime: {
+				getProviderAuthStatus: () => ({ configured: false }),
+				getProvider: () => undefined,
+				isUsingOAuth: () => false,
+			},
+		} as unknown as SessionRegistry;
+		const handlers = createHandlers(registry, { argonHome: dir } as never, {} as never);
+		const initial = await handlers["audio.services"]({}, {} as never);
+		expect(initial.services.map((s) => s.id)).toEqual(["siliconflow", "zhipu", "groq", "custom"]);
+
+		await handlers["audio.setKey"]({ service: "siliconflow", key: "sf-secret" }, {} as never);
+		expect(notifyProvidersChanged).toHaveBeenCalledOnce();
+
+		const updated = await handlers["audio.services"]({}, {} as never);
+		expect(updated.services.find((s) => s.id === "siliconflow")).toMatchObject({
+			configured: true,
+			keySource: "stored",
+		});
+
+		await expect(handlers["audio.setKey"]({ service: "unknown", key: "x" }, {} as never)).rejects.toMatchObject({
+			code: "bad_request",
+		});
+		await expect(handlers["audio.setKey"]({ service: "siliconflow", key: "  " }, {} as never)).rejects.toMatchObject({
+			code: "bad_request",
+		});
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

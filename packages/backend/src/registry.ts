@@ -467,6 +467,10 @@ export class SessionRegistry {
 		if (update.argon?.autoCheckin === true) this.autoCheckin.triggerSoon(0);
 	}
 
+	notifyProvidersChanged(): void {
+		this.broadcast({ type: "providers_changed" });
+	}
+
 	refreshWebSearchFeatures(): void {
 		for (const session of this.sessions.values()) session.refreshToolSet();
 	}

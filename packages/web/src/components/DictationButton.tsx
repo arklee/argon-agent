@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { type Dictation, startDictation } from "@/lib/dictation";
 import { getClient, useApp } from "@/stores/app";
+import { useSettings } from "@/stores/settings";
 
 const BARS = 24;
 
@@ -18,8 +19,11 @@ function formatElapsed(ms: number): string {
 /** Whether the backend can transcribe (capability "audio.transcribe" plus credentials), checked once per connection. */
 function useDictationAvailable(): boolean | undefined {
 	const connection = useApp((s) => s.connection);
+	const transcriptionSource = useSettings((s) => s.settings?.argon.transcriptionSource);
+	const transcriptionCustom = useSettings((s) => s.settings?.argon.transcriptionCustom);
 	const supported = connection?.status === "connected" && connection.capabilities.includes("audio.transcribe");
 	const [available, setAvailable] = useState<boolean>();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-check after dictation settings change
 	useEffect(() => {
 		if (!supported) {
 			setAvailable(undefined);
@@ -40,7 +44,7 @@ function useDictationAvailable(): boolean | undefined {
 			live = false;
 			off();
 		};
-	}, [supported]);
+	}, [supported, transcriptionSource, transcriptionCustom]);
 	return supported ? available : undefined;
 }
 

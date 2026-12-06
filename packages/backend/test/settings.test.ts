@@ -31,7 +31,17 @@ describe("ArgonSettingsStore", () => {
 			const settings = new ArgonSettingsStore(dir);
 			await settings.load();
 			expect(settings.get().transcriptionSource).toBe("auto");
-			for (const transcriptionSource of ["chatgpt", "openai", "xai", "gemini", "auto"] as const) {
+			for (const transcriptionSource of [
+				"chatgpt",
+				"openai",
+				"xai",
+				"gemini",
+				"siliconflow",
+				"zhipu",
+				"groq",
+				"custom",
+				"auto",
+			] as const) {
 				await settings.update({ transcriptionSource });
 				const loaded = new ArgonSettingsStore(dir);
 				await loaded.load();
@@ -42,6 +52,16 @@ describe("ArgonSettingsStore", () => {
 					code: "bad_request",
 				});
 			}
+			await settings.update({ transcriptionCustom: { baseUrl: "http://127.0.0.1:8000/v1", model: "whisper-1" } });
+			const reloaded = new ArgonSettingsStore(dir);
+			await reloaded.load();
+			expect(reloaded.get().transcriptionCustom).toEqual({
+				baseUrl: "http://127.0.0.1:8000/v1",
+				model: "whisper-1",
+			});
+			await expect(settings.update({ transcriptionCustom: { baseUrl: "ftp://bad" } })).rejects.toMatchObject({
+				code: "bad_request",
+			});
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

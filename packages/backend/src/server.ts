@@ -38,6 +38,7 @@ import { RequestError } from "./request-error.ts";
 import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 import { TranscriptionStreams, transcriptionStatus } from "./transcription.ts";
+import { findTranscriptionService, type TranscriptionKeyStore, transcriptionKeys } from "./transcription-services.ts";
 
 import { webSearchKeys } from "./web-search/keys.ts";
 import { findService } from "./web-search/services/index.ts";
@@ -45,6 +46,8 @@ import { findService } from "./web-search/services/index.ts";
 // Keep every protocol method explicitly classified when Methods grows.
 export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"audio.transcriptionStatus": "free",
+	"audio.services": "free",
+	"audio.setKey": "exclusive",
 	"audio.start": "free",
 	"audio.append": "free",
 	"audio.finish": "free",
@@ -229,11 +232,14 @@ export class Connection {
 		readonly id: number,
 		private readonly registry: SessionRegistry,
 		private readonly terminals: TerminalManager,
+		transcriptionKeyStore?: TranscriptionKeyStore,
 	) {
 		this.transcription = new TranscriptionStreams(
 			registry.modelRuntime,
 			undefined,
 			() => registry.readSettings(undefined).argon.transcriptionSource ?? "auto",
+			transcriptionKeyStore,
+			() => registry.readSettings(undefined).argon.transcriptionCustom,
 		);
 	}
 
@@ -321,7 +327,24 @@ export function createHandlers(
 			return empty;
 		},
 		"audio.transcriptionStatus": async () =>
-			transcriptionStatus(registry.modelRuntime, registry.readSettings(undefined).argon.transcriptionSource),
+			transcriptionStatus(
+				registry.modelRuntime,
+				registry.readSettings(undefined).argon.transcriptionSource,
+				transcriptionKeys(config.argonHome),
+				registry.readSettings(undefined).argon.transcriptionCustom,
+			),
+		"audio.services": async () => ({
+			services: transcriptionKeys(config.argonHome).list(registry.readSettings(undefined).argon.transcriptionCustom),
+		}),
+		"audio.setKey": async (params) => {
+			if (!findTranscriptionService(params.service))
+				throw new RequestError("bad_request", "Unknown transcription service.");
+			if (params.key !== null && (typeof params.key !== "string" || !params.key.trim()))
+				throw new RequestError("bad_request", "Transcription API key must not be empty.");
+			await transcriptionKeys(config.argonHome).set(params.service, params.key);
+			registry.notifyProvidersChanged();
+			return empty;
+		},
 		"audio.start": async (p, conn) => conn.transcription.start(p.language),
 		"audio.append": async (p, conn) => {
 			conn.transcription.append(p.streamId, p.data);
@@ -778,7 +801,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 	});
 
 	wss.on("connection", (socket: WebSocket) => {
-		const conn = new Connection(socket, nextConnectionId++, registry, terminals);
+		const conn = new Connection(socket, nextConnectionId++, registry, terminals, transcriptionKeys(config.argonHome));
 		connections.add(conn);
 		const authTimer = setTimeout(() => {
 			if (!conn.authenticated) socket.close(4401, "authentication timeout");
@@ -831,6 +854,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					instanceId,
 					capabilities: [
 						"audio.transcribe",
+						"audio.transcribe.services",
 						"webSearch.services",
 						"heartbeat",
 						"profiles.templates",

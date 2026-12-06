@@ -72,6 +72,9 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   `editor_text` events. Without it clients need not report drafts.
  * - "audio.transcribe": voice dictation (decisions D38): `audio.transcriptionStatus`, `audio.start / append /
  *   finish / cancel`. The client records; the backend streams the audio to a speech-to-text provider.
+ * - "audio.transcribe.services": standalone OpenAI-compatible HTTP speech-to-text services (SiliconFlow, Zhipu, Groq,
+ *   custom endpoint) configured independently of LLM providers via `audio.services`, `audio.setKey`, and
+ *   `ArgonSettings.transcriptionCustom`.
  * - "webSearch.services": standalone search services (decisions D39): `webSearch.services`, `webSearch.setKey`,
  *   and `WebSearchSettings.mode === "service"`. Without it clients offer only the model-backed modes.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
@@ -107,6 +110,7 @@ export type Capability =
 	| "profiles.templates"
 	| "editor.text"
 	| "audio.transcribe"
+	| "audio.transcribe.services"
 	| "webSearch.services"
 	| "onboarding";
 
@@ -1417,9 +1421,36 @@ export interface ArgonSettings {
 	autoCheckin?: boolean;
 	/**
 	 * Credentials voice dictation uses (capability "audio.transcribe", decisions D38). `auto` (the default) takes
-	 * the first available of chatgpt, openai, xai, gemini. A chosen source that becomes unavailable falls back to auto.
+	 * the first available of chatgpt, openai, xai, gemini (or standalone services when configured). A chosen source
+	 * that becomes unavailable falls back to auto.
 	 */
 	transcriptionSource?: "auto" | TranscriptionSource;
+	/** Settings for the custom OpenAI-compatible speech-to-text endpoint (capability "audio.transcribe.services"). */
+	transcriptionCustom?: CustomTranscriptionSettings;
+}
+
+/** Standalone OpenAI-compatible speech-to-text service ids (capability "audio.transcribe.services"). */
+export type StandaloneTranscriptionSource = "siliconflow" | "zhipu" | "groq" | "custom";
+
+/** Standalone speech-to-text service metadata returned by `audio.services` (keys are never returned). */
+export interface TranscriptionServiceInfo {
+	id: StandaloneTranscriptionSource;
+	name: string;
+	defaultBaseUrl?: string;
+	defaultModel?: string;
+	signupUrl?: string;
+	keyOptional?: boolean;
+	/** Provider limit on one recording, in seconds; longer recordings fail. */
+	maxSeconds?: number;
+	/** Whether the service has what it needs to transcribe (key, or valid URL + model for `custom`). */
+	configured: boolean;
+	keySource?: "stored" | "env";
+}
+
+/** Configuration for a custom OpenAI-compatible `/v1/audio/transcriptions` endpoint. */
+export interface CustomTranscriptionSettings {
+	baseUrl?: string;
+	model?: string;
 }
 
 /**
@@ -2067,6 +2098,13 @@ export interface Methods {
 	"audio.finish": { params: { streamId: string }; result: { text: string } };
 	/** Discard the stream. Unknown or already-closed streams are not an error. */
 	"audio.cancel": { params: { streamId: string }; result: Record<string, never> };
+	/** Standalone speech-to-text services and whether each is configured (capability "audio.transcribe.services"). */
+	"audio.services": { params: Record<string, never>; result: { services: TranscriptionServiceInfo[] } };
+	/**
+	 * Store (`key` a non-empty string) or remove (`key` null) a standalone STT service's API key on the backend
+	 * machine. Keys are never returned to clients. Fails with `bad_request` for an unknown service.
+	 */
+	"audio.setKey": { params: { service: string; key: string | null }; result: Record<string, never> };
 	/** Standalone search services and whether each has a key (capability "webSearch.services"). */
 	"webSearch.services": { params: Record<string, never>; result: { services: WebSearchServiceInfo[] } };
 	/**
@@ -2659,10 +2697,11 @@ export type MethodResult<M extends MethodName> = Methods[M]["result"];
 
 /**
  * Credentials dictation uses (decisions D38). `chatgpt`: the ChatGPT (openai-codex) login; `openai`: an OpenAI API
- * key; `xai`: the xAI login or API key; `gemini`: a Google AI Studio API key (provider `google`, not OAuth).
+ * key; `xai`: the xAI login or API key; `gemini`: a Google AI Studio API key (provider `google`, not OAuth);
+ * `siliconflow` / `zhipu` / `groq` / `custom`: standalone OpenAI-compatible HTTP `/v1/audio/transcriptions` services.
  * Clients must tolerate values they do not know.
  */
-export type TranscriptionSource = "chatgpt" | "openai" | "xai" | "gemini";
+export type TranscriptionSource = "chatgpt" | "openai" | "xai" | "gemini" | "siliconflow" | "zhipu" | "groq" | "custom";
 
 export type ErrorCode =
 	| "unauthorized"

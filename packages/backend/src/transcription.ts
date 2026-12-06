@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ArgonSettings, TranscriptionSource } from "@argon/shared";
+import type {
+	ArgonSettings,
+	CustomTranscriptionSettings,
+	StandaloneTranscriptionSource,
+	TranscriptionSource,
+} from "@argon/shared";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { TranscriptionAuth } from "../vendor/realtime-transcribe/auth-types.ts";
 import { CodexDictationTranscriber as DictationTranscriber } from "../vendor/realtime-transcribe/src/dictation/transcriber.ts";
@@ -8,13 +13,29 @@ import { connectWebSocket } from "../vendor/realtime-transcribe/websocket.ts";
 import { XaiDictation } from "../vendor/realtime-transcribe/xai.ts";
 import { createLogger } from "./log.ts";
 import { RequestError } from "./request-error.ts";
+import { OpenAiHttpDictation, TranscriptionHttpError, TranscriptionUserError } from "./transcription-http.ts";
+import {
+	findTranscriptionService,
+	isCustomTranscriptionConfigured,
+	type TranscriptionKeyStore,
+} from "./transcription-services.ts";
 
 const log = createLogger("transcription");
 
 export type TranscriptionRuntime = Pick<ModelRuntime, "getProviderAuthStatus" | "getProvider" | "isUsingOAuth"> & {
 	getAuth(providerId: string): ReturnType<ModelRuntime["getAuth"]>;
 };
-export const TRANSCRIPTION_SOURCES = ["chatgpt", "openai", "xai", "gemini"] as const;
+type BuiltinTranscriptionSource = "chatgpt" | "openai" | "xai" | "gemini";
+export const TRANSCRIPTION_SOURCES = [
+	"chatgpt",
+	"openai",
+	"xai",
+	"gemini",
+	"siliconflow",
+	"zhipu",
+	"groq",
+	"custom",
+] as const satisfies readonly TranscriptionSource[];
 export type SourceSetting = NonNullable<ArgonSettings["transcriptionSource"]>;
 export function isTranscriptionSource(value: unknown): value is SourceSetting {
 	return value === "auto" || TRANSCRIPTION_SOURCES.some((source) => source === value);
@@ -22,8 +43,13 @@ export function isTranscriptionSource(value: unknown): value is SourceSetting {
 function environmentKey(): string | undefined {
 	return process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || undefined;
 }
-const PROVIDERS = { chatgpt: "openai-codex", openai: "openai", xai: "xai", gemini: "google" } as const;
-const DEFAULT_URLS: Record<TranscriptionSource, string> = {
+const PROVIDERS: Record<BuiltinTranscriptionSource, string> = {
+	chatgpt: "openai-codex",
+	openai: "openai",
+	xai: "xai",
+	gemini: "google",
+};
+const DEFAULT_URLS: Record<BuiltinTranscriptionSource, string> = {
 	chatgpt: "https://chatgpt.com/backend-api",
 	openai: "https://api.openai.com/v1",
 	xai: "https://api.x.ai/v1",
@@ -33,7 +59,7 @@ export const MAX_AUDIO_APPEND_LENGTH = 1024 * 1024;
 export const MAX_TRANSCRIPTION_LIFETIME_MS = 10 * 60 * 1000;
 
 // pi 1.8 uses /backend-api; the upstream transcriber also accepts /backend-api/codex.
-function officialUrl(source: TranscriptionSource, value: string): boolean {
+function officialUrl(source: BuiltinTranscriptionSource, value: string): boolean {
 	try {
 		const url = new URL(value);
 		const expected = new URL(DEFAULT_URLS[source]);
@@ -52,7 +78,21 @@ function officialUrl(source: TranscriptionSource, value: string): boolean {
 	}
 }
 
-function eligible(runtime: TranscriptionRuntime, source: TranscriptionSource): boolean {
+function isStandaloneSource(source: TranscriptionSource): source is StandaloneTranscriptionSource {
+	return source === "siliconflow" || source === "zhipu" || source === "groq" || source === "custom";
+}
+
+function eligible(
+	runtime: TranscriptionRuntime,
+	source: TranscriptionSource,
+	keyStore?: TranscriptionKeyStore,
+	custom?: CustomTranscriptionSettings,
+): boolean {
+	if (isStandaloneSource(source)) {
+		if (!keyStore) return false;
+		if (source === "custom") return isCustomTranscriptionConfigured(custom);
+		return !!keyStore.resolve(source);
+	}
 	const provider = PROVIDERS[source];
 	if (source === "gemini" && environmentKey()) return true;
 	const status = runtime.getProviderAuthStatus(provider);
@@ -66,27 +106,63 @@ function eligible(runtime: TranscriptionRuntime, source: TranscriptionSource): b
 export function transcriptionStatus(
 	runtime: TranscriptionRuntime,
 	setting: SourceSetting = "auto",
+	keyStore?: TranscriptionKeyStore,
+	custom?: CustomTranscriptionSettings,
 ): {
 	available: boolean;
 	source?: TranscriptionSource;
 	sources: TranscriptionSource[];
 } {
-	const sources = TRANSCRIPTION_SOURCES.filter((source) => eligible(runtime, source));
+	const sources = TRANSCRIPTION_SOURCES.filter((source) => eligible(runtime, source, keyStore, custom));
 	const source = setting !== "auto" && sources.includes(setting) ? setting : sources[0];
 	return source ? { available: true, source, sources } : { available: false, sources };
 }
 
-type ResolvedAuth = TranscriptionAuth & { source: TranscriptionSource; key?: string };
+type ResolvedAuth = TranscriptionAuth & {
+	source: TranscriptionSource;
+	key?: string;
+	http?: { baseUrl: string; model: string; apiKey?: string; maxSeconds?: number };
+};
 
 export async function resolveTranscriptionAuth(
 	runtime: TranscriptionRuntime,
 	setting: SourceSetting = "auto",
+	keyStore?: TranscriptionKeyStore,
+	custom?: CustomTranscriptionSettings,
 ): Promise<ResolvedAuth> {
-	const { source: preferred, sources } = transcriptionStatus(runtime, setting);
+	const { source: preferred, sources } = transcriptionStatus(runtime, setting, keyStore, custom);
 	const ordered = preferred ? [preferred, ...sources.filter((source) => source !== preferred)] : [];
 	for (const source of ordered) {
 		try {
-			if (!eligible(runtime, source)) continue;
+			if (!eligible(runtime, source, keyStore, custom)) continue;
+			if (isStandaloneSource(source)) {
+				const def = findTranscriptionService(source);
+				if (!def) continue;
+				const apiKey = keyStore?.resolve(source)?.key;
+				if (source === "custom") {
+					const baseUrl = custom?.baseUrl?.trim();
+					const model = custom?.model?.trim();
+					if (!baseUrl || !model) continue;
+					return {
+						source,
+						headers: new Headers(),
+						officialCodex: false,
+						http: { baseUrl, model, ...(apiKey ? { apiKey } : {}) },
+					};
+				}
+				if (!apiKey || !def.defaultBaseUrl || !def.defaultModel) continue;
+				return {
+					source,
+					headers: new Headers(),
+					officialCodex: false,
+					http: {
+						baseUrl: def.defaultBaseUrl,
+						model: def.defaultModel,
+						apiKey,
+						...(def.maxSeconds ? { maxSeconds: def.maxSeconds } : {}),
+					},
+				};
+			}
 			if (source === "gemini" && environmentKey())
 				return { source, key: environmentKey(), headers: new Headers(), officialCodex: false };
 			// ModelRegistry.getProviderAuth delegates to ModelRuntime.getAuth in pi 1.8.0.
@@ -149,7 +225,18 @@ function createAdapter(
 	language: string | undefined,
 	connector: typeof connectWebSocket,
 	onError: () => void,
+	fetchImpl?: typeof fetch,
 ): TranscriptionAdapter {
+	if (auth.http) {
+		return new OpenAiHttpDictation({
+			baseUrl: auth.http.baseUrl,
+			model: auth.http.model,
+			apiKey: auth.http.apiKey,
+			maxSeconds: auth.http.maxSeconds,
+			language,
+			fetchImpl,
+		});
+	}
 	if (auth.source === "xai") return new XaiDictation(auth.headers, language, onError, connector);
 	if (auth.source === "gemini") {
 		// Construct on start so cancellation always has an owning stream.
@@ -181,6 +268,23 @@ type Stream = {
 	cancelled?: boolean;
 };
 
+// HTTP transcribers redact the API key from their messages before throwing.
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function finishError(error: unknown): RequestError {
+	if (error instanceof TranscriptionHttpError) {
+		if (error.status === 401 || error.status === 403)
+			return new RequestError("bad_request", `Transcription service rejected the API key (HTTP ${error.status})`);
+		if (error.status === 429)
+			return new RequestError("bad_request", "Transcription service rate limit or quota exceeded (HTTP 429)");
+		return new RequestError("internal", `Transcription service error (HTTP ${error.status})`);
+	}
+	if (error instanceof TranscriptionUserError) return new RequestError("bad_request", error.message);
+	return new RequestError("internal", "Voice transcription failed");
+}
+
 /** One instance per connection; no stream or credential survives disconnect. */
 export class TranscriptionStreams {
 	private readonly streams = new Map<string, Stream>();
@@ -189,6 +293,9 @@ export class TranscriptionStreams {
 		private readonly runtime: TranscriptionRuntime,
 		private readonly connector: typeof connectWebSocket = connectWebSocket,
 		private readonly getSource: () => SourceSetting = () => "auto",
+		private readonly keyStore?: TranscriptionKeyStore,
+		private readonly getCustom?: () => CustomTranscriptionSettings | undefined,
+		private readonly fetchImpl?: typeof fetch,
 	) {}
 
 	async start(language?: string): Promise<{ streamId: string }> {
@@ -202,10 +309,16 @@ export class TranscriptionStreams {
 		const stream: Stream = { timer, state: "starting" };
 		this.streams.set(streamId, stream);
 		try {
-			const auth = await resolveTranscriptionAuth(this.runtime, this.getSource());
+			const auth = await resolveTranscriptionAuth(this.runtime, this.getSource(), this.keyStore, this.getCustom?.());
 			this.require(streamId);
 			stream.source = auth.source;
-			stream.transcriber = createAdapter(auth, language, this.connector, () => this.cancel(streamId, true));
+			stream.transcriber = createAdapter(
+				auth,
+				language,
+				this.connector,
+				() => this.cancel(streamId, true),
+				this.fetchImpl,
+			);
 			await stream.transcriber.start();
 			this.require(streamId);
 			stream.state = "recording";
@@ -234,10 +347,12 @@ export class TranscriptionStreams {
 		if (pcm.byteLength % 2 !== 0) throw new RequestError("bad_request", "Expected 16-bit PCM audio");
 		try {
 			stream.transcriber!.append(pcm);
-		} catch {
+		} catch (error) {
 			const cancelled = stream.cancelled;
 			this.cancel(streamId);
-			if (!cancelled) log.warn("transcription failed", { source: stream.source, stage: "append" });
+			if (!cancelled)
+				log.warn("transcription failed", { source: stream.source, stage: "append", error: errorMessage(error) });
+			if (error instanceof TranscriptionUserError) throw new RequestError("bad_request", error.message);
 			throw new RequestError("internal", "Could not append dictation audio");
 		}
 	}
@@ -248,10 +363,10 @@ export class TranscriptionStreams {
 		stream.state = "finishing";
 		try {
 			return { text: (await stream.transcriber!.finish()) ?? "" };
-		} catch {
+		} catch (error) {
 			if (stream.cancelled) return { text: "" };
-			log.warn("transcription failed", { source: stream.source, stage: "finish" });
-			throw new RequestError("internal", "Voice transcription failed");
+			log.warn("transcription failed", { source: stream.source, stage: "finish", error: errorMessage(error) });
+			throw finishError(error);
 		} finally {
 			this.cancel(streamId);
 		}

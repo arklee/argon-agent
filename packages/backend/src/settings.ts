@@ -15,6 +15,7 @@ import type {
 	ArgonProjectSettings,
 	ArgonSettings,
 	BrowserSettings,
+	CustomTranscriptionSettings,
 	ModelRef,
 	PermissionMode,
 	PermissionRule,
@@ -37,6 +38,7 @@ import { validateAllowedDomains } from "./sandbox.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
 import { parseShellEnvironmentSetting } from "./shell-environment-setting.ts";
 import { resolveToolPreset } from "./tool-presets.ts";
+import { isValidHttpUrl } from "./transcription-services.ts";
 
 type ThinkingArg = Parameters<SettingsManager["setDefaultThinkingLevel"]>[0];
 type TrustArg = Parameters<SettingsManager["setDefaultProjectTrust"]>[0];
@@ -510,6 +512,14 @@ function sanitizeWebSearchSettings(raw: unknown): WebSearchSettings | undefined 
 	}
 	return Object.keys(out).length ? out : undefined;
 }
+function sanitizeCustomTranscriptionSettings(raw: unknown): CustomTranscriptionSettings | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const data = raw as Record<string, unknown>;
+	const out: CustomTranscriptionSettings = {};
+	if (typeof data.baseUrl === "string" && isValidHttpUrl(data.baseUrl)) out.baseUrl = data.baseUrl.trim();
+	if (typeof data.model === "string" && data.model.trim()) out.model = data.model.trim();
+	return Object.keys(out).length ? out : undefined;
+}
 
 export class ArgonSettingsStore {
 	private readonly projects = new Map<string, ArgonProjectSettings>();
@@ -566,6 +576,7 @@ export class ArgonSettingsStore {
 				webSearch: sanitizeWebSearchSettings(data.webSearch),
 				autoCheckin: typeof data.autoCheckin === "boolean" ? data.autoCheckin : false,
 				transcriptionSource: isTranscriptionSource(data.transcriptionSource) ? data.transcriptionSource : "auto",
+				transcriptionCustom: sanitizeCustomTranscriptionSettings(data.transcriptionCustom),
 			};
 		} catch {
 			this.current = {
@@ -626,6 +637,24 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid autoCheckin");
 		if (patch.transcriptionSource !== undefined && !isTranscriptionSource(patch.transcriptionSource))
 			throw new RequestError("bad_request", "Invalid transcriptionSource");
+		if (patch.transcriptionCustom !== undefined) {
+			if (
+				!patch.transcriptionCustom ||
+				typeof patch.transcriptionCustom !== "object" ||
+				Array.isArray(patch.transcriptionCustom)
+			)
+				throw new RequestError("bad_request", "Invalid transcriptionCustom");
+			if (
+				patch.transcriptionCustom.baseUrl !== undefined &&
+				(typeof patch.transcriptionCustom.baseUrl !== "string" ||
+					(patch.transcriptionCustom.baseUrl.trim() !== "" && !isValidHttpUrl(patch.transcriptionCustom.baseUrl)))
+			) {
+				throw new RequestError("bad_request", "Invalid transcriptionCustom.baseUrl");
+			}
+			if (patch.transcriptionCustom.model !== undefined && typeof patch.transcriptionCustom.model !== "string") {
+				throw new RequestError("bad_request", "Invalid transcriptionCustom.model");
+			}
+		}
 		this.current = {
 			...this.current,
 			...patch,
@@ -648,6 +677,10 @@ export class ArgonSettingsStore {
 					: sanitizeWebSearchSettings({ ...this.current.webSearch, ...patch.webSearch }),
 			autoCheckin: patch.autoCheckin ?? this.current.autoCheckin ?? false,
 			transcriptionSource: patch.transcriptionSource ?? this.current.transcriptionSource ?? "auto",
+			transcriptionCustom:
+				patch.transcriptionCustom === undefined
+					? this.current.transcriptionCustom
+					: sanitizeCustomTranscriptionSettings({ ...this.current.transcriptionCustom, ...patch.transcriptionCustom }),
 		};
 		await this.save();
 	}

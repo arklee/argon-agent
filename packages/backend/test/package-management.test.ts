@@ -357,6 +357,7 @@ it("preserves the maintenance classification of every existing protocol method",
 	const { PACKAGE_LOCK } = await import("../src/server.ts");
 	const free = new Set([
 		"audio.transcriptionStatus",
+		"audio.services",
 		"audio.start",
 		"audio.append",
 		"audio.finish",
@@ -378,7 +379,7 @@ it("preserves the maintenance classification of every existing protocol method",
 	for (const method of free) expect(PACKAGE_LOCK[method as keyof typeof PACKAGE_LOCK]).toBe("free");
 	for (const [method, mode] of Object.entries(PACKAGE_LOCK)) {
 		const previouslyBlocked =
-			/^(sessions|extensions|settings|projects|mcp|resources|webSearch)\./.test(method) && !free.has(method);
+			/^(sessions|extensions|settings|projects|mcp|resources|webSearch|audio)\./.test(method) && !free.has(method);
 		expect(mode, method).toBe(previouslyBlocked ? "exclusive" : "free");
 	}
 });
