@@ -1,6 +1,6 @@
 # D38. 语音输入：前端录音，backend 转写
 
-状态：2026-12-06 决定。前置的"扩展读写输入框"已实施，语音输入本身未实现。
+状态：2026-12-06 决定并实施：ChatGPT 登录、OpenAI API key、xAI、Gemini 四个转写来源。
 
 ## 背景
 
@@ -36,3 +36,7 @@
 
 - pi 官方提供语音或转写接口时。
 - 厂商公开账号登录可用的转写接口时。
+
+**2026-12-06 实施记录**：转写用 OpenAI Realtime 转写接口（`wss://api.openai.com/v1/realtime?intent=transcription`，`gpt-4o-mini-transcribe`），流式上传 24kHz PCM16，结束时 commit 取全文。ChatGPT 登录和 OpenAI API key 走同一接口，只是认证头不同，所以第一版没有单独做 `/v1/audio/transcriptions`。转写器 vendor 在 `packages/backend/vendor/realtime-transcribe/`，认证和流管理在 `backend/src/transcription.ts`。前端点击后立即录音并本地缓存，同时并行打开转写流（连接约需一秒），避免丢掉开头。实测：`audio.finish` 后约 1.3–1.8 秒返回，中英文均正确。
+
+**2026-12-06 修订**：加上 xAI（`wss://api.x.ai/v1/stt`，xAI 登录或 API key）和 Gemini（Live 转写模型，只接受 AI Studio key：backend 主机的 `GOOGLE_API_KEY` / `GEMINI_API_KEY` 优先，其次 provider `google` 的非 OAuth key）。两家都要 16kHz，前端仍发 24kHz，由 backend 转换。设置项 `transcriptionSource`（默认 auto，按 chatgpt → openai → xai → gemini 取第一个可用的；选中的来源不可用时退回 auto）。xAI 和 Gemini 只有假连接的单元测试，还没用真实凭据测过。

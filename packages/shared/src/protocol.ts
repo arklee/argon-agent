@@ -70,6 +70,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
  *   setEditorText / pasteToEditor). Clients report their draft with `sessions.reportEditorText` and apply
  *   `editor_text` events. Without it clients need not report drafts.
+ * - "audio.transcribe": voice dictation (decisions D38): `audio.transcriptionStatus`, `audio.start / append /
+ *   finish / cancel`. The client records; the backend streams the audio to a speech-to-text provider.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
@@ -102,6 +104,7 @@ export type Capability =
 	| "resources.manage"
 	| "profiles.templates"
 	| "editor.text"
+	| "audio.transcribe"
 	| "onboarding";
 
 // ---------------------------------------------------------------------------
@@ -1386,6 +1389,11 @@ export interface ArgonSettings {
 	webSearch?: WebSearchSettings;
 	/** Automatically run daily check-in for signed-in plugin providers that support it. Default false. */
 	autoCheckin?: boolean;
+	/**
+	 * Credentials voice dictation uses (capability "audio.transcribe", decisions D38). `auto` (the default) takes
+	 * the first available of chatgpt, openai, xai, gemini. A chosen source that becomes unavailable falls back to auto.
+	 */
+	transcriptionSource?: "auto" | TranscriptionSource;
 }
 
 /**
@@ -2011,6 +2019,28 @@ export interface Methods {
 	 * "fs.tree", the side panel's file tree): dotfiles are listed, except `.git`; inside a git work tree,
 	 * entries git ignores are left out, and `node_modules` always is. At most 5000 entries, then `truncated`.
 	 */
+	/**
+	 * Whether dictation can run and with which credentials (capability "audio.transcribe"). `source` is the one
+	 * `audio.start` will use (after `ArgonSettings.transcriptionSource`); `sources` lists every available one, in
+	 * auto order (absent from older backends). Without any, `available` is false and the client disables its
+	 * microphone button.
+	 */
+	"audio.transcriptionStatus": {
+		params: Record<string, never>;
+		result: { available: boolean; source?: TranscriptionSource; sources?: TranscriptionSource[] };
+	};
+	/**
+	 * Open a dictation stream. Audio is 16-bit little-endian PCM, mono, 24 kHz. A stream belongs to the connection
+	 * that opened it and is cancelled when that connection closes. `language` is an optional ISO-639-1 hint.
+	 * Fails with `bad_request` when no credentials are available.
+	 */
+	"audio.start": { params: { language?: string }; result: { streamId: string } };
+	/** Append audio to an open stream: `data` is base64 PCM in the format above, any length. */
+	"audio.append": { params: { streamId: string; data: string }; result: Record<string, never> };
+	/** Finish the stream and wait for the transcript (empty when nothing was said). The stream is closed after. */
+	"audio.finish": { params: { streamId: string }; result: { text: string } };
+	/** Discard the stream. Unknown or already-closed streams are not an error. */
+	"audio.cancel": { params: { streamId: string }; result: Record<string, never> };
 	"fs.listDir": {
 		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
@@ -2593,6 +2623,13 @@ export type MethodResult<M extends MethodName> = Methods[M]["result"];
 // ---------------------------------------------------------------------------
 // Frames
 // ---------------------------------------------------------------------------
+
+/**
+ * Credentials dictation uses (decisions D38). `chatgpt`: the ChatGPT (openai-codex) login; `openai`: an OpenAI API
+ * key; `xai`: the xAI login or API key; `gemini`: a Google AI Studio API key (provider `google`, not OAuth).
+ * Clients must tolerate values they do not know.
+ */
+export type TranscriptionSource = "chatgpt" | "openai" | "xai" | "gemini";
 
 export type ErrorCode =
 	| "unauthorized"

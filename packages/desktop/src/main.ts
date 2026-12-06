@@ -706,15 +706,15 @@ void app
 				});
 			}
 		}
-		// Copy uses Chromium's write-only permission; never grant clipboard reads or subframe access.
-		const canWriteClipboard = (
+		// The renderer itself (main frame, local origin) may write the clipboard (Chromium's write-only permission)
+		// and record audio for dictation (decisions D38). Never clipboard reads, video, screen capture or subframes.
+		const isRenderer = (
 			contents: Electron.WebContents | null,
-			permission: string,
 			isMainFrame: boolean,
 			requestingUrl: string | undefined,
 		): boolean => {
 			if (!window || window.isDestroyed() || contents !== window.webContents) return false;
-			if (permission !== "clipboard-sanitized-write" || !isMainFrame || !requestingUrl) return false;
+			if (!isMainFrame || !requestingUrl) return false;
 			try {
 				const target = new URL(requestingUrl);
 				const local = new URL(rendererUrl ?? origin);
@@ -723,11 +723,20 @@ void app
 				return false;
 			}
 		};
-		session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
-			canWriteClipboard(contents, permission, details.isMainFrame, details.requestingUrl),
+		const allowed = (permission: string, mediaTypes: readonly string[] | undefined): boolean =>
+			permission === "clipboard-sanitized-write" ||
+			(permission === "media" &&
+				mediaTypes !== undefined &&
+				mediaTypes.length > 0 &&
+				mediaTypes.every((t) => t === "audio"));
+		session.defaultSession.setPermissionCheckHandler(
+			(contents, permission, _origin, details) =>
+				allowed(permission, details.mediaType ? [details.mediaType] : undefined) &&
+				isRenderer(contents, details.isMainFrame, details.requestingUrl),
 		);
 		session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-			callback(canWriteClipboard(contents, permission, details.isMainFrame, details.requestingUrl));
+			const mediaTypes = "mediaTypes" in details ? details.mediaTypes : undefined;
+			callback(allowed(permission, mediaTypes) && isRenderer(contents, details.isMainFrame, details.requestingUrl));
 		});
 		const rendererRoot = resolve(directory, "../renderer");
 		protocol.handle("argon", (request) => {

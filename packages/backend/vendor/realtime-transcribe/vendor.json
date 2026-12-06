@@ -1,0 +1,14 @@
+{
+	"source": "npm:@howaboua/pi-live-voice",
+	"version": "0.1.1",
+	"license": "LICENSE",
+	"files": {
+		"src/dictation/transcriber.ts": "src/providers/openai/dictation/transcriber.ts",
+		"src/openai/types.ts": "src/providers/openai/openai/types.ts",
+		"src/shared/pcm24-to-16.ts": "src/shared/pcm24-to-16.ts",
+		"src/grok/dictation.ts": "src/providers/grok/dictation.ts",
+		"src/gemini/dictation.ts": "src/providers/gemini/dictation.ts",
+		"src/gemini/live-connection.ts": "src/providers/gemini/live-connection.ts"
+	},
+	"notes": "Only dictation transcriber and transport types. Argon-owned auth-types, constants and WebSocket shims omit extension auth and unrelated realtime functionality; transport shares the backend global undici dispatcher. Upstream edits add language hint and Promise lib declaration, and redirect imports. No microphone, binaries, LAN server, commands or settings. Added xAI/Gemini dictation from the same 0.1.1 baseline manually (vendor add rejects existing manifests). PCM converter is unchanged. Grok controller is reduced to wire helpers; lifecycle, credentials and client-fed audio are Argon-owned. Gemini dictation redirects imports and injects a connector; live connection replaces ws with the shared proxy-aware connector, cancellation and bounded sanitized responses. record.ts, xai.ts and auth-types are Argon-owned shims/adapters. GEMINI_TRANSCRIBE_MODEL comes from upstream src/types.ts. No extension context, ownership guard, microphone, settings, or realtime conversation functionality."
+}

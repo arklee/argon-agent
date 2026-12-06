@@ -1,4 +1,5 @@
 import { isOpenaiFeaturesMode } from "./openai-features.ts";
+import { isTranscriptionSource } from "./transcription.ts";
 /**
  * Settings shown in the GUI.
  *
@@ -405,6 +406,7 @@ const DEFAULT_ARGON: ArgonSettings = {
 	sandbox: { allowedDomains: [] },
 	subagents: { enableExtensions: true, enableMcp: true, enableSkills: true },
 	autoCheckin: false,
+	transcriptionSource: "auto",
 };
 
 function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
@@ -562,6 +564,7 @@ export class ArgonSettingsStore {
 				browser: sanitizeBrowserSettings(data.browser),
 				webSearch: sanitizeWebSearchSettings(data.webSearch),
 				autoCheckin: typeof data.autoCheckin === "boolean" ? data.autoCheckin : false,
+				transcriptionSource: isTranscriptionSource(data.transcriptionSource) ? data.transcriptionSource : "auto",
 			};
 		} catch {
 			this.current = {
@@ -620,6 +623,8 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid sandbox allowedDomains");
 		if (patch.autoCheckin !== undefined && typeof patch.autoCheckin !== "boolean")
 			throw new Error("Invalid autoCheckin");
+		if (patch.transcriptionSource !== undefined && !isTranscriptionSource(patch.transcriptionSource))
+			throw new RequestError("bad_request", "Invalid transcriptionSource");
 		this.current = {
 			...this.current,
 			...patch,
@@ -641,6 +646,7 @@ export class ArgonSettingsStore {
 					? this.current.webSearch
 					: sanitizeWebSearchSettings({ ...this.current.webSearch, ...patch.webSearch }),
 			autoCheckin: patch.autoCheckin ?? this.current.autoCheckin ?? false,
+			transcriptionSource: patch.transcriptionSource ?? this.current.transcriptionSource ?? "auto",
 		};
 		await this.save();
 	}

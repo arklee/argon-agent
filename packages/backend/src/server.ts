@@ -37,9 +37,15 @@ import { listenUnix, removeSocket } from "./remote/socket.ts";
 import { RequestError } from "./request-error.ts";
 import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
 import { findToolPreset, listToolPresets } from "./tool-presets.ts";
+import { TranscriptionStreams, transcriptionStatus } from "./transcription.ts";
 
 // Keep every protocol method explicitly classified when Methods grows.
 export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
+	"audio.transcriptionStatus": "free",
+	"audio.start": "free",
+	"audio.append": "free",
+	"audio.finish": "free",
+	"audio.cancel": "free",
 	"packages.list": "free",
 	"packages.search": "free",
 	"packages.detail": "free",
@@ -207,6 +213,7 @@ export class Connection {
 	authenticated = false;
 	supportsAsk = false;
 	alive = true;
+	readonly transcription: TranscriptionStreams;
 	readonly attached = new Map<string, () => void>();
 	readonly attachedTerminals = new Map<string, () => void>();
 	private unsubscribeTerminals: (() => void) | undefined;
@@ -217,7 +224,13 @@ export class Connection {
 		readonly id: number,
 		private readonly registry: SessionRegistry,
 		private readonly terminals: TerminalManager,
-	) {}
+	) {
+		this.transcription = new TranscriptionStreams(
+			registry.modelRuntime,
+			undefined,
+			() => registry.readSettings(undefined).argon.transcriptionSource ?? "auto",
+		);
+	}
 
 	send(frame: ServerFrame): void {
 		if (this.socket.readyState !== this.socket.OPEN) return;
@@ -264,6 +277,7 @@ export class Connection {
 		this.attachedTerminals.delete(id);
 	}
 	dispose(): void {
+		this.transcription.dispose();
 		for (const unsubscribe of this.attachedTerminals.values()) unsubscribe();
 		this.attachedTerminals.clear();
 		this.unsubscribeTerminals?.();
@@ -291,6 +305,18 @@ export function createHandlers(
 		return session;
 	};
 	return {
+		"audio.transcriptionStatus": async () =>
+			transcriptionStatus(registry.modelRuntime, registry.readSettings(undefined).argon.transcriptionSource),
+		"audio.start": async (p, conn) => conn.transcription.start(p.language),
+		"audio.append": async (p, conn) => {
+			conn.transcription.append(p.streamId, p.data);
+			return empty;
+		},
+		"audio.finish": async (p, conn) => conn.transcription.finish(p.streamId),
+		"audio.cancel": async (p, conn) => {
+			conn.transcription.cancel(p.streamId);
+			return empty;
+		},
 		"terminal.list": async (p) => ({ terminals: terminal().list(p.cwd) }),
 		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows),
 		"terminal.attach": async (p, conn) => {
@@ -789,6 +815,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					minProtocolVersion: MIN_PROTOCOL_VERSION,
 					instanceId,
 					capabilities: [
+						"audio.transcribe",
 						"heartbeat",
 						"profiles.templates",
 						"onboarding",

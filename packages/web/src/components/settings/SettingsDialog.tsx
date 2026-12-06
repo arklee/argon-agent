@@ -33,6 +33,7 @@ import { ArchivedSection } from "@/components/settings/ArchivedSection";
 import { BrowserSettingsGroup } from "@/components/settings/BrowserSettingsGroup";
 import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
 import { DesktopUpdatesGroup } from "@/components/settings/DesktopUpdatesGroup";
+import { DictationSettingsGroup } from "@/components/settings/DictationSettingsGroup";
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
@@ -736,6 +737,7 @@ function GeneralDefaults() {
 			</Group>
 			{global && <SearchToolsSection />}
 			{global && <WebSearchSettingsGroup />}
+			{global && <DictationSettingsGroup />}
 			{global && <BrowserSettingsGroup />}
 			{global && <ProxySettingsGroup />}
 			{global && (

@@ -356,6 +356,11 @@ it("expands home only for install and preserves exact configured sources for upd
 it("preserves the maintenance classification of every existing protocol method", async () => {
 	const { PACKAGE_LOCK } = await import("../src/server.ts");
 	const free = new Set([
+		"audio.transcriptionStatus",
+		"audio.start",
+		"audio.append",
+		"audio.finish",
+		"audio.cancel",
 		"sessions.list",
 		"sessions.attach",
 		"sessions.detach",
@@ -369,6 +374,7 @@ it("preserves the maintenance classification of every existing protocol method",
 		"resources.list",
 		"resources.readText",
 	]);
+	for (const method of free) expect(PACKAGE_LOCK[method as keyof typeof PACKAGE_LOCK]).toBe("free");
 	for (const [method, mode] of Object.entries(PACKAGE_LOCK)) {
 		const previouslyBlocked =
 			/^(sessions|extensions|settings|projects|mcp|resources)\./.test(method) && !free.has(method);

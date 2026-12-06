@@ -52,4 +52,4 @@
 | [D35](D35-profiles-onboarding.md)            | Profile、模板与首次启动引导                         | 实现中                             | 修订 D29                        |
 | [D36](D36-authoring-skill.md)                | 让 agent 为 Argon 改造自己：内置的扩展编写 skill    | 部分实施                           |                                 |
 | [D37](D37-browser-control.md)                | 内置浏览器控制                                      | 已实施                             | 原文未编号，整理时补号          |
-| [D38](D38-voice-input.md)                    | 语音输入：前端录音，backend 转写                    | 前置已实施，语音未实现             |                                 |
+| [D38](D38-voice-input.md)                    | 语音输入：前端录音，backend 转写                    | 第一版已实施                       |                                 |

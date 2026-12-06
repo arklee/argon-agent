@@ -25,6 +25,28 @@ describe("suggestRule", () => {
 });
 
 describe("ArgonSettingsStore", () => {
+	it("defaults, persists and validates the transcription source", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-settings-"));
+		try {
+			const settings = new ArgonSettingsStore(dir);
+			await settings.load();
+			expect(settings.get().transcriptionSource).toBe("auto");
+			for (const transcriptionSource of ["chatgpt", "openai", "xai", "gemini", "auto"] as const) {
+				await settings.update({ transcriptionSource });
+				const loaded = new ArgonSettingsStore(dir);
+				await loaded.load();
+				expect(loaded.get().transcriptionSource).toBe(transcriptionSource);
+			}
+			for (const value of ["invalid", null, 3]) {
+				await expect(settings.update({ transcriptionSource: value as "auto" })).rejects.toMatchObject({
+					code: "bad_request",
+				});
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("persists rules and matches bash commands by prefix at word boundaries", async () => {
 		const s = await store();
 		await s.addRule({ tool: "bash", command: "npm test" });

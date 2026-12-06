@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { loadConfig } from "../src/config.ts";
 import type { SessionRegistry } from "../src/registry.ts";
-import { createHandlers, isUpgradeAllowed, startServer } from "../src/server.ts";
+import { Connection, createHandlers, isUpgradeAllowed, startServer } from "../src/server.ts";
 
 describe("desktop WebSocket transport", () => {
 	it("uses the bound random port for Host validation and still requires the desktop origin and token", async () => {
@@ -85,6 +85,7 @@ it("negotiates ranges after authentication and answers application pings", async
 				"upload.chunked",
 				"interaction.ask",
 				"editor.text",
+				"audio.transcribe",
 				"fs.tree",
 				"fs.listDir.includeHidden",
 			]),
@@ -187,4 +188,33 @@ it("reports editor text to the requested session and propagates unknown-session 
 	expect(setReportedEditorText).toHaveBeenLastCalledWith("");
 	await expect(handler({ sessionId: "missing", text: "ignored" }, {} as never)).rejects.toBe(missing);
 	expect(setReportedEditorText).toHaveBeenCalledTimes(2);
+});
+
+it("routes all audio handlers through the owning connection and disposes its streams", async () => {
+	const registry = {
+		readSettings: () => ({ argon: { transcriptionSource: "xai" } }),
+		modelRuntime: {
+			getProviderAuthStatus: () => ({ configured: false }),
+			getProvider: () => undefined,
+			isUsingOAuth: () => false,
+		},
+	} as unknown as SessionRegistry;
+	const conn = new Connection({} as never, 1, registry, {} as never);
+	const handlers = createHandlers(registry, {} as never, {} as never);
+	const start = vi.spyOn(conn.transcription, "start").mockResolvedValue({ streamId: "stream-1" });
+	const append = vi.spyOn(conn.transcription, "append").mockImplementation(() => {});
+	const finish = vi.spyOn(conn.transcription, "finish").mockResolvedValue({ text: "hello" });
+	const cancel = vi.spyOn(conn.transcription, "cancel").mockImplementation(() => {});
+	const dispose = vi.spyOn(conn.transcription, "dispose");
+	expect(await handlers["audio.transcriptionStatus"]({}, conn)).toEqual({ available: false, sources: [] });
+	expect(await handlers["audio.start"]({ language: "zh" }, conn)).toEqual({ streamId: "stream-1" });
+	expect(start).toHaveBeenCalledWith("zh");
+	expect(await handlers["audio.append"]({ streamId: "stream-1", data: "AAA=" }, conn)).toEqual({});
+	expect(append).toHaveBeenCalledWith("stream-1", "AAA=");
+	expect(await handlers["audio.finish"]({ streamId: "stream-1" }, conn)).toEqual({ text: "hello" });
+	expect(finish).toHaveBeenCalledWith("stream-1");
+	expect(await handlers["audio.cancel"]({ streamId: "stream-1" }, conn)).toEqual({});
+	expect(cancel).toHaveBeenCalledWith("stream-1");
+	conn.dispose();
+	expect(dispose).toHaveBeenCalledOnce();
 });

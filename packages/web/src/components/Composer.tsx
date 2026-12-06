@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { AttachmentStrip, useAttachments } from "@/components/Attachments";
 import { ContextMeter } from "@/components/ContextMeter";
+import { DictationButton } from "@/components/DictationButton";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
 import { hasMcpPanel } from "@/components/McpPanel";
 import { PasteChips } from "@/components/PasteChips";
@@ -54,6 +55,26 @@ export function Composer({ session }: { session: SessionState }) {
 			const before = current.slice(0, at);
 			const spacer = before && !/\s$/.test(before) ? " " : "";
 			return before + spacer + insert + current.slice(at);
+		});
+	}, []);
+	// Dictated text goes in at the caret. A space separates it from adjacent Latin words, but not from CJK text.
+	const insertTranscript = useCallback((insert: string) => {
+		const el = ref.current;
+		setText((current) => {
+			const start = el ? el.selectionStart : current.length;
+			const end = el ? el.selectionEnd : current.length;
+			const before = current.slice(0, start);
+			const after = current.slice(end);
+			const word = /[\p{L}\p{N}]$/u;
+			const latin = /[A-Za-z0-9]/;
+			const lead = word.test(before) && latin.test(before.at(-1) ?? "") && latin.test(insert[0] ?? "") ? " " : "";
+			const trail = latin.test(after[0] ?? "") && latin.test(insert.at(-1) ?? "") ? " " : "";
+			const caret = start + lead.length + insert.length;
+			requestAnimationFrame(() => {
+				el?.focus();
+				el?.setSelectionRange(caret, caret);
+			});
+			return before + lead + insert + trail + after;
 		});
 	}, []);
 	const attachments = useAttachments(insertText);
@@ -418,6 +439,7 @@ export function Composer({ session }: { session: SessionState }) {
 							<ThinkingPicker session={session} />
 						</div>
 						<div className="flex shrink-0 items-center gap-1.5">
+							<DictationButton onTranscript={insertTranscript} />
 							{running && (
 								<Button
 									variant="outline"
