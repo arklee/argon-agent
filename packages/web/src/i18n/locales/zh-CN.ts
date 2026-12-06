@@ -723,6 +723,8 @@ export const zhCN = {
 	},
 	onboarding: {
 		appearance: {
+			titleBarDescription: "关闭后使用 Argon 窗口按钮。之后可在“设置 → 外观 → 窗口”中修改。",
+			titleBarError: "无法更改标题栏，请重试。",
 			subtitle: "这些设置只对当前设备生效。",
 			title: "外观",
 		},
@@ -1290,7 +1292,8 @@ export const zhCN = {
 		general: {
 			windowGroup: "窗口",
 			systemTitleBar: "使用系统标题栏",
-			systemTitleBarDescription: "关闭后由 Argon 绘制标题栏和窗口按钮。更改后窗口会重新打开。",
+			systemTitleBarDescription:
+				"关闭后由 Argon 绘制标题栏和窗口按钮。不同 Linux 桌面环境的表现可能不同，建议切换后试试拖动、缩放和最大化。更改后窗口会重新打开。",
 			keepInBackground: "关闭窗口后保留在后台",
 			keepInBackgroundTray: "Argon 会留在系统托盘中，任务继续运行。",
 			keepInBackgroundNoTray: "未检测到系统托盘。窗口关闭后，只能通过再次启动 Argon 唤回。",

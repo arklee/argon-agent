@@ -99,6 +99,8 @@
 
 - [x] Linux 打包命名回归保护：保留显式 `linux.executableName: "argon"`，避免 scoped npm 包名触发 AppImage 路径校验失败；补齐 `desktopName: "argon.desktop"` 和 `linux.syncDesktopName`，统一 Electron 窗口身份与桌面启动项文件名。
 - [x] 新增 Linux arm64 与 Windows arm64 桌面打包、CI、自动更新清单解析及发布产物 `latest.yml` 合并支持（macOS 仍仅保留 arm64）。
+- [x] 桌面 dev / pack / dist 入口自动运行 Electron 幂等安装器，修复 Electron 45 npm 包不含 postinstall 导致重装依赖后反复缺失二进制的问题。
+- [x] 修复 Ubuntu 安装 `.deb` 后显示默认图标：将 Linux 应用图标装入 `hicolor/scalable/apps`，并统一 Electron 窗口标识与 `argon.desktop`。
 
 - [x] **打包冒烟**：`packages/desktop`（electron-vite + electron-builder），main 拉起 utilityProcess backend，renderer 复用 web；已产出 macOS arm64 `.app` / DMG。`npm run smoke:desktop` 覆盖 ESM、Codemode / 图像 worker、QuickJS / Photon WASM、jiti 用户 TS 扩展、MCP 子进程及退出清理。backend 和依赖显式 asarUnpack，见 [桌面开发与打包](desktop.md) 和 D14
 - [x] 确认 Electron 自带的 Node 版本 ≥ 22.19：Electron 45.5.0 的实际 utilityProcess 为 Node 24.22.3
@@ -290,6 +292,8 @@
 - [x] 放宽子代理额外权限：Explore/Plan 支持只读 bash；移除子代理专属 Git/状态路径硬拦截；不再硬禁嵌套委派，改用提示词约束，保留角色工具范围、显式 deny 与正常审批/沙箱
 
 ## Profile 与首次启动引导（设计见 decisions D35，细节见 onboarding-profiles.md）
+
+- [x] Linux 桌面首次引导的外观页加入“使用系统标题栏”试用开关，默认仍开启；切换重建窗口后恢复到外观页，沿用设置 → 外观 → 窗口中的设备偏好。
 
 - [x] backend：六个模板、`presets.createFromTemplate`、`shellTool` / `editTool: "none"`、核心功能开关（子代理、todo、plan mode、ask、浏览器）、onboarding 状态与老用户迁移
 - [x] web：设置页 Profile 列表 / 新建向导 / 分标签编辑器（逐个工具开关、与模板差异标记）
