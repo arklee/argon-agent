@@ -1,5 +1,5 @@
-import type { DirEntry } from "@argon/shared";
-import { ChevronRight, FilePlus, Folder, FolderOpen, FolderPlus, ListCollapse, RotateCw } from "lucide-react";
+import { type DirEntry, isValidFileName } from "@argon/shared";
+import { ChevronRight, FilePlus, Folder, FolderOpen, FolderPlus, Link2, ListCollapse, RotateCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { addPathToComposer } from "@/lib/composer-insert";
 import { setDraggedPath } from "@/lib/file-drag";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
@@ -62,6 +63,11 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const openFileHistory = useSidePanel((s) => s.openFileHistory);
 	const pathMoved = useSidePanel((s) => s.pathMoved);
 	const pathRemoved = useSidePanel((s) => s.pathRemoved);
+	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
+	const showTab = useSidePanel((s) => s.show);
+	const terminalStartDir = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("terminal.startDir"),
+	);
 	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
 	const openLocalPath = useDesktop((s) => s.openLocalPath);
 	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
@@ -130,6 +136,17 @@ export function FileTree({ cwd }: { cwd: string }) {
 		load(cwd);
 		for (const path of expandedRef.current) load(path);
 	}, [cwd, load]);
+
+	// Changes made through the file-management methods, by this client or another one.
+	const dirsRef = useRef(dirs);
+	dirsRef.current = dirs;
+	useEffect(() => {
+		if (!connected || !root) return;
+		return getClient().onGlobalEvent((event) => {
+			if (event.type !== "fs_changed") return;
+			for (const dir of event.directories) if (dir === root || dirsRef.current[dir]) load(dir);
+		});
+	}, [connected, root, load]);
 
 	useEffect(() => {
 		if (!connected) return;
@@ -202,13 +219,21 @@ export function FileTree({ cwd }: { cwd: string }) {
 				const dest = joinPath(targetDir, clipboard.name);
 				setClipboard(undefined);
 				if (dest === clipboard.path) return;
-				await getClient().request("fs.rename", { from: clipboard.path, to: dest });
-				pathMoved(cwd, clipboard.path, dest);
-				moveDrafts(cwd, clipboard.path, dest);
+				const { path } = await getClient().request("fs.rename", {
+					from: clipboard.path,
+					to: dest,
+					operationId: operationId(),
+				});
+				pathMoved(cwd, clipboard.path, path);
+				moveDrafts(cwd, clipboard.path, path);
 			} else {
+				// The backend picks the free name when it supports uniqueSuffix; the guess from the listing
+				// keeps older backends working.
 				await getClient().request("fs.copy", {
 					from: clipboard.path,
 					to: joinPath(targetDir, uniqueName(targetDir, clipboard.name)),
+					uniqueSuffix: ` ${t("files.copySuffix")}`,
+					operationId: operationId(),
 				});
 			}
 			toast(t("files.pasted"));
@@ -236,8 +261,29 @@ export function FileTree({ cwd }: { cwd: string }) {
 		}
 	};
 
+	const addToChat = (row: Row) => {
+		const added = addPathToComposer({
+			path: row.entry.path,
+			ref: row.ref,
+			name: row.entry.name,
+			isDir: row.entry.isDir,
+		});
+		if (!added) toast(t("files.noComposer"));
+	};
+
+	const openTerminalAt = async (dir: string) => {
+		try {
+			const info = await getClient().request("terminal.create", { cwd, cols: 80, rows: 24, startDir: dir });
+			setActiveTerminal(cwd, info.terminalId);
+			showTab("terminal");
+		} catch (error) {
+			toast.error(t("terminal.createFailed", { error: error instanceof Error ? error.message : String(error) }));
+		}
+	};
+
+	const windowsPaths = cwd.includes("\\") && !cwd.includes("/");
 	const nameError =
-		modal && modal.kind !== "delete" && modalName.trim() && !validName(modalName.trim())
+		modal && modal.kind !== "delete" && modalName.trim() && !isValidFileName(modalName.trim(), windowsPaths)
 			? t("files.invalidName")
 			: undefined;
 
@@ -250,11 +296,11 @@ export function FileTree({ cwd }: { cwd: string }) {
 				if (!name) return;
 				const target = joinPath(modal.dir, name);
 				if (modal.kind === "newFile") {
-					await getClient().request("fs.createFile", { path: target });
+					const { path } = await getClient().request("fs.createFile", { path: target, operationId: operationId() });
 					setExpanded(cwd, modal.dir, true);
-					openFile(cwd, { target, cwd });
+					openFile(cwd, { target: path, cwd, literal: true });
 				} else {
-					await getClient().request("fs.createDir", { path: target });
+					await getClient().request("fs.createDir", { path: target, operationId: operationId() });
 					setExpanded(cwd, modal.dir, true);
 				}
 			} else if (modal.kind === "rename") {
@@ -264,13 +310,17 @@ export function FileTree({ cwd }: { cwd: string }) {
 					return;
 				}
 				const to = joinPath(parentDir(modal.entry.path), name);
-				await getClient().request("fs.rename", { from: modal.entry.path, to });
-				pathMoved(cwd, modal.entry.path, to);
-				moveDrafts(cwd, modal.entry.path, to);
+				const { path } = await getClient().request("fs.rename", {
+					from: modal.entry.path,
+					to,
+					operationId: operationId(),
+				});
+				pathMoved(cwd, modal.entry.path, path);
+				moveDrafts(cwd, modal.entry.path, path);
 				toast(t("files.renamed"));
 			} else if (modal.kind === "delete") {
 				if (useTrash) await trashLocalPath(modal.entry.path);
-				else await getClient().request("fs.delete", { path: modal.entry.path });
+				else await getClient().request("fs.delete", { path: modal.entry.path, operationId: operationId() });
 				pathRemoved(cwd, modal.entry.path);
 				if (clipboard && under(clipboard.path, modal.entry.path)) setClipboard(undefined);
 				toast(t(useTrash ? "files.trashed" : "files.deleted"));
@@ -347,7 +397,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 												setExpanded(cwd, row.entry.path, !row.expanded);
 												if (!row.expanded && !row.dir) load(row.entry.path);
 											} else {
-												openFile(cwd, { target: row.entry.path, cwd });
+												openFile(cwd, { target: row.entry.path, cwd, literal: true });
 											}
 										}}
 										menu={
@@ -368,7 +418,9 @@ export function FileTree({ cwd }: { cwd: string }) {
 													</>
 												) : (
 													<>
-														<ContextMenuItem onSelect={() => openFile(cwd, { target: row.entry.path, cwd })}>
+														<ContextMenuItem
+															onSelect={() => openFile(cwd, { target: row.entry.path, cwd, literal: true })}
+														>
 															{t("files.open")}
 														</ContextMenuItem>
 														<ContextMenuItem onSelect={() => openFileHistory(cwd, row.entry.path)}>
@@ -403,6 +455,17 @@ export function FileTree({ cwd }: { cwd: string }) {
 												<ContextMenuItem onSelect={() => copyText(row.ref)}>
 													{t("files.copyRelativePath")}
 												</ContextMenuItem>
+												<ContextMenuSeparator />
+												<ContextMenuItem onSelect={() => addToChat(row)}>{t("files.addToChat")}</ContextMenuItem>
+												{terminalStartDir && (
+													<ContextMenuItem
+														onSelect={() =>
+															void openTerminalAt(row.entry.isDir ? row.entry.path : parentDir(row.entry.path))
+														}
+													>
+														{t("files.openInTerminal")}
+													</ContextMenuItem>
+												)}
 												{(isLocalDesktop || !row.entry.isDir) && <ContextMenuSeparator />}
 												{isLocalDesktop ? (
 													<>
@@ -432,6 +495,9 @@ export function FileTree({ cwd }: { cwd: string }) {
 					<ContextMenuItem onSelect={() => openCreateModal("newFile", cwd)}>{t("files.newFile")}</ContextMenuItem>
 					<ContextMenuItem onSelect={() => openCreateModal("newFolder", cwd)}>{t("files.newFolder")}</ContextMenuItem>
 					{clipboard && <ContextMenuItem onSelect={() => void handlePaste(cwd)}>{t("files.paste")}</ContextMenuItem>}
+					{terminalStartDir && (
+						<ContextMenuItem onSelect={() => void openTerminalAt(cwd)}>{t("files.openInTerminal")}</ContextMenuItem>
+					)}
 					<ContextMenuSeparator />
 					<ContextMenuItem onSelect={refresh}>{t("files.refresh")}</ContextMenuItem>
 				</ContextMenuContent>
@@ -531,6 +597,9 @@ function TreeRow({ row, onActivate, menu }: { row: Row; onActivate: () => void; 
 							<FileIcon name={entry.name} className="size-4 shrink-0" />
 						)}
 						<span className={cn("min-w-0 truncate", entry.ignored && "text-muted-foreground")}>{entry.name}</span>
+						{entry.isSymlink && (
+							<Link2 className="size-3 shrink-0 text-muted-foreground" aria-label={t("files.symlink")} />
+						)}
 						{expanded && dir?.status === "loading" && !dir.entries && (
 							<span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("common.loading")}</span>
 						)}
@@ -559,9 +628,9 @@ function TreeRow({ row, onActivate, menu }: { row: Row; onActivate: () => void; 
 	);
 }
 
-/** A single path segment: no separators, not "." / "..", no NUL. */
-function validName(name: string): boolean {
-	return name !== "." && name !== ".." && !/[/\\\0]/.test(name);
+/** Client-generated id that makes a retried file operation run once (see fs.manage in the protocol). */
+function operationId(): string {
+	return crypto.randomUUID();
 }
 
 function under(candidate: string, path: string): boolean {

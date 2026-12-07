@@ -9,6 +9,8 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
 import {
 	type ClientFrame,
 	type MethodName,
@@ -36,6 +38,7 @@ import {
 	saveUpload,
 	writeTextFile,
 } from "./fs-api.ts";
+import { FsOperations } from "./fs-operations.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
 
@@ -323,6 +326,10 @@ export function createHandlers(
 	terminals?: TerminalManager,
 ): HandlerTable {
 	const empty = {} as Record<string, never>;
+	const fsOperations = new FsOperations();
+	const parent = (path: string) => dirname(resolve(path.replace(/^~(?=$|[/\\])/, homedir())));
+	const changed = (paths: string[]) =>
+		registry.broadcast({ type: "fs_changed", directories: [...new Set(paths.map(parent))] });
 	const searchKeys = () => webSearchKeys(config.argonHome);
 	const terminal = () => {
 		if (!terminals) throw new RequestError("internal", "Terminal support unavailable");
@@ -374,7 +381,7 @@ export function createHandlers(
 			return empty;
 		},
 		"terminal.list": async (p) => ({ terminals: terminal().list(p.cwd) }),
-		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows),
+		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows, p.startDir),
 		"terminal.attach": async (p, conn) => {
 			conn.detachTerminal(p.terminalId);
 			const result = terminal().attach(p.terminalId, p.sinceSeq);
@@ -418,13 +425,38 @@ export function createHandlers(
 		"git.diff": async (params) => gitDiff(params),
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
-		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged),
+		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged, params.literal),
 		"fs.writeFile": async (params) => writeTextFile(params.path, params.text, params.expected, params.force),
-		"fs.createFile": async (params) => createFile(params.path),
-		"fs.createDir": async (params) => createDir(params.path),
-		"fs.rename": async (params) => renameEntry(params.from, params.to),
-		"fs.delete": async (params) => deleteEntry(params.path),
-		"fs.copy": async (params) => copyEntry(params.from, params.to),
+		"fs.createFile": (params) =>
+			fsOperations.run(params.operationId, "fs.createFile", params, async () => {
+				const result = await createFile(params.path);
+				changed([result.path]);
+				return result;
+			}),
+		"fs.createDir": (params) =>
+			fsOperations.run(params.operationId, "fs.createDir", params, async () => {
+				const result = await createDir(params.path);
+				changed([result.path]);
+				return result;
+			}),
+		"fs.rename": (params) =>
+			fsOperations.run(params.operationId, "fs.rename", params, async () => {
+				const result = await renameEntry(params.from, params.to, params.uniqueSuffix);
+				changed([params.from, result.path]);
+				return result;
+			}),
+		"fs.delete": (params) =>
+			fsOperations.run(params.operationId, "fs.delete", params, async () => {
+				const result = await deleteEntry(params.path);
+				changed([params.path]);
+				return result;
+			}),
+		"fs.copy": (params) =>
+			fsOperations.run(params.operationId, "fs.copy", params, async () => {
+				const result = await copyEntry(params.from, params.to, params.uniqueSuffix);
+				changed([params.from, result.path]);
+				return result;
+			}),
 		"fs.downloadFile": async (params) => downloadFile(params.path),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
 		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),
@@ -917,7 +949,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"sessions.trace",
 						"resources.manage",
 						...optionalCapabilities,
-						...(terminals.available ? ["terminal"] : []),
+						...(terminals.available ? ["terminal", "terminal.startDir"] : []),
 					],
 				});
 				return;

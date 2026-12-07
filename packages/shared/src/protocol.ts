@@ -41,6 +41,7 @@ export const MIN_PROTOCOL_VERSION = 2;
  *   git is not installed on the backend machine.
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
  *   module cannot load on the backend machine.
+ * - "terminal.startDir": terminal.create accepts `startDir` (declared together with "terminal").
  * - "interaction.tui": extension TUI components (`ctx.ui.custom()`) shown as `tui` interactions,
  *   driven with interactions.tuiAction and refreshed by `interaction_updated` (decisions D27).
  * - "ui.extensions": generic per-session extension GUI calls, state, and events (D28).
@@ -96,6 +97,7 @@ export type Capability =
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
+	| "terminal.startDir"
 	| "interaction.tui"
 	| "ui.extensions"
 	| "ui.extensions.client"
@@ -1878,6 +1880,12 @@ export type GlobalEvent =
 	| { type: "git_changed"; repoRoot: string }
 	/** Terminals were created, exited or closed under `cwd` (re-query terminal.list). */
 	| { type: "terminals_changed"; cwd: string }
+	/**
+	 * A file-management method (fs.createFile / createDir / rename / delete / copy) changed these directories
+	 * (absolute backend paths: the parents of sources and targets). Clients showing them re-list. Not sent for
+	 * changes made by tools, shells or other programs.
+	 */
+	| { type: "fs_changed"; directories: string[] }
 	/** Backend-wide extension UI client registration changed (global host, no session required). */
 	| { type: "global_extension_client_changed"; namespace: string; client?: ExtensionClientInfo }
 	/** Backend-wide extension UI state changed (global host). */
@@ -1908,6 +1916,8 @@ export interface DirEntry {
 	isDir: boolean;
 	/** Git-ignored entry, included by tree listings with `includeIgnored`. */
 	ignored?: boolean;
+	/** The entry itself is a symbolic link (`isDir` follows the link). Absent from older backends. */
+	isSymlink?: boolean;
 }
 
 /**
@@ -2302,7 +2312,14 @@ export interface Methods {
 	/** Terminals owned by `cwd`, or all of them. Oldest first. */
 	"terminal.list": { params: { cwd?: string }; result: { terminals: TerminalInfo[] } };
 	/** Start the user's login shell in `cwd`. The caller is not attached; call terminal.attach. */
-	"terminal.create": { params: { cwd: string; cols: number; rows: number }; result: TerminalInfo };
+	/**
+	 * `startDir` (capability "terminal.startDir"): absolute directory the shell starts in; the terminal still
+	 * belongs to `cwd`. bad_request when it is not an existing directory. Older backends ignore it.
+	 */
+	"terminal.create": {
+		params: { cwd: string; cols: number; rows: number; startDir?: string };
+		result: TerminalInfo;
+	};
 	/**
 	 * Receive this terminal's `terminal_event`s on this connection. Returns the output after `sinceSeq`
 	 * when it is still kept, else (or without `sinceSeq`) all kept output with `reset: true` (the client
@@ -2334,39 +2351,64 @@ export interface Methods {
 	 * `ifChanged`: size and modifiedAt of the copy the client already has; when both still match, the
 	 * result is a FileUnchanged without content. Backends that predate it ignore the field and always
 	 * send FileContent, so callers must accept either.
+	 *
+	 * `literal`: `target` is an exact absolute path (from fs.listDir): no quote stripping, `file://`, `~` or
+	 * line-anchor parsing, so `a.ts:12` is the file named that. bad_request when not absolute. Older backends
+	 * ignore it.
 	 */
 	"fs.readFile": {
-		params: { target: string; cwd?: string; ifChanged?: { size: number; modifiedAt: number } };
+		params: { target: string; cwd?: string; literal?: boolean; ifChanged?: { size: number; modifiedAt: number } };
 		result: FileContent | FileUnchanged;
 	};
 	/*
 	 * File management for the side panel's file tree (capability fs.manage). Paths are absolute on the
 	 * backend machine (`~/…` allowed); relative paths are bad_request. not_found when a source is
-	 * missing, conflict when a target already exists (nothing is overwritten).
+	 * missing, conflict when a target already exists (nothing is overwritten, not even in a race: the
+	 * target is claimed atomically). The last path segment of a created or renamed target must be a valid
+	 * name (`isValidFileName`), else bad_request. Paths inside a `.git` directory are bad_request.
+	 *
+	 * `operationId` (optional, client-generated, `[A-Za-z0-9_-]{1,80}`): a retry with the same id returns the
+	 * first call's result or error instead of running again (the backend remembers recent ids in memory; a
+	 * restart forgets them). Reusing an id with different params is bad_request.
+	 *
+	 * `uniqueSuffix` (copy and rename): when `to` is taken, the backend picks the first free name
+	 * `<stem><suffix><ext>`, `<stem><suffix> 2<ext>`, … in the same directory (`ext` empty for directories) and
+	 * returns it as `path`. Clients pass a localized suffix such as " copy". Older backends ignore it and
+	 * answer conflict.
+	 *
+	 * Every successful call is followed by an `fs_changed` global event.
 	 */
 	/** Create an empty file. */
 	"fs.createFile": {
-		params: { path: string };
+		params: { path: string; operationId?: string };
 		result: { path: string };
 	};
 	/** Create one directory (the parent must exist). */
 	"fs.createDir": {
-		params: { path: string };
+		params: { path: string; operationId?: string };
 		result: { path: string };
 	};
-	/** Rename or move a file or directory. */
+	/**
+	 * Rename or move a file or directory. `from === to` is a no-op. A change of letter case only works on
+	 * case-insensitive filesystems. Moving across volumes copies, checks the source did not change meanwhile,
+	 * then removes it (internal error naming the copy when removing fails). Moving a directory into itself or
+	 * a descendant is bad_request.
+	 */
 	"fs.rename": {
-		params: { from: string; to: string };
+		params: { from: string; to: string; uniqueSuffix?: string; operationId?: string };
 		result: { path: string };
 	};
 	/** Delete a file or a directory recursively. Refuses (bad_request) the filesystem root and the home directory. */
 	"fs.delete": {
-		params: { path: string };
+		params: { path: string; operationId?: string };
 		result: { ok: true };
 	};
-	/** Copy a file or a directory recursively. */
+	/**
+	 * Copy a file or a directory recursively; symlinks are copied as links. A directory into itself or a
+	 * descendant is bad_request. A failed directory copy leaves no partial target.
+	 */
 	"fs.copy": {
-		params: { from: string; to: string };
+		params: { from: string; to: string; uniqueSuffix?: string; operationId?: string };
 		result: { path: string };
 	};
 	/**

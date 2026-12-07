@@ -161,3 +161,32 @@ it("rejects oversized disk conflicts and BOM-expanded writes over 1 MiB", async 
 	await writeFile(file, "x".repeat(1024 * 1024 + 1));
 	await expect(writeTextFile(file, "saved", baseline)).rejects.toMatchObject({ code: "conflict" });
 });
+
+it("claims distinct suffixes and refuses directory descendants", async () => {
+	const folder = join(dir, "folder");
+	await createDir(folder);
+	const source = join(folder, "file.txt");
+	await writeFile(source, "original");
+	await expect(copyEntry(folder, join(folder, "nested"))).rejects.toMatchObject({ code: "bad_request" });
+	await expect(renameEntry(folder, join(folder, "nested"))).rejects.toMatchObject({ code: "bad_request" });
+	const copies = await Promise.all([copyEntry(source, source, " copy"), copyEntry(source, source, " copy")]);
+	expect(new Set(copies.map((item) => item.path))).toEqual(
+		new Set([join(folder, "file copy.txt"), join(folder, "file copy 2.txt")]),
+	);
+	expect(await readFile(source, "utf8")).toBe("original");
+	await expect(renameEntry(source, source)).resolves.toEqual({ path: source });
+	await expect(createFile(join(dir, ".git", "x"))).rejects.toMatchObject({ code: "bad_request" });
+});
+
+it("reads literal names and identifies links in directory copies", async () => {
+	const source = join(dir, "source");
+	await createDir(source);
+	await writeFile(join(source, "a:12"), "content");
+	await symlink("a:12", join(source, "link"));
+	await copyEntry(source, join(dir, "copy"));
+	expect(await readlink(join(dir, "copy", "link"))).toBe("a:12");
+	expect(await readFileForDisplay(join(source, "a:12"), undefined, undefined, true)).toMatchObject({ text: "content" });
+	await expect(readFileForDisplay("relative", undefined, undefined, true)).rejects.toMatchObject({
+		code: "bad_request",
+	});
+});

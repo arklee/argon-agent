@@ -128,7 +128,7 @@ export function useAttachments(options?: UseAttachmentsOptions) {
 				return;
 			}
 			try {
-				const content = await getClient().request("fs.readFile", { target: item.path });
+				const content = await getClient().request("fs.readFile", { target: item.path, literal: true });
 				if ("unchanged" in content || content.kind !== "image" || !content.image) {
 					throw new Error(t("attachments.tooLarge", { file: item.name, limit: 10 }));
 				}

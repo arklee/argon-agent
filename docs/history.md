@@ -260,6 +260,7 @@
 - [x] 代码编辑二期（D42，2026-12-07）：编辑器评论栏和 Git diff 行号上的 "+" 可评论单行或行范围（选区 / Shift 点击），评论框内嵌在行下方，可编辑删除；编辑器里的评论随编辑和磁盘重新加载移动行号；面板底部汇总栏列出评论、可跳回、清空可撤销，"发送到对话"格式化成 Markdown（相对路径:行号 + 代码块 + 正文）插入输入框。纯前端，不改协议。已在浏览器实测编辑器评论、行号跟随、diff 单行 / 范围评论、发送
 - [x] 输入框迁到 CodeMirror 6（D42，2026-12-07）：`ComposerEditor` 的文档直接就是带标记的文本，粘贴 / 文件标签由随编辑映射的 range set 记录，画成原子 widget；撤销重做连带恢复标签，复制粘贴经自定义 MIME 保留标签；移除 `@tiptap/*`。对外接口不变。已在浏览器实测大段粘贴、删除与撤销标签、Shift+Enter、斜杠补全
 - [x] 文件 Git 历史：文件右键“查看 Git 历史”，`git.log { path }` 跟随重命名，每条提交带当时的路径，`git.commitDiff { path }` 在重命名提交里显示为重命名；绝对路径由 backend 经 realpath 换算；`git.repositories` 默认只找包含 cwd 的仓库，子目录扫描改为按需
+- [x] 文件树管理补强（2026-12-07，借鉴外部 PR #3）：只改大小写的重命名、跨卷移动（复制、确认源未变再删除）、拒绝把目录移入/复制进自身、先占位再 rename 防覆盖、目录复制先放临时目录；`uniqueSuffix` 由 backend 选副本名，`operationId` 让重试只执行一次，成功后广播 `fs_changed`；`isValidFileName` 前后端共用（含 Windows 保留名），拒绝改动 `.git` 内的路径；`fs.readFile { literal }`（文件树打开时不解析 `:行号`）；`DirEntry.isSymlink` 标记；右键“添加到对话”和“在终端中打开”（`terminal.create { startDir }`，能力 `terminal.startDir`）
 
 ## Git 与 worktree
 

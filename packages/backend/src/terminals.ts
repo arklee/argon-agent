@@ -88,13 +88,22 @@ export class TerminalManager {
 			.filter((t) => cwd === undefined || t.cwd === cwd)
 			.sort((a, b) => a.createdAt - b.createdAt);
 	}
-	create(cwd: string, cols: number, rows: number): TerminalInfo {
+	create(cwd: string, cols: number, rows: number, startDir?: string): TerminalInfo {
 		this.requireAvailable();
 		try {
 			if (typeof cwd !== "string" || !statSync(cwd).isDirectory()) throw new Error();
 		} catch {
 			throw new RequestError("bad_request", "cwd must be an existing directory");
 		}
+		if (startDir !== undefined) {
+			try {
+				if (typeof startDir !== "string" || !isAbsolute(startDir) || !statSync(startDir).isDirectory())
+					throw new Error();
+			} catch {
+				throw new RequestError("bad_request", "startDir must be an existing absolute directory");
+			}
+		}
+		const shellCwd = startDir ?? cwd;
 		cols = dimension(cols, 2, 1000);
 		rows = dimension(rows, 1, 500);
 		const owned = this.list(cwd);
@@ -125,8 +134,8 @@ export class TerminalManager {
 				const paths = isAbsolute(shell)
 					? [shell]
 					: shell.includes("/")
-						? [resolve(cwd, shell)]
-						: (env.PATH ?? "/usr/bin:/bin").split(delimiter).map((dir) => resolve(cwd, dir, shell));
+						? [resolve(shellCwd, shell)]
+						: (env.PATH ?? "/usr/bin:/bin").split(delimiter).map((dir) => resolve(shellCwd, dir, shell));
 				const executable = paths.find((path) => {
 					try {
 						accessSync(path, constants.X_OK);
@@ -140,7 +149,7 @@ export class TerminalManager {
 			}
 			try {
 				pty = this.spawnPty!(shell, this.platform === "win32" ? [] : ["-l"], {
-					cwd,
+					cwd: shellCwd,
 					cols,
 					rows,
 					env,

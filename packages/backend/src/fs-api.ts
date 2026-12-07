@@ -6,6 +6,7 @@ import {
 	cp,
 	lstat,
 	mkdir,
+	mkdtemp,
 	open,
 	readdir,
 	readFile,
@@ -17,8 +18,8 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, resolve, win32 } from "node:path";
-import type { DirEntry, FileContent, FileUnchanged } from "@argon/shared";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { type DirEntry, type FileContent, type FileUnchanged, isValidFileName } from "@argon/shared";
 
 import { ignoredEntries } from "./git.ts";
 import { resolveDisplayTarget } from "./path-target.ts";
@@ -58,6 +59,7 @@ export async function listDir(
 			name: dirent.name,
 			path: join(target, dirent.name),
 			isDir,
+			...(dirent.isSymbolicLink() ? { isSymlink: true } : {}),
 			...(tree && includeIgnored && ignored.has(dirent.name + (isDir ? "/" : "")) ? { ignored: true } : {}),
 		});
 	}
@@ -112,14 +114,18 @@ export async function readFileForDisplay(
 	target: string,
 	cwd: string | undefined,
 	ifChanged?: { size: number; modifiedAt: number },
+	literal?: boolean,
 ): Promise<FileContent | FileUnchanged>;
 export async function readFileForDisplay(
 	target: string,
 	cwd: string | undefined,
 	ifChanged?: { size: number; modifiedAt: number },
+	literal = false,
 ): Promise<FileContent | FileUnchanged> {
 	try {
-		const resolved = resolveDisplayTarget(target, cwd);
+		if (literal && (typeof target !== "string" || !isAbsolute(target)))
+			throw new RequestError("bad_request", "Path must be absolute");
+		const resolved = literal ? { path: target } : resolveDisplayTarget(target, cwd);
 		const info = await stat(resolved.path);
 		if (!info.isFile()) throw new RequestError("bad_request", `Not a regular file: ${resolved.path}`);
 		const base = { ...resolved, size: info.size, modifiedAt: info.mtimeMs };
@@ -295,97 +301,193 @@ async function refuseProtectedPath(path: string): Promise<void> {
 		throw new RequestError("bad_request", "Cannot move or delete home");
 }
 
-/**
- * Whether the directory entry itself exists, without following symlinks: a dangling link is an entry
- * that rename / cp would replace. Only ENOENT means absent; other errors (EACCES…) are passed on.
- */
-async function entryExists(path: string): Promise<boolean> {
-	try {
-		await lstat(path);
-		return true;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-		throw error;
-	}
-}
-
-/** not_found unless the entry (possibly a dangling symlink) exists. */
-async function requireEntry(path: string): Promise<void> {
-	await lstat(path);
-}
-
-/** conflict when anything, including a dangling symlink, already has the target's name. */
-async function refuseExisting(path: string): Promise<void> {
-	if (await entryExists(path)) throw new RequestError("conflict", `Target already exists: ${path}`);
-}
-
 function mapFsError(error: unknown): never {
 	if (error instanceof RequestError) throw error;
 	const code = (error as NodeJS.ErrnoException).code;
-	if (code === "ENOENT" || code === "ENOTDIR") {
+	if (code === "ENOENT" || code === "ENOTDIR")
 		throw new RequestError("not_found", error instanceof Error ? error.message : String(error));
-	}
-	if (code === "EEXIST") {
-		throw new RequestError("conflict", error instanceof Error ? error.message : String(error));
-	}
+	if (code === "EEXIST") throw new RequestError("conflict", error instanceof Error ? error.message : String(error));
 	throw new RequestError("bad_request", error instanceof Error ? error.message : String(error));
 }
 
+function managedPath(path: string, target = false): string {
+	const result = validateFsPath(path);
+	if (path.split(/[\\/]+/).includes(".git") || result.split(/[\\/]+/).includes(".git"))
+		throw new RequestError("bad_request", "Cannot manage .git paths");
+	if (
+		target &&
+		(!isValidFileName(basename(result), process.platform === "win32") || /(?:^|[\\/])\.{1,2}[\\/]*$/.test(path))
+	)
+		throw new RequestError("bad_request", "Invalid file name");
+	return result;
+}
+
 export async function createFile(target: string): Promise<{ path: string }> {
-	const resolved = validateFsPath(target);
+	const path = managedPath(target, true);
 	try {
-		const handle = await open(resolved, "wx");
+		const handle = await open(path, "wx");
 		await handle.close();
-		return { path: resolved };
+		return { path };
 	} catch (error) {
 		mapFsError(error);
 	}
 }
-
 export async function createDir(target: string): Promise<{ path: string }> {
-	const resolved = validateFsPath(target);
+	const path = managedPath(target, true);
 	try {
-		await mkdir(resolved, { recursive: false });
-		return { path: resolved };
+		await mkdir(path);
+		return { path };
 	} catch (error) {
 		mapFsError(error);
 	}
 }
 
-export async function renameEntry(from: string, to: string): Promise<{ path: string }> {
-	const fromResolved = validateFsPath(from);
-	const toResolved = validateFsPath(to);
+async function checkDescendant(from: string, to: string, directory: boolean): Promise<void> {
+	if (!directory) return;
+	const source = await realpath(from);
+	const parent = await realpath(dirname(to));
+	const relativePath = relative(source, parent);
+	if (!relativePath || (!relativePath.startsWith(`..${sep}`) && relativePath !== ".." && !isAbsolute(relativePath)))
+		throw new RequestError("bad_request", "Cannot place a directory inside itself");
+}
+
+async function snapshot(path: string): Promise<string> {
+	const info = await lstat(path, { bigint: true });
+	const version = [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].map(String);
+	const children: string[] = [];
+	if (info.isDirectory())
+		for (const name of (await readdir(path)).sort())
+			children.push(JSON.stringify([name, await snapshot(join(path, name))]));
+	return JSON.stringify([version, children]);
+}
+
+async function claim(path: string, directory: boolean): Promise<void> {
+	if (directory) await mkdir(path);
+	else {
+		const handle = await open(path, "wx");
+		await handle.close();
+	}
+}
+
+async function transfer(
+	from: string,
+	to: string,
+	suffix: string | undefined,
+	moving: boolean,
+): Promise<{ path: string }> {
+	const source = managedPath(from);
+	const target = managedPath(to, true);
 	try {
-		await refuseProtectedPath(fromResolved);
-		await requireEntry(fromResolved);
-		await refuseExisting(toResolved);
-		await rename(fromResolved, toResolved);
-		return { path: toResolved };
+		if (moving) await refuseProtectedPath(source);
+		const info = await lstat(source);
+		if (moving && source === target) return { path: target };
+		await checkDescendant(source, target, info.isDirectory());
+		const extension = info.isDirectory() ? "" : extname(target);
+		const stem = basename(target).slice(0, basename(target).length - extension.length);
+		for (let index = 0; index <= 1000; index++) {
+			const name = index === 0 ? basename(target) : `${stem}${suffix}${index === 1 ? "" : ` ${index}`}${extension}`;
+			if (!isValidFileName(name, process.platform === "win32"))
+				throw new RequestError("bad_request", "Invalid file name");
+			const path = index === 0 ? target : join(dirname(target), name);
+			if (moving && index === 0) {
+				const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+					if (error.code === "ENOENT") return undefined;
+					throw error;
+				});
+				if (
+					existing &&
+					existing.dev === info.dev &&
+					existing.ino === info.ino &&
+					dirname(source) === dirname(path) &&
+					basename(source).toLowerCase() === basename(path).toLowerCase() &&
+					basename(source) !== basename(path)
+				) {
+					await rename(source, path);
+					return { path };
+				}
+			}
+			let claimed = false;
+			try {
+				if (info.isDirectory() && process.platform === "win32") {
+					try {
+						await lstat(path);
+						const error = new Error("Target exists") as NodeJS.ErrnoException;
+						error.code = "EEXIST";
+						throw error;
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					}
+				} else {
+					await claim(path, info.isDirectory());
+					claimed = true;
+				}
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "EEXIST" && suffix !== undefined && index < 1000) continue;
+				throw error;
+			}
+			let completed = false;
+			try {
+				if (moving) {
+					try {
+						await rename(source, path);
+						completed = true;
+						return { path };
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+					}
+				}
+				const before = moving ? await snapshot(source) : undefined;
+				if (info.isDirectory()) {
+					const staging = await mkdtemp(join(dirname(path), ".argon-copy-"));
+					try {
+						await cp(source, staging, { recursive: true, verbatimSymlinks: true });
+						await rename(staging, path);
+					} finally {
+						await rm(staging, { recursive: true, force: true });
+					}
+				} else {
+					// Copy to a private sibling, then replace the claimed placeholder.
+					const staging = await mkdtemp(join(dirname(path), ".argon-copy-"));
+					try {
+						const temp = join(staging, "entry");
+						await cp(source, temp, { recursive: true, verbatimSymlinks: true });
+						await rename(temp, path);
+					} finally {
+						await rm(staging, { recursive: true, force: true });
+					}
+				}
+				completed = true;
+				if (moving) {
+					try {
+						if (before !== (await snapshot(source))) throw new Error("Source changed");
+						await rm(source, { recursive: true });
+					} catch {
+						throw new RequestError("internal", `Copied to ${path}, but could not remove the original`);
+					}
+				}
+				return { path };
+			} finally {
+				if (claimed && !completed) await rm(path, { recursive: true, force: true });
+			}
+		}
+		throw new RequestError("conflict", "No available target name");
 	} catch (error) {
 		mapFsError(error);
 	}
 }
-
+export function renameEntry(from: string, to: string, uniqueSuffix?: string): Promise<{ path: string }> {
+	return transfer(from, to, uniqueSuffix, true);
+}
+export function copyEntry(from: string, to: string, uniqueSuffix?: string): Promise<{ path: string }> {
+	return transfer(from, to, uniqueSuffix, false);
+}
 export async function deleteEntry(target: string): Promise<{ ok: true }> {
-	const resolved = validateFsPath(target);
+	const path = managedPath(target);
 	try {
-		await refuseProtectedPath(resolved);
-		await requireEntry(resolved);
-		await rm(resolved, { recursive: true, force: false });
+		await refuseProtectedPath(path);
+		await lstat(path);
+		await rm(path, { recursive: true });
 		return { ok: true };
-	} catch (error) {
-		mapFsError(error);
-	}
-}
-
-export async function copyEntry(from: string, to: string): Promise<{ path: string }> {
-	const fromResolved = validateFsPath(from);
-	const toResolved = validateFsPath(to);
-	try {
-		await requireEntry(fromResolved);
-		await refuseExisting(toResolved);
-		await cp(fromResolved, toResolved, { recursive: true, errorOnExist: true, force: false });
-		return { path: toResolved };
 	} catch (error) {
 		mapFsError(error);
 	}

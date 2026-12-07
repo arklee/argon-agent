@@ -14,7 +14,7 @@ import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
-import { onComposerInsert } from "@/lib/composer-insert";
+import { onComposerAddPath, onComposerInsert } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import {
 	type FileAttachment,
@@ -162,6 +162,15 @@ export function Composer({ session }: { session: SessionState }) {
 				editorRef.current?.focus();
 			}),
 		[insertText],
+	);
+	const addBackendPath = attachments.addBackendPath;
+	useEffect(
+		() =>
+			onComposerAddPath((item) => {
+				editorRef.current?.focus();
+				void addBackendPath(item);
+			}),
+		[addBackendPath],
 	);
 	const { suggestions, dismiss, extensionNames } = useSlashCompletion(session.sessionId, text, cursor);
 	const [activeIndex, setActiveIndex] = useState(0);

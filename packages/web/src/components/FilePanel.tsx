@@ -356,6 +356,7 @@ function FilePanelContent({
 			const content = await getClient().request("fs.readFile", {
 				target: file.target,
 				cwd: file.cwd,
+				...(file.literal ? { literal: true } : {}),
 				...(known.current ? { ifChanged: known.current } : {}),
 			});
 			if (id !== request.current) return;
@@ -418,7 +419,7 @@ function FilePanelContent({
 				};
 			});
 		}
-	}, [file.target, file.cwd, file.key, sessionCwd, setResolved, t]);
+	}, [file.target, file.cwd, file.literal, file.key, sessionCwd, setResolved, t]);
 
 	useEffect(() => {
 		if (!connected) return;

@@ -15,6 +15,8 @@ export interface OpenFile {
 	target: string;
 	/** The directory `target` resolves against; may differ from the cwd the panel is keyed by. */
 	cwd?: string;
+	/** `target` is an exact absolute path (from the file tree): fs.readFile parses no anchors or quotes. */
+	literal?: boolean;
 	/**
 	 * The absolute backend path `target` resolved to, as fs.readFile last reported it (tabs are read
 	 * when shown, and opening a file shows it). Matches the file tree's paths on rename / delete
