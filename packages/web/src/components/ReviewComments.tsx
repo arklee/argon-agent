@@ -1,0 +1,337 @@
+import { EditorView } from "@codemirror/view";
+import { Eye, EyeOff, MessageSquare, Pencil, Send, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { insertIntoComposer } from "@/lib/composer-insert";
+import { commentLines, linesText } from "@/lib/editor-comments";
+import { formatReviewComments, pathForAgent } from "@/lib/review-format";
+import { cn } from "@/lib/utils";
+import { getDraft, getEditorState, getView } from "@/stores/editor-drafts";
+import {
+	clearComments,
+	type FileComment,
+	type ReviewComment,
+	removeComment,
+	setEditingComment,
+	toggleCommentsCollapsed,
+	updateComment,
+	useReviewComments,
+} from "@/stores/review-comments";
+import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+
+/**
+ * One review comment, inline under the lines it is about (decisions D42 phase two): a text box while it is
+ * being written or edited, its text otherwise.
+ */
+export function CommentBox({ id, onLayout }: { id: string; onLayout?: () => void }) {
+	const { t } = useTranslation();
+	const comment = useReviewComments((s) => s.comments.find((c) => c.id === id));
+	const editing = useReviewComments((s) => s.editing === id);
+	const [text, setText] = useState(comment?.body ?? "");
+	const input = useRef<HTMLTextAreaElement>(null);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset the text only when the box opens
+	useEffect(() => {
+		if (!editing) return;
+		setText(comment?.body ?? "");
+		requestAnimationFrame(() => {
+			input.current?.focus();
+			input.current?.setSelectionRange(input.current.value.length, input.current.value.length);
+		});
+	}, [editing]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the height changes with these
+	useLayoutEffect(() => {
+		onLayout?.();
+	}, [editing, text, comment?.body, onLayout]);
+
+	if (!comment) return null;
+
+	const submit = () => {
+		const body = text.trim();
+		if (!body) {
+			removeComment(id);
+			return;
+		}
+		updateComment(id, { body });
+		setEditingComment(undefined);
+	};
+	const cancel = () => {
+		if (!comment.body) removeComment(id);
+		else setEditingComment(undefined);
+	};
+
+	if (editing) {
+		const lineLabel =
+			comment.source === "file"
+				? comment.startLine === comment.endLine
+					? `L${comment.startLine}`
+					: `L${comment.startLine}–${comment.endLine}`
+				: (() => {
+						const nums = comment.rows.map((r) => r.line);
+						const first = Math.min(...nums);
+						const last = Math.max(...nums);
+						return first === last ? `L${first}` : `L${first}–${last}`;
+					})();
+		return (
+			<div className="overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm transition-colors focus-within:border-ring/60">
+				<textarea
+					ref={input}
+					value={text}
+					rows={2}
+					placeholder={t("review.placeholder")}
+					aria-label={t("review.placeholder")}
+					className="block field-sizing-content max-h-40 min-h-[2.75rem] w-full resize-none bg-transparent px-3 pt-2.5 pb-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground/70"
+					onChange={(e) => setText(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.nativeEvent.isComposing) return;
+						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+							e.preventDefault();
+							submit();
+						} else if (e.key === "Escape") {
+							e.preventDefault();
+							e.stopPropagation();
+							cancel();
+						}
+					}}
+				/>
+				<div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/30 px-2.5 py-1.5">
+					<span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+						<span className="font-mono">{lineLabel}</span>
+						<span>{navigator.platform.startsWith("Mac") ? "⌘↵" : "Ctrl+↵"}</span>
+					</span>
+					<div className="flex items-center gap-1.5">
+						<Button size="xs" variant="ghost" onClick={cancel}>
+							{t("common.cancel")}
+						</Button>
+						<Button size="xs" onClick={submit} disabled={!text.trim()}>
+							{comment.body ? t("review.update") : t("review.add")}
+						</Button>
+					</div>
+				</div>
+			</div>
+		);
+	}
+
+	return (
+		<div className="group/comment flex items-start gap-2 rounded-lg border border-border/70 border-l-2 border-l-primary/70 bg-card/90 px-3 py-2 shadow-2xs">
+			<MessageSquare className="mt-0.5 size-3.5 shrink-0 text-primary/80" />
+			<p className="min-w-0 flex-1 text-sm leading-5 break-words whitespace-pre-wrap">{comment.body}</p>
+			<div className="flex shrink-0 gap-0.5 opacity-0 group-focus-within/comment:opacity-100 group-hover/comment:opacity-100">
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("review.edit")}
+					title={t("review.edit")}
+					onClick={() => setEditingComment(id)}
+				>
+					<Pencil />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("review.delete")}
+					title={t("review.delete")}
+					onClick={() => removeComment(id)}
+				>
+					<Trash2 />
+				</Button>
+			</div>
+		</div>
+	);
+}
+
+/** Render a comment box into a CodeMirror block widget (a separate React root). */
+export function renderCommentWidget(dom: HTMLElement, id: string, remeasure: () => void): () => void {
+	const root = createRoot(dom);
+	root.render(<CommentBox id={id} onLayout={remeasure} />);
+	// CodeMirror may destroy widgets while React renders the panel: unmount outside that render.
+	return () => queueMicrotask(() => root.unmount());
+}
+
+/** A file comment's lines and text as its buffer has them now, when the buffer is open. */
+function currentLines(comment: FileComment) {
+	const unsaved = getDraft(comment.draftKey)?.dirty;
+	const state = getEditorState(comment.draftKey);
+	if (!state)
+		return unsaved
+			? { startLine: comment.startLine, endLine: comment.endLine, snippet: comment.snippet, unsaved }
+			: undefined;
+	const lines = commentLines(state).find((l) => l.id === comment.id);
+	if (!lines)
+		return unsaved
+			? { startLine: comment.startLine, endLine: comment.endLine, snippet: comment.snippet, unsaved }
+			: undefined;
+	return { ...lines, snippet: linesText(state, lines.startLine, lines.endLine), unsaved };
+}
+
+function location(cwd: string, comment: ReviewComment): string {
+	const path = pathForAgent(cwd, comment.path);
+	if (comment.source === "file") {
+		const lines = currentLines(comment) ?? comment;
+		return lines.startLine === lines.endLine
+			? `${path}:${lines.startLine}`
+			: `${path}:${lines.startLine}-${lines.endLine}`;
+	}
+	const current = comment.rows.filter((r) => r.kind !== "del").map((r) => r.line);
+	const lines = current.length ? current : comment.rows.map((r) => r.line);
+	const first = Math.min(...lines);
+	const last = Math.max(...lines);
+	return `${path}:${first === last ? first : `${first}-${last}`}`;
+}
+
+/** Show a file comment: its file's tab, scrolled to the comment. */
+function reveal(cwd: string, comment: FileComment) {
+	const panel = useSidePanel.getState();
+	const tab = cwdPanel(panel, cwd).files.find((f) => f.resolved === comment.path);
+	if (tab) {
+		panel.setActiveFile(cwd, tab.key);
+		if (panel.editorExpandedCwd !== cwd) panel.show("files");
+	} else panel.openFile(cwd, { target: comment.path });
+	let tries = 20;
+	const scroll = () => {
+		const view = getView(comment.draftKey);
+		const lines = view && commentLines(view.state).find((l) => l.id === comment.id);
+		if (view && lines) {
+			const line = view.state.doc.line(Math.min(lines.endLine, view.state.doc.lines));
+			view.dispatch({ effects: EditorView.scrollIntoView(line.to, { y: "center" }) });
+		} else if (--tries > 0) requestAnimationFrame(scroll);
+	};
+	requestAnimationFrame(scroll);
+}
+
+/**
+ * The comments of `cwd` waiting to be sent, at the bottom of the side panel: a count that lists them,
+ * Clear, and Send to chat, which puts them all in the composer as one message draft.
+ */
+export function ReviewCommentsTray({ cwd }: { cwd: string }) {
+	const { t } = useTranslation();
+	const all = useReviewComments((s) => s.comments);
+	const collapsed = useReviewComments((s) => s.collapsed);
+	const comments = useMemo(() => all.filter((c) => c.cwd === cwd && c.body.trim()), [all, cwd]);
+	const [listOpen, setListOpen] = useState(false);
+	if (comments.length === 0) return null;
+
+	const send = () => {
+		const text = formatReviewComments(
+			cwd,
+			comments,
+			{
+				header: t("review.messageHeader"),
+				removedLines: (range) => t("review.removedLines", { range }),
+				unsavedEdits: t("review.unsavedEdits"),
+			},
+			currentLines,
+		);
+		const panel = useSidePanel.getState();
+		if (panel.editorExpandedCwd === cwd) panel.setEditorExpanded(undefined);
+		if (panel.treeExpandedSessionId) panel.setTreeExpanded(undefined);
+		const payload = `${text}\n\n`;
+		if (insertIntoComposer(payload)) {
+			clearComments(cwd);
+			setListOpen(false);
+			return;
+		}
+		// Composer mounts on the next frame after leaving main-area editor/tree.
+		let tries = 15;
+		const attempt = () => {
+			if (insertIntoComposer(payload)) {
+				clearComments(cwd);
+				setListOpen(false);
+			} else if (--tries > 0) {
+				requestAnimationFrame(attempt);
+			} else {
+				toast.error(t("review.noComposer"));
+			}
+		};
+		requestAnimationFrame(attempt);
+	};
+
+	const clear = () => {
+		const removed = useReviewComments.getState().comments.filter((c) => c.cwd === cwd && c.body.trim());
+		clearComments(cwd);
+		toast(t("review.cleared", { count: removed.length }), {
+			action: {
+				label: t("common.undo"),
+				onClick: () => useReviewComments.setState((s) => ({ comments: [...s.comments, ...removed] })),
+			},
+		});
+	};
+
+	return (
+		<div className="flex h-10 shrink-0 items-center gap-1 border-t bg-muted/30 px-2">
+			<Popover open={listOpen} onOpenChange={setListOpen}>
+				<PopoverTrigger asChild>
+					<Button variant="ghost" size="xs" className="gap-1.5">
+						<MessageSquare />
+						{t("review.count", { count: comments.length })}
+					</Button>
+				</PopoverTrigger>
+				<PopoverContent
+					side="top"
+					align="start"
+					className="max-h-80 w-80 overflow-auto p-1"
+					// Esc closes the list, not the side panel too (React events bubble out of the portal).
+					onKeyDown={(e) => {
+						if (e.key === "Escape") e.stopPropagation();
+					}}
+				>
+					<ul className="flex flex-col">
+						{comments.map((comment) => (
+							<li key={comment.id} className="group/item flex items-start gap-1 rounded-md hover:bg-muted">
+								<button
+									type="button"
+									disabled={comment.source !== "file"}
+									className="min-w-0 flex-1 px-2 py-1.5 text-left disabled:cursor-default"
+									onClick={() => {
+										if (comment.source !== "file") return;
+										setListOpen(false);
+										reveal(cwd, comment);
+									}}
+								>
+									<div className="truncate font-mono text-xs text-muted-foreground">
+										{location(cwd, comment)}
+										{comment.source === "diff" && ` · ${comment.label}`}
+									</div>
+									<div className="line-clamp-2 text-sm break-words">{comment.body}</div>
+								</button>
+								<Button
+									variant="ghost"
+									size="icon-xs"
+									className={cn("mt-1 mr-1 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100")}
+									aria-label={t("review.delete")}
+									title={t("review.delete")}
+									onClick={() => removeComment(comment.id)}
+								>
+									<Trash2 />
+								</Button>
+							</li>
+						))}
+					</ul>
+				</PopoverContent>
+			</Popover>
+			<Button
+				variant="ghost"
+				size="icon-xs"
+				aria-pressed={collapsed}
+				aria-label={t(collapsed ? "review.showInline" : "review.hideInline")}
+				title={t(collapsed ? "review.showInline" : "review.hideInline")}
+				onClick={toggleCommentsCollapsed}
+			>
+				{collapsed ? <Eye /> : <EyeOff />}
+			</Button>
+			<div className="flex-1" />
+			<Button variant="ghost" size="xs" onClick={clear}>
+				{t("review.clear")}
+			</Button>
+			<Button size="xs" onClick={send} title={t("review.sendHint")}>
+				<Send />
+				{t("review.send")}
+			</Button>
+		</div>
+	);
+}

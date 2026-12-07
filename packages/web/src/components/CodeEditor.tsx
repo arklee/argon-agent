@@ -2,6 +2,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { renderCommentWidget } from "@/components/ReviewComments";
 import {
 	commandsCompartment,
 	commandsExtension,
@@ -14,6 +15,17 @@ import {
 	wrapExtension,
 } from "@/lib/code-editor";
 import {
+	type CommentActions,
+	commentLines,
+	commentsAreVisible,
+	commentsCompartment,
+	commentsExtension,
+	linesText,
+	selectedLines,
+	setCommentsVisible,
+	setEditorComments,
+} from "@/lib/editor-comments";
+import {
 	attachView,
 	getDraft,
 	getEditorState,
@@ -22,10 +34,44 @@ import {
 	setScrollTop,
 	storeEditorState,
 } from "@/stores/editor-drafts";
+import { addComment, setEditingComment, updateComment, useReviewComments } from "@/stores/review-comments";
 
 export interface CodeEditorHandle {
 	openSearch(): void;
 	focus(): void;
+	/** Start a review comment on the lines of the selection. */
+	commentSelection(): void;
+}
+
+/** Bring the buffer's comment positions and visibility in line with the store. */
+function showComments(view: EditorView, key: string) {
+	const state = useReviewComments.getState();
+	const specs = state.comments.flatMap((c) =>
+		c.source === "file" && c.draftKey === key ? [{ id: c.id, startLine: c.startLine, endLine: c.endLine }] : [],
+	);
+	const visible = !state.collapsed;
+	const shown = commentLines(view.state);
+	const sameSpecs = shown.length === specs.length && specs.every((s, i) => shown[i]?.id === s.id);
+	const sameVisible = commentsAreVisible(view.state) === visible;
+	if (sameSpecs && sameVisible) return;
+	view.dispatch({
+		effects: [
+			...(sameSpecs ? [] : [setEditorComments.of(specs)]),
+			...(sameVisible ? [] : [setCommentsVisible.of(visible)]),
+		],
+	});
+}
+
+/** Write where the buffer's comments are now back to the store (they move with edits). */
+function recordComments(view: EditorView) {
+	const comments = useReviewComments.getState().comments;
+	for (const lines of commentLines(view.state)) {
+		const comment = comments.find((c) => c.id === lines.id);
+		if (comment?.source !== "file") continue;
+		if (comment.startLine !== lines.startLine || comment.endLine !== lines.endLine) {
+			updateComment(lines.id, { startLine: lines.startLine, endLine: lines.endLine });
+		}
+	}
 }
 
 /**
@@ -45,12 +91,28 @@ export const CodeEditor = forwardRef<
 		onSave?: () => void;
 		/** CodeMirror's UI strings (search panel, folding), translated. */
 		phrases: Record<string, string>;
+		/** The session cwd whose review comments this buffer's comments join. */
+		commentsCwd: string;
 	}
->(function CodeEditor({ draftKey, path, readOnly, wordWrap, target, onSave, phrases }, ref) {
+>(function CodeEditor({ draftKey, path, readOnly, wordWrap, target, onSave, phrases, commentsCwd }, ref) {
 	const host = useRef<HTMLDivElement>(null);
 	const view = useRef<EditorView>(undefined);
 	const save = useRef(onSave);
 	save.current = onSave;
+	const comment = useRef<(startLine: number, endLine: number) => void>(() => {});
+	comment.current = (startLine, endLine) => {
+		const state = view.current?.state;
+		if (!state) return;
+		addComment({
+			source: "file",
+			cwd: commentsCwd,
+			path,
+			draftKey,
+			startLine,
+			endLine,
+			snippet: linesText(state, startLine, endLine),
+		});
+	};
 
 	useImperativeHandle(ref, () => ({
 		openSearch: () => {
@@ -58,6 +120,11 @@ export const CodeEditor = forwardRef<
 			openSearchPanel(view.current);
 		},
 		focus: () => view.current?.focus(),
+		commentSelection: () => {
+			if (!view.current) return;
+			const { startLine, endLine } = selectedLines(view.current.state);
+			comment.current(startLine, endLine);
+		},
 	}));
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: settings are applied by the effects below; the view is rebuilt only for another buffer
@@ -70,10 +137,17 @@ export const CodeEditor = forwardRef<
 			dispatch(tr, v) {
 				v.update([tr]);
 				if (tr.docChanged || tr.selection) storeEditorState(draftKey, v.state);
+				if (tr.docChanged) recordComments(v);
 			},
 		});
+		const actions: CommentActions = {
+			add: (startLine, endLine) => comment.current(startLine, endLine),
+			open: (id) => setEditingComment(id),
+			render: renderCommentWidget,
+		};
 		editor.dispatch({
 			effects: [
+				commentsCompartment.reconfigure(commentsExtension(actions)),
 				wrapCompartment.reconfigure(wrapExtension(wordWrap)),
 				readOnlyCompartment.reconfigure(readOnlyExtension(readOnly)),
 				commandsCompartment.reconfigure(commandsExtension({ save: () => save.current?.(), phrases })),
@@ -81,11 +155,16 @@ export const CodeEditor = forwardRef<
 		});
 		view.current = editor;
 		attachView(draftKey, editor);
+		// Positions mapped while the buffer was unmounted (a reload from disk) win over the stored lines.
+		showComments(editor, draftKey);
+		recordComments(editor);
+		const unsubscribe = useReviewComments.subscribe(() => showComments(editor, draftKey));
 		const scrollTop = getScrollTop(draftKey);
 		if (scrollTop) requestAnimationFrame(() => editor.scrollDOM.scrollTo({ top: scrollTop }));
 		const onScroll = () => setScrollTop(draftKey, editor.scrollDOM.scrollTop);
 		editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
 		return () => {
+			unsubscribe();
 			editor.scrollDOM.removeEventListener("scroll", onScroll);
 			attachView(draftKey, undefined);
 			editor.destroy();

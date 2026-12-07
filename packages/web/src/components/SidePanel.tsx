@@ -2,6 +2,7 @@ import { PanelRight, PanelRightClose } from "lucide-react";
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ResizeHandle } from "@/components/ResizeHandle";
+import { ReviewCommentsTray } from "@/components/ReviewComments";
 import { Button } from "@/components/ui/button";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -155,6 +156,7 @@ export function SidePanel({ cwd }: { cwd: string }) {
 					<div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
 						{(open || mounted) && <Content key={cwd} cwd={cwd} />}
 					</div>
+					<ReviewCommentsTray cwd={cwd} />
 				</div>
 			</aside>
 		</>

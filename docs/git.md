@@ -67,7 +67,7 @@
 - 会话顶栏显示当前分支，点击可切换或新建。
 - 右侧面板（见 [side-panel.md](side-panel.md)）的 Git tab：文件列表、暂存勾选框、`DiffView`、提交输入框。
 - 侧栏在主项目下显示其 worktree 及各自的会话。
-- 以后：在 diff 上写评论，作为一条消息发给 agent。
+- 在 diff 上写评论，作为一条消息发给 agent：已随代码编辑二期实现（见 [editor.md](editor.md)"二期"）。
 
 ## 分阶段
 
@@ -76,7 +76,7 @@
 - **以下推后。**
 - **P2 提交类：** 暂存、取消暂存、丢弃、提交、切换和新建分支。
 - **P3 worktree：** 创建、在其中开会话、侧栏层级、合并、删除。
-- **P4 增强：** setup 脚本、用模型生成 commit message、创建 PR（gh）、diff 评论发给 agent。
+- **P4 增强：** setup 脚本、用模型生成 commit message、创建 PR（gh）。
 
 ## 待讨论
 

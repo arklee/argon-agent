@@ -112,8 +112,11 @@ function write(state: Stored): void {
 interface SidePanelState extends Stored {
 	byCwd: Record<string, CwdPanelState>;
 	treeExpandedSessionId?: string;
+	/** Cwd whose file editor is currently expanded into the main chat area. */
+	editorExpandedCwd?: string;
 	subagentDetailByParent: Record<string, string | undefined>;
 	setTreeExpanded(sessionId?: string): void;
+	setEditorExpanded(cwd?: string): void;
 	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
 	setSubagentDetailHeight(height: number | undefined): void;
 	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
@@ -172,8 +175,18 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		...read(),
 		byCwd: {},
 		treeExpandedSessionId: undefined,
+		editorExpandedCwd: undefined,
 		subagentDetailByParent: {},
-		setTreeExpanded: (treeExpandedSessionId) => set({ treeExpandedSessionId }),
+		setTreeExpanded: (treeExpandedSessionId) =>
+			set((s) => ({
+				treeExpandedSessionId,
+				editorExpandedCwd: treeExpandedSessionId ? undefined : s.editorExpandedCwd,
+			})),
+		setEditorExpanded: (editorExpandedCwd) =>
+			set((s) => ({
+				editorExpandedCwd,
+				treeExpandedSessionId: editorExpandedCwd ? undefined : s.treeExpandedSessionId,
+			})),
 		setSubagentDetail: (parentSessionId, childSessionId) =>
 			set((s) => ({
 				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
@@ -199,7 +212,7 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 				const files = index < 0 ? [...current.files, opened] : current.files.map((x, i) => (i === index ? opened : x));
 				return { files, active: key };
 			});
-			update({ open: true, tab: "files" });
+			if (get().editorExpandedCwd !== cwd) update({ open: true, tab: "files" });
 		},
 		setResolved(cwd, key, resolved) {
 			patchCwd(cwd, (current) =>
@@ -216,6 +229,9 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 				const active = current.active === key ? (files[index] ?? files[index - 1])?.key : current.active;
 				return { files, active };
 			});
+			if (get().editorExpandedCwd === cwd && cwdPanel(get(), cwd).files.length === 0) {
+				set({ editorExpandedCwd: undefined });
+			}
 		},
 		setActiveFile(cwd, key) {
 			patchCwd(cwd, () => ({ active: key }));
@@ -279,6 +295,9 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					fileHistory: current.fileHistory && under(current.fileHistory.path, path) ? undefined : current.fileHistory,
 				};
 			});
+			if (get().editorExpandedCwd === cwd && cwdPanel(get(), cwd).files.length === 0) {
+				set({ editorExpandedCwd: undefined });
+			}
 		},
 	};
 });

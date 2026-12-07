@@ -6,6 +6,7 @@ import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
 import { ContextMeter } from "@/components/ContextMeter";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
+import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
@@ -21,7 +22,7 @@ import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/l
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { getClient, useApp } from "@/stores/app";
-import { useSidePanel } from "@/stores/side-panel";
+import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
 export function ChatView({ session }: { session: SessionState }) {
@@ -30,6 +31,9 @@ export function ChatView({ session }: { session: SessionState }) {
 	const hasSidePanel = useSlot("sidePanel.tab").length > 0;
 	const panelVisible = panelOpen && hasSidePanel;
 	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
+	const editorExpanded = useSidePanel(
+		(s) => s.editorExpandedCwd === session.cwd && cwdPanel(s, session.cwd).files.length > 0,
+	);
 	const connection = useApp((s) => s.connection);
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
@@ -135,6 +139,8 @@ export function ChatView({ session }: { session: SessionState }) {
 				<ProjectTrustBanner session={session} />
 				{treeExpanded ? (
 					<SessionTreeMainView session={session} />
+				) : editorExpanded ? (
+					<FileEditorMainView cwd={session.cwd} session={session} />
 				) : (
 					<>
 						{empty ? (

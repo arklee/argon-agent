@@ -43,3 +43,23 @@ it("leaves unrelated tabs alone", () => {
 	store.pathRemoved(cwd, "/repo/src");
 	expect(files().map((f) => f.target)).toEqual(["/repo/src-other/b.ts"]);
 });
+
+it("keeps main-area editor mutually exclusive with tree and collapses when last tab closes", () => {
+	const store = useSidePanel.getState();
+	store.openFile(cwd, { target: "src/a.ts", cwd });
+	const key = files()[0]!.key;
+
+	store.setTreeExpanded("sess-1");
+	expect(useSidePanel.getState().treeExpandedSessionId).toBe("sess-1");
+
+	store.setEditorExpanded(cwd);
+	expect(useSidePanel.getState().editorExpandedCwd).toBe(cwd);
+	expect(useSidePanel.getState().treeExpandedSessionId).toBeUndefined();
+
+	store.setTreeExpanded("sess-2");
+	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
+
+	store.setEditorExpanded(cwd);
+	store.closeFile(cwd, key);
+	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
+});

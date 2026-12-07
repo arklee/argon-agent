@@ -27,6 +27,7 @@ import {
 	rectangularSelection,
 } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
+import { editorComments } from "@/lib/editor-comments";
 import { languageFor } from "@/lib/file-links";
 
 /**
@@ -200,6 +201,7 @@ export function createEditorState(
 		doc,
 		extensions: [
 			lineNumbers(),
+			editorComments,
 			highlightActiveLineGutter(),
 			highlightSpecialChars(),
 			history(),

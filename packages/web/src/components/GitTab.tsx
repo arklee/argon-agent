@@ -24,11 +24,12 @@ import {
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { DiffView, diffStats } from "@/components/DiffView";
+import { type DiffReview, DiffView, diffStats } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { basename, relativeTime } from "@/lib/format";
 import { commitFileInfo, type RefBadge, refBadges, remoteNames, splitPath } from "@/lib/git-display";
+import { joinPath } from "@/lib/review-format";
 import { unifiedToDisplay } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -149,7 +150,14 @@ export function GitTab({ cwd }: { cwd: string }) {
 	const current = selection?.items[selection.index];
 
 	if (fileHistory) {
-		return <FileHistoryView key={fileHistory.nonce} filePath={fileHistory.path} onBack={() => clearFileHistory(cwd)} />;
+		return (
+			<FileHistoryView
+				key={fileHistory.nonce}
+				cwd={cwd}
+				filePath={fileHistory.path}
+				onBack={() => clearFileHistory(cwd)}
+			/>
+		);
 	}
 
 	return (
@@ -1072,6 +1080,19 @@ function DiffDetail({
 
 	const context =
 		target.source === "work" ? t(`git.group.${target.group}`) : `${target.commit.shortHash} · ${target.commit.subject}`;
+	const review: DiffReview = {
+		cwd,
+		path: joinPath(target.repoRoot, path),
+		...(target.source === "work"
+			? {
+					diffKey: `${target.repoRoot}\0${path}\0${target.staged ? "staged" : "unstaged"}`,
+					label: target.staged ? t("review.staged") : t("review.unstaged"),
+				}
+			: {
+					diffKey: `${target.repoRoot}\0${path}\0${target.commit.hash}`,
+					label: t("review.commit", { hash: target.commit.shortHash }),
+				}),
+	};
 	const [opening, setOpening] = useState(false);
 	const canOpen = target.source === "commit" || (target.source === "work" && target.kind !== "deleted");
 	const openInFiles = async () => {
@@ -1180,7 +1201,7 @@ function DiffDetail({
 						{diff.value.truncated && <Note>{t("git.diffTruncated")}</Note>}
 						{diff.value.diffs.map((d, i) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
-							<DiffView key={i} diff={d.diff} className="overflow-visible rounded-none border-0" />
+							<DiffView key={i} diff={d.diff} review={review} className="overflow-visible rounded-none border-0" />
 						))}
 					</>
 				)}
@@ -1207,7 +1228,7 @@ function relativeToRepo(repoRoot: string, filePath: string): string {
 	return basename(filePath);
 }
 
-function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () => void }) {
+function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: string; onBack: () => void }) {
 	const { t } = useTranslation();
 	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(undefined);
 	const [commits, setCommits] = useState<GitCommit[]>([]);
@@ -1328,8 +1349,22 @@ function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () =>
 							<Note>{t("git.noDiff")}</Note>
 						) : (
 							diff.value.diffs.map((d, i) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
-								<DiffView key={i} diff={d.diff} className="overflow-visible rounded-none border-0" />
+								<DiffView
+									// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
+									key={i}
+									diff={d.diff}
+									review={
+										repoRoot
+											? {
+													cwd,
+													path: joinPath(repoRoot, d.path),
+													diffKey: `${repoRoot}\0${d.path}\0${selectedCommit.hash}`,
+													label: t("review.commit", { hash: selectedCommit.shortHash }),
+												}
+											: undefined
+									}
+									className="overflow-visible rounded-none border-0"
+								/>
 							))
 						)
 					) : null

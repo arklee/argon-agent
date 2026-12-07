@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { create } from "zustand";
 import { type Eol, restoreEol } from "@/lib/editor-text";
 import { getClient, useApp } from "@/stores/app";
+import { moveComments } from "@/stores/review-comments";
 
 /**
  * Edit buffers of the side panel's files tab (decisions D42, docs/editor.md). In memory only: a buffer
@@ -66,6 +67,11 @@ export function getDraft(key: string): Draft | undefined {
 
 export function getEditorState(key: string): EditorState | undefined {
 	return views.get(key)?.state ?? states.get(key);
+}
+
+/** The view showing `key`, while one is mounted. */
+export function getView(key: string): EditorView | undefined {
+	return views.get(key);
 }
 
 export function patchDraft(key: string, patch: Partial<Draft>): void {
@@ -197,8 +203,12 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 	}
 }
 
-/** A file or directory was renamed / moved from the file tree: buffers follow their files (see side-panel pathMoved). */
+/**
+ * A file or directory was renamed / moved from the file tree: buffers and their review comments follow their
+ * files (see side-panel pathMoved).
+ */
 export function moveDrafts(cwd: string, from: string, to: string): void {
+	moveComments(cwd, from, to, (path) => draftKey(cwd, path));
 	const prefix = `${cwd}\0`;
 	const under = (p: string) => p === from || p.startsWith(`${from}/`) || p.startsWith(`${from}\\`);
 	for (const key of Object.keys(useEditorDrafts.getState().drafts)) {

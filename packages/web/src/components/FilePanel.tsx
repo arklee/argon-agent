@@ -1,6 +1,21 @@
-import { AgentClientError, type FileContent } from "@argon/shared";
+import { AgentClientError, type FileContent, type SessionState } from "@argon/shared";
 import { Text } from "@codemirror/state";
-import { Copy, FileText, FolderTree, Link2, RotateCw, Save, Search, Undo2, WrapText, X } from "lucide-react";
+import {
+	ArrowLeft,
+	Copy,
+	FileText,
+	FolderTree,
+	Link2,
+	Maximize2,
+	MessageSquarePlus,
+	Minimize2,
+	RotateCw,
+	Save,
+	Search,
+	Undo2,
+	WrapText,
+	X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -50,12 +65,34 @@ type Load = { status: "loading" } | { status: "ready"; content: FileContent } | 
  * (decisions D42) whose unsaved buffers outlive the tabs' views.
  */
 export function FilesTab({ cwd }: { cwd: string }) {
+	const editorExpanded = useSidePanel((s) => s.editorExpandedCwd === cwd);
+	if (editorExpanded) {
+		return <FileTree cwd={cwd} />;
+	}
+	return <FileWorkspace cwd={cwd} />;
+}
+
+export function FileEditorMainView({ cwd, session }: { cwd: string; session: SessionState }) {
+	return <FileWorkspace cwd={cwd} session={session} expanded />;
+}
+
+function FileWorkspace({
+	cwd,
+	session,
+	expanded = false,
+}: {
+	cwd: string;
+	session?: SessionState;
+	expanded?: boolean;
+}) {
 	const { t } = useTranslation();
 	const files = useSidePanel((s) => cwdPanel(s, cwd).files);
 	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
 	const setActiveFile = useSidePanel((s) => s.setActiveFile);
 	const closeFile = useSidePanel((s) => s.closeFile);
-	const file = files.find((x) => x.key === active);
+	const setEditorExpanded = useSidePanel((s) => s.setEditorExpanded);
+	const showTab = useSidePanel((s) => s.show);
+	const file = files.find((x) => x.key === active) ?? (expanded ? files[0] : undefined);
 	// Paths of this cwd's buffers with unsaved edits, as one string so the tab row re-renders only when it changes.
 	const dirtyPaths = useEditorDrafts((s) => {
 		const prefix = `${cwd}\0`;
@@ -103,72 +140,112 @@ export function FilesTab({ cwd }: { cwd: string }) {
 		setClosing(undefined);
 	};
 
+	const hasApproval = (session?.pendingInteractions.length ?? 0) > 0;
+	const isRunning = session?.status === "running";
+
 	return (
 		<>
-			<div className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b [scrollbar-width:none]" role="tablist">
-				<button
-					type="button"
-					role="tab"
-					aria-selected={!file}
-					aria-label={t("files.tree")}
-					title={t("files.tree")}
-					onClick={() => setActiveFile(cwd, undefined)}
-					className={cn(
-						"flex shrink-0 items-center border-r px-3 text-muted-foreground hover:text-foreground",
-						!file && "bg-muted/60 text-foreground",
-					)}
-				>
-					<FolderTree className="size-4" />
-				</button>
-				{files.map((x) => {
-					const selected = x.key === file?.key;
-					const name = basename(x.target);
-					const unsaved = !!x.resolved && dirty.has(x.resolved);
-					return (
-						<div
-							key={x.key}
+			<div className="flex h-9 shrink-0 items-stretch border-b">
+				<div className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]" role="tablist">
+					{expanded ? (
+						<button
+							type="button"
+							title={hasApproval ? t("editor.pendingApproval") : t("editor.backToChat")}
+							onClick={() => setEditorExpanded(undefined)}
+							className="flex shrink-0 items-center gap-1.5 border-r px-3 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+						>
+							<ArrowLeft className="size-3.5" />
+							<span>{t("editor.backToChat")}</span>
+							{hasApproval ? (
+								<span className="size-2 rounded-full bg-amber-500" />
+							) : isRunning ? (
+								<span className="size-2 animate-pulse rounded-full bg-primary" />
+							) : null}
+						</button>
+					) : (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={!file}
+							aria-label={t("files.tree")}
+							title={t("files.tree")}
+							onClick={() => setActiveFile(cwd, undefined)}
 							className={cn(
-								"group flex max-w-48 shrink-0 items-center border-r text-sm text-muted-foreground hover:text-foreground",
-								selected && "bg-muted/60 text-foreground",
+								"flex shrink-0 items-center border-r px-3 text-muted-foreground hover:text-foreground",
+								!file && "bg-muted/60 text-foreground",
 							)}
 						>
-							<button
-								type="button"
-								role="tab"
-								aria-selected={selected}
-								title={x.target}
-								onClick={() => setActiveFile(cwd, x.key)}
-								onAuxClick={(e) => {
-									if (e.button === 1) requestClose(x);
-								}}
-								className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
-							>
-								<FileIcon name={name} className="size-3.5 shrink-0" />
-								<span className="truncate">{name}</span>
-							</button>
-							<button
-								type="button"
-								aria-label={t("files.closeTab", { file: name })}
-								title={unsaved ? t("editor.unsaved") : t("files.close")}
-								onClick={() => requestClose(x)}
+							<FolderTree className="size-4" />
+						</button>
+					)}
+					{files.map((x) => {
+						const selected = x.key === file?.key;
+						const name = basename(x.target);
+						const unsaved = !!x.resolved && dirty.has(x.resolved);
+						return (
+							<div
+								key={x.key}
 								className={cn(
-									"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
-									(selected || unsaved) && "opacity-100",
+									"group flex max-w-48 shrink-0 items-center border-r text-sm text-muted-foreground hover:text-foreground",
+									selected && "bg-muted/60 text-foreground",
 								)}
 							>
-								{unsaved && (
-									<span className="absolute inset-0 m-auto size-2 rounded-full bg-foreground/70 group-hover/close:hidden" />
-								)}
-								<X className={cn("size-3.5", unsaved && "invisible group-hover/close:visible")} />
-							</button>
-						</div>
-					);
-				})}
+								<button
+									type="button"
+									role="tab"
+									aria-selected={selected}
+									title={x.target}
+									onClick={() => setActiveFile(cwd, x.key)}
+									onAuxClick={(e) => {
+										if (e.button === 1) requestClose(x);
+									}}
+									className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
+								>
+									<FileIcon name={name} className="size-3.5 shrink-0" />
+									<span className="truncate">{name}</span>
+								</button>
+								<button
+									type="button"
+									aria-label={t("files.closeTab", { file: name })}
+									title={unsaved ? t("editor.unsaved") : t("files.close")}
+									onClick={() => requestClose(x)}
+									className={cn(
+										"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
+										(selected || unsaved) && "opacity-100",
+									)}
+								>
+									{unsaved && (
+										<span className="absolute inset-0 m-auto size-2 rounded-full bg-foreground/70 group-hover/close:hidden" />
+									)}
+									<X className={cn("size-3.5", unsaved && "invisible group-hover/close:visible")} />
+								</button>
+							</div>
+						);
+					})}
+				</div>
+				{expanded && (
+					<div className="flex shrink-0 items-center border-l px-1.5">
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={t("editor.collapseToPanel")}
+							title={t("editor.collapseToPanel")}
+							onClick={() => {
+								setEditorExpanded(undefined);
+								showTab("files");
+							}}
+						>
+							<Minimize2 />
+						</Button>
+					</div>
+				)}
 			</div>
-			<div className={cn("flex min-h-0 flex-1 flex-col", file && "hidden")}>
-				<FileTree cwd={cwd} />
-			</div>
-			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} />}
+			{!expanded && (
+				<div className={cn("flex min-h-0 flex-1 flex-col", file && "hidden")}>
+					<FileTree cwd={cwd} />
+				</div>
+			)}
+			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} expanded={expanded} />}
 			<Dialog open={!!closing} onOpenChange={(open) => !open && !closingBusy && setClosing(undefined)}>
 				<DialogContent showCloseButton={false}>
 					<DialogHeader>
@@ -233,7 +310,15 @@ function syncDraft(key: string, content: FileContent, options: { writable: boole
 	patchDraft(key, { conflict: content.truncated ? {} : { text, base }, deleted: false });
 }
 
-function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: string }) {
+function FilePanelContent({
+	file,
+	sessionCwd,
+	expanded = false,
+}: {
+	file: OpenFile;
+	sessionCwd: string;
+	expanded?: boolean;
+}) {
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -494,6 +579,15 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 						<Button
 							variant="ghost"
 							size="icon-xs"
+							aria-label={t("review.commentLines")}
+							title={t("review.commentLines")}
+							onClick={() => editor.current?.commentSelection()}
+						>
+							<MessageSquarePlus />
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-xs"
 							aria-label={t("files.find")}
 							title={t("files.find")}
 							onClick={() => editor.current?.openSearch()}
@@ -542,6 +636,21 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 				>
 					<RotateCw />
 				</Button>
+				{!expanded && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("editor.expandToMain")}
+						title={t("editor.expandToMain")}
+						onClick={() => {
+							const panel = useSidePanel.getState();
+							panel.setEditorExpanded(sessionCwd);
+							panel.show("files");
+						}}
+					>
+						<Maximize2 />
+					</Button>
+				)}
 			</div>
 			{(diffs || markdown || readOnlyReason) && (
 				<div className="flex shrink-0 items-center gap-1 border-b px-2 py-1 text-xs">
@@ -608,7 +717,15 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 								{diffs.length > 1 && (
 									<div className="truncate font-mono text-xs text-muted-foreground">{diff.path}</div>
 								)}
-								<DiffView diff={diff.diff} />
+								<DiffView
+									diff={diff.diff}
+									review={{
+										cwd: sessionCwd,
+										path: diffs.length === 1 ? path : diff.path,
+										diffKey: `file:${sessionCwd}\0${path}\0${i}`,
+										label: t("files.changes"),
+									}}
+								/>
 							</div>
 						))}
 					</div>
@@ -673,6 +790,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 									: undefined
 							}
 							onSave={() => void save()}
+							commentsCwd={sessionCwd}
 						/>
 					)
 				) : content && content.kind !== "text" ? (

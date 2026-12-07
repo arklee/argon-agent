@@ -68,10 +68,9 @@
 设计见 D26，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)（P2 起是草案，文末"待讨论"到时再定稿）。
 
 - [ ] R4 浏览器、side chat
-- [ ] 代码编辑二期（D42）：编辑器与 Git diff 行内评论汇总发给 agent
 - [ ] Git P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
 - [ ] Git P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
-- [ ] Git P4 增强：setup 脚本、生成 commit message、创建 PR、diff 评论发给 agent
+- [ ] Git P4 增强：setup 脚本、生成 commit message、创建 PR
 
 ## 沙箱
 

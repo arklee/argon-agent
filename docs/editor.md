@@ -1,6 +1,6 @@
 # 右侧面板代码编辑
 
-日期：2026-12-07。状态：**一期已实现（2026-12-07），二期未开始。** 决策背景见 [D42](decisions/D42-code-editor.md)；面板外壳与原有文件 tab 规范见 [side-panel.md](side-panel.md)。
+日期：2026-12-07。状态：**一期、二期已实现（2026-12-07）。** 决策背景见 [D42](decisions/D42-code-editor.md)；面板外壳与原有文件 tab 规范见 [side-panel.md](side-panel.md)。
 
 ## 目标与分期
 
@@ -117,17 +117,36 @@
 - 文件被截断（> 1 MiB）：写回会截掉原文件。
 - 非合法 UTF-8 / 含 NUL：`fs.readFile` 归为 `binary`，不进编辑器。
 
+## 主区放大模式
+
+类似会话树（`treeExpandedSessionId`），用户可把文件编辑器从右侧面板放大到主区域，让侧栏专职充当目录树：
+
+- **状态与互斥**：`stores/side-panel.ts` 新增 `editorExpandedCwd?: string`，与 `treeExpandedSessionId` 互斥；同一 `cwd` 下切会话保持放大，切到不同 `cwd` 会话自动显示对应会话对话；关闭该 `cwd` 最后一个文件 tab 时自动退回对话。
+- **放大态布局**：
+  - **主区（`ChatView`）**：顶部渲染「返回对话」按钮（若当前会话有 `pendingInteractions` 或 `status === "running"` 则附带状态圆点提示）、打开文件的二级 tab 栏与「收回到侧栏」按钮，下方渲染 `FilePanelContent`。
+  - **右侧面板**：`Files` tab 专职显示 `FileTree`（点击文件直接在主区打开/切换）；`Git`、`终端` tab 及底部 `ReviewCommentsTray` 照常可用。
+- **无损切换**：借助 `editor-drafts.ts` 的 `EditorState` 和 `scrollTop` 缓存，主区与侧栏之间来回切换时草稿、撤销栈、光标、选区、滚动位置与行内评论完整保留。
+- **评论联动**：放大态点击 `ReviewCommentsTray` 的「发送到对话」时，自动退出主区放大回到对话视图，待 `Composer` 挂载后将评论插入输入框。
+
 ## 实施分工
 
 按 CLAUDE.md：协议类型（`protocol.ts` 的 `fs.writeFile`、`hash` 字段、`"fs.write"` 能力）由 Claude 定；`fs-api.ts` 写入实现、`hash` 计算与测试交给 Codex；`CodeEditor.tsx`、`editor-drafts.ts`、冲突横幅与 i18n 由 Claude 写。
 
-## 二期预留：Diff / 行内评论发给 Agent
+## 二期：Diff / 行内评论发给 Agent
 
-一期在 `CodeEditor` 预留行号区扩展位后，二期可平滑补齐：
+纯前端，不改协议。
 
-- 在代码编辑器行号旁（以及 Git tab 的 diff 视图）点击或框选行范围添加行内评论。
-- 评论列表按 `cwd` 暂存在前端（`{ path, startLine, endLine, snippet, comment }`），支持编辑与删除。
-- 一键「发送到对话」，将待发评论格式化后插入 `ComposerEditor`（或直接发送），让 agent 按行精确修改。
+- **写评论的位置**：
+  - 编辑器行号右侧有一列评论栏，悬停显示 "+"，点击评论该行。先选中多行再点其中一行，评论整个选区；Shift 点击评论从光标行到点击行的范围。工具栏的"评论选中的行"按钮做同样的事，供键盘使用。
+  - Git tab 的 diff 详情（工作区和提交的 diff）每行的行号上有同样的 "+"：点击评论单行，Shift 点击从上次点的行到这一行，先选中跨行文本再点则评论选中的行。
+  - 文件 tab 的 Markdown 预览、"改动"子 tab、文件 Git 历史和对话里工具卡片的 diff 暂不支持评论。
+- **评论框**：嵌在所评论的行下方（编辑器里是 CM6 的 block widget，内容是独立 React root 渲染的 `CommentBox`；diff 里是表格中的一行）。⌘/Ctrl+Enter 提交，Esc 取消；空评论关闭即丢弃，同一时间只开一个框。已写的评论悬停可编辑、删除；被评论的行有浅色底，编辑器评论栏在起始行显示圆点，点圆点重新打开该评论。
+- **存储**：`stores/review-comments.ts`，按会话 cwd 存在内存（同草稿，刷新页面即丢）。文件评论记 draftKey 和起止行；diff 评论记 `diffKey`（仓库 + 文件 + 哪份改动：未暂存 / 已暂存 / 某次提交）、给 agent 看的标签和所评论的行（类型、行号、文本）。
+- **行号跟随编辑**：编辑器状态里用 StateField 保存每条评论的位置，随每次变更（用户输入、从磁盘重新加载的最小替换）映射，再把行号写回 store；buffer 卸载期间的映射在重新挂载时以编辑器为准。文件树重命名 / 移动时评论随 `moveDrafts` 一起改路径。diff 评论按"类型 + 行号"找回所在行，diff 刷新后对不上的评论不再内嵌显示，但仍在汇总里。
+- **汇总与发送**：有评论时面板底部出现一条栏：评论数（点开列出全部，文件评论可点击跳回所在行）、清空（toast 可撤销）、"发送到对话"。发送时 `lib/review-format.ts` 把评论格式化成一段 Markdown，插入当前会话输入框（`insertIntoComposer`，没有输入框时提示并保留评论），然后清空这些评论；用户可以再补充说明后自己发送，不自动发出。每条评论的格式：
+  - 第一行是 `` `相对路径:行范围` ``。路径在会话 cwd 内时写相对路径。diff 评论后面括号注明哪份改动；只评论了删除行时注明旧文件里的行号。
+  - 接着是代码块：文件评论按语言高亮，取发送时 buffer 里的当前文本；diff 评论用 `diff` 块，保留 +/- 前缀。超过 40 行的截断，围栏长度会避开代码里的反引号。
+  - 最后是评论正文。
 
 ## 验收要点
 
