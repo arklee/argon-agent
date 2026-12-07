@@ -207,13 +207,17 @@ function syncDraft(key: string, content: FileContent, options: { writable: boole
 		createDraft(key, { path: content.path, base, baseDoc: state.doc, eol: detectEol(raw), readOnly }, state);
 		return;
 	}
-	if (draft.readOnly !== readOnly) patchDraft(key, { readOnly });
+	// Unsaved edits are never replaced from disk, even when the file grew past the size the editor can save
+	// over (truncated): the draft stays writable and the change becomes a conflict, which can be overwritten.
+	const keepEdits = draft.dirty && !options.reload;
+	if (draft.readOnly !== readOnly && !(readOnly && keepEdits)) patchDraft(key, { readOnly });
 	const sameAsBase = base.hash && draft.base.hash ? base.hash === draft.base.hash : text === draft.baseDoc.toString();
 	if (sameAsBase && !options.reload) {
-		patchDraft(key, { base, deleted: false, ...(draft.conflict?.text !== undefined ? { conflict: undefined } : {}) });
+		// The disk is back to what the buffer started from: nothing to resolve, a save would go through.
+		patchDraft(key, { base, deleted: false, conflict: undefined });
 		return;
 	}
-	if (!draft.dirty || options.reload || readOnly) {
+	if (!keepEdits) {
 		// The new baseline first, so the replacement below leaves the buffer clean.
 		patchDraft(key, {
 			base,
@@ -225,7 +229,8 @@ function syncDraft(key: string, content: FileContent, options: { writable: boole
 		replaceDoc(key, text);
 		return;
 	}
-	patchDraft(key, { conflict: { text, base }, deleted: false });
+	// A truncated disk copy is not worth comparing: the banner then offers reload and overwrite only.
+	patchDraft(key, { conflict: content.truncated ? {} : { text, base }, deleted: false });
 }
 
 function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: string }) {
@@ -245,6 +250,8 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const known = useRef<{ size: number; modifiedAt: number }>(undefined);
 	// The next read replaces the buffer even with unsaved edits (the conflict banner's reload).
 	const reloading = useRef(false);
+	const resolvedRef = useRef(file.resolved);
+	resolvedRef.current = file.resolved;
 	const editor = useRef<CodeEditorHandle>(null);
 	const wrapRef = useRef(wordWrap);
 	wrapRef.current = wordWrap;
@@ -290,11 +297,24 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			const notFound = error instanceof AgentClientError && error.code === "not_found";
 			// Unsaved edits of a file deleted on disk stay on screen, with a banner offering to recreate it.
 			setLoad((current) => {
-				if (notFound && current.status === "ready") {
-					const key = draftKey(sessionCwd, current.content.path);
-					if (getDraft(key)?.dirty) {
+				const resolvedPath = current.status === "ready" ? current.content.path : resolvedRef.current;
+				if (notFound && resolvedPath) {
+					const key = draftKey(sessionCwd, resolvedPath);
+					const existing = getDraft(key);
+					if (existing?.dirty) {
 						patchDraft(key, { deleted: true, conflict: undefined });
-						return current;
+						if (current.status === "ready") return current;
+						return {
+							status: "ready",
+							content: {
+								path: resolvedPath,
+								kind: "text",
+								text: getEditorState(key)?.doc.toString() ?? "",
+								size: existing.base.size,
+								modifiedAt: existing.base.modifiedAt,
+								hash: existing.base.hash,
+							},
+						};
 					}
 				}
 				return {
@@ -360,10 +380,16 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 		[t],
 	);
 
-	const refetch = () => {
+	const refetch = useCallback(() => {
 		known.current = undefined;
 		void fetchFile();
-	};
+	}, [fetchFile]);
+
+	// If a save from the close-tab dialog hit a conflict while this tab was active, fetch the disk copy for Compare.
+	const missingConflictText = Boolean(draft?.conflict && draft.conflict.text === undefined && !draft.saving);
+	useEffect(() => {
+		if (connected && missingConflictText) refetch();
+	}, [connected, missingConflictText, refetch]);
 
 	const save = async (force = false) => {
 		if (!key) return;
@@ -376,9 +402,8 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			known.current = { size: result.base.size, modifiedAt: result.base.modifiedAt };
 			setComparing(false);
 		} else if (result.reason === "conflict") {
+			// The missingConflictText effect reads the disk copy for Compare.
 			toast.error(t("editor.conflictNotSaved"));
-			// Read the disk copy so the banner can compare it.
-			refetch();
 		} else if (result.reason === "error") {
 			toast.error(t("editor.saveFailed", { error: result.message ?? "" }));
 		}
@@ -393,7 +418,12 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const revert = () => {
 		if (!key) return;
 		const current = getDraft(key);
-		if (current) replaceDoc(key, current.baseDoc.toString());
+		if (!current) return;
+		if (current.conflict) {
+			reloadFromDisk();
+			return;
+		}
+		replaceDoc(key, current.baseDoc.toString());
 		editor.current?.focus();
 	};
 
@@ -435,7 +465,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					<span className="shrink-0 truncate text-sm font-medium">{basename(path)}</span>
 					<span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{displayPath(path, homeDir)}</span>
 				</div>
-				{hasText && writable && draft.dirty && (
+				{hasText && writable && draft.dirty && !draft.deleted && (
 					<Button
 						variant="ghost"
 						size="icon-xs"
@@ -601,6 +631,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 				) : hasText && key && draft ? (
 					comparing && draft.conflict?.text !== undefined ? (
 						<ConflictDiff
+							path={content.path}
 							disk={draft.conflict.text}
 							draft={currentText() ?? ""}
 							diskLabel={t("editor.compareDisk")}

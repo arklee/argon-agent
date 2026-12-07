@@ -34,7 +34,6 @@ export interface Draft {
 	conflict?: { text?: string; base?: Baseline };
 	/** The file is gone from disk while the buffer has unsaved edits. */
 	deleted?: boolean;
-	scrollTop?: number;
 	/** Nonce of the last open whose line anchor was scrolled to, so remounting keeps the user's position. */
 	targetNonce?: number;
 }
@@ -47,6 +46,15 @@ export const useEditorDrafts = create<DraftsState>(() => ({ drafts: {} }));
 
 const states = new Map<string, EditorState>();
 const views = new Map<string, EditorView>();
+const scrollTops = new Map<string, number>();
+
+export function getScrollTop(key: string): number | undefined {
+	return scrollTops.get(key);
+}
+
+export function setScrollTop(key: string, scrollTop: number): void {
+	scrollTops.set(key, scrollTop);
+}
 
 export function draftKey(cwd: string, path: string): string {
 	return `${cwd}\0${path}`;
@@ -119,6 +127,7 @@ export function replaceDoc(key: string, text: string): void {
 export function discardDraft(key: string): void {
 	states.delete(key);
 	views.delete(key);
+	scrollTops.delete(key);
 	useEditorDrafts.setState((s) => {
 		if (!(key in s.drafts)) return s;
 		const { [key]: _, ...drafts } = s.drafts;
@@ -200,8 +209,10 @@ export function moveDrafts(cwd: string, from: string, to: string): void {
 		const draft = getDraft(key);
 		const state = getEditorState(key);
 		if (!draft || !state) continue;
+		const scrollTop = scrollTops.get(key);
 		discardDraft(key);
 		states.set(next, state);
+		if (scrollTop !== undefined) scrollTops.set(next, scrollTop);
 		useEditorDrafts.setState((s) => ({ drafts: { ...s.drafts, [next]: { ...draft, path: moved } } }));
 	}
 }

@@ -149,3 +149,15 @@ it("preserves BOM, target symlinks and file mode", async () => {
 	expect((await lstat(link)).isSymbolicLink()).toBe(true);
 	if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o640);
 });
+
+it("rejects oversized disk conflicts and BOM-expanded writes over 1 MiB", async () => {
+	const file = join(dir, "oversize.txt");
+	await writeFile(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("small")]));
+	const baseline = await readFileForDisplay(file, undefined);
+	if (baseline.kind !== "text" || !baseline.hash) throw new Error("Expected text hash");
+	await expect(writeTextFile(file, "a".repeat(1024 * 1024 - 1), baseline)).rejects.toMatchObject({
+		code: "bad_request",
+	});
+	await writeFile(file, "x".repeat(1024 * 1024 + 1));
+	await expect(writeTextFile(file, "saved", baseline)).rejects.toMatchObject({ code: "conflict" });
+});

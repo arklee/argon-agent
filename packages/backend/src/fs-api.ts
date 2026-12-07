@@ -215,19 +215,33 @@ export async function writeTextFile(
 		if (exists) {
 			const info = await stat(realTarget);
 			if (!info.isFile()) throw new RequestError("bad_request", `Not a regular file: ${path}`);
-			const current = await readFile(realTarget);
-			if (
-				expected &&
-				!force &&
-				(expected.hash !== undefined
-					? sha256(current) !== expected.hash
-					: info.size !== expected.size || info.mtimeMs !== expected.modifiedAt)
-			) {
-				throw new RequestError("conflict", "File changed on disk since it was read");
-			}
 			const bom = Buffer.from([0xef, 0xbb, 0xbf]);
-			if (current.subarray(0, 3).equals(bom) && !bytes.subarray(0, 3).equals(bom)) {
+			let hasBom = false;
+			if (expected && !force && expected.hash !== undefined) {
+				if (info.size > MAX_TEXT_BYTES) {
+					throw new RequestError("conflict", "File changed on disk since it was read");
+				}
+				const current = await readFile(realTarget);
+				if (sha256(current) !== expected.hash) {
+					throw new RequestError("conflict", "File changed on disk since it was read");
+				}
+				hasBom = current.subarray(0, 3).equals(bom);
+			} else {
+				if (expected && !force && (info.size !== expected.size || info.mtimeMs !== expected.modifiedAt)) {
+					throw new RequestError("conflict", "File changed on disk since it was read");
+				}
+				const head = Buffer.alloc(3);
+				const readHandle = await open(realTarget, "r");
+				try {
+					const { bytesRead } = await readHandle.read(head, 0, 3, 0);
+					hasBom = bytesRead === 3 && head.equals(bom);
+				} finally {
+					await readHandle.close();
+				}
+			}
+			if (hasBom && !bytes.subarray(0, 3).equals(bom)) {
 				bytes = Buffer.concat([bom, bytes]);
+				if (bytes.length > MAX_TEXT_BYTES) throw new RequestError("bad_request", "Text exceeds 1 MiB");
 			}
 			mode = info.mode;
 		}

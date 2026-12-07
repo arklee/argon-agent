@@ -13,7 +13,15 @@ import {
 	wrapCompartment,
 	wrapExtension,
 } from "@/lib/code-editor";
-import { attachView, getDraft, getEditorState, patchDraft, storeEditorState } from "@/stores/editor-drafts";
+import {
+	attachView,
+	getDraft,
+	getEditorState,
+	getScrollTop,
+	patchDraft,
+	setScrollTop,
+	storeEditorState,
+} from "@/stores/editor-drafts";
 
 export interface CodeEditorHandle {
 	openSearch(): void;
@@ -73,9 +81,9 @@ export const CodeEditor = forwardRef<
 		});
 		view.current = editor;
 		attachView(draftKey, editor);
-		const scrollTop = getDraft(draftKey)?.scrollTop;
+		const scrollTop = getScrollTop(draftKey);
 		if (scrollTop) requestAnimationFrame(() => editor.scrollDOM.scrollTo({ top: scrollTop }));
-		const onScroll = () => patchDraftScroll(draftKey, editor.scrollDOM.scrollTop);
+		const onScroll = () => setScrollTop(draftKey, editor.scrollDOM.scrollTop);
 		editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
 		return () => {
 			editor.scrollDOM.removeEventListener("scroll", onScroll);
@@ -103,6 +111,12 @@ export const CodeEditor = forwardRef<
 		view.current?.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExtension(readOnly)) });
 	}, [readOnly]);
 
+	useEffect(() => {
+		view.current?.dispatch({
+			effects: commandsCompartment.reconfigure(commandsExtension({ save: () => save.current?.(), phrases })),
+		});
+	}, [phrases]);
+
 	const first = target?.first;
 	const last = target?.last;
 	const nonce = target?.nonce;
@@ -129,12 +143,3 @@ export const CodeEditor = forwardRef<
 
 	return <div ref={host} className="min-h-0 flex-1 overflow-hidden select-text [&_.cm-editor]:h-full" />;
 });
-
-let scrollFrame = 0;
-function patchDraftScroll(key: string, scrollTop: number) {
-	cancelAnimationFrame(scrollFrame);
-	scrollFrame = requestAnimationFrame(() => {
-		const draft = getDraft(key);
-		if (draft && draft.scrollTop !== scrollTop) patchDraft(key, { scrollTop });
-	});
-}

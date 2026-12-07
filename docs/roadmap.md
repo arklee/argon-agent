@@ -140,5 +140,4 @@
 - [ ] 已卸载且不是当前查看的会话被删除后，前端 mirror 里仍保留它的旧状态，直到刷新页面（只占内存）
 - [ ] backend 全局异常兜底未做：把错误归属到具体会话；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md)）
 - [ ] 编辑器保存前的 agent 提示只按 cwd 判断是否有会话在运行，没精确到本轮工具改过的文件（见 [editor.md](editor.md)“与 agent 的关系”）
-- [ ] 编辑器冲突比较视图（`ConflictDiff`）没加载语言包，没有语法高亮
 - [ ] `ComposerEditor` 从 Tiptap 迁到 CodeMirror 6 并移除 `@tiptap/*`（待 D42 一期稳定后）
