@@ -68,8 +68,55 @@ export interface BrowserControllerOptions {
 
 const MAX_CONSOLE_ENTRIES = 50;
 const MAX_NETWORK_ENTRIES = 50;
+const MAX_QUEUED_EVENTS = 50;
+const MAX_CONSOLE_ERROR_EVENTS = 3;
 const MAX_BODY_CAPTURE_BYTES = 200_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+type DownloadOutcome = { ok: true; path: string } | { ok: false; error: string };
+const sharedDownloads = new WeakMap<Download, Promise<DownloadOutcome>>();
+
+function saveDownloadOnce(download: Download, name: string, snapshotDir?: string): Promise<DownloadOutcome> {
+	const existing = sharedDownloads.get(download);
+	if (existing) return existing;
+	const task = (async (): Promise<DownloadOutcome> => {
+		let reserved: string | undefined;
+		try {
+			let path: string;
+			if (snapshotDir) {
+				const dir = resolve(snapshotDir, "downloads");
+				mkdirSync(dir, { recursive: true });
+				const ext = extname(name);
+				const stem = name.slice(0, name.length - ext.length);
+				for (let i = 0; ; i++) {
+					path = join(dir, `${stem}${i ? ` (${i})` : ""}${ext}`);
+					try {
+						closeSync(openSync(path, "wx"));
+						reserved = path;
+						break;
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+					}
+				}
+				await download.saveAs(path);
+			} else {
+				const downloaded = await download.path();
+				if (!downloaded) throw new Error("Download has no local path");
+				path = resolve(downloaded);
+			}
+			return { ok: true, path };
+		} catch (error) {
+			if (reserved) {
+				try {
+					unlinkSync(reserved);
+				} catch {}
+			}
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	})();
+	sharedDownloads.set(download, task);
+	return task;
+}
 
 function isTextContentType(contentType: string | undefined): boolean {
 	if (!contentType) return false;
@@ -93,12 +140,15 @@ export class BrowserController {
 	private pinnedPage: Page | null = null;
 	private pendingDialog: Dialog | null = null;
 	private openingTab = false;
-	private events: Array<{ line: string; consoleError?: boolean }> = [];
+	private closed = false;
+	private events: string[] = [];
+	private consoleErrorCount = 0;
 	private downloads = new Map<Promise<void>, string>();
 	private consoleLogs: ConsoleEntry[] = [];
 	private networkLogs: NetworkEntry[] = [];
 	private nextNetworkId = 1;
 	private trackedPages = new WeakSet<Page>();
+	private cleanups: Array<() => void> = [];
 	private activeRoutes = new Map<string, (route: Route) => Promise<void> | void>();
 
 	constructor(options: BrowserControllerOptions) {
@@ -127,25 +177,28 @@ export class BrowserController {
 		if (this.trackedPages.has(page)) return;
 		this.trackedPages.add(page);
 
-		page.on("console", (msg) => {
+		const onConsole = (msg: { type: () => string; text: () => string }) => {
 			this.pushConsole(msg.type(), msg.text());
 			if (msg.type() === "error") this.queueConsoleError(msg.text());
-		});
-		page.on("pageerror", (err) => {
+		};
+		const onPageError = (err: Error) => {
 			this.pushConsole("pageerror", err.message);
 			this.queueConsoleError(err.message);
-		});
-		page.on("dialog", (dialog) => {
+		};
+		const onDialog = (dialog: Dialog) => {
 			this.pendingDialog = dialog;
-			this.events.push({ line: `Dialog opened (${dialog.type()}): ${dialog.message()}` });
-		});
-		page.on("download", (download) => {
+			this.pushEvent(`Dialog opened (${dialog.type()}): ${dialog.message()}`);
+		};
+		const onDownload = (download: Download) => {
 			const name = download.suggestedFilename().replace(/[\\/]/g, "_") || "download";
-			const task = this.saveDownload(download, name);
+			const task = saveDownloadOnce(download, name, this.snapshotDir).then((res) => {
+				if (this.closed) return;
+				this.pushEvent(res.ok ? `Downloaded ${name} to ${res.path}` : `Download ${name} failed: ${res.error}`);
+			});
 			this.downloads.set(task, name);
 			void task.finally(() => this.downloads.delete(task));
-		});
-		page.on("response", (res) => {
+		};
+		const onResponse = (res: Parameters<Page["on"]>[1] extends never ? never : import("playwright-core").Response) => {
 			const headers = res.headers();
 			const contentType = headers["content-type"];
 			const entry: NetworkEntry = {
@@ -172,8 +225,8 @@ export class BrowserController {
 					})
 					.catch(() => {});
 			}
-		});
-		page.on("requestfailed", (req) => {
+		};
+		const onRequestFailed = (req: import("playwright-core").Request) => {
 			this.pushNetwork({
 				id: this.nextNetworkId++,
 				method: req.method(),
@@ -182,8 +235,8 @@ export class BrowserController {
 				timestamp: Date.now(),
 				requestHeaders: req.headers(),
 			});
-		});
-		page.on("close", () => {
+		};
+		const onClose = () => {
 			if (this.pinnedPage === page) {
 				this.pinnedPage = null;
 			}
@@ -191,47 +244,46 @@ export class BrowserController {
 				const remaining = this.getAllPages();
 				this.activePage = remaining[remaining.length - 1] ?? null;
 			}
-		});
+		};
+
+		page.on("console", onConsole);
+		page.on("pageerror", onPageError);
+		page.on("dialog", onDialog);
+		page.on("download", onDownload);
+		page.on("response", onResponse);
+		page.on("requestfailed", onRequestFailed);
+		page.on("close", onClose);
+
+		const off = (event: string, fn: (...args: never[]) => void) => {
+			if (typeof page.off === "function") {
+				(page.off as unknown as (e: string, cb: (...args: never[]) => void) => void)(event, fn);
+			}
+		};
+		this.cleanups.push(
+			() => off("console", onConsole as (...args: never[]) => void),
+			() => off("pageerror", onPageError as (...args: never[]) => void),
+			() => off("dialog", onDialog as (...args: never[]) => void),
+			() => off("download", onDownload as (...args: never[]) => void),
+			() => off("response", onResponse as (...args: never[]) => void),
+			() => off("requestfailed", onRequestFailed as (...args: never[]) => void),
+			() => off("close", onClose),
+		);
+	}
+
+	private pushEvent(line: string): void {
+		this.events.push(line);
+		if (this.events.length > MAX_QUEUED_EVENTS) {
+			this.events.splice(0, this.events.length - MAX_QUEUED_EVENTS);
+		}
 	}
 
 	private queueConsoleError(text: string): void {
-		this.events.push({ line: `Console error: ${text.slice(0, 200)}`, consoleError: true });
-	}
-	private async saveDownload(download: Download, name: string): Promise<void> {
-		let reserved: string | undefined;
-		try {
-			let path: string;
-			if (this.snapshotDir) {
-				const dir = resolve(this.snapshotDir, "downloads");
-				mkdirSync(dir, { recursive: true });
-				const ext = extname(name);
-				const stem = name.slice(0, name.length - ext.length);
-				for (let i = 0; ; i++) {
-					path = join(dir, `${stem}${i ? ` (${i})` : ""}${ext}`);
-					try {
-						closeSync(openSync(path, "wx"));
-						reserved = path;
-						break;
-					} catch (error) {
-						if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-					}
-				}
-				await download.saveAs(path);
-			} else {
-				const downloaded = await download.path();
-				if (!downloaded) throw new Error("Download has no local path");
-				path = resolve(downloaded);
-			}
-			this.events.push({ line: `Downloaded ${name} to ${path}` });
-		} catch (error) {
-			if (reserved) {
-				try {
-					unlinkSync(reserved);
-				} catch {}
-			}
-			this.events.push({ line: `Download ${name} failed: ${error instanceof Error ? error.message : String(error)}` });
+		this.consoleErrorCount += 1;
+		if (this.consoleErrorCount <= MAX_CONSOLE_ERROR_EVENTS) {
+			this.pushEvent(`Console error: ${text.slice(0, 200)}`);
 		}
 	}
+
 	async drainEvents(): Promise<string[]> {
 		if (this.downloads.size) {
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -243,14 +295,10 @@ export class BrowserController {
 			]);
 			if (timer) clearTimeout(timer);
 		}
-		const pending = this.events.splice(0);
-		const lines: string[] = [];
-		let errors = 0;
-		for (const event of pending) {
-			if (event.consoleError && ++errors > 3) continue;
-			lines.push(event.line);
-		}
-		if (errors > 3) lines.push(`… and ${errors - 3} more console errors (use console)`);
+		const lines = this.events.splice(0);
+		const droppedErrors = Math.max(0, this.consoleErrorCount - MAX_CONSOLE_ERROR_EVENTS);
+		this.consoleErrorCount = 0;
+		if (droppedErrors > 0) lines.push(`… and ${droppedErrors} more console errors (use console)`);
 		for (const name of this.downloads.values()) lines.push(`Downloading ${name} ...`);
 		return lines;
 	}
@@ -336,17 +384,24 @@ export class BrowserController {
 
 	private async ensurePage(): Promise<Page> {
 		if (!this.connection) {
+			this.closed = false;
 			this.connection = await acquireSharedBrowser(this.provider, this.connectOptions);
 			for (const p of this.getAllPages()) this.trackPage(p);
 			const contexts = this.connection.browser ? this.connection.browser.contexts() : [this.connection.context];
 			for (const ctx of contexts) {
-				ctx.on("page", (p) => {
+				const onPage = (p: Page) => {
 					this.trackPage(p);
-					this.events.push({
-						line: `New tab opened: ${p.url() || "about:blank"}${!this.pinnedPage || this.openingTab ? " (now active)" : ""}`,
-					});
+					if (!this.openingTab) {
+						this.pushEvent(`New tab opened: ${p.url() || "about:blank"}${!this.pinnedPage ? " (now active)" : ""}`);
+					}
 					if (!this.pinnedPage) {
 						this.activePage = p;
+					}
+				};
+				ctx.on("page", onPage);
+				this.cleanups.push(() => {
+					if (typeof ctx.off === "function") {
+						ctx.off("page", onPage);
 					}
 				});
 			}
@@ -632,7 +687,7 @@ export class BrowserController {
 		const result = ref
 			? await (await resolveRef(page, ref)).evaluate((el, code) => {
 					// biome-ignore lint/security/noGlobalEval: explicit user-approved browser eval tool
-					const value = globalThis.eval(`(${code})`);
+					const value = globalThis.eval(`(${code}\n)`);
 					return typeof value === "function" ? value(el) : value;
 				}, expression)
 			: await page.evaluate((code) => {
@@ -904,11 +959,21 @@ export class BrowserController {
 	}
 
 	async close(): Promise<void> {
+		this.closed = true;
+		for (const cleanup of this.cleanups.splice(0)) {
+			try {
+				cleanup();
+			} catch {}
+		}
+		this.trackedPages = new WeakSet<Page>();
 		const conn = this.connection;
 		this.connection = null;
 		this.activePage = null;
 		this.pinnedPage = null;
 		this.pendingDialog = null;
+		this.events = [];
+		this.consoleErrorCount = 0;
+		this.downloads.clear();
 		this.consoleLogs = [];
 		this.networkLogs = [];
 		this.activeRoutes.clear();

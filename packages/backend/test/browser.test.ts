@@ -325,6 +325,12 @@ describe("BrowserController CDP foreground tracking & dialogs", () => {
 				list.push(fn);
 				handlers.set(event, list);
 			},
+			off(event: string, fn: (...args: unknown[]) => void) {
+				const list = handlers.get(event);
+				if (!list) return;
+				const idx = list.indexOf(fn);
+				if (idx >= 0) list.splice(idx, 1);
+			},
 			emit(event: string, ...args: unknown[]) {
 				for (const fn of handlers.get(event) ?? []) fn(...args);
 			},
@@ -429,5 +435,98 @@ describe("BrowserController CDP foreground tracking & dialogs", () => {
 		expect(controller.getPendingDialogInfo()).toBeNull();
 
 		await controller.close();
+	});
+
+	it("deduplicates downloads across shared controllers and detaches listeners on close", async () => {
+		const p1 = createMockPage("https://dl.test/", "DL");
+		const ctx = { pages: () => [p1], on: () => {}, off: () => {} };
+		const fakeProvider: BrowserProvider = {
+			kind: "cdp",
+			async connect() {
+				return {
+					kind: "cdp",
+					context: ctx as never,
+					description: "mock",
+					async close() {},
+				};
+			},
+		};
+		const snapshotDir = mkdtempSync(join(tmpdir(), "argon-dl-test-"));
+		const c1 = new BrowserController({
+			provider: fakeProvider,
+			connectOptions: { profileDir: "/tmp/unused" },
+			snapshotDir,
+		});
+		const c2 = new BrowserController({
+			provider: fakeProvider,
+			connectOptions: { profileDir: "/tmp/unused" },
+			snapshotDir,
+		});
+
+		await c1.snapshot();
+		await c2.snapshot();
+
+		const saveAs1 = vi.fn(async () => {});
+		p1.emit("download", {
+			suggestedFilename: () => "report.txt",
+			saveAs: saveAs1,
+		});
+
+		const [e1, e2] = await Promise.all([c1.drainEvents(), c2.drainEvents()]);
+		expect(saveAs1).toHaveBeenCalledTimes(1);
+		expect(e1.some((line) => line.includes("Downloaded report.txt"))).toBe(true);
+		expect(e2.some((line) => line.includes("Downloaded report.txt"))).toBe(true);
+
+		// Closing c1 detaches its listeners so subsequent downloads only notify c2.
+		await c1.close();
+		const saveAs2 = vi.fn(async () => {});
+		p1.emit("download", {
+			suggestedFilename: () => "second.txt",
+			saveAs: saveAs2,
+		});
+
+		const [e1After, e2After] = await Promise.all([c1.drainEvents(), c2.drainEvents()]);
+		expect(saveAs2).toHaveBeenCalledTimes(1);
+		expect(e1After).toEqual([]);
+		expect(e2After.some((line) => line.includes("Downloaded second.txt"))).toBe(true);
+
+		await c2.close();
+	});
+
+	it("caps queued console error events and clears pending events on close", async () => {
+		const p1 = createMockPage("https://err.test/", "Err");
+		const ctx = { pages: () => [p1], on: () => {}, off: () => {} };
+		const fakeProvider: BrowserProvider = {
+			kind: "cdp",
+			async connect() {
+				return {
+					kind: "cdp",
+					context: ctx as never,
+					description: "mock",
+					async close() {},
+				};
+			},
+		};
+		const controller = new BrowserController({
+			provider: fakeProvider,
+			connectOptions: { profileDir: "/tmp/unused" },
+		});
+
+		await controller.snapshot();
+		for (let i = 1; i <= 100; i++) {
+			p1.emit("console", { type: () => "error", text: () => `boom ${i}` });
+		}
+
+		const events = await controller.drainEvents();
+		expect(events).toEqual([
+			"Console error: boom 1",
+			"Console error: boom 2",
+			"Console error: boom 3",
+			"… and 97 more console errors (use console)",
+		]);
+
+		p1.emit("console", { type: () => "error", text: () => "leftover" });
+		await controller.close();
+		expect(await controller.drainEvents()).toEqual([]);
 	});
 });
