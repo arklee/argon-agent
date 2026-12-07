@@ -265,8 +265,13 @@ export function defaultOpen(turn: Turn): boolean {
 	return turn.live || turn.answer === undefined;
 }
 
-/** Default fold state before user overrides: open by default flows inline without a redundant header. */
+/**
+ * Default fold state before user overrides. A running turn is open under its header from the start, so
+ * when it ends the same line turns into the summary and folds, instead of a header appearing out of
+ * nowhere. A finished turn without an answer flows inline (there is nothing to fold it under).
+ */
 export function defaultFold(turn: Turn): FoldState {
+	if (turn.live) return "open";
 	return defaultOpen(turn) ? "inline" : "closed";
 }
 

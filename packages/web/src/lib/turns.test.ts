@@ -49,18 +49,18 @@ describe("buildTurn", () => {
 		expect(tools?.type === "tools" && tools.calls.map((c) => c.toolCallId)).toEqual(["1", "2", "3"]);
 	});
 
-	it("has no answer while the last item ends with a call, and stays inline", () => {
+	it("has no answer while the last item ends with a call, and stays open", () => {
 		const turn = buildTurn([assistant("a1", [text("Checking"), call("1")])], undefined, true);
 		expect(turn.answer).toBeUndefined();
 		expect(defaultOpen(turn)).toBe(true);
-		expect(defaultFold(turn)).toBe("inline");
+		expect(defaultFold(turn)).toBe("open");
 	});
 
-	it("keeps commentary after a call inline while the turn runs, folds once it ends", () => {
+	it("keeps commentary after a call open while the turn runs, folds once it ends", () => {
 		const items = [assistant("a1", [call("1"), text("Now the tests")])];
 		const live = buildTurn(items, undefined, true);
 		expect(live.answer).toBeDefined();
-		expect(defaultFold(live)).toBe("inline");
+		expect(defaultFold(live)).toBe("open");
 		const done = buildTurn(items, undefined, false);
 		expect(defaultFold(done)).toBe("closed");
 	});

@@ -897,7 +897,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 			(turn, group, last): FoldState => {
 				// A call waiting for approval is never folded away.
 				if (groupCalls(group.segments).some((call) => pendingApprovals.has(call.toolCallId))) {
-					return openChoices.get(group.id) === true ? "open" : "inline";
+					// Keep the live header too, so it does not vanish and come back around the approval.
+					return group.live || openChoices.get(group.id) === true ? "open" : "inline";
 				}
 				const choice = openChoices.get(group.id);
 				if (choice !== undefined) return choice ? "open" : "closed";
@@ -952,20 +953,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const activity = liveActivity(session, sendingItem !== undefined);
 	const startedAt = sendingItem ? sendingItem.timestamp : running ? turnStartedAt(session) : undefined;
 	const foldedLiveHeader = rows.some((row) => row.kind === "turnHeader" && row.live && !row.open);
-	const hasStreamingThought = rows.some(
-		(row) => row.kind === "segment" && row.segment.type === "thinking" && row.segment.streaming,
-	);
-	// When steps flow inline, each active step (streaming thought, running tool, streaming prose) speaks
-	// for itself; the bottom status row only covers gaps (waiting for the model, before the first thought
-	// token arrives, or during compaction).
-	const bottomActivity =
-		!foldedLiveHeader &&
-		activity !== undefined &&
-		(activity.kind === "waiting" ||
-			activity.kind === "compacting" ||
-			(activity.kind === "thinking" && !hasStreamingThought))
-			? activity
-			: undefined;
+	// The status line stays at the bottom for the whole run (liveActivity already yields nothing once the
+	// answer's text streams or a card asks the user); a folded live header carries it instead.
+	const bottomActivity = !foldedLiveHeader && activity !== undefined ? activity : undefined;
 	const showStatus = !!session.retry || bottomActivity !== undefined;
 	const count = rows.length + Number(showStatus);
 	const list = useRef<VirtualizerHandle>(null);
