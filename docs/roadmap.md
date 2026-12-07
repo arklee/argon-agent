@@ -68,6 +68,7 @@
 设计见 D26，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)（P2 起是草案，文末"待讨论"到时再定稿）。
 
 - [ ] R4 浏览器、side chat
+- [ ] 代码编辑二期（D42）：编辑器与 Git diff 行内评论汇总发给 agent
 - [ ] Git P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
 - [ ] Git P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
 - [ ] Git P4 增强：setup 脚本、生成 commit message、创建 PR、diff 评论发给 agent
@@ -138,3 +139,6 @@
 - [ ] `scripts/*.ts` 不在任何 typecheck 里，协议改字段时冒烟脚本不会报错
 - [ ] 已卸载且不是当前查看的会话被删除后，前端 mirror 里仍保留它的旧状态，直到刷新页面（只占内存）
 - [ ] backend 全局异常兜底未做：把错误归属到具体会话；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md)）
+- [ ] 编辑器保存前的 agent 提示只按 cwd 判断是否有会话在运行，没精确到本轮工具改过的文件（见 [editor.md](editor.md)“与 agent 的关系”）
+- [ ] 编辑器冲突比较视图（`ConflictDiff`）没加载语言包，没有语法高亮
+- [ ] `ComposerEditor` 从 Tiptap 迁到 CodeMirror 6 并移除 `@tiptap/*`（待 D42 一期稳定后）

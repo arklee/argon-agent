@@ -35,6 +35,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "fs.tree": fs.listDir understands `tree` (decisions D26). Without it, the side panel's file tree
  *   falls back to plain listings (no dotfiles, no gitignore filtering).
  * - "fs.listDir.includeHidden": fs.listDir can include dot-prefixed entries in plain listings.
+ * - "fs.write": fs.writeFile (decisions D42, docs/editor.md) and `FileContent.hash`. Without it the side
+ *   panel's editor is read-only.
  * - "git": the read-only git.* methods and `git_changed` (decisions D26, docs/git.md P1). Absent when
  *   git is not installed on the backend machine.
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
@@ -89,6 +91,7 @@ export type Capability =
 	| "fs.tree"
 	| "fs.listDir.includeHidden"
 	| "fs.manage"
+	| "fs.write"
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
@@ -1909,6 +1912,11 @@ export interface FileContent {
 	/** For "text": at most 1 MiB, cut at a line break when longer (`truncated`). */
 	text?: string;
 	truncated?: boolean;
+	/**
+	 * For "text" read whole (not truncated): sha256 (hex) of the file's bytes on disk, BOM included.
+	 * Echoed in fs.writeFile's `expected`. Backends without "fs.write" leave it out.
+	 */
+	hash?: string;
 	/** For "image" up to 10 MiB; larger images come back without it (shown as too large). */
 	image?: ImageData;
 }
@@ -2342,6 +2350,25 @@ export interface Methods {
 	"fs.copy": {
 		params: { from: string; to: string };
 		result: { path: string };
+	};
+	/**
+	 * Save text to an existing file (capability "fs.write", decisions D42). `path` is absolute, as fs.readFile
+	 * resolved it. `text` is written as UTF-8 exactly as sent (line endings untouched); a UTF-8 BOM the file
+	 * already had is kept. At most 1 MiB, else bad_request. Writes through a symlink to its target, via a temp
+	 * file renamed over it, keeping the file's mode.
+	 *
+	 * `expected`: the copy the client edited. Unless `force`, the write is refused with `conflict` when the file
+	 * changed since: compared by `hash` when given, else by size and modifiedAt. A missing file is not_found
+	 * unless `force`, which creates it (no BOM). Returns the new baseline; `hash` covers the bytes written.
+	 */
+	"fs.writeFile": {
+		params: {
+			path: string;
+			text: string;
+			expected?: { size: number; modifiedAt: number; hash?: string };
+			force?: boolean;
+		};
+		result: { path: string; size: number; modifiedAt: number; hash: string };
 	};
 	/** A file's bytes, base64 in `data`, for saving on the client. At most 20 MiB, else bad_request. */
 	"fs.downloadFile": {

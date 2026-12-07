@@ -1,7 +1,21 @@
 /** Minimal file-system browsing for picking project folders. Runs on the backend machine. */
 
-import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import {
+	chmod,
+	cp,
+	lstat,
+	mkdir,
+	open,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { DirEntry, FileContent, FileUnchanged } from "@argon/shared";
@@ -146,7 +160,7 @@ export async function readFileForDisplay(
 				const newline = text.lastIndexOf("\n");
 				if (newline >= 0) text = text.slice(0, newline + 1);
 			}
-			return { ...base, kind: "text", text, ...(truncated ? { truncated: true } : {}) };
+			return { ...base, kind: "text", text, ...(truncated ? { truncated: true } : { hash: sha256(bytes) }) };
 		} finally {
 			await handle.close();
 		}
@@ -170,6 +184,83 @@ function validateFsPath(target: string): string {
 	if (!isAbsolute(expanded) && !win32.isAbsolute(expanded))
 		throw new RequestError("bad_request", "Path must be absolute");
 	return isAbsolute(expanded) ? resolve(expanded) : win32.resolve(expanded);
+}
+
+function sha256(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Save through symlinks, preserving the target's mode and UTF-8 BOM. */
+export async function writeTextFile(
+	target: string,
+	text: string,
+	expected?: { size: number; modifiedAt: number; hash?: string },
+	force = false,
+): Promise<{ path: string; size: number; modifiedAt: number; hash: string }> {
+	const path = validateFsPath(target);
+	let bytes = Buffer.from(text, "utf8");
+	if (bytes.length > MAX_TEXT_BYTES) throw new RequestError("bad_request", "Text exceeds 1 MiB");
+	let temp: string | undefined;
+	try {
+		let realTarget: string;
+		let exists = true;
+		try {
+			realTarget = await realpath(path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !force) throw error;
+			realTarget = join(await realpath(dirname(path)), basename(path));
+			exists = false;
+		}
+		let mode: number | undefined;
+		if (exists) {
+			const info = await stat(realTarget);
+			if (!info.isFile()) throw new RequestError("bad_request", `Not a regular file: ${path}`);
+			const current = await readFile(realTarget);
+			if (
+				expected &&
+				!force &&
+				(expected.hash !== undefined
+					? sha256(current) !== expected.hash
+					: info.size !== expected.size || info.mtimeMs !== expected.modifiedAt)
+			) {
+				throw new RequestError("conflict", "File changed on disk since it was read");
+			}
+			const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+			if (current.subarray(0, 3).equals(bom) && !bytes.subarray(0, 3).equals(bom)) {
+				bytes = Buffer.concat([bom, bytes]);
+			}
+			mode = info.mode;
+		}
+		const tempPath = join(dirname(realTarget), `.${basename(realTarget)}.argon-${randomUUID().slice(0, 8)}.tmp`);
+		const handle = await open(tempPath, "wx");
+		temp = tempPath;
+		try {
+			await handle.writeFile(bytes);
+		} finally {
+			await handle.close();
+		}
+		if (mode !== undefined) await chmod(temp, mode);
+		try {
+			await rename(temp, realTarget);
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (process.platform !== "win32" || (code !== "EPERM" && code !== "EBUSY")) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			await rename(temp, realTarget);
+		}
+		temp = undefined;
+		const info = await stat(realTarget);
+		return { path, size: info.size, modifiedAt: info.mtimeMs, hash: sha256(bytes) };
+	} catch (error) {
+		if (error instanceof RequestError) throw error;
+		const code = (error as NodeJS.ErrnoException).code;
+		throw new RequestError(
+			code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "bad_request",
+			error instanceof Error ? error.message : String(error),
+		);
+	} finally {
+		if (temp) await unlink(temp).catch(() => {});
+	}
 }
 
 async function refuseProtectedPath(path: string): Promise<void> {

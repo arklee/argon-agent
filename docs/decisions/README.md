@@ -40,7 +40,7 @@
 | [D23](D23-rg-fd.md)                          | rg / fd：桌面版内置，其他情况固定版本下载或手动上传 | 已实施                             |                                 |
 | [D24](D24-extension-switches.md)             | 全局扩展开关与安全移除                              | 已实施                             |                                 |
 | [D25](D25-remote-backend.md)                 | 远程 backend：常驻服务与桌面连接管理                | 本机 / SSH / WSL 已实施            |                                 |
-| [D26](D26-side-panel.md)                     | 右侧面板：文件、Git、终端                           | R0–R3 已实施                       |                                 |
+| [D26](D26-side-panel.md)                     | 右侧面板：文件、Git、终端                           | R0–R3 已实施                       | 第 3 条被 D42 修订              |
 | [D27](D27-tui-compat.md)                     | pi 扩展的 TUI 兼容                                  | 已实施                             |                                 |
 | [D28](D28-gui-slots.md)                      | 扩展的 GUI 插槽                                     | S1–S6 已实施                       |                                 |
 | [D29](D29-user-presets.md)                   | 用户自定义预设：模式 + 提示词 + 工具                | 大部分已实施                       | 用户可见概念被 D35 改为 Profile |
@@ -56,3 +56,4 @@
 | [D39](D39-web-search-services.md)            | 联网搜索：模型自带搜索与独立搜索服务共用一个入口    | 已实施                             | 扩充 D19 后的搜索入口           |
 | [D40](D40-linux-desktop.md)                  | Linux 桌面：打包格式、标题栏与托盘                  | 实现中                             | 沙箱仍见 D15                    |
 | [D41](D41-browser-aria-ref.md)               | 浏览器元素引用改用 Playwright AI 快照               | 实现中                             | 修订 D37                        |
+| [D42](D42-code-editor.md)                    | 右侧面板代码编辑采用 CodeMirror 6                   | 一期已实施                         | 修订 D26                        |

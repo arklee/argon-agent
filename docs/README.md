@@ -22,6 +22,7 @@
 | [extensions.md](extensions.md)                       | 全局扩展与包管理                             | D24      |
 | [tui-compat.md](tui-compat.md)                       | pi 扩展的 TUI 兼容                           | D27      |
 | [side-panel.md](side-panel.md)                       | 右侧面板：文件、Git、终端                    | D26      |
+| [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理   | D42      |
 | [git.md](git.md)                                     | Git 与 worktree（P2 起为草案）               | D26      |
 | [session-tree.md](session-tree.md)                   | 会话树导图与请求检查器                       |          |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile                       | D35      |

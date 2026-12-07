@@ -34,6 +34,7 @@ import {
 	readFileForDisplay,
 	renameEntry,
 	saveUpload,
+	writeTextFile,
 } from "./fs-api.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
@@ -75,6 +76,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"extensions.globalUi": "free",
 	"environment.info": "free",
 	"fs.listDir": "free",
+	"fs.writeFile": "free",
 	"fs.createFile": "free",
 	"fs.createDir": "free",
 	"fs.rename": "free",
@@ -410,6 +412,7 @@ export function createHandlers(
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged),
+		"fs.writeFile": async (params) => writeTextFile(params.path, params.text, params.expected, params.force),
 		"fs.createFile": async (params) => createFile(params.path),
 		"fs.createDir": async (params) => createDir(params.path),
 		"fs.rename": async (params) => renameEntry(params.from, params.to),
@@ -892,6 +895,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
 						"fs.manage",
+						"fs.write",
 						"subagents",
 						"subagents.manage",
 						"subagents.customize",

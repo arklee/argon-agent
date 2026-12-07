@@ -1,44 +1,53 @@
 import { AgentClientError, type FileContent } from "@argon/shared";
-import { code, type HighlightResult } from "@streamdown/code";
-import {
-	CaseSensitive,
-	ChevronDown,
-	ChevronUp,
-	Copy,
-	FileText,
-	FolderTree,
-	Link2,
-	RotateCw,
-	Search,
-	WrapText,
-	X,
-} from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Text } from "@codemirror/state";
+import { Copy, FileText, FolderTree, Link2, RotateCw, Save, Search, Undo2, WrapText, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { VList, type VListHandle } from "virtua";
+import { CodeEditor, type CodeEditorHandle } from "@/components/CodeEditor";
+import { ConflictDiff } from "@/components/ConflictDiff";
 import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
-import { formatBytes, isMarkdownPath, languageFor } from "@/lib/file-links";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import { createEditorState } from "@/lib/code-editor";
+import { detectEol, normalizeEol } from "@/lib/editor-text";
+import { formatBytes, isMarkdownPath } from "@/lib/file-links";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
-import { useShikiThemes } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
+import {
+	agentRunningIn,
+	type Baseline,
+	createDraft,
+	discardDraft,
+	draftKey,
+	getDraft,
+	getEditorState,
+	patchDraft,
+	pruneDrafts,
+	replaceDoc,
+	saveDraft,
+	useEditorDrafts,
+} from "@/stores/editor-drafts";
 import { cwdPanel, type OpenFile, useSidePanel } from "@/stores/side-panel";
 
-/** Above this many characters the file is shown without highlighting (Shiki runs on the main thread). */
-const MAX_HIGHLIGHT_CHARS = 300_000;
-
-type Token = HighlightResult["tokens"][number][number];
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
 
 /**
  * The files tab of the side panel (decisions D22, D26): the cwd's file tree and the files opened from
- * it or from the conversation, switched with a second row of tabs.
+ * it or from the conversation, switched with a second row of tabs. Text files open in an editor
+ * (decisions D42) whose unsaved buffers outlive the tabs' views.
  */
 export function FilesTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
@@ -47,6 +56,52 @@ export function FilesTab({ cwd }: { cwd: string }) {
 	const setActiveFile = useSidePanel((s) => s.setActiveFile);
 	const closeFile = useSidePanel((s) => s.closeFile);
 	const file = files.find((x) => x.key === active);
+	// Paths of this cwd's buffers with unsaved edits, as one string so the tab row re-renders only when it changes.
+	const dirtyPaths = useEditorDrafts((s) => {
+		const prefix = `${cwd}\0`;
+		return Object.entries(s.drafts)
+			.filter(([key, draft]) => key.startsWith(prefix) && draft.dirty)
+			.map(([, draft]) => draft.path)
+			.join("\0");
+	});
+	const dirty = useMemo(() => new Set(dirtyPaths ? dirtyPaths.split("\0") : []), [dirtyPaths]);
+	const [closing, setClosing] = useState<OpenFile>();
+	const [closingBusy, setClosingBusy] = useState(false);
+
+	// Buffers follow open tabs: closing the last tab of a file (or deleting it from the tree) drops its buffer.
+	useEffect(() => {
+		pruneDrafts(cwd, new Set(files.flatMap((x) => (x.resolved ? [x.resolved] : []))));
+	}, [cwd, files]);
+
+	const requestClose = (x: OpenFile) => {
+		const shared = x.resolved && files.some((other) => other.key !== x.key && other.resolved === x.resolved);
+		if (x.resolved && dirty.has(x.resolved) && !shared) setClosing(x);
+		else closeFile(cwd, x.key);
+	};
+
+	const closeWith = async (action: "save" | "discard") => {
+		if (!closing?.resolved) return;
+		const key = draftKey(cwd, closing.resolved);
+		if (action === "save") {
+			setClosingBusy(true);
+			const result = await saveDraft(key);
+			setClosingBusy(false);
+			if (!result.ok) {
+				toast.error(
+					result.reason === "conflict"
+						? t("editor.conflictNotSaved")
+						: result.reason === "deleted"
+							? t("editor.deletedTitle")
+							: t("editor.saveFailed", { error: result.message ?? "" }),
+				);
+				setClosing(undefined);
+				setActiveFile(cwd, closing.key);
+				return;
+			}
+		} else discardDraft(key);
+		closeFile(cwd, closing.key);
+		setClosing(undefined);
+	};
 
 	return (
 		<>
@@ -68,6 +123,7 @@ export function FilesTab({ cwd }: { cwd: string }) {
 				{files.map((x) => {
 					const selected = x.key === file?.key;
 					const name = basename(x.target);
+					const unsaved = !!x.resolved && dirty.has(x.resolved);
 					return (
 						<div
 							key={x.key}
@@ -83,7 +139,7 @@ export function FilesTab({ cwd }: { cwd: string }) {
 								title={x.target}
 								onClick={() => setActiveFile(cwd, x.key)}
 								onAuxClick={(e) => {
-									if (e.button === 1) closeFile(cwd, x.key);
+									if (e.button === 1) requestClose(x);
 								}}
 								className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
 							>
@@ -93,14 +149,17 @@ export function FilesTab({ cwd }: { cwd: string }) {
 							<button
 								type="button"
 								aria-label={t("files.closeTab", { file: name })}
-								title={t("files.close")}
-								onClick={() => closeFile(cwd, x.key)}
+								title={unsaved ? t("editor.unsaved") : t("files.close")}
+								onClick={() => requestClose(x)}
 								className={cn(
-									"mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
-									selected && "opacity-100",
+									"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
+									(selected || unsaved) && "opacity-100",
 								)}
 							>
-								<X className="size-3.5" />
+								{unsaved && (
+									<span className="absolute inset-0 m-auto size-2 rounded-full bg-foreground/70 group-hover/close:hidden" />
+								)}
+								<X className={cn("size-3.5", unsaved && "invisible group-hover/close:visible")} />
 							</button>
 						</div>
 					);
@@ -110,8 +169,63 @@ export function FilesTab({ cwd }: { cwd: string }) {
 				<FileTree cwd={cwd} />
 			</div>
 			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} />}
+			<Dialog open={!!closing} onOpenChange={(open) => !open && !closingBusy && setClosing(undefined)}>
+				<DialogContent showCloseButton={false}>
+					<DialogHeader>
+						<DialogTitle>{t("editor.closeDirtyTitle", { file: closing ? basename(closing.target) : "" })}</DialogTitle>
+						<DialogDescription>{t("editor.closeDirtyDesc")}</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => setClosing(undefined)} disabled={closingBusy}>
+							{t("common.cancel")}
+						</Button>
+						<Button variant="outline" onClick={() => void closeWith("discard")} disabled={closingBusy}>
+							{t("editor.dontSave")}
+						</Button>
+						<Button onClick={() => void closeWith("save")} disabled={closingBusy}>
+							{t("editor.save")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</>
 	);
+}
+
+/**
+ * Bring the file's buffer in line with what fs.readFile just read. A clean buffer follows the disk; a buffer
+ * with unsaved edits is never touched, and a change on disk under it becomes a conflict.
+ */
+function syncDraft(key: string, content: FileContent, options: { writable: boolean; wrap: boolean; reload: boolean }) {
+	const raw = content.text ?? "";
+	const text = normalizeEol(raw);
+	const base: Baseline = { size: content.size, modifiedAt: content.modifiedAt, hash: content.hash };
+	const readOnly = !options.writable || !!content.truncated;
+	const draft = getDraft(key);
+	if (!draft) {
+		const state = createEditorState(text, { wrap: options.wrap, readOnly, commands: {} });
+		createDraft(key, { path: content.path, base, baseDoc: state.doc, eol: detectEol(raw), readOnly }, state);
+		return;
+	}
+	if (draft.readOnly !== readOnly) patchDraft(key, { readOnly });
+	const sameAsBase = base.hash && draft.base.hash ? base.hash === draft.base.hash : text === draft.baseDoc.toString();
+	if (sameAsBase && !options.reload) {
+		patchDraft(key, { base, deleted: false, ...(draft.conflict?.text !== undefined ? { conflict: undefined } : {}) });
+		return;
+	}
+	if (!draft.dirty || options.reload || readOnly) {
+		// The new baseline first, so the replacement below leaves the buffer clean.
+		patchDraft(key, {
+			base,
+			baseDoc: Text.of(text.split("\n")),
+			eol: detectEol(raw),
+			conflict: undefined,
+			deleted: false,
+		});
+		replaceDoc(key, text);
+		return;
+	}
+	patchDraft(key, { conflict: { text, base }, deleted: false });
 }
 
 function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: string }) {
@@ -120,14 +234,20 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const [load, setLoad] = useState<Load>({ status: "loading" });
 	const [tab, setTab] = useState<"file" | "changes">("file");
 	const [preview, setPreview] = useState(true);
-	const [findOpen, setFindOpen] = useState(false);
+	const [comparing, setComparing] = useState(false);
 	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
 	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
 	const setResolved = useSidePanel((s) => s.setResolved);
+	const closeFile = useSidePanel((s) => s.closeFile);
 	const connected = useApp((s) => s.connection?.status === "connected");
 	const request = useRef(0);
 	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
 	const known = useRef<{ size: number; modifiedAt: number }>(undefined);
+	// The next read replaces the buffer even with unsaved edits (the conflict banner's reload).
+	const reloading = useRef(false);
+	const editor = useRef<CodeEditorHandle>(null);
+	const wrapRef = useRef(wordWrap);
+	wrapRef.current = wordWrap;
 
 	const fetchFile = useCallback(async () => {
 		const id = request.current;
@@ -142,6 +262,15 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			known.current = { size: content.size, modifiedAt: content.modifiedAt };
 			setResolved(sessionCwd, file.key, content.path);
 			if ("unchanged" in content) return;
+			if (content.kind === "text" && content.text !== undefined) {
+				const reload = reloading.current;
+				reloading.current = false;
+				syncDraft(draftKey(sessionCwd, content.path), content, {
+					writable: useApp.getState().hasCapability("fs.write"),
+					wrap: wrapRef.current,
+					reload,
+				});
+			}
 			// Older backends always send the content: keep the state object when nothing changed.
 			setLoad((current) =>
 				current.status === "ready" &&
@@ -158,11 +287,23 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 		} catch (error) {
 			if (id !== request.current) return;
 			known.current = undefined;
-			const message =
-				error instanceof AgentClientError && error.code === "not_found"
-					? t("files.notFound")
-					: t("files.error", { error: error instanceof Error ? error.message : String(error) });
-			setLoad({ status: "error", message });
+			const notFound = error instanceof AgentClientError && error.code === "not_found";
+			// Unsaved edits of a file deleted on disk stay on screen, with a banner offering to recreate it.
+			setLoad((current) => {
+				if (notFound && current.status === "ready") {
+					const key = draftKey(sessionCwd, current.content.path);
+					if (getDraft(key)?.dirty) {
+						patchDraft(key, { deleted: true, conflict: undefined });
+						return current;
+					}
+				}
+				return {
+					status: "error",
+					message: notFound
+						? t("files.notFound")
+						: t("files.error", { error: error instanceof Error ? error.message : String(error) }),
+				};
+			});
 		}
 	}, [file.target, file.cwd, file.key, sessionCwd, setResolved, t]);
 
@@ -189,7 +330,78 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const diffs = file.diffs?.length ? file.diffs : undefined;
 	const markdown = content?.kind === "text" && isMarkdownPath(content.path);
 	const hasText = tab === "file" && content?.kind === "text" && content.text !== undefined;
-	const isCodeView = hasText && !(markdown && preview);
+	const key = hasText ? draftKey(sessionCwd, content.path) : undefined;
+	const draft = useEditorDrafts((s) => (key ? s.drafts[key] : undefined));
+	const isCodeView = hasText && !!draft && !(markdown && preview);
+	const writable = !!draft && !draft.readOnly;
+
+	const phrases = useMemo(
+		() => ({
+			Find: t("editor.cm.find"),
+			Replace: t("editor.cm.replace"),
+			next: t("editor.cm.next"),
+			previous: t("editor.cm.previous"),
+			all: t("editor.cm.all"),
+			"match case": t("editor.cm.matchCase"),
+			regexp: t("editor.cm.regexp"),
+			"by word": t("editor.cm.byWord"),
+			replace: t("editor.cm.replaceOne"),
+			"replace all": t("editor.cm.replaceAll"),
+			close: t("editor.cm.close"),
+			"Go to line": t("editor.cm.goToLine"),
+			go: t("editor.cm.go"),
+			"Folded lines": t("editor.cm.foldedLines"),
+			"Unfolded lines": t("editor.cm.unfoldedLines"),
+			"folded code": t("editor.cm.foldedCode"),
+			unfold: t("editor.cm.unfold"),
+			"Fold line": t("editor.cm.foldLine"),
+			"Unfold line": t("editor.cm.unfoldLine"),
+		}),
+		[t],
+	);
+
+	const refetch = () => {
+		known.current = undefined;
+		void fetchFile();
+	};
+
+	const save = async (force = false) => {
+		if (!key) return;
+		const current = getDraft(key);
+		if (!current || current.readOnly || current.saving) return;
+		if (!force && !current.dirty && !current.deleted) return;
+		if (!force && agentRunningIn(sessionCwd)) toast.warning(t("editor.agentRunning"));
+		const result = await saveDraft(key, { force });
+		if (result.ok) {
+			known.current = { size: result.base.size, modifiedAt: result.base.modifiedAt };
+			setComparing(false);
+		} else if (result.reason === "conflict") {
+			toast.error(t("editor.conflictNotSaved"));
+			// Read the disk copy so the banner can compare it.
+			refetch();
+		} else if (result.reason === "error") {
+			toast.error(t("editor.saveFailed", { error: result.message ?? "" }));
+		}
+	};
+
+	const reloadFromDisk = () => {
+		setComparing(false);
+		reloading.current = true;
+		refetch();
+	};
+
+	const revert = () => {
+		if (!key) return;
+		const current = getDraft(key);
+		if (current) replaceDoc(key, current.baseDoc.toString());
+		editor.current?.focus();
+	};
+
+	const discardDeleted = () => {
+		if (!key) return;
+		discardDraft(key);
+		closeFile(sessionCwd, file.key);
+	};
 
 	const copyPath = () =>
 		navigator.clipboard.writeText(path).then(
@@ -197,13 +409,23 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			() => toast.error(t("chat.copyFailed")),
 		);
 
+	const currentText = () => (key ? getEditorState(key)?.doc.toString() : undefined) ?? content?.text;
+
 	const copyContent = () => {
-		if (content?.kind !== "text" || content.text === undefined) return;
-		navigator.clipboard.writeText(content.text).then(
+		const text = currentText();
+		if (text === undefined) return;
+		navigator.clipboard.writeText(text).then(
 			() => toast(t("files.contentCopied")),
 			() => toast.error(t("chat.copyFailed")),
 		);
 	};
+
+	const readOnlyReason =
+		draft?.readOnly && hasText
+			? content?.truncated
+				? t("files.truncated", { size: formatBytes(content.size) })
+				: t("editor.readOnlyBackend")
+			: undefined;
 
 	return (
 		<>
@@ -213,6 +435,30 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					<span className="shrink-0 truncate text-sm font-medium">{basename(path)}</span>
 					<span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{displayPath(path, homeDir)}</span>
 				</div>
+				{hasText && writable && draft.dirty && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("editor.revert")}
+						title={t("editor.revert")}
+						onClick={revert}
+					>
+						<Undo2 />
+					</Button>
+				)}
+				{hasText && writable && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("editor.save")}
+						title={`${t("editor.save")} (${navigator.platform.startsWith("Mac") ? "⌘S" : "Ctrl+S"})`}
+						disabled={!draft.dirty || draft.saving}
+						className={cn(draft.dirty && "text-foreground")}
+						onClick={() => void save()}
+					>
+						<Save />
+					</Button>
+				)}
 				{isCodeView && (
 					<>
 						<Button
@@ -220,9 +466,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 							size="icon-xs"
 							aria-label={t("files.find")}
 							title={t("files.find")}
-							aria-pressed={findOpen}
-							className={cn(findOpen && "bg-muted text-foreground")}
-							onClick={() => setFindOpen((open) => !open)}
+							onClick={() => editor.current?.openSearch()}
 						>
 							<Search />
 						</Button>
@@ -269,7 +513,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					<RotateCw />
 				</Button>
 			</div>
-			{(diffs || markdown || content?.truncated) && (
+			{(diffs || markdown || readOnlyReason) && (
 				<div className="flex shrink-0 items-center gap-1 border-b px-2 py-1 text-xs">
 					{diffs && (
 						<>
@@ -283,9 +527,9 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 						</>
 					)}
 					<div className="flex-1" />
-					{content?.truncated && tab === "file" && (
-						<span className="truncate px-1 text-muted-foreground">
-							{t("files.truncated", { size: formatBytes(content.size) })}
+					{readOnlyReason && tab === "file" && (
+						<span className="truncate px-1 text-muted-foreground" title={readOnlyReason}>
+							{readOnlyReason}
 						</span>
 					)}
 					{markdown && tab === "file" && (
@@ -299,6 +543,31 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 						</>
 					)}
 				</div>
+			)}
+			{hasText && draft?.conflict && !draft.readOnly && (
+				<Banner tone="warning" title={t("editor.conflictTitle")} description={t("editor.conflictDesc")}>
+					<Button size="xs" variant="outline" onClick={reloadFromDisk}>
+						{t("editor.reload")}
+					</Button>
+					{draft.conflict.text !== undefined && (
+						<Button size="xs" variant="outline" onClick={() => setComparing((v) => !v)}>
+							{comparing ? t("editor.hideCompare") : t("editor.compare")}
+						</Button>
+					)}
+					<Button size="xs" variant="destructive" onClick={() => void save(true)} disabled={draft.saving}>
+						{t("editor.overwrite")}
+					</Button>
+				</Banner>
+			)}
+			{hasText && draft?.deleted && !draft.readOnly && (
+				<Banner tone="warning" title={t("editor.deletedTitle")} description={t("editor.deletedDesc")}>
+					<Button size="xs" variant="outline" onClick={discardDeleted}>
+						{t("editor.discard")}
+					</Button>
+					<Button size="xs" onClick={() => void save(true)} disabled={draft.saving}>
+						{t("editor.recreate")}
+					</Button>
+				</Banner>
 			)}
 			<div className="flex min-h-0 flex-1 flex-col">
 				{tab === "changes" && diffs ? (
@@ -329,8 +598,15 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					) : (
 						<Message>{t("files.imageTooLarge", { size: formatBytes(content.size) })}</Message>
 					)
-				) : content?.kind === "text" && content.text !== undefined ? (
-					markdown && preview ? (
+				) : hasText && key && draft ? (
+					comparing && draft.conflict?.text !== undefined ? (
+						<ConflictDiff
+							disk={draft.conflict.text}
+							draft={currentText() ?? ""}
+							diskLabel={t("editor.compareDisk")}
+							draftLabel={t("editor.compareDraft")}
+						/>
+					) : markdown && preview ? (
 						// biome-ignore lint/a11y/noStaticElementInteractions: scoped Ctrl/Cmd+A selection inside preview
 						<div
 							tabIndex={-1}
@@ -349,19 +625,26 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 								}
 							}}
 						>
-							<Markdown text={content.text} cwd={parentOf(content.path)} />
+							{/* The preview shows the buffer, unsaved edits included. */}
+							<Markdown text={currentText() ?? ""} cwd={parentOf(content.path)} />
 						</div>
 					) : (
-						<CodeLines
-							content={content}
-							text={content.text}
-							nonce={file.nonce}
+						<CodeEditor
+							ref={editor}
+							draftKey={key}
+							path={content.path}
+							readOnly={draft.readOnly}
 							wordWrap={wordWrap}
-							findOpen={findOpen}
-							onFindOpenChange={setFindOpen}
+							phrases={phrases}
+							target={
+								content.line !== undefined
+									? { first: content.line, last: content.endLine ?? content.line, nonce: file.nonce }
+									: undefined
+							}
+							onSave={() => void save()}
 						/>
 					)
-				) : content ? (
+				) : content && content.kind !== "text" ? (
 					<Message>{t("files.binary", { size: formatBytes(content.size) })}</Message>
 				) : null}
 			</div>
@@ -391,460 +674,34 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
 	);
 }
 
+function Banner({
+	title,
+	description,
+	children,
+}: {
+	tone: "warning";
+	title: string;
+	description: string;
+	children: React.ReactNode;
+}) {
+	return (
+		<div
+			role="alert"
+			className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-amber-500/10 px-3 py-2 text-xs"
+		>
+			<div className="min-w-0 flex-1">
+				<div className="font-medium text-foreground">{title}</div>
+				<div className="text-muted-foreground">{description}</div>
+			</div>
+			<div className="flex shrink-0 items-center gap-1.5">{children}</div>
+		</div>
+	);
+}
+
 function Message({ tone, children }: { tone?: "error"; children: React.ReactNode }) {
 	return (
 		<p className={cn("px-6 py-10 text-center text-sm text-muted-foreground", tone === "error" && "text-destructive")}>
 			{children}
 		</p>
 	);
-}
-
-/** Shiki tokens per line for the file, once loaded; undefined while loading or when not highlighted. */
-function useHighlighted(path: string, text: string): Token[][] | undefined {
-	const shikiThemes = useShikiThemes();
-	const [tokens, setTokens] = useState<Token[][]>();
-	useEffect(() => {
-		setTokens(undefined);
-		if (text.length > MAX_HIGHLIGHT_CHARS) return;
-		const language = languageFor(path, (name) => code.supportsLanguage(name as never));
-		if (!language) return;
-		let live = true;
-		const result = code.highlight(
-			{ code: text, language: language as never, themes: shikiThemes },
-			(late) => live && setTokens(late.tokens),
-		);
-		if (result) setTokens(result.tokens);
-		return () => {
-			live = false;
-		};
-	}, [path, text, shikiThemes]);
-	return tokens;
-}
-
-interface FindMatch {
-	line: number;
-	start: number;
-	end: number;
-	id: number;
-}
-
-const CodeLines = memo(function CodeLines({
-	content,
-	text,
-	nonce,
-	wordWrap,
-	findOpen,
-	onFindOpenChange,
-}: {
-	content: FileContent;
-	text: string;
-	nonce: number;
-	wordWrap: boolean;
-	findOpen: boolean;
-	onFindOpenChange: (open: boolean) => void;
-}) {
-	const { t } = useTranslation();
-	const lines = useMemo(() => {
-		const split = text.split(/\r?\n/);
-		if (split.length > 1 && split[split.length - 1] === "") split.pop();
-		return split;
-	}, [text]);
-	const tokens = useHighlighted(content.path, text);
-	const list = useRef<VListHandle>(null);
-	const containerRef = useRef<HTMLDivElement>(null);
-	const listWrapperRef = useRef<HTMLDivElement>(null);
-	const findInputRef = useRef<HTMLInputElement>(null);
-	const allSelectedRef = useRef(false);
-
-	const first = content.line;
-	const last = content.endLine ?? content.line;
-	const scrolled = useRef<string | undefined>(undefined);
-	const gutter = `${String(lines.length).length + 1}ch`;
-
-	const [selectedLines, setSelectedLines] = useState<{ start: number; end: number } | undefined>(undefined);
-	const [query, setQuery] = useState("");
-	const [caseSensitive, setCaseSensitive] = useState(false);
-	const [activeMatch, setActiveMatch] = useState(0);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset user line selection when navigating to a new target/nonce
-	useEffect(() => {
-		setSelectedLines(undefined);
-	}, [content.line, content.endLine, nonce]);
-
-	useEffect(() => {
-		if (!first || nonce < 0) return;
-		const anchor = `${first}:${nonce}`;
-		if (scrolled.current === anchor) return;
-		const frame = requestAnimationFrame(() => {
-			list.current?.scrollToIndex(Math.min(first, lines.length) - 1, { align: "center" });
-			scrolled.current = anchor;
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [first, lines.length, nonce]);
-
-	useEffect(() => {
-		if (findOpen) {
-			requestAnimationFrame(() => {
-				findInputRef.current?.focus();
-				findInputRef.current?.select();
-			});
-		}
-	}, [findOpen]);
-
-	const matches = useMemo<FindMatch[]>(() => {
-		if (!findOpen || !query) return [];
-		const needle = caseSensitive ? query : query.toLowerCase();
-		const found: FindMatch[] = [];
-		for (let i = 0; i < lines.length; i++) {
-			const raw = lines[i]!;
-			const haystack = caseSensitive ? raw : raw.toLowerCase();
-			let pos = 0;
-			while (pos <= haystack.length - needle.length) {
-				const idx = haystack.indexOf(needle, pos);
-				if (idx === -1) break;
-				found.push({ line: i, start: idx, end: idx + needle.length, id: found.length });
-				pos = idx + Math.max(1, needle.length);
-			}
-		}
-		return found;
-	}, [findOpen, query, caseSensitive, lines]);
-
-	const matchesByLine = useMemo(() => {
-		const map = new Map<number, FindMatch[]>();
-		for (const m of matches) {
-			const existing = map.get(m.line);
-			if (existing) existing.push(m);
-			else map.set(m.line, [m]);
-		}
-		return map;
-	}, [matches]);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset active match index when search parameters or text change
-	useEffect(() => {
-		setActiveMatch(0);
-	}, [query, caseSensitive, text]);
-
-	useEffect(() => {
-		if (!findOpen || matches.length === 0) return;
-		const match = matches[activeMatch];
-		if (match) {
-			list.current?.scrollToIndex(match.line, { align: "center" });
-		}
-	}, [findOpen, matches, activeMatch]);
-
-	const stepMatch = (delta: number) => {
-		if (matches.length === 0) return;
-		setActiveMatch((prev) => (prev + delta + matches.length) % matches.length);
-	};
-
-	const activeMatchId = matches[activeMatch]?.id;
-
-	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: scoped keyboard shortcuts (Ctrl+A, Ctrl+F, Copy) for code viewer
-		<div
-			ref={containerRef}
-			tabIndex={-1}
-			className="flex min-h-0 flex-1 flex-col outline-none"
-			onKeyDown={(e) => {
-				const target = e.target;
-				const isInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-				if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a" && !isInput) {
-					e.preventDefault();
-					e.stopPropagation();
-					allSelectedRef.current = true;
-					const selection = window.getSelection();
-					if (selection && listWrapperRef.current) {
-						const range = document.createRange();
-						range.selectNodeContents(listWrapperRef.current);
-						selection.removeAllRanges();
-						selection.addRange(range);
-					}
-					return;
-				}
-				if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
-					e.preventDefault();
-					e.stopPropagation();
-					onFindOpenChange(true);
-					requestAnimationFrame(() => {
-						findInputRef.current?.focus();
-						findInputRef.current?.select();
-					});
-					return;
-				}
-				if (e.key === "Escape" && allSelectedRef.current && !isInput) {
-					allSelectedRef.current = false;
-					window.getSelection()?.removeAllRanges();
-				}
-			}}
-			onCopy={(e) => {
-				const target = e.target;
-				const isInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-				if (allSelectedRef.current && !isInput) {
-					e.preventDefault();
-					e.clipboardData.setData("text/plain", text);
-				}
-			}}
-		>
-			{findOpen && (
-				<div className="flex shrink-0 items-center gap-1 border-b bg-muted/30 px-2 py-1 text-xs">
-					<input
-						ref={findInputRef}
-						type="text"
-						value={query}
-						onChange={(e) => setQuery(e.target.value)}
-						placeholder={t("files.findPlaceholder")}
-						aria-label={t("files.find")}
-						onKeyDown={(e) => {
-							if (e.nativeEvent.isComposing) return;
-							if (e.key === "Enter") {
-								e.preventDefault();
-								stepMatch(e.shiftKey ? -1 : 1);
-							} else if (e.key === "Escape") {
-								e.preventDefault();
-								e.stopPropagation();
-								onFindOpenChange(false);
-								containerRef.current?.focus();
-							}
-						}}
-						className="h-6 min-w-0 flex-1 rounded border bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
-					/>
-					{query && (
-						<span className="shrink-0 px-1 text-muted-foreground tabular-nums">
-							{matches.length > 0
-								? t("files.findMatches", { current: String(activeMatch + 1), total: String(matches.length) })
-								: t("files.findNoMatches")}
-						</span>
-					)}
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={t("files.findCaseSensitive")}
-						title={t("files.findCaseSensitive")}
-						aria-pressed={caseSensitive}
-						className={cn(caseSensitive && "bg-muted text-foreground")}
-						onClick={() => setCaseSensitive((v) => !v)}
-					>
-						<CaseSensitive />
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={t("files.findPrev")}
-						title={t("files.findPrev")}
-						disabled={matches.length === 0}
-						onClick={() => stepMatch(-1)}
-					>
-						<ChevronUp />
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={t("files.findNext")}
-						title={t("files.findNext")}
-						disabled={matches.length === 0}
-						onClick={() => stepMatch(1)}
-					>
-						<ChevronDown />
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						aria-label={t("files.closeFind")}
-						title={t("files.closeFind")}
-						onClick={() => {
-							onFindOpenChange(false);
-							containerRef.current?.focus();
-						}}
-					>
-						<X />
-					</Button>
-				</div>
-			)}
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: clear full-file selection flag on mouse interaction */}
-			<div
-				ref={listWrapperRef}
-				className="flex min-h-0 flex-1 flex-col"
-				onMouseDown={() => {
-					allSelectedRef.current = false;
-				}}
-			>
-				<VList
-					ref={list}
-					className={cn("flex-1 select-text py-2 font-mono fs-code leading-5", !wordWrap && "overflow-x-auto")}
-				>
-					{lines.map((line, i) => {
-						const number = i + 1;
-						const marked = selectedLines
-							? number >= Math.min(selectedLines.start, selectedLines.end) &&
-								number <= Math.max(selectedLines.start, selectedLines.end)
-							: first !== undefined && last !== undefined && number >= first && number <= last;
-						const lineMatches = matchesByLine.get(i);
-						return (
-							<div key={number} className={cn("flex", !wordWrap && "w-max min-w-full", marked && "bg-amber-500/15")}>
-								{/* biome-ignore lint/a11y/noStaticElementInteractions: line number click/shift-click highlights line range */}
-								{/* biome-ignore lint/a11y/useKeyWithClickEvents: line selection is pointer-driven */}
-								<span
-									onClick={(e) => {
-										if (e.shiftKey && selectedLines) {
-											setSelectedLines({ start: selectedLines.start, end: number });
-										} else {
-											setSelectedLines({ start: number, end: number });
-										}
-									}}
-									className="shrink-0 cursor-pointer pr-3 text-right text-muted-foreground/60 select-none hover:text-foreground"
-									style={{ width: gutter, minWidth: gutter, boxSizing: "content-box", paddingLeft: "0.75rem" }}
-								>
-									{number}
-								</span>
-								<span
-									className={cn("min-w-0 flex-1 pr-4", wordWrap ? "whitespace-pre-wrap break-all" : "whitespace-pre")}
-								>
-									{lineMatches ? (
-										<HighlightedMatches
-											line={line}
-											tokens={tokens?.[i]}
-											matches={lineMatches}
-											activeMatchId={activeMatchId}
-										/>
-									) : tokens?.[i] ? (
-										<TokenLine tokens={tokens[i]} />
-									) : (
-										line || "​"
-									)}
-								</span>
-							</div>
-						);
-					})}
-				</VList>
-			</div>
-		</div>
-	);
-});
-
-function HighlightedMatches({
-	line,
-	tokens,
-	matches,
-	activeMatchId,
-}: {
-	line: string;
-	tokens?: Token[];
-	matches: FindMatch[];
-	activeMatchId?: number;
-}) {
-	if (!tokens) {
-		const parts: React.ReactNode[] = [];
-		let cursor = 0;
-		for (const m of matches) {
-			if (m.start > cursor) parts.push(line.slice(cursor, m.start));
-			parts.push(
-				<mark
-					key={m.id}
-					className={cn(
-						"rounded-[2px] text-inherit",
-						m.id === activeMatchId ? "bg-amber-500/70 text-foreground" : "bg-amber-400/35",
-					)}
-				>
-					{line.slice(m.start, m.end)}
-				</mark>,
-			);
-			cursor = m.end;
-		}
-		if (cursor < line.length) parts.push(line.slice(cursor));
-		return <>{parts}</>;
-	}
-
-	const parts: React.ReactNode[] = [];
-	let offset = 0;
-	let matchIdx = 0;
-
-	for (let ti = 0; ti < tokens.length; ti++) {
-		const token = tokens[ti]!;
-		const tokenStart = offset;
-		const tokenEnd = offset + token.content.length;
-		offset = tokenEnd;
-
-		const style: Record<string, string> = {};
-		if (token.color) style["--sdm-c"] = token.color;
-		for (const [key, value] of Object.entries(token.htmlStyle ?? {})) {
-			if (key === "color") style["--sdm-c"] = value;
-			else if (key.startsWith("--")) style[key] = value;
-			else if (key !== "background-color") style[key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
-		}
-
-		let localCursor = 0;
-		const tokenChildren: React.ReactNode[] = [];
-
-		while (matchIdx < matches.length && matches[matchIdx]!.end <= tokenStart) {
-			matchIdx++;
-		}
-
-		let scanIdx = matchIdx;
-		while (scanIdx < matches.length && matches[scanIdx]!.start < tokenEnd) {
-			const m = matches[scanIdx]!;
-			const relStart = Math.max(0, m.start - tokenStart);
-			const relEnd = Math.min(token.content.length, m.end - tokenStart);
-			if (relStart > localCursor) {
-				tokenChildren.push(token.content.slice(localCursor, relStart));
-			}
-			if (relEnd > relStart) {
-				tokenChildren.push(
-					<mark
-						key={`${ti}-${m.id}`}
-						className={cn(
-							"rounded-[2px] text-inherit",
-							m.id === activeMatchId ? "bg-amber-500/70 text-foreground" : "bg-amber-400/35",
-						)}
-					>
-						{token.content.slice(relStart, relEnd)}
-					</mark>,
-				);
-			}
-			localCursor = Math.max(localCursor, relEnd);
-			if (m.end <= tokenEnd) {
-				scanIdx++;
-			} else {
-				break;
-			}
-		}
-
-		if (localCursor < token.content.length) {
-			tokenChildren.push(token.content.slice(localCursor));
-		}
-
-		parts.push(
-			<span
-				key={ti}
-				className="text-[var(--sdm-c,inherit)] dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]"
-				style={style}
-			>
-				{tokenChildren}
-			</span>,
-		);
-	}
-
-	return <>{parts}</>;
-}
-
-function TokenLine({ tokens }: { tokens: Token[] }) {
-	if (tokens.length === 0) return "​";
-	return tokens.map((token, i) => {
-		const style: Record<string, string> = {};
-		if (token.color) style["--sdm-c"] = token.color;
-		for (const [key, value] of Object.entries(token.htmlStyle ?? {})) {
-			if (key === "color") style["--sdm-c"] = value;
-			else if (key.startsWith("--")) style[key] = value;
-			else if (key !== "background-color") style[key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
-		}
-		return (
-			<span
-				// biome-ignore lint/suspicious/noArrayIndexKey: tokens are positional
-				key={i}
-				className="text-[var(--sdm-c,inherit)] dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]"
-				style={style}
-			>
-				{token.content}
-			</span>
-		);
-	});
 }

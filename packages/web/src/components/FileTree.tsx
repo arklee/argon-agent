@@ -28,6 +28,7 @@ import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
+import { moveDrafts } from "@/stores/editor-drafts";
 import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 
 type Dir =
@@ -195,6 +196,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 				if (dest === clipboard.path) return;
 				await getClient().request("fs.rename", { from: clipboard.path, to: dest });
 				pathMoved(cwd, clipboard.path, dest);
+				moveDrafts(cwd, clipboard.path, dest);
 			} else {
 				await getClient().request("fs.copy", {
 					from: clipboard.path,
@@ -256,6 +258,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 				const to = joinPath(parentDir(modal.entry.path), name);
 				await getClient().request("fs.rename", { from: modal.entry.path, to });
 				pathMoved(cwd, modal.entry.path, to);
+				moveDrafts(cwd, modal.entry.path, to);
 				toast(t("files.renamed"));
 			} else if (modal.kind === "delete") {
 				if (useTrash) await trashLocalPath(modal.entry.path);

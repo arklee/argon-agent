@@ -1,8 +1,18 @@
-import { mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, lstat, mkdtemp, readFile, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { copyEntry, createDir, createFile, deleteEntry, downloadFile, renameEntry } from "./fs-api.ts";
+import {
+	copyEntry,
+	createDir,
+	createFile,
+	deleteEntry,
+	downloadFile,
+	readFileForDisplay,
+	renameEntry,
+	writeTextFile,
+} from "./fs-api.ts";
 
 let dir: string;
 beforeEach(async () => {
@@ -69,4 +79,73 @@ it("rejects relative paths and protects root and home", async () => {
 		await expect(deleteEntry(link)).rejects.toMatchObject({ code: "bad_request" });
 		await expect(renameEntry(link, join(dir, "target"))).rejects.toMatchObject({ code: "bad_request" });
 	}
+});
+
+it("writes text and exposes hashes only for complete text previews", async () => {
+	const file = join(dir, "text.txt");
+	await writeFile(file, "old");
+	const result = await writeTextFile(file, "hello\r\nworld\r\n");
+	const bytes = await readFile(file);
+	expect(bytes.toString()).toBe("hello\r\nworld\r\n");
+	expect(result).toEqual({
+		path: file,
+		size: bytes.length,
+		modifiedAt: (await stat(file)).mtimeMs,
+		hash: createHash("sha256").update(bytes).digest("hex"),
+	});
+	expect(await readFileForDisplay(file, undefined)).toMatchObject({ kind: "text", hash: result.hash });
+	await writeFile(file, "a".repeat(1024 * 1024 + 1));
+	expect(await readFileForDisplay(file, undefined)).toMatchObject({ kind: "text", truncated: true });
+	expect(await readFileForDisplay(file, undefined)).not.toHaveProperty("hash");
+});
+
+it("detects conflicts using hash or metadata and supports force", async () => {
+	const file = join(dir, "conflict.txt");
+	await writeFile(file, "first");
+	const baseline = await readFileForDisplay(file, undefined);
+	if (baseline.kind !== "text" || !baseline.hash) throw new Error("Expected text hash");
+	await writeFile(file, "other");
+	await utimes(file, new Date(baseline.modifiedAt), new Date(baseline.modifiedAt));
+	await expect(writeTextFile(file, "saved", baseline)).rejects.toMatchObject({ code: "conflict" });
+	await expect(writeTextFile(file, "saved", { size: 1, modifiedAt: baseline.modifiedAt })).rejects.toMatchObject({
+		code: "conflict",
+	});
+	const current = await stat(file);
+	await expect(
+		writeTextFile(file, "saved", { size: current.size, modifiedAt: current.mtimeMs - 1000 }),
+	).rejects.toMatchObject({ code: "conflict" });
+	await writeTextFile(file, "saved", baseline, true);
+	expect(await readFile(file, "utf8")).toBe("saved");
+});
+
+it("handles missing files, size limits and invalid paths", async () => {
+	const file = join(dir, "new.txt");
+	await expect(writeTextFile(file, "new")).rejects.toMatchObject({ code: "not_found" });
+	await writeTextFile(file, "new", undefined, true);
+	expect(await readFile(file, "utf8")).toBe("new");
+	await expect(writeTextFile(file, "a".repeat(1024 * 1024 + 1))).rejects.toMatchObject({ code: "bad_request" });
+	await expect(writeTextFile("relative", "text")).rejects.toMatchObject({ code: "bad_request" });
+	await expect(writeTextFile(dir, "text")).rejects.toMatchObject({ code: "bad_request" });
+});
+
+it("preserves BOM, target symlinks and file mode", async () => {
+	const file = join(dir, "target.txt");
+	await writeFile(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("old")]));
+	if (process.platform !== "win32") await chmod(file, 0o640);
+	const before = await readFileForDisplay(file, undefined);
+	expect(before).toMatchObject({
+		kind: "text",
+		text: "old",
+		hash: createHash("sha256")
+			.update(await readFile(file))
+			.digest("hex"),
+	});
+	const link = join(dir, "link.txt");
+	await symlink(file, link);
+	const result = await writeTextFile(link, "new\r\n");
+	const bytes = await readFile(file);
+	expect(bytes).toEqual(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("new\r\n")]));
+	expect(result.hash).toBe(createHash("sha256").update(bytes).digest("hex"));
+	expect((await lstat(link)).isSymbolicLink()).toBe(true);
+	if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o640);
 });

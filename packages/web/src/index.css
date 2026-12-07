@@ -553,3 +553,78 @@ body {
 	pointer-events: none;
 	color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
 }
+
+/* Syntax colors of the side panel's editor (CodeMirror classHighlighter, decisions D42). */
+.cm-editor {
+	--tok-keyword: #cf222e;
+	--tok-string: #0a3069;
+	--tok-number: #0550ae;
+	--tok-comment: #6e7781;
+	--tok-type: #953800;
+	--tok-function: #8250df;
+	--tok-property: #0550ae;
+	--tok-tag: #116329;
+	--tok-meta: #6e7781;
+	--tok-inserted: #116329;
+	--tok-deleted: #82071e;
+}
+.dark .cm-editor {
+	--tok-keyword: #ff7b72;
+	--tok-string: #a5d6ff;
+	--tok-number: #79c0ff;
+	--tok-comment: #8b949e;
+	--tok-type: #ffa657;
+	--tok-function: #d2a8ff;
+	--tok-property: #79c0ff;
+	--tok-tag: #7ee787;
+	--tok-meta: #8b949e;
+	--tok-inserted: #7ee787;
+	--tok-deleted: #ffa198;
+}
+.cm-editor :is(.tok-keyword, .tok-operator.tok-keyword) {
+	color: var(--tok-keyword);
+}
+.cm-editor :is(.tok-string, .tok-string2, .tok-url, .tok-literal) {
+	color: var(--tok-string);
+}
+.cm-editor :is(.tok-number, .tok-bool, .tok-atom) {
+	color: var(--tok-number);
+}
+.cm-editor .tok-comment {
+	color: var(--tok-comment);
+	font-style: italic;
+}
+.cm-editor :is(.tok-typeName, .tok-className, .tok-namespace) {
+	color: var(--tok-type);
+}
+.cm-editor :is(.tok-variableName.tok-definition, .tok-macroName, .tok-labelName) {
+	color: var(--tok-function);
+}
+.cm-editor .tok-propertyName {
+	color: var(--tok-property);
+}
+.cm-editor .tok-meta {
+	color: var(--tok-meta);
+}
+.cm-editor .tok-heading {
+	color: var(--tok-keyword);
+	font-weight: 600;
+}
+.cm-editor .tok-strong {
+	font-weight: 600;
+}
+.cm-editor .tok-emphasis {
+	font-style: italic;
+}
+.cm-editor .tok-link {
+	text-decoration: underline;
+}
+.cm-editor .tok-inserted {
+	color: var(--tok-inserted);
+}
+.cm-editor .tok-deleted {
+	color: var(--tok-deleted);
+}
+.cm-editor .tok-invalid {
+	color: var(--destructive);
+}
