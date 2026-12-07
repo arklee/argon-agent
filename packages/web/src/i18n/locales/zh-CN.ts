@@ -2067,6 +2067,7 @@ export const zhCN = {
 		loadFailed: "无法加载扩展界面：{{error}}",
 	},
 	review: {
+		agentEdit: "agent 的修改",
 		commit: "提交 {{hash}}",
 		commentLine: "评论第 {{line}} 行",
 		commentLineHint: "评论这一行（Shift 点击选范围，或先选中多行）",

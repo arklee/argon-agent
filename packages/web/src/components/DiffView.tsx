@@ -173,7 +173,7 @@ export function DiffView({ diff, className, review }: { diff: string; className?
 												type="button"
 												aria-label={t("review.commentLine", { line: line.lineNumber })}
 												title={t("review.commentLineHint")}
-												className="absolute inset-y-0 left-0.5 my-auto hidden size-4 items-center justify-center rounded-sm bg-primary text-primary-foreground group-hover/row:flex focus-visible:flex"
+												className="absolute inset-y-0 left-0.5 my-auto flex size-4 items-center justify-center rounded-sm bg-primary text-primary-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
 												onMouseDown={(e) => e.preventDefault()}
 												onClick={(e) => comment(i, e.shiftKey)}
 											>

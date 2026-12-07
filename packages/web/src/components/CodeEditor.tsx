@@ -34,7 +34,7 @@ import {
 	setScrollTop,
 	storeEditorState,
 } from "@/stores/editor-drafts";
-import { addComment, setEditingComment, updateComment, useReviewComments } from "@/stores/review-comments";
+import { addComment, updateComment, useReviewComments } from "@/stores/review-comments";
 
 export interface CodeEditorHandle {
 	openSearch(): void;
@@ -142,7 +142,6 @@ export const CodeEditor = forwardRef<
 		});
 		const actions: CommentActions = {
 			add: (startLine, endLine) => comment.current(startLine, endLine),
-			open: (id) => setEditingComment(id),
 			render: renderCommentWidget,
 		};
 		editor.dispatch({

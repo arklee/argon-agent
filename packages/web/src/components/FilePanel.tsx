@@ -25,6 +25,7 @@ import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
+import { ReviewCommentsTray } from "@/components/ReviewComments";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -40,6 +41,7 @@ import { formatBytes, isMarkdownPath } from "@/lib/file-links";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useSlot } from "@/slots/hooks";
 import { getClient, useApp } from "@/stores/app";
 import {
 	agentRunningIn,
@@ -92,6 +94,11 @@ function FileWorkspace({
 	const closeFile = useSidePanel((s) => s.closeFile);
 	const setEditorExpanded = useSidePanel((s) => s.setEditorExpanded);
 	const showTab = useSidePanel((s) => s.show);
+	// The comment tray lives in the side panel; while the editor is in the main area with the panel hidden it
+	// is shown here instead, so comments can still be sent.
+	const panelOpen = useSidePanel((s) => s.open);
+	const hasSidePanel = useSlot("sidePanel.tab").length > 0;
+	const panelVisible = panelOpen && hasSidePanel;
 	const file = files.find((x) => x.key === active) ?? (expanded ? files[0] : undefined);
 	// Paths of this cwd's buffers with unsaved edits, as one string so the tab row re-renders only when it changes.
 	const dirtyPaths = useEditorDrafts((s) => {
@@ -246,6 +253,7 @@ function FileWorkspace({
 				</div>
 			)}
 			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} expanded={expanded} />}
+			{expanded && !panelVisible && <ReviewCommentsTray cwd={cwd} />}
 			<Dialog open={!!closing} onOpenChange={(open) => !open && !closingBusy && setClosing(undefined)}>
 				<DialogContent showCloseButton={false}>
 					<DialogHeader>
@@ -722,8 +730,9 @@ function FilePanelContent({
 									review={{
 										cwd: sessionCwd,
 										path: diffs.length === 1 ? path : diff.path,
-										diffKey: `file:${sessionCwd}\0${path}\0${i}`,
-										label: t("files.changes"),
+										// By the diff's own path, not its index: a new tool edit can shift the list.
+										diffKey: `file:${sessionCwd}\0${path}\0${diff.path}`,
+										label: t("review.agentEdit"),
 									}}
 								/>
 							</div>

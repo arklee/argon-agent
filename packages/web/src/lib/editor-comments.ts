@@ -27,8 +27,6 @@ export interface EditorCommentSpec {
 export interface CommentActions {
 	/** Start a comment on lines `startLine`–`endLine` (1-based, inclusive). */
 	add(startLine: number, endLine: number): void;
-	/** Open an existing comment's text box. */
-	open(id: string): void;
 	/** Render the box of comment `id` into `dom`; returns the cleanup. `remeasure` after its height changes. */
 	render(dom: HTMLElement, id: string, remeasure: () => void): () => void;
 }
@@ -235,8 +233,10 @@ const commentViewport = ViewPlugin.fromClass(
 		sync() {
 			const gutterWidth = this.view.dom.querySelector(".cm-gutters")?.getBoundingClientRect().width ?? 0;
 			const commentWidth = Math.max(220, Math.floor(this.view.scrollDOM.clientWidth - gutterWidth));
-			this.view.contentDOM.style.setProperty("--cm-argon-gutter-width", `${gutterWidth}px`);
-			this.view.contentDOM.style.setProperty("--cm-argon-comment-width", `${commentWidth}px`);
+			// On the outer element: CodeMirror owns the content element's style attribute (tab-size) and
+			// watches it for mutations; the variables inherit down to the comment widgets either way.
+			this.view.dom.style.setProperty("--cm-argon-gutter-width", `${gutterWidth}px`);
+			this.view.dom.style.setProperty("--cm-argon-comment-width", `${commentWidth}px`);
 		}
 		destroy() {
 			this.observer.disconnect();

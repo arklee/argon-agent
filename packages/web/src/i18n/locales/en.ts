@@ -2117,6 +2117,7 @@ export const en = {
 		loadFailed: "Could not load the extension UI: {{error}}",
 	},
 	review: {
+		agentEdit: "the agent’s edit",
 		commit: "commit {{hash}}",
 		commentLine: "Comment on line {{line}}",
 		commentLineHint: "Comment on this line (Shift-click for a range, or select lines first)",

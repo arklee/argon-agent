@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { insertIntoComposer } from "@/lib/composer-insert";
 import { commentLines, linesText } from "@/lib/editor-comments";
-import { formatReviewComments, pathForAgent } from "@/lib/review-format";
+import { diffLineRange, formatReviewComments, pathForAgent } from "@/lib/review-format";
 import { cn } from "@/lib/utils";
 import { getDraft, getEditorState, getView } from "@/stores/editor-drafts";
 import {
@@ -72,9 +72,7 @@ export function CommentBox({ id, onLayout }: { id: string; onLayout?: () => void
 					? `L${comment.startLine}`
 					: `L${comment.startLine}–${comment.endLine}`
 				: (() => {
-						const nums = comment.rows.map((r) => r.line);
-						const first = Math.min(...nums);
-						const last = Math.max(...nums);
+						const { first, last } = diffLineRange(comment.rows);
 						return first === last ? `L${first}` : `L${first}–${last}`;
 					})();
 		return (
@@ -177,10 +175,7 @@ function location(cwd: string, comment: ReviewComment): string {
 			? `${path}:${lines.startLine}`
 			: `${path}:${lines.startLine}-${lines.endLine}`;
 	}
-	const current = comment.rows.filter((r) => r.kind !== "del").map((r) => r.line);
-	const lines = current.length ? current : comment.rows.map((r) => r.line);
-	const first = Math.min(...lines);
-	const last = Math.max(...lines);
+	const { first, last } = diffLineRange(comment.rows);
 	return `${path}:${first === last ? first : `${first}-${last}`}`;
 }
 

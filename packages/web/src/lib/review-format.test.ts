@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatReviewComments, joinPath, pathForAgent } from "@/lib/review-format";
+import { diffLineRange, formatReviewComments, joinPath, pathForAgent } from "@/lib/review-format";
 import type { ReviewComment } from "@/stores/review-comments";
 
 const strings = { header: "Review:", removedLines: (range: string) => `removed lines ${range}` };
@@ -104,5 +104,25 @@ describe("formatReviewComments", () => {
 		expect(text).toContain("`src/a.ts:3-4` (unsaved edits in editor)");
 		expect(text).toContain(`${"a".repeat(4000)}…`);
 		expect(text).not.toContain("a".repeat(4001));
+	});
+});
+
+describe("diffLineRange", () => {
+	it("prefers new-file lines over removed ones", () => {
+		expect(
+			diffLineRange([
+				{ kind: "del", line: 3, text: "" },
+				{ kind: "add", line: 9, text: "" },
+				{ kind: "ctx", line: 10, text: "" },
+			]),
+		).toEqual({ first: 9, last: 10, removed: false });
+	});
+	it("falls back to old-file lines for removed lines only", () => {
+		expect(
+			diffLineRange([
+				{ kind: "del", line: 3, text: "" },
+				{ kind: "del", line: 4, text: "" },
+			]),
+		).toEqual({ first: 3, last: 4, removed: true });
 	});
 });

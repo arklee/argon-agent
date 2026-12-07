@@ -33,11 +33,19 @@ function fenced(text: string, language: string): string {
 	return `${fence}${language}\n${body}\n${fence}`;
 }
 
-function diffLocation(rows: readonly CommentedDiffRow[]): { lines?: string; removed?: string } {
+/**
+ * The lines a diff comment is about: new-file lines when it covers any added or context row, else (removed
+ * lines only) old-file lines, with `removed` set. Shared by the message, the tray and the comment box.
+ */
+export function diffLineRange(rows: readonly CommentedDiffRow[]): { first: number; last: number; removed: boolean } {
 	const current = rows.filter((r) => r.kind !== "del").map((r) => r.line);
-	if (current.length > 0) return { lines: range(Math.min(...current), Math.max(...current)) };
-	const old = rows.map((r) => r.line);
-	return { removed: range(Math.min(...old), Math.max(...old)) };
+	const lines = current.length > 0 ? current : rows.map((r) => r.line);
+	return { first: Math.min(...lines), last: Math.max(...lines), removed: current.length === 0 };
+}
+
+function diffLocation(rows: readonly CommentedDiffRow[]): { lines?: string; removed?: string } {
+	const { first, last, removed } = diffLineRange(rows);
+	return removed ? { removed: range(first, last) } : { lines: range(first, last) };
 }
 
 export interface ReviewStrings {
