@@ -457,7 +457,7 @@ export const en = {
 		copy: "Copy",
 		copyAbsolutePath: "Copy absolute path",
 		copyContent: "Copy content",
-		copyPath: "Copy path",
+		copyFileName: "Copy file name",
 		copySuffix: "copy",
 		copyRelativePath: "Copy relative path",
 		create: "Create",

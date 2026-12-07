@@ -449,7 +449,7 @@ export const zhCN = {
 		copy: "复制",
 		copyAbsolutePath: "复制绝对路径",
 		copyContent: "复制全文",
-		copyPath: "复制路径",
+		copyFileName: "复制文件名",
 		copySuffix: "副本",
 		copyRelativePath: "复制相对路径",
 		create: "创建",

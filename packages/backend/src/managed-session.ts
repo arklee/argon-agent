@@ -72,6 +72,7 @@ import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
 import { displayHints, ExtensionRenderer } from "./extension-render.ts";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
+import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
 import { InteractionBroker } from "./interactions.ts";
 import { createLogger } from "./log.ts";
 
@@ -560,6 +561,7 @@ export class ManagedSession {
 						}),
 						...(!subagentConfig
 							? [
+									createFileLinkPromptExtension(),
 									createAskExtension(() => {
 										if (!self) throw new Error("Session not ready");
 										return self.broker;

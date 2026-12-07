@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { classifyMarkdownLink, fileLinkTarget, formatBytes, languageFor, wrapFileHref } from "./file-links";
+import {
+	classifyMarkdownLink,
+	fileLinkIconName,
+	fileLinkTarget,
+	formatBytes,
+	languageFor,
+	resolveFileLinkPaths,
+	wrapFileHref,
+} from "./file-links";
 
 describe("classifyMarkdownLink", () => {
 	it.each([
@@ -65,5 +73,80 @@ describe("file hrefs", () => {
 		expect(wrapFileHref("https://example.com")).toBeUndefined();
 		expect(wrapFileHref("javascript:alert(1)")).toBeUndefined();
 		expect(fileLinkTarget("https://example.com/?target=x")).toBeUndefined();
+	});
+});
+
+describe("fileLinkIconName", () => {
+	it.each([
+		["packages/web/src/App.tsx", "packages/web/src/App.tsx"],
+		["./docs/x.md#L10-L20", "./docs/x.md"],
+		["src/a.ts:42", "src/a.ts"],
+		["src/a.ts:42:5", "src/a.ts"],
+		["file:///tmp/a%20b.txt#L1", "/tmp/a b.txt"],
+		["file:///C:/work/a.ts", "C:/work/a.ts"],
+		["C:\\work\\a.ts:12", "C:\\work\\a.ts"],
+		["  文档/README  ", "文档/README"],
+	])("extracts icon path from %s", (target, expected) => {
+		expect(fileLinkIconName(target)).toBe(expected);
+	});
+});
+
+describe("resolveFileLinkPaths", () => {
+	it("resolves relative paths against cwd", () => {
+		expect(resolveFileLinkPaths("packages/web/src/App.tsx", "/Users/me/repo")).toEqual({
+			cleanPath: "packages/web/src/App.tsx",
+			absolutePath: "/Users/me/repo/packages/web/src/App.tsx",
+			relativePath: "packages/web/src/App.tsx",
+			fileName: "App.tsx",
+		});
+	});
+
+	it("strips ./ prefix and anchors", () => {
+		expect(resolveFileLinkPaths("./docs/x.md#L10-L20", "/Users/me/repo/")).toEqual({
+			cleanPath: "./docs/x.md",
+			absolutePath: "/Users/me/repo/docs/x.md",
+			relativePath: "docs/x.md",
+			fileName: "x.md",
+		});
+	});
+
+	it("computes relative path when absolute path is inside cwd", () => {
+		expect(resolveFileLinkPaths("/Users/me/repo/src/a.ts:42", "/Users/me/repo")).toEqual({
+			cleanPath: "/Users/me/repo/src/a.ts",
+			absolutePath: "/Users/me/repo/src/a.ts",
+			relativePath: "src/a.ts",
+			fileName: "a.ts",
+		});
+	});
+
+	it("keeps absolute path when outside cwd", () => {
+		expect(resolveFileLinkPaths("/tmp/other.txt:12:5", "/Users/me/repo")).toEqual({
+			cleanPath: "/tmp/other.txt",
+			absolutePath: "/tmp/other.txt",
+			relativePath: "/tmp/other.txt",
+			fileName: "other.txt",
+		});
+	});
+
+	it("normalizes .. segments and keeps paths outside cwd relative", () => {
+		expect(resolveFileLinkPaths("../other/b.ts#L3", "/Users/me/repo/pkg")).toEqual({
+			cleanPath: "../other/b.ts",
+			absolutePath: "/Users/me/repo/other/b.ts",
+			relativePath: "../other/b.ts",
+			fileName: "b.ts",
+		});
+	});
+
+	it("leaves ~ paths unexpanded", () => {
+		expect(resolveFileLinkPaths("~/notes/a.md", "/Users/me/repo")).toEqual({
+			cleanPath: "~/notes/a.md",
+			absolutePath: "~/notes/a.md",
+			relativePath: "~/notes/a.md",
+			fileName: "a.md",
+		});
+	});
+
+	it("decodes file URLs", () => {
+		expect(resolveFileLinkPaths("file:///Users/me/repo/a%20b.ts", "/Users/me/repo").relativePath).toBe("a b.ts");
 	});
 });

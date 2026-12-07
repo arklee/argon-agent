@@ -136,6 +136,8 @@ interface SidePanelState extends Stored {
 	setResolved(cwd: string, key: string, resolved: string): void;
 	/** Show an open file, or the file tree (undefined). */
 	setActiveFile(cwd: string, key: string | undefined): void;
+	/** Move an open file tab to another tab's position. */
+	reorderFile(cwd: string, fromKey: string, toKey: string): void;
 	setExpanded(cwd: string, path: string, expanded: boolean): void;
 	collapseAll(cwd: string): void;
 	setGitCollapsed(cwd: string, repoRoot: string, collapsed: boolean): void;
@@ -237,6 +239,18 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		},
 		setActiveFile(cwd, key) {
 			patchCwd(cwd, () => ({ active: key }));
+		},
+		reorderFile(cwd, fromKey, toKey) {
+			patchCwd(cwd, (current) => {
+				const from = current.files.findIndex((x) => x.key === fromKey);
+				const to = current.files.findIndex((x) => x.key === toKey);
+				if (from < 0 || to < 0 || from === to) return {};
+				const files = [...current.files];
+				const [moved] = files.splice(from, 1);
+				if (!moved) return {};
+				files.splice(to, 0, moved);
+				return { files };
+			});
 		},
 		setExpanded(cwd, path, expanded) {
 			patchCwd(cwd, (current) => ({

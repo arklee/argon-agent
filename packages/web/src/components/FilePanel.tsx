@@ -5,7 +5,6 @@ import {
 	Copy,
 	FileText,
 	FolderTree,
-	Link2,
 	Maximize2,
 	MessageSquarePlus,
 	Minimize2,
@@ -23,10 +22,12 @@ import { CodeEditor, type CodeEditorHandle } from "@/components/CodeEditor";
 import { ConflictDiff } from "@/components/ConflictDiff";
 import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
+import { FilePathMenuItems } from "@/components/FileLink";
 import { FileTree } from "@/components/FileTree";
 import { Markdown } from "@/components/Markdown";
 import { ReviewCommentsTray } from "@/components/ReviewComments";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
 	Dialog,
 	DialogContent,
@@ -37,7 +38,8 @@ import {
 } from "@/components/ui/dialog";
 import { createEditorState } from "@/lib/code-editor";
 import { detectEol, normalizeEol } from "@/lib/editor-text";
-import { formatBytes, isMarkdownPath } from "@/lib/file-links";
+import { setDraggedPath } from "@/lib/file-drag";
+import { formatBytes, isMarkdownPath, resolveFileLinkPaths } from "@/lib/file-links";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -92,6 +94,7 @@ function FileWorkspace({
 	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
 	const setActiveFile = useSidePanel((s) => s.setActiveFile);
 	const closeFile = useSidePanel((s) => s.closeFile);
+	const reorderFile = useSidePanel((s) => s.reorderFile);
 	const setEditorExpanded = useSidePanel((s) => s.setEditorExpanded);
 	const showTab = useSidePanel((s) => s.show);
 	// The comment tray lives in the side panel; while the editor is in the main area with the panel hidden it
@@ -111,6 +114,8 @@ function FileWorkspace({
 	const dirty = useMemo(() => new Set(dirtyPaths ? dirtyPaths.split("\0") : []), [dirtyPaths]);
 	const [closing, setClosing] = useState<OpenFile>();
 	const [closingBusy, setClosingBusy] = useState(false);
+	const [draggingKey, setDraggingKey] = useState<string>();
+	const [dragOverKey, setDragOverKey] = useState<string>();
 
 	// Buffers follow open tabs: closing the last tab of a file (or deleting it from the tree) drops its buffer.
 	useEffect(() => {
@@ -189,44 +194,87 @@ function FileWorkspace({
 						const selected = x.key === file?.key;
 						const name = basename(x.target);
 						const unsaved = !!x.resolved && dirty.has(x.resolved);
+						const { absolutePath, relativePath, fileName } = resolveFileLinkPaths(x.resolved ?? x.target, x.cwd ?? cwd);
 						return (
-							<div
-								key={x.key}
-								className={cn(
-									"group flex max-w-48 shrink-0 items-center border-r text-sm text-muted-foreground hover:text-foreground",
-									selected && "bg-muted/60 text-foreground",
-								)}
-							>
-								<button
-									type="button"
-									role="tab"
-									aria-selected={selected}
-									title={x.target}
-									onClick={() => setActiveFile(cwd, x.key)}
-									onAuxClick={(e) => {
-										if (e.button === 1) requestClose(x);
-									}}
-									className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
-								>
-									<FileIcon name={name} className="size-3.5 shrink-0" />
-									<span className="truncate">{name}</span>
-								</button>
-								<button
-									type="button"
-									aria-label={t("files.closeTab", { file: name })}
-									title={unsaved ? t("editor.unsaved") : t("files.close")}
-									onClick={() => requestClose(x)}
-									className={cn(
-										"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
-										(selected || unsaved) && "opacity-100",
-									)}
-								>
-									{unsaved && (
-										<span className="absolute inset-0 m-auto size-2 rounded-full bg-foreground/70 group-hover/close:hidden" />
-									)}
-									<X className={cn("size-3.5", unsaved && "invisible group-hover/close:visible")} />
-								</button>
-							</div>
+							<ContextMenu key={x.key}>
+								<ContextMenuTrigger asChild>
+									{/* biome-ignore lint/a11y/noStaticElementInteractions: draggable tab wrapper for reordering and composer drop */}
+									<div
+										draggable
+										onDragStart={(e) => {
+											setDraggingKey(x.key);
+											setDraggedPath(e.dataTransfer, {
+												path: absolutePath,
+												ref: relativePath,
+												name: fileName,
+												isDir: false,
+											});
+											e.dataTransfer.effectAllowed = "copyMove";
+										}}
+										onDragOver={(e) => {
+											if (!draggingKey || draggingKey === x.key) return;
+											e.preventDefault();
+											e.dataTransfer.dropEffect = "move";
+											if (dragOverKey !== x.key) setDragOverKey(x.key);
+										}}
+										onDragLeave={(e) => {
+											if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+											if (dragOverKey === x.key) setDragOverKey(undefined);
+										}}
+										onDrop={(e) => {
+											if (!draggingKey || draggingKey === x.key) return;
+											e.preventDefault();
+											reorderFile(cwd, draggingKey, x.key);
+											setDraggingKey(undefined);
+											setDragOverKey(undefined);
+										}}
+										onDragEnd={() => {
+											setDraggingKey(undefined);
+											setDragOverKey(undefined);
+										}}
+										className={cn(
+											"group flex max-w-48 shrink-0 items-center border-r text-sm text-muted-foreground hover:text-foreground",
+											selected && "bg-muted/60 text-foreground",
+											draggingKey === x.key && "opacity-50",
+											dragOverKey === x.key && "ring-1 ring-inset ring-primary/60",
+										)}
+									>
+										<button
+											type="button"
+											role="tab"
+											aria-selected={selected}
+											title={x.target}
+											onClick={() => setActiveFile(cwd, x.key)}
+											onAuxClick={(e) => {
+												if (e.button === 1) requestClose(x);
+											}}
+											className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
+										>
+											<FileIcon name={name} className="size-3.5 shrink-0" />
+											<span className="truncate">{name}</span>
+										</button>
+										<button
+											type="button"
+											aria-label={t("files.closeTab", { file: name })}
+											title={unsaved ? t("editor.unsaved") : t("files.close")}
+											onClick={() => requestClose(x)}
+											className={cn(
+												"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
+												(selected || unsaved) && "opacity-100",
+											)}
+										>
+											{unsaved && (
+												<span className="absolute inset-0 m-auto size-2 rounded-full bg-foreground/70 group-hover/close:hidden" />
+											)}
+											<X className={cn("size-3.5", unsaved && "invisible group-hover/close:visible")} />
+										</button>
+									</div>
+								</ContextMenuTrigger>
+								<ContextMenuContent>
+									<ContextMenuItem onSelect={() => requestClose(x)}>{t("files.close")}</ContextMenuItem>
+									<FilePathMenuItems target={x.resolved ?? x.target} cwd={x.cwd ?? cwd} />
+								</ContextMenuContent>
+							</ContextMenu>
 						);
 					})}
 				</div>
@@ -527,12 +575,6 @@ function FilePanelContent({
 		closeFile(sessionCwd, file.key);
 	};
 
-	const copyPath = () =>
-		navigator.clipboard.writeText(path).then(
-			() => toast(t("files.pathCopied")),
-			() => toast.error(t("chat.copyFailed")),
-		);
-
 	const currentText = () => (key ? getEditorState(key)?.doc.toString() : undefined) ?? content?.text;
 
 	const copyContent = () => {
@@ -627,15 +669,6 @@ function FilePanelContent({
 						<Copy />
 					</Button>
 				)}
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					aria-label={t("files.copyPath")}
-					title={t("files.copyPath")}
-					onClick={copyPath}
-				>
-					<Link2 />
-				</Button>
 				<Button
 					variant="ghost"
 					size="icon-xs"

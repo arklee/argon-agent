@@ -63,3 +63,20 @@ it("keeps main-area editor mutually exclusive with tree and collapses when last 
 	store.closeFile(cwd, key);
 	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
 });
+
+it("reorders open file tabs", () => {
+	const store = useSidePanel.getState();
+	store.openFile(cwd, { target: "a.ts", cwd });
+	store.openFile(cwd, { target: "b.ts", cwd });
+	store.openFile(cwd, { target: "c.ts", cwd });
+	const [a, b, c] = files();
+
+	store.reorderFile(cwd, a!.key, c!.key);
+	expect(files().map((f) => f.target)).toEqual(["b.ts", "c.ts", "a.ts"]);
+
+	store.reorderFile(cwd, c!.key, b!.key);
+	expect(files().map((f) => f.target)).toEqual(["c.ts", "b.ts", "a.ts"]);
+
+	store.reorderFile(cwd, a!.key, "missing");
+	expect(files().map((f) => f.target)).toEqual(["c.ts", "b.ts", "a.ts"]);
+});

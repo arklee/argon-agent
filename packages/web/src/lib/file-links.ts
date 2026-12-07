@@ -100,6 +100,73 @@ export function fileLinkTarget(href: string): string | undefined {
 	return href.startsWith(FILE_LINK_PREFIX) ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : undefined;
 }
 
+/** Strips `file://`, `#...` anchors, and trailing `:line[:col]` so `FileIcon` can resolve the extension. */
+export function fileLinkIconName(target: string): string {
+	let path = target.trim();
+	const isFileUrl = /^file:\/\//i.test(path);
+	if (isFileUrl) path = path.slice("file://".length);
+	const hash = path.indexOf("#");
+	if (hash !== -1) path = path.slice(0, hash);
+	path = path.replace(/:\d+(?::\d+)?$/, "");
+	if (isFileUrl) {
+		try {
+			path = decodeURIComponent(path);
+		} catch {
+			// Malformed escapes: keep the raw path.
+		}
+		// file:///C:/x → C:/x
+		if (/^\/[a-zA-Z]:[\\/]/.test(path)) path = path.slice(1);
+	}
+	return path;
+}
+
+/** Collapses `.` and `..` segments, keeping the root (`/`, `C:\`) and the original separator. */
+function normalizeSegments(path: string, sep: string): string {
+	const root = /^(?:[a-zA-Z]:[\\/]|[\\/])/.exec(path)?.[0] ?? "";
+	const out: string[] = [];
+	for (const part of path.slice(root.length).split(/[\\/]+/)) {
+		if (!part || part === ".") continue;
+		if (part === ".." && out.length && out[out.length - 1] !== "..") out.pop();
+		else if (part !== ".." || !root) out.push(part);
+	}
+	return root + out.join(sep);
+}
+
+export interface ResolvedFileLinkPaths {
+	cleanPath: string;
+	absolutePath: string;
+	relativePath: string;
+	fileName: string;
+}
+
+/** Resolves clean, absolute, relative paths and file name from a Markdown file link target and optional session `cwd`. */
+export function resolveFileLinkPaths(target: string, cwd?: string): ResolvedFileLinkPaths {
+	const cleanPath = fileLinkIconName(target);
+	// `~/…` belongs to the backend machine's home; the client can't expand it, so it stays as written.
+	const isHome = cleanPath === "~" || /^~[\\/]/.test(cleanPath);
+	const isAbsolute = isHome || cleanPath.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(cleanPath);
+	const cwdSep = cwd?.includes("\\") && !cwd.includes("/") ? "\\" : "/";
+	const normalizedCwd = cwd ? normalizeSegments(cwd, cwdSep) : undefined;
+
+	let absolutePath = isHome ? cleanPath : normalizeSegments(cleanPath, cwdSep);
+	if (!isAbsolute && normalizedCwd) {
+		absolutePath = normalizeSegments(`${normalizedCwd}${cwdSep}${cleanPath}`, cwdSep);
+	}
+
+	let relativePath = isAbsolute ? absolutePath : normalizeSegments(cleanPath, cwdSep);
+	if (normalizedCwd && !isHome) {
+		const base = normalizedCwd.replace(/[\\/]+$/, "");
+		if (absolutePath.startsWith(`${base}/`) || absolutePath.startsWith(`${base}\\`)) {
+			relativePath = absolutePath.slice(base.length + 1);
+		}
+	}
+
+	const lastSegment = cleanPath.split(/[/\\]/).pop();
+	const fileName = lastSegment || cleanPath;
+
+	return { cleanPath, absolutePath, relativePath, fileName };
+}
+
 interface HastNode {
 	type: string;
 	tagName?: string;

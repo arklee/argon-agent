@@ -12,6 +12,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+	--color-file-link: var(--file-link);
 	--font-heading: var(--font-sans);
 	/* Font roles come from the font preferences (lib/fonts.ts). */
 	--font-sans: var(--ui-font);
@@ -67,6 +68,7 @@
 	--popover-foreground: oklch(0.145 0 0);
 	--primary: oklch(0.205 0 0);
 	--primary-foreground: oklch(0.985 0 0);
+	--file-link: oklch(0.49 0.1 250);
 	--secondary: oklch(0.955 0 0);
 	--secondary-foreground: oklch(0.205 0 0);
 	--muted: oklch(0.955 0 0);
@@ -102,6 +104,7 @@
 	--popover-foreground: oklch(0.93 0 0);
 	--primary: oklch(0.922 0 0);
 	--primary-foreground: oklch(0.205 0 0);
+	--file-link: oklch(0.72 0.08 252);
 	--secondary: oklch(0.275 0 0);
 	--secondary-foreground: oklch(0.93 0 0);
 	--muted: oklch(0.275 0 0);

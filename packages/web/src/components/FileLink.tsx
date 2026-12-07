@@ -2,9 +2,22 @@ import type { FileDiff } from "@argon/shared";
 import { FileSearch } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { addPathToComposer } from "@/lib/composer-insert";
+import { fileLinkIconName, resolveFileLinkPaths } from "@/lib/file-links";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
+import { useDesktop } from "@/stores/desktop";
 import { useSidePanel } from "@/stores/side-panel";
 
 /** Open `target` (a path as a tool or model wrote it) in the active session's file panel. */
@@ -72,5 +85,81 @@ export function OpenFileButton({
 		>
 			<FileSearch />
 		</Button>
+	);
+}
+
+/**
+ * Shared context-menu items for a single file: add to chat, copy paths / name, and (local desktop only) open in
+ * the system app or reveal it. Callers put their own leading items (Open, Close) before these.
+ */
+export function FilePathMenuItems({ target, cwd }: { target: string; cwd?: string }) {
+	const { t } = useTranslation();
+	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
+	const openLocalPath = useDesktop((s) => s.openLocalPath);
+	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
+	const { absolutePath, relativePath, fileName } = resolveFileLinkPaths(target, cwd);
+
+	const copy = (text: string) =>
+		navigator.clipboard.writeText(text).then(
+			() => toast(t("files.pathCopied")),
+			() => toast.error(t("chat.copyFailed")),
+		);
+	const addToChat = () => {
+		if (!addPathToComposer({ path: absolutePath, ref: relativePath, name: fileName, isDir: false }))
+			toast(t("files.noComposer"));
+	};
+
+	return (
+		<>
+			<ContextMenuItem onSelect={addToChat}>{t("files.addToChat")}</ContextMenuItem>
+			<ContextMenuSeparator />
+			<ContextMenuItem onSelect={() => copy(absolutePath)}>{t("files.copyAbsolutePath")}</ContextMenuItem>
+			<ContextMenuItem onSelect={() => copy(relativePath)}>{t("files.copyRelativePath")}</ContextMenuItem>
+			<ContextMenuItem onSelect={() => copy(fileName)}>{t("files.copyFileName")}</ContextMenuItem>
+			{isLocalDesktop && !absolutePath.startsWith("~") && (
+				<>
+					<ContextMenuSeparator />
+					<ContextMenuItem onSelect={() => void openLocalPath(absolutePath)}>{t("files.openInSystem")}</ContextMenuItem>
+					<ContextMenuItem onSelect={() => void revealLocalPath(absolutePath)}>
+						{t("files.revealInExplorer")}
+					</ContextMenuItem>
+				</>
+			)}
+		</>
+	);
+}
+
+/** Inline file link in Markdown replies: opens on click, shows the path in a tooltip, and offers a context menu. */
+export function MarkdownFileLink({ target, cwd, children }: { target: string; cwd?: string; children?: ReactNode }) {
+	const { t } = useTranslation();
+	const activeCwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
+	const effectiveCwd = cwd ?? activeCwd;
+	const iconName = fileLinkIconName(target);
+
+	return (
+		<ContextMenu>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<ContextMenuTrigger asChild>
+						<button
+							type="button"
+							data-streamdown="link"
+							onClick={() => openFileInPanel(target, { cwd })}
+							className="wrap-anywhere -mx-0.5 appearance-none rounded px-1 text-start font-normal text-file-link transition-colors hover:bg-muted dark:hover:bg-white/10"
+						>
+							<FileIcon name={iconName} className="mr-1 inline-block size-3.5 shrink-0 align-[-0.18em]" />
+							{children}
+						</button>
+					</ContextMenuTrigger>
+				</TooltipTrigger>
+				<TooltipContent className="max-w-md break-all border border-border bg-popover font-mono text-popover-foreground shadow-md [&>svg]:bg-popover [&>svg]:fill-popover">
+					{target}
+				</TooltipContent>
+			</Tooltip>
+			<ContextMenuContent>
+				<ContextMenuItem onSelect={() => openFileInPanel(target, { cwd })}>{t("files.open")}</ContextMenuItem>
+				<FilePathMenuItems target={target} cwd={effectiveCwd} />
+			</ContextMenuContent>
+		</ContextMenu>
 	);
 }

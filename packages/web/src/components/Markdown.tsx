@@ -12,7 +12,7 @@ import {
 	parseMarkdownIntoBlocks,
 	Streamdown,
 } from "streamdown";
-import { openFileInPanel } from "@/components/FileLink";
+import { MarkdownFileLink } from "@/components/FileLink";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { t } from "@/i18n";
 import { fileLinkTarget, rehypeFileLinks } from "@/lib/file-links";
@@ -80,15 +80,9 @@ function linkComponents(cwd: string | undefined, remoteName: string | undefined)
 				return DefaultLink ? <DefaultLink {...props} /> : <a {...props} />;
 			}
 			return (
-				<button
-					type="button"
-					data-streamdown="link"
-					title={target}
-					onClick={() => openFileInPanel(target, { cwd })}
-					className="wrap-anywhere appearance-none text-start font-medium text-primary underline"
-				>
+				<MarkdownFileLink target={target} cwd={cwd}>
 					{props.children}
-				</button>
+				</MarkdownFileLink>
 			);
 		},
 	};
