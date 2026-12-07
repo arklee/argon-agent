@@ -27,12 +27,20 @@ import { toast } from "sonner";
 import { type DiffReview, DiffView, diffStats } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { basename, relativeTime } from "@/lib/format";
 import { commitFileInfo, type RefBadge, refBadges, remoteNames, splitPath } from "@/lib/git-display";
 import { joinPath } from "@/lib/review-format";
 import { unifiedToDisplay } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
+import { useDesktop } from "@/stores/desktop";
 import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 
 /** While the tab is shown, re-read status this often too: fs.watch misses edits made outside git and turns. */
@@ -43,6 +51,102 @@ type Load<T> = { status: "loading"; value?: T } | { status: "ready"; value: T } 
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function copyToClipboard(text: string, successMessage: string, failMessage: string): void {
+	navigator.clipboard.writeText(text).then(
+		() => toast(successMessage),
+		() => toast.error(failMessage),
+	);
+}
+
+function commitMessage(commit: GitCommit): string {
+	return commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject;
+}
+
+async function openWorkspaceFile(
+	cwd: string,
+	repoRoot: string,
+	repoPath: string,
+	verifyExists: boolean,
+	openFile: ReturnType<typeof useSidePanel.getState>["openFile"],
+	t: (key: string, options?: Record<string, unknown>) => string,
+): Promise<void> {
+	if (!verifyExists) {
+		openFile(cwd, { target: repoPath, cwd: repoRoot });
+		return;
+	}
+	try {
+		await getClient().request("fs.readFile", { target: repoPath, cwd: repoRoot });
+		openFile(cwd, { target: repoPath, cwd: repoRoot });
+	} catch (error) {
+		if (error instanceof AgentClientError && error.code === "not_found") {
+			toast.error(t("git.fileNotInWorkspace"));
+		} else {
+			toast.error(t("files.error", { error: errorText(error) }));
+		}
+	}
+}
+
+function useDesktopActions() {
+	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
+	const openLocalPath = useDesktop((s) => s.openLocalPath);
+	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
+	return { isLocalDesktop, openLocalPath, revealLocalPath };
+}
+
+function RepoHeaderMenu({
+	repoRoot,
+	status,
+	onRefresh,
+}: {
+	repoRoot: string;
+	status?: GitStatus;
+	onRefresh: () => void;
+}) {
+	const { t } = useTranslation();
+	const { isLocalDesktop, revealLocalPath } = useDesktopActions();
+	const branchOrHead = status?.branch ?? status?.head;
+	return (
+		<ContextMenuContent>
+			{branchOrHead && (
+				<ContextMenuItem onSelect={() => copyToClipboard(branchOrHead, t("git.copiedBranch"), t("chat.copyFailed"))}>
+					{t("git.copyBranchName")}
+				</ContextMenuItem>
+			)}
+			<ContextMenuItem onSelect={() => copyToClipboard(repoRoot, t("files.pathCopied"), t("chat.copyFailed"))}>
+				{t("git.copyRepoPath")}
+			</ContextMenuItem>
+			<ContextMenuItem onSelect={onRefresh}>{t("files.refresh")}</ContextMenuItem>
+			{isLocalDesktop && (
+				<>
+					<ContextMenuSeparator />
+					<ContextMenuItem onSelect={() => void revealLocalPath(repoRoot)}>
+						{t("files.revealInExplorer")}
+					</ContextMenuItem>
+				</>
+			)}
+		</ContextMenuContent>
+	);
+}
+
+function CommitCopyItems({ commit }: { commit: GitCommit }) {
+	const { t } = useTranslation();
+	return (
+		<>
+			<ContextMenuItem onSelect={() => copyToClipboard(commit.hash, t("git.copiedHash"), t("chat.copyFailed"))}>
+				{t("git.copyCommitHash")}
+			</ContextMenuItem>
+			<ContextMenuItem onSelect={() => copyToClipboard(commit.shortHash, t("git.copiedHash"), t("chat.copyFailed"))}>
+				{t("git.copyShortHash")}
+			</ContextMenuItem>
+			<ContextMenuItem
+				onSelect={() => copyToClipboard(commitMessage(commit), t("git.copiedMessage"), t("chat.copyFailed"))}
+			>
+				{t("git.copyCommitMessage")}
+			</ContextMenuItem>
+		</>
+	);
 }
 
 /** Re-runs `refresh` when the backend reports a change in `repoRoot`, and every POLL_MS while the page is visible. */
@@ -155,6 +259,8 @@ export function GitTab({ cwd }: { cwd: string }) {
 				key={fileHistory.nonce}
 				cwd={cwd}
 				filePath={fileHistory.path}
+				initialRepoRoot={fileHistory.repoRoot}
+				initialRepoPath={fileHistory.repoPath}
 				onBack={() => clearFileHistory(cwd)}
 			/>
 		);
@@ -222,9 +328,11 @@ interface RepoRuntime {
 
 function RepoStatusWatcher({
 	repoRoot,
+	refreshKey,
 	onUpdate,
 }: {
 	repoRoot: string;
+	refreshKey: number;
 	onUpdate: (repoRoot: string, next: RepoRuntime) => void;
 }) {
 	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
@@ -239,9 +347,10 @@ function RepoStatusWatcher({
 		setLogVersion((v) => v + 1);
 	}, [repoRoot]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey triggers manual refresh
 	useEffect(() => {
 		void refresh();
-	}, [refresh]);
+	}, [refresh, refreshKey]);
 	useGitRefresh(repoRoot, refresh);
 
 	useEffect(() => {
@@ -269,9 +378,14 @@ function MultiRepoView({
 	const [historyOpen, setHistoryOpen] = useState(true);
 	const [historyRepos, setHistoryRepos] = useState<Record<string, boolean>>({});
 	const [repoStates, setRepoStates] = useState<Record<string, RepoRuntime>>({});
+	const [refreshKeys, setRefreshKeys] = useState<Record<string, number>>({});
 
 	const handleUpdate = useCallback((repoRoot: string, next: RepoRuntime) => {
 		setRepoStates((prev) => ({ ...prev, [repoRoot]: next }));
+	}, []);
+
+	const refreshRepo = useCallback((repoRoot: string) => {
+		setRefreshKeys((prev) => ({ ...prev, [repoRoot]: (prev[repoRoot] ?? 0) + 1 }));
 	}, []);
 
 	const totalChanges = useMemo(
@@ -286,7 +400,12 @@ function MultiRepoView({
 	return (
 		<div className="pb-2">
 			{repositories.map((repo) => (
-				<RepoStatusWatcher key={repo.root} repoRoot={repo.root} onUpdate={handleUpdate} />
+				<RepoStatusWatcher
+					key={repo.root}
+					repoRoot={repo.root}
+					refreshKey={refreshKeys[repo.root] ?? 0}
+					onUpdate={handleUpdate}
+				/>
 			))}
 			<div>
 				<SectionHeader
@@ -303,31 +422,39 @@ function MultiRepoView({
 						const open = !gitCollapsed.includes(repo.root);
 						return (
 							<div key={repo.root} className="border-b border-border/50 last:border-b-0">
-								<button
-									type="button"
-									aria-expanded={open}
-									onClick={() => setGitCollapsed(cwd, repo.root, open)}
-									className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted"
-									title={repo.root}
-								>
-									<ChevronRight
-										className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-									/>
-									<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
-									{value && <BranchSummary status={value} compact />}
-									{value && value.files.length > 0 && (
-										<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-											{value.files.length}
-										</span>
-									)}
-								</button>
+								<ContextMenu>
+									<ContextMenuTrigger asChild>
+										<button
+											type="button"
+											aria-expanded={open}
+											onClick={() => setGitCollapsed(cwd, repo.root, open)}
+											className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
+											title={repo.root}
+										>
+											<ChevronRight
+												className={cn(
+													"size-3.5 shrink-0 text-muted-foreground transition-transform",
+													open && "rotate-90",
+												)}
+											/>
+											<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+											{value && <BranchSummary status={value} compact />}
+											{value && value.files.length > 0 && (
+												<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+													{value.files.length}
+												</span>
+											)}
+										</button>
+									</ContextMenuTrigger>
+									<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => refreshRepo(repo.root)} />
+								</ContextMenu>
 								{open &&
 									(state.status === "error" ? (
 										<Note tone="error">{state.message}</Note>
 									) : !value ? (
 										<Note>{t("common.loading")}</Note>
 									) : (
-										<Changes status={value} lastKey={lastKey} onSelect={onSelect} hideHeader />
+										<Changes cwd={cwd} status={value} lastKey={lastKey} onSelect={onSelect} hideHeader />
 									))}
 							</div>
 						);
@@ -348,21 +475,30 @@ function MultiRepoView({
 						const open = Boolean(historyRepos[repo.root]);
 						return (
 							<div key={repo.root}>
-								<button
-									type="button"
-									aria-expanded={open}
-									onClick={() => setHistoryRepos((prev) => ({ ...prev, [repo.root]: !open }))}
-									className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted"
-									title={repo.root}
-								>
-									<ChevronRight
-										className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-									/>
-									<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
-									{value && <BranchSummary status={value} compact />}
-								</button>
+								<ContextMenu>
+									<ContextMenuTrigger asChild>
+										<button
+											type="button"
+											aria-expanded={open}
+											onClick={() => setHistoryRepos((prev) => ({ ...prev, [repo.root]: !open }))}
+											className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
+											title={repo.root}
+										>
+											<ChevronRight
+												className={cn(
+													"size-3.5 shrink-0 text-muted-foreground transition-transform",
+													open && "rotate-90",
+												)}
+											/>
+											<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+											{value && <BranchSummary status={value} compact />}
+										</button>
+									</ContextMenuTrigger>
+									<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => refreshRepo(repo.root)} />
+								</ContextMenu>
 								{open && (
 									<RecentCommits
+										cwd={cwd}
 										repoRoot={repo.root}
 										upstream={value?.upstream}
 										version={runtime?.logVersion ?? 0}
@@ -421,29 +557,39 @@ function RepositorySection({
 	return (
 		<section className={cn(!single && "border-b")}>
 			{single ? (
-				<div className="flex h-8 items-center gap-2 border-b pr-1.5 pl-3">
-					{value ? <BranchSummary status={value} /> : <span className="flex-1" />}
-					{actions}
-				</div>
+				<ContextMenu>
+					<ContextMenuTrigger asChild>
+						<div className="flex h-8 items-center gap-2 border-b pr-1.5 pl-3 data-[state=open]:bg-muted">
+							{value ? <BranchSummary status={value} /> : <span className="flex-1" />}
+							{actions}
+						</div>
+					</ContextMenuTrigger>
+					<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => void refresh()} />
+				</ContextMenu>
 			) : (
-				<button
-					type="button"
-					aria-expanded={open}
-					onClick={() => setGitCollapsed(cwd, repo.root, open)}
-					className="flex h-8 w-full items-center gap-1.5 px-2 text-left text-sm hover:bg-muted"
-					title={repo.root}
-				>
-					<ChevronRight
-						className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-					/>
-					<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
-					{value && <BranchSummary status={value} compact />}
-					{value && value.files.length > 0 && (
-						<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-							{value.files.length}
-						</span>
-					)}
-				</button>
+				<ContextMenu>
+					<ContextMenuTrigger asChild>
+						<button
+							type="button"
+							aria-expanded={open}
+							onClick={() => setGitCollapsed(cwd, repo.root, open)}
+							className="flex h-8 w-full items-center gap-1.5 px-2 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
+							title={repo.root}
+						>
+							<ChevronRight
+								className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+							/>
+							<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+							{value && <BranchSummary status={value} compact />}
+							{value && value.files.length > 0 && (
+								<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
+									{value.files.length}
+								</span>
+							)}
+						</button>
+					</ContextMenuTrigger>
+					<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => void refresh()} />
+				</ContextMenu>
 			)}
 			{open &&
 				(status.status === "error" ? (
@@ -452,8 +598,9 @@ function RepositorySection({
 					<Note>{t("common.loading")}</Note>
 				) : (
 					<div className="pb-2">
-						<Changes status={value} lastKey={lastKey} onSelect={onSelect} />
+						<Changes cwd={cwd} status={value} lastKey={lastKey} onSelect={onSelect} />
 						<RecentCommits
+							cwd={cwd}
 							repoRoot={repo.root}
 							upstream={value.upstream}
 							version={logVersion}
@@ -549,17 +696,22 @@ function groups(files: GitFileStatus[]): Group[] {
 }
 
 function Changes({
+	cwd,
 	status,
 	lastKey,
 	onSelect,
 	hideHeader,
 }: {
+	cwd: string;
 	status: GitStatus;
 	lastKey?: string;
 	onSelect: Select;
 	hideHeader?: boolean;
 }) {
 	const { t } = useTranslation();
+	const openFile = useSidePanel((s) => s.openFile);
+	const openFileHistory = useSidePanel((s) => s.openFileHistory);
+	const { isLocalDesktop, openLocalPath, revealLocalPath } = useDesktopActions();
 	const [open, setOpen] = useState(true);
 	const list = useMemo(() => groups(status.files), [status.files]);
 	// One flat list, so the detail view can step through every change of the repository.
@@ -613,6 +765,68 @@ function Changes({
 												active={target.key === lastKey}
 												indent="pl-7"
 												onSelect={() => onSelect(targets, index)}
+												menu={
+													<ContextMenuContent>
+														<ContextMenuItem onSelect={() => onSelect(targets, index)}>
+															{t("git.openDiff")}
+														</ContextMenuItem>
+														{target.kind !== "deleted" && (
+															<ContextMenuItem
+																onSelect={() =>
+																	void openWorkspaceFile(cwd, target.repoRoot, target.file.path, false, openFile, t)
+																}
+															>
+																{t("files.open")}
+															</ContextMenuItem>
+														)}
+														{target.group !== "untracked" && (
+															<ContextMenuItem
+																onSelect={() =>
+																	openFileHistory(cwd, joinPath(target.repoRoot, target.file.path), {
+																		repoRoot: target.repoRoot,
+																		repoPath: target.file.path,
+																	})
+																}
+															>
+																{t("files.viewGitHistory")}
+															</ContextMenuItem>
+														)}
+														<ContextMenuSeparator />
+														<ContextMenuItem
+															onSelect={() =>
+																copyToClipboard(target.file.path, t("files.pathCopied"), t("chat.copyFailed"))
+															}
+														>
+															{t("files.copyRelativePath")}
+														</ContextMenuItem>
+														<ContextMenuItem
+															onSelect={() =>
+																copyToClipboard(
+																	joinPath(target.repoRoot, target.file.path),
+																	t("files.pathCopied"),
+																	t("chat.copyFailed"),
+																)
+															}
+														>
+															{t("files.copyAbsolutePath")}
+														</ContextMenuItem>
+														{isLocalDesktop && target.kind !== "deleted" && (
+															<>
+																<ContextMenuSeparator />
+																<ContextMenuItem
+																	onSelect={() => void openLocalPath(joinPath(target.repoRoot, target.file.path))}
+																>
+																	{t("files.openInSystem")}
+																</ContextMenuItem>
+																<ContextMenuItem
+																	onSelect={() => void revealLocalPath(joinPath(target.repoRoot, target.file.path))}
+																>
+																	{t("files.revealInExplorer")}
+																</ContextMenuItem>
+															</>
+														)}
+													</ContextMenuContent>
+												}
 											/>
 										),
 								)}
@@ -668,6 +882,7 @@ function FileRow({
 	active,
 	indent,
 	onSelect,
+	menu,
 }: {
 	path: string;
 	origPath?: string;
@@ -677,15 +892,16 @@ function FileRow({
 	active?: boolean;
 	indent: string;
 	onSelect: () => void;
+	menu?: ReactNode;
 }) {
 	const [name, dir] = splitPath(path);
-	return (
+	const row = (
 		<button
 			type="button"
 			onClick={onSelect}
 			title={origPath ? `${origPath} → ${path}` : path}
 			className={cn(
-				"flex h-6 w-full items-center gap-1.5 pr-3 text-left text-sm hover:bg-muted",
+				"flex h-6 w-full items-center gap-1.5 pr-3 text-left text-sm hover:bg-muted data-[state=open]:bg-muted",
 				indent,
 				active && "bg-muted/70",
 			)}
@@ -707,6 +923,13 @@ function FileRow({
 			<KindLetter kind={kind} conflicted={conflicted} />
 		</button>
 	);
+	if (!menu) return row;
+	return (
+		<ContextMenu>
+			<ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+			{menu}
+		</ContextMenu>
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -714,6 +937,7 @@ function FileRow({
 // ---------------------------------------------------------------------------
 
 function RecentCommits({
+	cwd,
 	repoRoot,
 	upstream,
 	version,
@@ -721,6 +945,7 @@ function RecentCommits({
 	onSelect,
 	hideHeader,
 }: {
+	cwd: string;
 	repoRoot: string;
 	upstream?: string;
 	version: number;
@@ -801,6 +1026,7 @@ function RecentCommits({
 							{commits.map((commit, i) => (
 								<CommitRow
 									key={commit.hash}
+									cwd={cwd}
 									repoRoot={repoRoot}
 									commit={commit}
 									badges={refBadges(commit.refs, remotes)}
@@ -828,6 +1054,7 @@ function RecentCommits({
 const LANE = "left-[0.9375rem]";
 
 function CommitRow({
+	cwd,
 	repoRoot,
 	commit,
 	badges,
@@ -836,6 +1063,7 @@ function CommitRow({
 	lastKey,
 	onSelect,
 }: {
+	cwd: string;
 	repoRoot: string;
 	commit: GitCommit;
 	badges: RefBadge[];
@@ -862,38 +1090,58 @@ function CommitRow({
 					className={cn("absolute w-px bg-sky-500/50", LANE, first ? "top-3.5" : "top-0", last ? "h-3.5" : "bottom-0")}
 				/>
 			)}
-			<button
-				type="button"
-				disabled={!supported}
-				aria-expanded={supported ? expanded : undefined}
-				onClick={() => setExpanded(!expanded)}
-				className="relative flex h-7 w-full items-center gap-2 pr-3 pl-7 text-left text-sm enabled:hover:bg-muted"
-				title={`${commit.subject}\n\n${commit.shortHash} · ${commit.authorName} · ${date}`}
-			>
-				<span
-					aria-hidden
-					className={cn(
-						"absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-sky-500",
-						LANE,
-						head ? "bg-sky-500" : "bg-background",
-					)}
-				/>
-				<span className={cn("min-w-0 flex-1 truncate", head && "font-medium")}>{commit.subject}</span>
-				{shown.map((badge) => (
-					<RefPill key={badgeKey(badge)} badge={badge} />
-				))}
-				{hidden.length > 0 && (
-					<span
-						className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground"
-						title={hidden.map(badgeKey).join("\n")}
+			<ContextMenu>
+				<ContextMenuTrigger asChild>
+					<button
+						type="button"
+						aria-disabled={!supported}
+						aria-expanded={supported ? expanded : undefined}
+						onClick={() => supported && setExpanded(!expanded)}
+						className={cn(
+							"relative flex h-7 w-full items-center gap-2 pr-3 pl-7 text-left text-sm data-[state=open]:bg-muted",
+							supported && "hover:bg-muted",
+						)}
+						title={`${commit.subject}\n\n${commit.shortHash} · ${commit.authorName} · ${date}`}
 					>
-						+{hidden.length}
-					</span>
-				)}
-				<span className="shrink-0 text-xs text-muted-foreground tabular-nums">{relativeTime(commit.authoredAt)}</span>
-			</button>
+						<span
+							aria-hidden
+							className={cn(
+								"absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-sky-500",
+								LANE,
+								head ? "bg-sky-500" : "bg-background",
+							)}
+						/>
+						<span className={cn("min-w-0 flex-1 truncate", head && "font-medium")}>{commit.subject}</span>
+						{shown.map((badge) => (
+							<RefPill key={badgeKey(badge)} badge={badge} />
+						))}
+						{hidden.length > 0 && (
+							<span
+								className="shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground"
+								title={hidden.map(badgeKey).join("\n")}
+							>
+								+{hidden.length}
+							</span>
+						)}
+						<span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+							{relativeTime(commit.authoredAt)}
+						</span>
+					</button>
+				</ContextMenuTrigger>
+				<ContextMenuContent>
+					{supported && (
+						<>
+							<ContextMenuItem onSelect={() => setExpanded(!expanded)}>
+								{expanded ? t("git.collapseCommit") : t("git.expandCommit")}
+							</ContextMenuItem>
+							<ContextMenuSeparator />
+						</>
+					)}
+					<CommitCopyItems commit={commit} />
+				</ContextMenuContent>
+			</ContextMenu>
 			{expanded && supported && (
-				<CommitFiles repoRoot={repoRoot} commit={commit} lastKey={lastKey} onSelect={onSelect} />
+				<CommitFiles cwd={cwd} repoRoot={repoRoot} commit={commit} lastKey={lastKey} onSelect={onSelect} />
 			)}
 			{expanded && !supported && <Note>{t("git.noDiff")}</Note>}
 		</li>
@@ -929,17 +1177,22 @@ function RefPill({ badge }: { badge: RefBadge }) {
 }
 
 function CommitFiles({
+	cwd,
 	repoRoot,
 	commit,
 	lastKey,
 	onSelect,
 }: {
+	cwd: string;
 	repoRoot: string;
 	commit: GitCommit;
 	lastKey?: string;
 	onSelect: Select;
 }) {
 	const { t } = useTranslation();
+	const openFile = useSidePanel((s) => s.openFile);
+	const openFileHistory = useSidePanel((s) => s.openFileHistory);
+	const { isLocalDesktop, revealLocalPath } = useDesktopActions();
 	const [result, setResult] = useState<Load<MethodResult<"git.commitDiff">>>({ status: "loading" });
 	const [attempt, retry] = useState(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the same immutable commit
@@ -1013,6 +1266,55 @@ function CommitFiles({
 									active={target.key === lastKey}
 									indent="pl-10"
 									onSelect={() => onSelect(targets, index)}
+									menu={
+										<ContextMenuContent>
+											<ContextMenuItem onSelect={() => onSelect(targets, index)}>{t("git.openDiff")}</ContextMenuItem>
+											<ContextMenuItem
+												onSelect={() =>
+													void openWorkspaceFile(cwd, target.repoRoot, target.diff.path, true, openFile, t)
+												}
+											>
+												{t("git.openCurrentFile")}
+											</ContextMenuItem>
+											<ContextMenuItem
+												onSelect={() =>
+													openFileHistory(cwd, joinPath(target.repoRoot, target.diff.path), {
+														repoRoot: target.repoRoot,
+														repoPath: target.diff.path,
+													})
+												}
+											>
+												{t("files.viewGitHistory")}
+											</ContextMenuItem>
+											<ContextMenuSeparator />
+											<ContextMenuItem
+												onSelect={() => copyToClipboard(target.diff.path, t("files.pathCopied"), t("chat.copyFailed"))}
+											>
+												{t("files.copyRelativePath")}
+											</ContextMenuItem>
+											<ContextMenuItem
+												onSelect={() =>
+													copyToClipboard(
+														joinPath(target.repoRoot, target.diff.path),
+														t("files.pathCopied"),
+														t("chat.copyFailed"),
+													)
+												}
+											>
+												{t("files.copyAbsolutePath")}
+											</ContextMenuItem>
+											{isLocalDesktop && (
+												<>
+													<ContextMenuSeparator />
+													<ContextMenuItem
+														onSelect={() => void revealLocalPath(joinPath(target.repoRoot, target.diff.path))}
+													>
+														{t("files.revealInExplorer")}
+													</ContextMenuItem>
+												</>
+											)}
+										</ContextMenuContent>
+									}
 								/>
 							),
 					)}
@@ -1228,9 +1530,21 @@ function relativeToRepo(repoRoot: string, filePath: string): string {
 	return basename(filePath);
 }
 
-function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: string; onBack: () => void }) {
+function FileHistoryView({
+	cwd,
+	filePath,
+	initialRepoRoot,
+	initialRepoPath,
+	onBack,
+}: {
+	cwd: string;
+	filePath: string;
+	initialRepoRoot?: string;
+	initialRepoPath?: string;
+	onBack: () => void;
+}) {
 	const { t } = useTranslation();
-	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(undefined);
+	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(initialRepoRoot);
 	const [commits, setCommits] = useState<GitCommit[]>([]);
 	const [hasMore, setHasMore] = useState(false);
 	const [loadingMore, setLoadingMore] = useState(false);
@@ -1249,16 +1563,23 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 		setCommits([]);
 		void (async () => {
 			try {
-				const repos = await getClient().request("git.repositories", { cwd: parentDirOf(filePath) });
-				if (!live) return;
-				const root = repos.repositories[0]?.root ?? null;
+				let root = initialRepoRoot ?? null;
+				if (!root) {
+					const repos = await getClient().request("git.repositories", { cwd: parentDirOf(filePath) });
+					if (!live) return;
+					root = repos.repositories[0]?.root ?? null;
+				}
 				setRepoRoot(root);
 				if (!root) {
 					setLoading(false);
 					return;
 				}
 				// The backend resolves the absolute path through symlinks against its canonical root.
-				const res = await getClient().request("git.log", { repoRoot: root, path: filePath, limit: LOG_PAGE });
+				const res = await getClient().request("git.log", {
+					repoRoot: root,
+					path: initialRepoPath ?? filePath,
+					limit: LOG_PAGE,
+				});
 				if (!live) return;
 				setCommits(res.commits);
 				setHasMore(res.hasMore);
@@ -1271,7 +1592,7 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 		return () => {
 			live = false;
 		};
-	}, [filePath]);
+	}, [filePath, initialRepoRoot, initialRepoPath]);
 
 	const loadMore = async () => {
 		if (!repoRoot || commits.length === 0 || loadingMoreRef.current) return;
@@ -1281,7 +1602,7 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 		try {
 			const res = await getClient().request("git.log", {
 				repoRoot,
-				path: filePath,
+				path: initialRepoPath ?? filePath,
 				limit: LOG_PAGE,
 				before: last.hash,
 			});
@@ -1307,7 +1628,7 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 				repoRoot,
 				hash: selectedCommit.hash,
 				// The file's name in that commit (before a rename it differs from today's).
-				path: selectedCommit.path ?? relativeToRepo(repoRoot, filePath),
+				path: selectedCommit.path ?? initialRepoPath ?? relativeToRepo(repoRoot, filePath),
 			})
 			.then((value) => {
 				if (live) setDiff({ status: "ready", value });
@@ -1318,7 +1639,7 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 		return () => {
 			live = false;
 		};
-	}, [selectedCommit, repoRoot, filePath]);
+	}, [selectedCommit, repoRoot, filePath, initialRepoPath]);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
@@ -1379,21 +1700,29 @@ function FileHistoryView({ cwd, filePath, onBack }: { cwd: string; filePath: str
 				) : (
 					<div className="divide-y">
 						{commits.map((c) => (
-							<button
-								key={c.hash}
-								type="button"
-								onClick={() => setSelectedCommit(c)}
-								className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/60"
-							>
-								<div className="flex items-center gap-2">
-									<span className="truncate text-xs font-medium">{c.subject}</span>
-								</div>
-								<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-									<span className="font-mono">{c.shortHash}</span>
-									<span className="truncate">{c.authorName}</span>
-									<span className="ml-auto shrink-0">{relativeTime(c.authoredAt)}</span>
-								</div>
-							</button>
+							<ContextMenu key={c.hash}>
+								<ContextMenuTrigger asChild>
+									<button
+										type="button"
+										onClick={() => setSelectedCommit(c)}
+										className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/60 data-[state=open]:bg-muted"
+									>
+										<div className="flex items-center gap-2">
+											<span className="truncate text-xs font-medium">{c.subject}</span>
+										</div>
+										<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+											<span className="font-mono">{c.shortHash}</span>
+											<span className="truncate">{c.authorName}</span>
+											<span className="ml-auto shrink-0">{relativeTime(c.authoredAt)}</span>
+										</div>
+									</button>
+								</ContextMenuTrigger>
+								<ContextMenuContent>
+									<ContextMenuItem onSelect={() => setSelectedCommit(c)}>{t("git.openDiff")}</ContextMenuItem>
+									<ContextMenuSeparator />
+									<CommitCopyItems commit={c} />
+								</ContextMenuContent>
+							</ContextMenu>
 						))}
 						{hasMore && (
 							<div className="p-2 text-center">

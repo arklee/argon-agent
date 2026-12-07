@@ -466,7 +466,7 @@ export async function gitLog({
 	const { stdout } = await runGit(root, [
 		"log",
 		"-z",
-		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%D",
+		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%D%x1f%b",
 		...(path ? ["--follow", "--name-status"] : ["-n", String(limit + 1)]),
 		...(!path && before ? [before, "--skip=1"] : []),
 		"--",
@@ -478,9 +478,10 @@ export async function gitLog({
 		let currentPath = path;
 		let pastCursor = !before;
 		for (let i = 0; i < records.length && records[i]; ) {
-			const [hash = "", shortHash = "", subject = "", authorName = "", at = "0", refs = ""] = (
+			const [hash = "", shortHash = "", subject = "", authorName = "", at = "0", refs = "", ...bodyParts] = (
 				records[i++] ?? ""
 			).split("\x1f");
+			const body = bodyParts.join("\x1f").trim();
 			const commitPath = currentPath;
 			while (
 				i < records.length &&
@@ -499,6 +500,7 @@ export async function gitLog({
 					hash,
 					shortHash,
 					subject,
+					...(body ? { body } : {}),
 					authorName,
 					authoredAt: Number(at) * 1000,
 					path: commitPath,
@@ -513,11 +515,14 @@ export async function gitLog({
 		.split("\0")
 		.filter(Boolean)
 		.map((record) => {
-			const [hash = "", shortHash = "", subject = "", authorName = "", at = "0", refs = ""] = record.split("\x1f");
+			const [hash = "", shortHash = "", subject = "", authorName = "", at = "0", refs = "", ...bodyParts] =
+				record.split("\x1f");
+			const body = bodyParts.join("\x1f").trim();
 			return {
 				hash,
 				shortHash,
 				subject,
+				...(body ? { body } : {}),
 				authorName,
 				authoredAt: Number(at) * 1000,
 				...(refs ? { refs: refs.split(", ") } : {}),

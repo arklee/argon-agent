@@ -40,7 +40,7 @@ export interface CwdPanelState {
 	/** The terminal shown in the terminal tab. */
 	terminal?: string;
 	/** File whose git commit history is shown in the Git tab. */
-	fileHistory?: { path: string; nonce: number };
+	fileHistory?: { path: string; repoRoot?: string; repoPath?: string; nonce: number };
 }
 
 const emptyCwd: CwdPanelState = { files: [], expanded: [], gitCollapsed: [] };
@@ -138,7 +138,7 @@ interface SidePanelState extends Stored {
 	collapseAll(cwd: string): void;
 	setGitCollapsed(cwd: string, repoRoot: string, collapsed: boolean): void;
 	setActiveTerminal(cwd: string, terminalId: string): void;
-	openFileHistory(cwd: string, path: string): void;
+	openFileHistory(cwd: string, path: string, options?: { repoRoot?: string; repoPath?: string }): void;
 	clearFileHistory(cwd: string): void;
 	/** A file or directory was renamed / moved from the file tree: follow it in open tabs and expanded dirs. */
 	pathMoved(cwd: string, from: string, to: string): void;
@@ -256,8 +256,10 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					: current.gitCollapsed.filter((x) => x !== repoRoot),
 			}));
 		},
-		openFileHistory(cwd, path) {
-			patchCwd(cwd, () => ({ fileHistory: { path, nonce: ++nonce } }));
+		openFileHistory(cwd, path, options) {
+			patchCwd(cwd, () => ({
+				fileHistory: { path, repoRoot: options?.repoRoot, repoPath: options?.repoPath, nonce: ++nonce },
+			}));
 			update({ open: true, tab: "git" });
 		},
 		clearFileHistory(cwd) {
@@ -280,7 +282,11 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					files,
 					active,
 					expanded: current.expanded.map(move),
-					fileHistory: current.fileHistory && { ...current.fileHistory, path: move(current.fileHistory.path) },
+					fileHistory: current.fileHistory && {
+						...current.fileHistory,
+						path: move(current.fileHistory.path),
+						repoPath: under(current.fileHistory.path, from) ? undefined : current.fileHistory.repoPath,
+					},
 				};
 			});
 		},

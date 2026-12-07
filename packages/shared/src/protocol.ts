@@ -1988,6 +1988,8 @@ export interface GitCommit {
 	hash: string;
 	shortHash: string;
 	subject: string;
+	/** Commit message body (excluding the subject; omitted when empty). */
+	body?: string;
 	authorName: string;
 	/** Author date, ms since the epoch. */
 	authoredAt: number;

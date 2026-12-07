@@ -281,6 +281,24 @@ describe.skipIf(!installed)("Git read APIs", () => {
 			"+initial",
 		);
 	});
+	it("includes commit body only when non-empty in both repo and file logs", async () => {
+		await writeFile(join(root, "a"), "1\n");
+		await commit("single line");
+		await writeFile(join(root, "a"), "2\n");
+		await commit("multi line\n\nline one\nline two\n");
+		const repoLog = await gitLog({ repoRoot: root });
+		expect(repoLog.commits.map((c) => ({ subject: c.subject, body: c.body }))).toEqual([
+			{ subject: "multi line", body: "line one\nline two" },
+			{ subject: "single line", body: undefined },
+		]);
+		expect("body" in repoLog.commits[1]!).toBe(false);
+		const fileLog = await gitLog({ repoRoot: root, path: "a" });
+		expect(fileLog.commits.map((c) => ({ subject: c.subject, body: c.body }))).toEqual([
+			{ subject: "multi line", body: "line one\nline two" },
+			{ subject: "single line", body: undefined },
+		]);
+		expect("body" in fileLog.commits[1]!).toBe(false);
+	});
 	it("ignores inherited Git repository overrides", async () => {
 		vi.stubEnv("GIT_DIR", join(base, "missing"));
 		vi.stubEnv("GIT_WORK_TREE", base);
