@@ -261,7 +261,8 @@ it("upgrades only completed old onboarding states and persists the result", asyn
 
 it("repairs deleted profile references and switches open sessions", async () => {
 	const path = await home();
-	const settings = new ArgonSettingsStore(path);
+	// This tests reference repair, not the host platform's sandbox availability.
+	const settings = new ArgonSettingsStore(path, undefined, { supported: true, mechanism: "seatbelt" });
 	await settings.load();
 	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
 	registries.push(registry);
