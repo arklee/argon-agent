@@ -315,9 +315,10 @@ export function Composer({ session }: { session: SessionState }) {
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for files; the textarea and attach button are the accessible inputs */}
 				<div
 					className={cn(
-						// One hairline border that darkens slightly on focus — no outer focus ring, which read as a grey
-						// halo around the border (ChatGPT / Claude style).
-						"relative rounded-[22px] border border-foreground/[0.08] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-6px_rgb(0_0_0/0.07)] transition-[border-color,box-shadow] duration-150 focus-within:border-foreground/[0.14] focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.05),0_10px_28px_-6px_rgb(0_0_0/0.11)] dark:border-white/[0.06] dark:shadow-[0_1px_2px_rgb(0_0_0/0.25),0_8px_24px_-6px_rgb(0_0_0/0.35)] dark:focus-within:border-white/[0.11] dark:focus-within:shadow-[0_2px_8px_rgb(0_0_0/0.3),0_12px_30px_-6px_rgb(0_0_0/0.45)]",
+						// One hairline border that darkens/lifts slightly on focus — no outer focus ring, which read as a grey
+						// halo around the border (ChatGPT / Claude style). Dark mode elevates the surface above cards/bubbles
+						// and scopes `--muted` lighter so inner hovers and chips don't darken against it.
+						"relative rounded-[22px] border border-foreground/[0.08] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-6px_rgb(0_0_0/0.07)] transition-[border-color,box-shadow] duration-150 focus-within:border-foreground/[0.14] focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.05),0_10px_28px_-6px_rgb(0_0_0/0.11)] dark:border-white/[0.05] dark:bg-[color-mix(in_oklch,var(--card)_91%,var(--foreground))] dark:[--muted:color-mix(in_oklch,var(--card)_78%,var(--foreground))] dark:shadow-[0_1px_2px_rgb(0_0_0/0.16),0_6px_18px_-6px_rgb(0_0_0/0.22)] dark:focus-within:border-white/[0.09] dark:focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.2),0_8px_22px_-6px_rgb(0_0_0/0.28)]",
 						dragging && "border-primary/50",
 					)}
 					onDragOver={(e) => {
