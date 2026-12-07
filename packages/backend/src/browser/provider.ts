@@ -17,6 +17,8 @@ export type BrowserProviderKind = "profile" | "cdp" | "extension";
 export interface BrowserConnection {
 	readonly kind: BrowserProviderKind;
 	readonly context: BrowserContext;
+	readonly browser?: Browser;
+	readonly cdpEndpoint?: string;
 	readonly description: string;
 	close(): Promise<void>;
 }
@@ -107,6 +109,8 @@ export class CdpBrowserProvider implements BrowserProvider {
 		return {
 			kind: this.kind,
 			context,
+			browser,
+			cdpEndpoint: endpoint,
 			description: `CDP browser (${endpoint})`,
 			async close() {
 				await browser.close();
@@ -149,6 +153,7 @@ export class ChromeExtensionBrowserProvider implements BrowserProvider {
 		return {
 			kind: this.kind,
 			context,
+			browser,
 			description: "Chrome extension bridge",
 			async close() {
 				await browser.close();
@@ -202,6 +207,8 @@ export async function acquireSharedBrowser(
 	return {
 		kind: conn.kind,
 		context: conn.context,
+		browser: conn.browser,
+		cdpEndpoint: conn.cdpEndpoint,
 		description: conn.description,
 		async close() {
 			if (released) return;

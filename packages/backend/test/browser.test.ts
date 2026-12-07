@@ -12,6 +12,7 @@ import {
 	CdpBrowserProvider,
 	ChromeExtensionBrowserProvider,
 	ExtensionBridgeServer,
+	findInSnapshot,
 	isReadOnlyBrowserCall,
 } from "../src/browser/index.ts";
 import { describeToolCall } from "../src/tool-display.ts";
@@ -227,4 +228,187 @@ describe("BrowserController end-to-end", () => {
 			rmSync(profileDir, { recursive: true, force: true });
 		}
 	}, 30_000);
+});
+
+describe("findInSnapshot", () => {
+	const sample = [
+		"- document:",
+		'  - heading "Settings" [level=1]',
+		'  - textbox "API Key" [@e1]',
+		'  - button "Save" [@e2]',
+		'  - link "Documentation" [@e3]',
+		'  - button "Reset" [@e4]',
+	].join("\n");
+
+	it("matches case-insensitive substrings with context lines", () => {
+		const res = findInSnapshot(sample, "api key", 1);
+		expect(res.matches).toBe(1);
+		expect(res.text).toContain('2:   - heading "Settings"');
+		expect(res.text).toContain('3:   - textbox "API Key" [@e1]');
+		expect(res.text).toContain('4:   - button "Save" [@e2]');
+	});
+
+	it("supports /regex/flags queries", () => {
+		const res = findInSnapshot(sample, "/button.*(Save|Reset)/", 0);
+		expect(res.matches).toBe(2);
+		expect(res.text).toContain("---");
+	});
+
+	it("returns a clear message when nothing matches", () => {
+		const res = findInSnapshot(sample, "nonexistent");
+		expect(res.matches).toBe(0);
+		expect(res.text).toContain("No matches found");
+	});
+});
+
+describe("isReadOnlyBrowserCall (extended actions)", () => {
+	it("treats find, network_detail, and webmcp_list as read-only", () => {
+		expect(isReadOnlyBrowserCall("browser", { action: "find", query: "hi" })).toBe(true);
+		expect(isReadOnlyBrowserCall("browser", { action: "network_detail", index: 1 })).toBe(true);
+		expect(isReadOnlyBrowserCall("browser", { action: "webmcp_list" })).toBe(true);
+	});
+
+	it("requires approval for mutating actions", () => {
+		expect(isReadOnlyBrowserCall("browser", { action: "new_tab" })).toBe(false);
+		expect(isReadOnlyBrowserCall("browser", { action: "dialog_accept" })).toBe(false);
+		expect(isReadOnlyBrowserCall("browser", { action: "route", pattern: "**/api/*" })).toBe(false);
+		expect(isReadOnlyBrowserCall("browser", { action: "state_save", path: "/tmp/s.json" })).toBe(false);
+		expect(isReadOnlyBrowserCall("browser", { action: "webmcp_call", toolName: "ping" })).toBe(false);
+	});
+});
+
+describe("describeToolCall (browser)", () => {
+	it("formats summaries for new browser actions", () => {
+		expect(describeToolCall("browser", { action: "find", query: "Submit" }).summary).toBe("find Submit");
+		expect(describeToolCall("browser", { action: "drag", ref: "@e1", targetRef: "@e2" }).summary).toBe(
+			"drag @e1 -> @e2",
+		);
+		expect(describeToolCall("browser", { action: "resize", width: 1280, height: 720 }).summary).toBe("resize 1280x720");
+		expect(describeToolCall("browser", { action: "network_detail", index: 3 }).summary).toBe("network_detail #3");
+		expect(describeToolCall("browser", { action: "webmcp_call", toolName: "search" }).summary).toBe(
+			"webmcp_call search",
+		);
+	});
+});
+
+describe("BrowserController CDP foreground tracking & dialogs", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function createMockPage(url: string, title: string) {
+		const handlers = new Map<string, Array<(...args: unknown[]) => void>>();
+		return {
+			url: () => url,
+			title: async () => title,
+			isClosed: () => false,
+			on(event: string, fn: (...args: unknown[]) => void) {
+				const list = handlers.get(event) ?? [];
+				list.push(fn);
+				handlers.set(event, list);
+			},
+			emit(event: string, ...args: unknown[]) {
+				for (const fn of handlers.get(event) ?? []) fn(...args);
+			},
+			evaluate: async () => ({ visible: false, focused: false }),
+			bringToFront: async () => {},
+			close: async () => {},
+			locator: () => ({
+				ariaSnapshot: async () => `- document:\n  - heading "${title}"`,
+			}),
+		};
+	}
+
+	it("follows CDP /json/list foreground tab until selectTab pins one, and unpins on -1", async () => {
+		const p1 = createMockPage("https://one.test/", "One");
+		const p2 = createMockPage("https://two.test/", "Two");
+		const ctx = {
+			pages: () => [p1, p2],
+			on: () => {},
+		};
+		const fakeProvider: BrowserProvider = {
+			kind: "cdp",
+			async connect() {
+				return {
+					kind: "cdp",
+					context: ctx as never,
+					browser: { contexts: () => [ctx], close: async () => {} } as never,
+					cdpEndpoint: "http://127.0.0.1:9222",
+					description: "mock cdp",
+					async close() {},
+				};
+			},
+		};
+
+		let currentTop = "https://two.test/";
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+			return new Response(JSON.stringify([{ type: "page", url: currentTop, title: "Active" }]), { status: 200 });
+		});
+
+		const controller = new BrowserController({
+			provider: fakeProvider,
+			connectOptions: { profileDir: "/tmp/unused", cdpEndpoint: "http://127.0.0.1:9222" },
+		});
+
+		// Initially follows /json/list[0] -> p2
+		let snap = await controller.snapshot();
+		expect(snap.url).toBe("https://two.test/");
+
+		// User switches Chrome tab to p1 -> controller follows automatically
+		currentTop = "https://one.test/";
+		snap = await controller.snapshot();
+		expect(snap.url).toBe("https://one.test/");
+
+		// Pin p2 explicitly
+		const pinned = await controller.selectTab(1);
+		expect(pinned.pinned).toBe(true);
+		expect(pinned.url).toBe("https://two.test/");
+
+		// Even if Chrome foreground is p1, controller stays on pinned p2
+		snap = await controller.snapshot();
+		expect(snap.url).toBe("https://two.test/");
+
+		// Unpin with -1 -> returns to foreground p1
+		const unpinned = await controller.selectTab(-1);
+		expect(unpinned.pinned).toBe(false);
+		expect(unpinned.url).toBe("https://one.test/");
+
+		await controller.close();
+	});
+
+	it("captures pending dialogs and supports accept/dismiss", async () => {
+		const p1 = createMockPage("https://dialog.test/", "Dialog");
+		const ctx = { pages: () => [p1], on: () => {} };
+		const fakeProvider: BrowserProvider = {
+			kind: "cdp",
+			async connect() {
+				return {
+					kind: "cdp",
+					context: ctx as never,
+					description: "mock",
+					async close() {},
+				};
+			},
+		};
+		const controller = new BrowserController({
+			provider: fakeProvider,
+			connectOptions: { profileDir: "/tmp/unused" },
+		});
+
+		await controller.snapshot();
+		const accept = vi.fn(async () => {});
+		const dismiss = vi.fn(async () => {});
+		p1.emit("dialog", { type: () => "confirm", message: () => "Proceed?", defaultValue: () => "", accept, dismiss });
+
+		expect(controller.getPendingDialogInfo()).toEqual({ type: "confirm", message: "Proceed?", defaultValue: "" });
+		const snap = await controller.snapshot();
+		expect(snap.snapshot).toContain('Pending confirm dialog: "Proceed?"');
+
+		const msg = await controller.acceptDialog();
+		expect(msg).toContain("Accepted confirm dialog");
+		expect(accept).toHaveBeenCalledTimes(1);
+		expect(controller.getPendingDialogInfo()).toBeNull();
+
+		await controller.close();
+	});
 });

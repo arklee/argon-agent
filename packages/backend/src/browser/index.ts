@@ -2,8 +2,10 @@ export {
 	BrowserController,
 	type BrowserControllerOptions,
 	type ConsoleEntry,
+	type DialogInfo,
 	type NetworkEntry,
 	type TabInfo,
+	type WebMcpToolInfo,
 } from "./controller.ts";
 export { createBrowserExtension, isReadOnlyBrowserCall, READ_ONLY_BROWSER_ACTIONS } from "./extension.ts";
 export { ExtensionBridgeServer } from "./extension-bridge.ts";
@@ -24,6 +26,8 @@ export {
 	annotateAriaSnapshot,
 	capturePageSnapshot,
 	type ElementRef,
+	findInSnapshot,
 	resolveRefLocator,
+	type SnapshotFindResult,
 	type SnapshotResult,
 } from "./snapshot.ts";

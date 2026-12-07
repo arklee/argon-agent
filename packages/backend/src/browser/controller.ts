@@ -1,13 +1,14 @@
 /**
  * Per-session browser controller.
  *
- * Lazily connects through a pluggable BrowserProvider, tracks the active page and recent
- * console/page errors, maintains the latest ARIA snapshot ref map, and cleans up on dispose.
+ * Lazily connects through a pluggable BrowserProvider, tracks the active/foreground page,
+ * pending dialogs, recent console/network entries (with layered detail), maintains the
+ * latest ARIA snapshot ref map, and cleans up on dispose.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Dialog, Page, Route } from "playwright-core";
 import {
 	acquireSharedBrowser,
 	type BrowserConnection,
@@ -15,7 +16,13 @@ import {
 	type BrowserProvider,
 	createBrowserProvider,
 } from "./provider.ts";
-import { capturePageSnapshot, type ElementRef, resolveRefLocator } from "./snapshot.ts";
+import {
+	capturePageSnapshot,
+	type ElementRef,
+	findInSnapshot,
+	resolveRefLocator,
+	type SnapshotFindResult,
+} from "./snapshot.ts";
 
 export interface ConsoleEntry {
 	type: string;
@@ -24,11 +31,17 @@ export interface ConsoleEntry {
 }
 
 export interface NetworkEntry {
+	id: number;
 	method: string;
 	url: string;
 	status?: number;
 	failed?: string;
 	timestamp: number;
+	requestHeaders?: Record<string, string>;
+	responseHeaders?: Record<string, string>;
+	responseBody?: string;
+	responseContentType?: string;
+	responseTruncated?: boolean;
 }
 
 export interface TabInfo {
@@ -36,18 +49,46 @@ export interface TabInfo {
 	url: string;
 	title: string;
 	active: boolean;
+	focused?: boolean;
+	pinned?: boolean;
+}
+
+export interface DialogInfo {
+	type: string;
+	message: string;
+	defaultValue: string;
+}
+
+export interface WebMcpToolInfo {
+	name: string;
+	description?: string;
+	inputSchema?: unknown;
 }
 
 export interface BrowserControllerOptions {
 	provider?: BrowserProvider;
 	connectOptions: BrowserConnectOptions;
-	/** Optional directory to spill truncated snapshots to disk so the agent can `read` them. */
+	/** Optional directory to spill truncated snapshots/bodies to disk so the agent can `read` them. */
 	snapshotDir?: string;
 }
 
 const MAX_CONSOLE_ENTRIES = 50;
 const MAX_NETWORK_ENTRIES = 50;
+const MAX_BODY_CAPTURE_BYTES = 200_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
+
+function isTextContentType(contentType: string | undefined): boolean {
+	if (!contentType) return false;
+	const lower = contentType.toLowerCase();
+	return (
+		lower.startsWith("text/") ||
+		lower.includes("json") ||
+		lower.includes("xml") ||
+		lower.includes("javascript") ||
+		lower.includes("ecmascript") ||
+		lower.includes("x-www-form-urlencoded")
+	);
+}
 
 export class BrowserController {
 	private readonly provider: BrowserProvider;
@@ -55,15 +96,35 @@ export class BrowserController {
 	private readonly snapshotDir?: string;
 	private connection: BrowserConnection | null = null;
 	private activePage: Page | null = null;
+	private pinnedPage: Page | null = null;
+	private pendingDialog: Dialog | null = null;
 	private refs = new Map<string, ElementRef>();
 	private consoleLogs: ConsoleEntry[] = [];
 	private networkLogs: NetworkEntry[] = [];
+	private nextNetworkId = 1;
 	private trackedPages = new WeakSet<Page>();
+	private activeRoutes = new Map<string, (route: Route) => Promise<void> | void>();
 
 	constructor(options: BrowserControllerOptions) {
 		this.provider = options.provider ?? createBrowserProvider();
 		this.connectOptions = options.connectOptions;
 		this.snapshotDir = options.snapshotDir;
+	}
+
+	private getAllPages(): Page[] {
+		if (!this.connection) return [];
+		const seen = new Set<Page>();
+		const result: Page[] = [];
+		const contexts = this.connection.browser ? this.connection.browser.contexts() : [this.connection.context];
+		for (const ctx of contexts) {
+			for (const p of ctx.pages()) {
+				if (!p.isClosed() && !seen.has(p)) {
+					seen.add(p);
+					result.push(p);
+				}
+			}
+		}
+		return result;
 	}
 
 	private trackPage(page: Page): void {
@@ -76,25 +137,53 @@ export class BrowserController {
 		page.on("pageerror", (err) => {
 			this.pushConsole("pageerror", err.message);
 		});
+		page.on("dialog", (dialog) => {
+			this.pendingDialog = dialog;
+		});
 		page.on("response", (res) => {
-			this.pushNetwork({
+			const headers = res.headers();
+			const contentType = headers["content-type"];
+			const entry: NetworkEntry = {
+				id: this.nextNetworkId++,
 				method: res.request().method(),
 				url: res.url(),
 				status: res.status(),
 				timestamp: Date.now(),
-			});
+				requestHeaders: res.request().headers(),
+				responseHeaders: headers,
+				responseContentType: contentType,
+			};
+			this.pushNetwork(entry);
+			if (isTextContentType(contentType)) {
+				void res
+					.text()
+					.then((text) => {
+						if (text.length > MAX_BODY_CAPTURE_BYTES) {
+							entry.responseBody = text.slice(0, MAX_BODY_CAPTURE_BYTES);
+							entry.responseTruncated = true;
+						} else {
+							entry.responseBody = text;
+						}
+					})
+					.catch(() => {});
+			}
 		});
 		page.on("requestfailed", (req) => {
 			this.pushNetwork({
+				id: this.nextNetworkId++,
 				method: req.method(),
 				url: req.url(),
 				failed: req.failure()?.errorText ?? "failed",
 				timestamp: Date.now(),
+				requestHeaders: req.headers(),
 			});
 		});
 		page.on("close", () => {
+			if (this.pinnedPage === page) {
+				this.pinnedPage = null;
+			}
 			if (this.activePage === page) {
-				const remaining = this.connection?.context.pages() ?? [];
+				const remaining = this.getAllPages();
 				this.activePage = remaining[remaining.length - 1] ?? null;
 				this.refs.clear();
 			}
@@ -115,11 +204,11 @@ export class BrowserController {
 		}
 	}
 
-	private spillSnapshotIfNeeded(fullText: string, truncated: boolean): string | undefined {
+	private spillTextIfNeeded(prefix: string, fullText: string, truncated: boolean): string | undefined {
 		if (!truncated || !this.snapshotDir) return undefined;
 		try {
 			mkdirSync(this.snapshotDir, { recursive: true });
-			const filePath = join(this.snapshotDir, `browser-snapshot-${Date.now()}.txt`);
+			const filePath = join(this.snapshotDir, `${prefix}-${Date.now()}.txt`);
 			writeFileSync(filePath, fullText, "utf8");
 			return filePath;
 		} catch {
@@ -127,22 +216,136 @@ export class BrowserController {
 		}
 	}
 
+	private async resolveForegroundPage(pages: Page[]): Promise<Page | null> {
+		if (pages.length === 0) return null;
+
+		const cdpEndpoint = this.connection?.cdpEndpoint;
+		if (cdpEndpoint) {
+			try {
+				const base = cdpEndpoint.replace(/\/$/, "");
+				if (base.startsWith("http://") || base.startsWith("https://")) {
+					const res = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(1500) });
+					if (res.ok) {
+						const targets = (await res.json()) as Array<{ type?: string; url?: string; title?: string }>;
+						const top = targets.find((t) => t.type === "page" && t.url);
+						if (top?.url) {
+							const byUrl = pages.filter((p) => p.url() === top.url);
+							if (byUrl.length === 1) return byUrl[0]!;
+							if (byUrl.length > 1 && top.title) {
+								for (const candidate of byUrl) {
+									const title = await candidate.title().catch(() => "");
+									if (title === top.title) return candidate;
+								}
+								return byUrl[0]!;
+							}
+						}
+					}
+				}
+			} catch {
+				// Fall through to visibility/focus probe.
+			}
+		}
+
+		const states = await Promise.all(
+			pages.map(async (p) => {
+				try {
+					return await p.evaluate(() => {
+						const doc = (globalThis as unknown as { document?: { visibilityState?: string; hasFocus?: () => boolean } })
+							.document;
+						return {
+							visible: doc?.visibilityState === "visible",
+							focused: doc?.hasFocus?.() ?? false,
+						};
+					});
+				} catch {
+					return { visible: false, focused: false };
+				}
+			}),
+		);
+		const focusedIdx = states.findIndex((s) => s.focused && s.visible);
+		if (focusedIdx >= 0) return pages[focusedIdx]!;
+		const visibleIdx = states.findIndex((s) => s.visible);
+		if (visibleIdx >= 0) return pages[visibleIdx]!;
+		return null;
+	}
+
 	private async ensurePage(): Promise<Page> {
 		if (!this.connection) {
 			this.connection = await acquireSharedBrowser(this.provider, this.connectOptions);
-			for (const p of this.connection.context.pages()) this.trackPage(p);
-			this.connection.context.on("page", (p) => {
-				this.trackPage(p);
-				this.activePage = p;
-				this.refs.clear();
-			});
+			for (const p of this.getAllPages()) this.trackPage(p);
+			const contexts = this.connection.browser ? this.connection.browser.contexts() : [this.connection.context];
+			for (const ctx of contexts) {
+				ctx.on("page", (p) => {
+					this.trackPage(p);
+					if (!this.pinnedPage) {
+						this.activePage = p;
+						this.refs.clear();
+					}
+				});
+			}
 		}
+
+		if (this.pinnedPage && !this.pinnedPage.isClosed()) {
+			this.activePage = this.pinnedPage;
+			return this.pinnedPage;
+		}
+		this.pinnedPage = null;
+
+		const pages = this.getAllPages();
+		for (const p of pages) this.trackPage(p);
+
+		const fg = await this.resolveForegroundPage(pages);
+		if (fg) {
+			if (this.activePage !== fg) {
+				this.activePage = fg;
+				this.refs.clear();
+			}
+			return fg;
+		}
+
 		if (!this.activePage || this.activePage.isClosed()) {
-			const pages = this.connection.context.pages().filter((p) => !p.isClosed());
 			this.activePage = pages[pages.length - 1] ?? (await this.connection.context.newPage());
 			this.trackPage(this.activePage);
+			this.refs.clear();
 		}
 		return this.activePage;
+	}
+
+	getPendingDialogInfo(): DialogInfo | null {
+		if (!this.pendingDialog) return null;
+		return {
+			type: this.pendingDialog.type(),
+			message: this.pendingDialog.message(),
+			defaultValue: this.pendingDialog.defaultValue(),
+		};
+	}
+
+	async acceptDialog(promptText?: string): Promise<string> {
+		const dialog = this.pendingDialog;
+		if (!dialog) {
+			throw new Error("No pending browser dialog to accept.");
+		}
+		this.pendingDialog = null;
+		const msg = dialog.message();
+		await dialog.accept(promptText);
+		return `Accepted ${dialog.type()} dialog: "${msg}"`;
+	}
+
+	async dismissDialog(): Promise<string> {
+		const dialog = this.pendingDialog;
+		if (!dialog) {
+			throw new Error("No pending browser dialog to dismiss.");
+		}
+		this.pendingDialog = null;
+		const msg = dialog.message();
+		await dialog.dismiss();
+		return `Dismissed ${dialog.type()} dialog: "${msg}"`;
+	}
+
+	private formatDialogWarning(): string {
+		const info = this.getPendingDialogInfo();
+		if (!info) return "";
+		return `\n[Pending ${info.type} dialog: "${info.message}" — call dialog_accept or dialog_dismiss to handle it]`;
 	}
 
 	async navigate(url: string): Promise<{ url: string; title: string; snapshot: string; snapshotFile?: string }> {
@@ -150,25 +353,68 @@ export class BrowserController {
 		await page.goto(url, { waitUntil: "domcontentloaded", timeout: DEFAULT_TIMEOUT_MS });
 		const snap = await capturePageSnapshot(page);
 		this.refs = snap.refs;
-		const snapshotFile = this.spillSnapshotIfNeeded(snap.fullText, snap.truncated);
+		const snapshotFile = this.spillTextIfNeeded("browser-snapshot", snap.fullText, snap.truncated);
 		return {
 			url: page.url(),
 			title: await page.title(),
-			snapshot: snapshotFile ? `${snap.text}\nFull snapshot saved to: ${snapshotFile}` : snap.text,
+			snapshot:
+				(snapshotFile ? `${snap.text}\nFull snapshot saved to: ${snapshotFile}` : snap.text) +
+				this.formatDialogWarning(),
 			snapshotFile,
 		};
 	}
 
-	async snapshot(maxChars = 12_000): Promise<{ url: string; title: string; snapshot: string; snapshotFile?: string }> {
+	async goBack(): Promise<{ url: string; title: string }> {
 		const page = await this.ensurePage();
-		const snap = await capturePageSnapshot(page, maxChars);
-		this.refs = snap.refs;
-		const snapshotFile = this.spillSnapshotIfNeeded(snap.fullText, snap.truncated);
+		await page.goBack({ waitUntil: "domcontentloaded", timeout: DEFAULT_TIMEOUT_MS });
+		this.refs.clear();
+		return { url: page.url(), title: await page.title() };
+	}
+
+	async goForward(): Promise<{ url: string; title: string }> {
+		const page = await this.ensurePage();
+		await page.goForward({ waitUntil: "domcontentloaded", timeout: DEFAULT_TIMEOUT_MS });
+		this.refs.clear();
+		return { url: page.url(), title: await page.title() };
+	}
+
+	async reload(): Promise<{ url: string; title: string }> {
+		const page = await this.ensurePage();
+		await page.reload({ waitUntil: "domcontentloaded", timeout: DEFAULT_TIMEOUT_MS });
+		this.refs.clear();
+		return { url: page.url(), title: await page.title() };
+	}
+
+	async snapshot(
+		maxChars = 12_000,
+		ref?: string,
+	): Promise<{ url: string; title: string; snapshot: string; snapshotFile?: string }> {
+		const page = await this.ensurePage();
+		const target = ref ? resolveRefLocator(page, this.refs, ref) : undefined;
+		const snap = await capturePageSnapshot(page, maxChars, target);
+		if (!ref) {
+			this.refs = snap.refs;
+		}
+		const snapshotFile = this.spillTextIfNeeded("browser-snapshot", snap.fullText, snap.truncated);
 		return {
 			url: page.url(),
 			title: await page.title(),
-			snapshot: snapshotFile ? `${snap.text}\nFull snapshot saved to: ${snapshotFile}` : snap.text,
+			snapshot:
+				(snapshotFile ? `${snap.text}\nFull snapshot saved to: ${snapshotFile}` : snap.text) +
+				this.formatDialogWarning(),
 			snapshotFile,
+		};
+	}
+
+	async find(query: string, contextLines = 2): Promise<SnapshotFindResult & { url: string; title: string }> {
+		const page = await this.ensurePage();
+		const snap = await capturePageSnapshot(page, 12_000);
+		this.refs = snap.refs;
+		const found = findInSnapshot(snap.fullText, query, contextLines);
+		return {
+			...found,
+			url: page.url(),
+			title: await page.title(),
 		};
 	}
 
@@ -179,10 +425,29 @@ export class BrowserController {
 		return { url: page.url(), title: await page.title() };
 	}
 
+	async dblclick(ref: string): Promise<{ url: string; title: string }> {
+		const page = await this.ensurePage();
+		const locator = resolveRefLocator(page, this.refs, ref);
+		await locator.dblclick({ timeout: DEFAULT_TIMEOUT_MS });
+		return { url: page.url(), title: await page.title() };
+	}
+
 	async hover(ref: string): Promise<void> {
 		const page = await this.ensurePage();
 		const locator = resolveRefLocator(page, this.refs, ref);
 		await locator.hover({ timeout: DEFAULT_TIMEOUT_MS });
+	}
+
+	async check(ref: string): Promise<void> {
+		const page = await this.ensurePage();
+		const locator = resolveRefLocator(page, this.refs, ref);
+		await locator.check({ timeout: DEFAULT_TIMEOUT_MS });
+	}
+
+	async uncheck(ref: string): Promise<void> {
+		const page = await this.ensurePage();
+		const locator = resolveRefLocator(page, this.refs, ref);
+		await locator.uncheck({ timeout: DEFAULT_TIMEOUT_MS });
 	}
 
 	async selectOption(ref: string, values: string[]): Promise<string[]> {
@@ -204,6 +469,20 @@ export class BrowserController {
 		return { url: page.url(), title: await page.title() };
 	}
 
+	async type(ref: string, value: string): Promise<{ url: string; title: string }> {
+		const page = await this.ensurePage();
+		const locator = resolveRefLocator(page, this.refs, ref);
+		await locator.pressSequentially(value, { timeout: DEFAULT_TIMEOUT_MS });
+		return { url: page.url(), title: await page.title() };
+	}
+
+	async drag(ref: string, targetRef: string): Promise<void> {
+		const page = await this.ensurePage();
+		const source = resolveRefLocator(page, this.refs, ref);
+		const target = resolveRefLocator(page, this.refs, targetRef);
+		await source.dragTo(target, { timeout: DEFAULT_TIMEOUT_MS });
+	}
+
 	async press(key: string, ref?: string): Promise<void> {
 		const page = await this.ensurePage();
 		if (ref) {
@@ -220,14 +499,69 @@ export class BrowserController {
 		await page.mouse.wheel(0, delta);
 	}
 
+	async resize(width: number, height: number): Promise<void> {
+		const page = await this.ensurePage();
+		await page.setViewportSize({ width, height });
+	}
+
+	async highlight(ref?: string): Promise<void> {
+		const page = await this.ensurePage();
+		if (!ref) {
+			await page.evaluate(() => {
+				const doc = (
+					globalThis as unknown as {
+						document?: { querySelectorAll: (s: string) => Iterable<{ remove: () => void }> };
+					}
+				).document;
+				if (!doc) return;
+				for (const el of doc.querySelectorAll("[data-argon-highlight]")) {
+					el.remove();
+				}
+			});
+			return;
+		}
+		const locator = resolveRefLocator(page, this.refs, ref);
+		await locator.evaluate((el, label) => {
+			const doc = (
+				globalThis as unknown as {
+					document: {
+						createElement: (tag: string) => {
+							setAttribute: (k: string, v: string) => void;
+							style: Record<string, string>;
+						};
+						body: { appendChild: (child: unknown) => void };
+					};
+				}
+			).document;
+			const rect = el.getBoundingClientRect();
+			const box = doc.createElement("div");
+			box.setAttribute("data-argon-highlight", label);
+			Object.assign(box.style, {
+				position: "fixed",
+				left: `${rect.left}px`,
+				top: `${rect.top}px`,
+				width: `${rect.width}px`,
+				height: `${rect.height}px`,
+				border: "2px solid #ef4444",
+				background: "rgba(239, 68, 68, 0.12)",
+				zIndex: "2147483647",
+				pointerEvents: "none",
+				boxSizing: "border-box",
+			});
+			doc.body.appendChild(box);
+		}, ref);
+	}
+
 	async wait(ms: number): Promise<void> {
 		const page = await this.ensurePage();
 		await page.waitForTimeout(Math.min(Math.max(ms, 0), 30_000));
 	}
 
-	async screenshot(fullPage = false): Promise<{ base64: string; mimeType: "image/png"; url: string }> {
+	async screenshot(fullPage = false, ref?: string): Promise<{ base64: string; mimeType: "image/png"; url: string }> {
 		const page = await this.ensurePage();
-		const buffer = await page.screenshot({ type: "png", fullPage });
+		const buffer = ref
+			? await resolveRefLocator(page, this.refs, ref).screenshot({ type: "png", timeout: DEFAULT_TIMEOUT_MS })
+			: await page.screenshot({ type: "png", fullPage });
 		return {
 			base64: buffer.toString("base64"),
 			mimeType: "image/png",
@@ -250,8 +584,9 @@ export class BrowserController {
 	}
 
 	async tabs(): Promise<TabInfo[]> {
-		const page = await this.ensurePage();
-		const pages = this.connection?.context.pages().filter((p) => !p.isClosed()) ?? [page];
+		const active = await this.ensurePage();
+		const pages = this.getAllPages();
+		const fg = await this.resolveForegroundPage(pages);
 		const infos: TabInfo[] = [];
 		for (let i = 0; i < pages.length; i++) {
 			const p = pages[i]!;
@@ -259,7 +594,9 @@ export class BrowserController {
 				index: i,
 				url: p.url(),
 				title: await p.title().catch(() => ""),
-				active: p === this.activePage,
+				active: p === active,
+				focused: fg ? p === fg : undefined,
+				pinned: this.pinnedPage ? p === this.pinnedPage : undefined,
 			});
 		}
 		return infos;
@@ -267,11 +604,28 @@ export class BrowserController {
 
 	async selectTab(index: number): Promise<TabInfo> {
 		await this.ensurePage();
-		const pages = this.connection?.context.pages().filter((p) => !p.isClosed()) ?? [];
+		const pages = this.getAllPages();
+		if (index === -1) {
+			this.pinnedPage = null;
+			const fg = (await this.resolveForegroundPage(pages)) ?? pages[pages.length - 1];
+			if (!fg) throw new Error("No open tabs.");
+			this.activePage = fg;
+			this.refs.clear();
+			const fgIdx = pages.indexOf(fg);
+			return {
+				index: Math.max(fgIdx, 0),
+				url: fg.url(),
+				title: await fg.title().catch(() => ""),
+				active: true,
+				focused: true,
+				pinned: false,
+			};
+		}
 		const target = pages[index];
 		if (!target) {
 			throw new Error(`Tab index ${index} out of range (${pages.length} open tabs).`);
 		}
+		this.pinnedPage = target;
 		this.activePage = target;
 		this.refs.clear();
 		await target.bringToFront();
@@ -280,7 +634,42 @@ export class BrowserController {
 			url: target.url(),
 			title: await target.title().catch(() => ""),
 			active: true,
+			focused: true,
+			pinned: true,
 		};
+	}
+
+	async newTab(url?: string): Promise<TabInfo> {
+		await this.ensurePage();
+		const ctx = this.connection!.context;
+		const page = await ctx.newPage();
+		this.trackPage(page);
+		this.pinnedPage = page;
+		this.activePage = page;
+		this.refs.clear();
+		if (url) {
+			await page.goto(url, { waitUntil: "domcontentloaded", timeout: DEFAULT_TIMEOUT_MS });
+		}
+		const pages = this.getAllPages();
+		const index = pages.indexOf(page);
+		return {
+			index: index >= 0 ? index : pages.length - 1,
+			url: page.url(),
+			title: await page.title().catch(() => ""),
+			active: true,
+			focused: true,
+			pinned: true,
+		};
+	}
+
+	async closeTab(index?: number): Promise<void> {
+		const active = await this.ensurePage();
+		const pages = this.getAllPages();
+		const target = index !== undefined ? pages[index] : active;
+		if (!target) {
+			throw new Error(`Tab index ${index} out of range (${pages.length} open tabs).`);
+		}
+		await target.close();
 	}
 
 	getConsoleLogs(limit = 30): ConsoleEntry[] {
@@ -294,13 +683,169 @@ export class BrowserController {
 		return filtered.slice(-limit);
 	}
 
+	getNetworkDetail(id: number): { summary: NetworkEntry; text: string } {
+		const entry = this.networkLogs.find((e) => e.id === id);
+		if (!entry) {
+			throw new Error(`Network entry #${id} not found (only recent ${MAX_NETWORK_ENTRIES} entries are kept).`);
+		}
+		const lines = [
+			`#${entry.id} ${entry.method} ${entry.status ?? entry.failed ?? "?"} ${entry.url}`,
+			`Request Headers: ${JSON.stringify(entry.requestHeaders ?? {}, null, 2)}`,
+			`Response Headers: ${JSON.stringify(entry.responseHeaders ?? {}, null, 2)}`,
+		];
+		if (entry.responseBody !== undefined) {
+			const maxInline = 12_000;
+			if (entry.responseBody.length > maxInline) {
+				const filePath = this.spillTextIfNeeded(`network-body-${entry.id}`, entry.responseBody, true);
+				lines.push(
+					`Response Body (truncated to ${maxInline} chars${entry.responseTruncated ? ", capture capped" : ""}):\n${entry.responseBody.slice(0, maxInline)}${filePath ? `\nFull body saved to: ${filePath}` : ""}`,
+				);
+			} else {
+				lines.push(`Response Body:\n${entry.responseBody}`);
+			}
+		} else {
+			lines.push("Response Body: (not captured or binary)");
+		}
+		return { summary: entry, text: lines.join("\n\n") };
+	}
+
+	async route(pattern: string, options: { status?: number; body?: string; contentType?: string }): Promise<void> {
+		await this.ensurePage();
+		const ctx = this.connection!.context;
+		const existing = this.activeRoutes.get(pattern);
+		if (existing) {
+			await ctx.unroute(pattern, existing);
+		}
+		const handler = async (route: Route) => {
+			await route.fulfill({
+				status: options.status ?? 200,
+				contentType: options.contentType ?? "application/json",
+				body: options.body ?? "",
+			});
+		};
+		this.activeRoutes.set(pattern, handler);
+		await ctx.route(pattern, handler);
+	}
+
+	async unroute(pattern?: string): Promise<void> {
+		await this.ensurePage();
+		const ctx = this.connection!.context;
+		if (pattern) {
+			const handler = this.activeRoutes.get(pattern);
+			this.activeRoutes.delete(pattern);
+			await ctx.unroute(pattern, handler);
+		} else {
+			for (const [pat, handler] of this.activeRoutes) {
+				await ctx.unroute(pat, handler);
+			}
+			this.activeRoutes.clear();
+		}
+	}
+
+	async setOffline(offline: boolean): Promise<void> {
+		await this.ensurePage();
+		await this.connection!.context.setOffline(offline);
+	}
+
+	async setColorScheme(scheme: "light" | "dark" | "no-preference"): Promise<void> {
+		const page = await this.ensurePage();
+		await page.emulateMedia({ colorScheme: scheme });
+	}
+
+	async saveState(filePath: string): Promise<void> {
+		await this.ensurePage();
+		await this.connection!.context.storageState({ path: filePath });
+	}
+
+	async loadState(filePath: string): Promise<{ cookiesAdded: number; originsApplied: number }> {
+		const page = await this.ensurePage();
+		const raw = readFileSync(filePath, "utf8");
+		const parsed = JSON.parse(raw) as {
+			cookies?: Parameters<BrowserConnection["context"]["addCookies"]>[0];
+			origins?: Array<{ origin: string; localStorage?: Array<{ name: string; value: string }> }>;
+		};
+		let cookiesAdded = 0;
+		if (Array.isArray(parsed.cookies) && parsed.cookies.length > 0) {
+			await this.connection!.context.addCookies(parsed.cookies);
+			cookiesAdded = parsed.cookies.length;
+		}
+		let originsApplied = 0;
+		if (Array.isArray(parsed.origins) && parsed.origins.length > 0) {
+			const currentOrigin = await page
+				.evaluate(() => (globalThis as unknown as { location?: { origin?: string } }).location?.origin ?? "")
+				.catch(() => "");
+			for (const entry of parsed.origins) {
+				if (entry.origin === currentOrigin && Array.isArray(entry.localStorage)) {
+					await page.evaluate((items) => {
+						const storage = (globalThis as unknown as { localStorage?: { setItem: (k: string, v: string) => void } })
+							.localStorage;
+						if (!storage) return;
+						for (const item of items) {
+							storage.setItem(item.name, item.value);
+						}
+					}, entry.localStorage);
+					originsApplied += 1;
+				}
+			}
+		}
+		return { cookiesAdded, originsApplied };
+	}
+
+	async listWebMcpTools(): Promise<WebMcpToolInfo[]> {
+		const page = await this.ensurePage();
+		return page.evaluate(async () => {
+			const nav = (globalThis as unknown as { navigator?: { modelContext?: Record<string, unknown> } }).navigator;
+			const mc = nav?.modelContext;
+			if (!mc) return [];
+			const fn = (mc.listTools ?? mc.getTools) as (() => Promise<unknown> | unknown) | undefined;
+			if (typeof fn !== "function") return [];
+			const res = await fn.call(mc);
+			if (!Array.isArray(res)) return [];
+			return res.map((t: Record<string, unknown>) => ({
+				name: String(t.name ?? ""),
+				description: typeof t.description === "string" ? t.description : undefined,
+				inputSchema: t.inputSchema,
+			}));
+		});
+	}
+
+	async callWebMcpTool(name: string, args?: Record<string, unknown>): Promise<string> {
+		const page = await this.ensurePage();
+		const result = await page.evaluate(
+			async ({ toolName, toolArgs }) => {
+				const nav = (globalThis as unknown as { navigator?: { modelContext?: Record<string, unknown> } }).navigator;
+				const mc = nav?.modelContext;
+				if (!mc) {
+					throw new Error("WebMCP (navigator.modelContext) is not available on this page.");
+				}
+				const fn = (mc.callTool ?? mc.executeTool) as
+					| ((n: string, a?: Record<string, unknown>) => Promise<unknown> | unknown)
+					| undefined;
+				if (typeof fn !== "function") {
+					throw new Error("navigator.modelContext does not expose callTool/executeTool.");
+				}
+				return await fn.call(mc, toolName, toolArgs ?? {});
+			},
+			{ toolName: name, toolArgs: args },
+		);
+		if (result === undefined) return "undefined";
+		try {
+			return typeof result === "string" ? result : JSON.stringify(result, null, 2);
+		} catch {
+			return String(result);
+		}
+	}
+
 	async close(): Promise<void> {
 		const conn = this.connection;
 		this.connection = null;
 		this.activePage = null;
+		this.pinnedPage = null;
+		this.pendingDialog = null;
 		this.refs.clear();
 		this.consoleLogs = [];
 		this.networkLogs = [];
+		this.activeRoutes.clear();
 		if (conn) {
 			await conn.close().catch(() => {});
 		}

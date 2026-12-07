@@ -71,16 +71,47 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			const parts = [action];
 			const url = stringArg(args.url);
 			const ref = stringArg(args.ref);
+			const targetRef = stringArg(args.targetRef);
 			const key = stringArg(args.key);
 			const direction = stringArg(args.direction);
 			const expression = stringArg(args.expression);
 			const index = numberArg(args.index);
-			if (action === "navigate" && url) parts.push(url);
-			else if (action === "click" && ref) parts.push(ref);
-			else if (action === "fill" && ref) parts.push(ref);
+			const query = stringArg(args.query);
+			const pattern = stringArg(args.pattern);
+			const path = stringArg(args.path);
+			const toolName = stringArg(args.toolName);
+			const scheme = stringArg(args.scheme);
+			const width = numberArg(args.width);
+			const height = numberArg(args.height);
+			if ((action === "navigate" || action === "new_tab") && url) parts.push(url);
+			else if (
+				(action === "click" ||
+					action === "dblclick" ||
+					action === "hover" ||
+					action === "check" ||
+					action === "uncheck" ||
+					action === "fill" ||
+					action === "type" ||
+					action === "highlight" ||
+					action === "snapshot" ||
+					action === "screenshot") &&
+				ref
+			) {
+				parts.push(ref);
+			} else if (action === "drag" && ref && targetRef) parts.push(`${ref} -> ${targetRef}`);
 			else if (action === "press" && key) parts.push(ref ? `${key} on ${ref}` : key);
 			else if (action === "scroll") parts.push(direction ?? "down");
-			else if (action === "select_tab" && index !== undefined) parts.push(`#${index}`);
+			else if (action === "resize" && width !== undefined && height !== undefined) parts.push(`${width}x${height}`);
+			else if (action === "find" && query) parts.push(query);
+			else if (
+				(action === "select_tab" || action === "close_tab" || action === "network_detail") &&
+				index !== undefined
+			) {
+				parts.push(`#${index}`);
+			} else if ((action === "route" || action === "unroute") && pattern) parts.push(pattern);
+			else if (action === "set_color_scheme" && scheme) parts.push(scheme);
+			else if ((action === "state_save" || action === "state_load") && path) parts.push(path);
+			else if (action === "webmcp_call" && toolName) parts.push(toolName);
 			else if (action === "evaluate" && expression) parts.push((expression.split(/\r\n?|\n/, 1)[0] ?? "").slice(0, 80));
 			return { kind: "generic", title, summary: parts.join(" ").slice(0, 160) };
 		}

@@ -115,9 +115,90 @@ export function annotateAriaSnapshot(rawSnapshot: string, maxChars = 12_000): Sn
 	};
 }
 
-export async function capturePageSnapshot(page: Page, maxChars = 12_000): Promise<SnapshotResult> {
-	const raw = await page.locator(":root").ariaSnapshot();
+export async function capturePageSnapshot(page: Page, maxChars = 12_000, target?: Locator): Promise<SnapshotResult> {
+	const raw = await (target ?? page.locator(":root")).ariaSnapshot();
 	return annotateAriaSnapshot(raw, maxChars);
+}
+
+export interface SnapshotFindResult {
+	matches: number;
+	text: string;
+}
+
+const REGEX_QUERY_RE = /^\/(.+)\/([dgimsuvy]*)$/;
+
+export function findInSnapshot(fullText: string, query: string, contextLines = 2): SnapshotFindResult {
+	const lines = fullText.split("\n");
+	const regexMatch = REGEX_QUERY_RE.exec(query);
+	let matcher: (line: string) => boolean;
+	if (regexMatch) {
+		const pattern = regexMatch[1] ?? "";
+		const flags = regexMatch[2] ?? "";
+		const re = new RegExp(pattern, flags);
+		matcher = (line) => {
+			re.lastIndex = 0;
+			return re.test(line);
+		};
+	} else {
+		const needle = query.toLowerCase();
+		matcher = (line) => line.toLowerCase().includes(needle);
+	}
+
+	const matchIndices: number[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		if (matcher(lines[i] ?? "")) {
+			matchIndices.push(i);
+		}
+	}
+
+	if (matchIndices.length === 0) {
+		return { matches: 0, text: `No matches found for "${query}".` };
+	}
+
+	const ctx = Math.max(0, Math.min(contextLines, 10));
+	const ranges: Array<[number, number]> = [];
+	for (const idx of matchIndices) {
+		const start = Math.max(0, idx - ctx);
+		const end = Math.min(lines.length - 1, idx + ctx);
+		const prev = ranges[ranges.length - 1];
+		if (prev && start <= prev[1] + 1) {
+			prev[1] = Math.max(prev[1], end);
+		} else {
+			ranges.push([start, end]);
+		}
+	}
+
+	const out: string[] = [];
+	let totalChars = 0;
+	const maxChars = 12_000;
+	let truncated = false;
+
+	for (let r = 0; r < ranges.length; r++) {
+		const [start, end] = ranges[r]!;
+		if (r > 0) {
+			out.push("---");
+			totalChars += 4;
+		}
+		for (let i = start; i <= end; i++) {
+			const lineStr = `${i + 1}: ${lines[i] ?? ""}`;
+			if (totalChars + lineStr.length + 1 > maxChars) {
+				truncated = true;
+				break;
+			}
+			out.push(lineStr);
+			totalChars += lineStr.length + 1;
+		}
+		if (truncated) break;
+	}
+
+	if (truncated) {
+		out.push(`... (search results truncated at ${maxChars} chars)`);
+	}
+
+	return {
+		matches: matchIndices.length,
+		text: out.join("\n"),
+	};
 }
 
 /**
