@@ -37,6 +37,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "fs.listDir.includeHidden": fs.listDir can include dot-prefixed entries in plain listings.
  * - "fs.write": fs.writeFile (decisions D42, docs/editor.md) and `FileContent.hash`. Without it the side
  *   panel's editor is read-only.
+ * - "fs.manage": legacy file management and downloads.
+ * - "fs.mutations": project file mutations, their receipts, and terminal.create.startDir.
  * - "git": the read-only git.* methods and `git_changed` (decisions D26, docs/git.md P1). Absent when
  *   git is not installed on the backend machine.
  * - "terminal": terminal.* methods and `terminal_event` frames (decisions D26). Absent when the PTY
@@ -91,6 +93,7 @@ export type Capability =
 	| "fs.tree"
 	| "fs.listDir.includeHidden"
 	| "fs.manage"
+	| "fs.mutations"
 	| "fs.write"
 	| "git"
 	| "git.commitDiff"
@@ -1864,6 +1867,7 @@ export type GlobalEvent =
 	 * Clients showing it re-query git.status / git.log. Coalesced; may fire without a real change.
 	 */
 	| { type: "git_changed"; repoRoot: string }
+	| { type: "fs_changed"; directories: string[] }
 	/** Terminals were created, exited or closed under `cwd` (re-query terminal.list). */
 	| { type: "terminals_changed"; cwd: string }
 	/** Backend-wide extension UI client registration changed (global host, no session required). */
@@ -1894,7 +1898,25 @@ export interface DirEntry {
 	name: string;
 	path: string;
 	isDir: boolean;
+	isSymlink?: boolean;
 }
+
+export type FileMutation =
+	| { kind: "create"; directory: string; name: string; isDir: boolean }
+	| { kind: "rename"; path: string; name: string }
+	| { kind: "copy" | "move"; path: string; directory: string; sourceCwd?: string; keepBoth?: boolean }
+	| { kind: "delete"; path: string; version: string };
+
+export interface FileMutationResult {
+	directories: string[];
+	path?: string;
+	previousPath?: string;
+}
+
+export type FileMutationReceipt =
+	| { status: "pending" | "unknown" }
+	| { status: "done"; result: FileMutationResult }
+	| { status: "failed"; error: ProtocolError };
 
 /**
  * A file read for display (decisions D22). `path` is absolute on the backend machine; `line` /
@@ -2129,6 +2151,17 @@ export interface Methods {
 		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
 	};
+	"fs.statEntry": {
+		params: { cwd: string; path: string };
+		result: { version: string; isDir: boolean };
+	};
+	"fs.mutate": {
+		params: { cwd: string; operationId: string; operation: FileMutation };
+		result: FileMutationResult;
+	};
+	"fs.mutationStatus": { params: { operationId: string }; result: FileMutationReceipt };
+	/** Invalidate listings after a desktop-native operation on the local backend's files. */
+	"fs.invalidate": { params: { cwd: string; directory: string }; result: Record<string, never> };
 	/**
 	 * With `cwd`, also the models in that project's `enabledModels` scope (pi's model cycling set), in
 	 * pattern order. `scoped` is undefined when no scope is configured (every model is in scope).
@@ -2286,7 +2319,7 @@ export interface Methods {
 	/** Terminals owned by `cwd`, or all of them. Oldest first. */
 	"terminal.list": { params: { cwd?: string }; result: { terminals: TerminalInfo[] } };
 	/** Start the user's login shell in `cwd`. The caller is not attached; call terminal.attach. */
-	"terminal.create": { params: { cwd: string; cols: number; rows: number }; result: TerminalInfo };
+	"terminal.create": { params: { cwd: string; cols: number; rows: number; startDir?: string }; result: TerminalInfo };
 	/**
 	 * Receive this terminal's `terminal_event`s on this connection. Returns the output after `sinceSeq`
 	 * when it is still kept, else (or without `sinceSeq`) all kept output with `reset: true` (the client
@@ -2320,7 +2353,7 @@ export interface Methods {
 	 * send FileContent, so callers must accept either.
 	 */
 	"fs.readFile": {
-		params: { target: string; cwd?: string; ifChanged?: { size: number; modifiedAt: number } };
+		params: { target: string; cwd?: string; literal?: boolean; ifChanged?: { size: number; modifiedAt: number } };
 		result: FileContent | FileUnchanged;
 	};
 	/*

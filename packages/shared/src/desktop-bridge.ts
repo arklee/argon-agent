@@ -1,3 +1,46 @@
+const defaultAppExtensions = new Set([
+	".avif",
+	".bmp",
+	".csv",
+	".doc",
+	".docx",
+	".gif",
+	".heic",
+	".jpeg",
+	".jpg",
+	".json",
+	".log",
+	".md",
+	".odt",
+	".pdf",
+	".png",
+	".ppt",
+	".pptx",
+	".rtf",
+	".tif",
+	".tiff",
+	".ts",
+	".tsx",
+	".txt",
+	".webp",
+	".xls",
+	".xlsx",
+	".xml",
+	".yaml",
+	".yml",
+]);
+
+export function canOpenInDefaultApp(name: string, isDir: boolean): boolean {
+	if (/\.\{[0-9a-f-]+\}$/i.test(name)) return false;
+	if (isDir) {
+		return !/\.(app|appex|bundle|framework|kext|mdimporter|pkg|plugin|prefpane|qlgenerator|saver|service|workflow)$/i.test(
+			name,
+		);
+	}
+	const dot = name.lastIndexOf(".");
+	return dot > 0 && defaultAppExtensions.has(name.slice(dot).toLowerCase());
+}
+
 /**
  * The desktop shell's preload bridge (`window.argonDesktop`), shared by packages/desktop (implements
  * it) and packages/web (uses it when present). Not part of the Argon protocol: it never carries
@@ -344,6 +387,11 @@ export interface ArgonDesktopBridge {
 	showItemInFolder?(path: string): Promise<void>;
 	/** Move a local file or directory to the OS trash. Local environment only. */
 	trashItem?(path: string): Promise<void>;
+	projectFiles?: {
+		open(cwd: string, path: string): Promise<void>;
+		reveal(cwd: string, path: string): Promise<void>;
+		trash(cwd: string, path: string, version: string): Promise<void>;
+	};
 	/** Absent in builds without connection management. */
 	connections?: DesktopConnectionsBridge;
 	/** Absent in plain browser builds. */

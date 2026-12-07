@@ -59,6 +59,7 @@
 
 ### 设置与账号
 
+- [x] 添加提供方后立即显示并展开配置入口：修复 OpenAI 等有多种登录方式的提供方选中后仍被列表过滤的问题；当前页面保留已选项，登录失败或取消后仍可重试。
 - [x] 设置页：侧栏齿轮或 ⌘/Ctrl+, 打开，分 General / Providers / Permissions / Plugins / Resources。pi settings 只编辑全局一级的常用子集；资源列表（全局 + 当前项目）只读
 - [x] 设置页：项目级 settings 编辑（通用页顶部切换“所有项目 / 当前项目”，`settings.updateProject` 在 pi 的文件锁下改写 `<cwd>/.argon/settings.json`，可逐项恢复为全局值；项目未信任时提示设置不生效）；`enabledModels` 编辑器（勾选模型或填写匹配模式），模型选择器优先列出已启用的模型（`models.list { cwd }` 返回 `scoped`），模式里的思考级别（如 `:high`）选模型时一并应用
 - [x] Provider 与登录：`auth.*` 协议，登录流程由 backend 持有（`AuthFlows`），任何客户端可应答；设置页里加/换/删 API key、OAuth 登录登出，模型选择器里有“Manage providers…”入口；magpie 社区插件的安装/移除（需二次确认）
@@ -238,6 +239,8 @@
 
 ## 右侧面板（设计见 decisions D26）
 
+- [x] 文件树右键审查（2026-12-07）：对照 VS Code 修复空名称失焦取消、有效名称失焦提交、输入法与窗口失焦、工具栏新建目录、同名复制及目录自身粘贴、剪切取消、焦点恢复和默认应用专用桥接；新增 `smoke:file-tree` 浏览器回归，详见 side-panel.md。
+- [x] 文件树右键操作：新建、重命名、复制路径、添加到对话、复制与剪切粘贴、副本、删除和打开终端。桌面本机支持系统文件管理器、默认应用和回收站；文件变更通过 `fs.mutations` / `fs_changed` 同步。
 - [x] R0 外壳：开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
 - [x] R1 文件（只读）：文件树（`fs.listDir` 的 `tree` 模式：显示点文件，隐藏 `.git`、`node_modules` 和 gitignore 的条目）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`（图片作为附件）
 - [x] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1。刷新靠 `git_changed`（`.git` 目录 watch + 一轮结束）加前端 10 秒轮询

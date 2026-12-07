@@ -29,6 +29,7 @@ import {
 	Tray,
 	utilityProcess,
 } from "electron";
+import { checkEntryVersion, projectEntry } from "../../backend/src/file-operations.ts";
 import { configureFileLogging, createLogger } from "../../backend/src/log.ts";
 import { type RunningGateway, startGateway, TargetError } from "../../backend/src/remote/gateway.ts";
 import { desktopShellEnvironment } from "../../backend/src/shell-environment.ts";
@@ -43,6 +44,7 @@ import {
 	writeWindowPreferences,
 } from "./linux-window.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
+import { documentPath } from "./project-files.ts";
 import { syncDesktopProxy } from "./proxy.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
@@ -463,6 +465,36 @@ ipcMain.handle("argon:pick-directory", async (event, defaultPath: unknown) => {
 			: await dialog.showOpenDialog(options);
 	if (result.canceled || activeId !== "local") return null;
 	return result.filePaths[0] ?? null;
+});
+function requireLocalFileEnvironment(): void {
+	if (activeId !== "local") throw new Error("Native file actions are only available for the local environment");
+}
+
+ipcMain.handle("argon:project-files:open", async (event, cwd: string, path: string) => {
+	checkSender(event);
+	requireLocalFileEnvironment();
+	const target = await documentPath(cwd, path);
+	checkSender(event);
+	requireLocalFileEnvironment();
+	const error = await shell.openPath(target);
+	if (error) throw new Error(error);
+});
+ipcMain.handle("argon:project-files:reveal", async (event, cwd: string, path: string) => {
+	checkSender(event);
+	requireLocalFileEnvironment();
+	const target = await projectEntry(cwd, path);
+	checkSender(event);
+	requireLocalFileEnvironment();
+	shell.showItemInFolder(target.path);
+});
+ipcMain.handle("argon:project-files:trash", async (event, cwd: string, path: string, version: string) => {
+	checkSender(event);
+	requireLocalFileEnvironment();
+	const target = await projectEntry(cwd, path);
+	checkEntryVersion(target.info, version);
+	checkSender(event);
+	requireLocalFileEnvironment();
+	await shell.trashItem(target.path);
 });
 let backendEnvironment: NodeJS.ProcessEnv = process.env;
 let refreshHostProxy: (setting?: unknown) => Promise<unknown> = async () => {};

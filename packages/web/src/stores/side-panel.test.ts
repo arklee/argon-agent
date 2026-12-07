@@ -63,3 +63,25 @@ it("keeps main-area editor mutually exclusive with tree and collapses when last 
 	store.closeFile(cwd, key);
 	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
 });
+
+it("applies mutation receipts to upstream resolved tabs and git history across panels", () => {
+	const store = useSidePanel.getState();
+	for (const panel of [cwd, "/other"]) {
+		store.openFile(panel, { target: "src/a.ts:12", cwd });
+		const key = cwdPanel(useSidePanel.getState(), panel).files[0]!.key;
+		store.setResolved(panel, key, "/repo/src/a.ts");
+		store.setExpanded(panel, "/repo/src", true);
+		store.openFileHistory(panel, "/repo/src/a.ts", { repoPath: "src/a.ts" });
+	}
+	store.applyFileChange("/repo/src", "/repo/lib", false);
+	for (const panel of [cwd, "/other"]) {
+		const state = cwdPanel(useSidePanel.getState(), panel);
+		expect(state.files[0]).toMatchObject({ target: "/repo/lib/a.ts", resolved: "/repo/lib/a.ts", literal: true });
+		expect(state.active).toBe(state.files[0]!.key);
+		expect(state.expanded).toEqual(["/repo/lib"]);
+		expect(state.fileHistory).toMatchObject({ path: "/repo/lib/a.ts", repoPath: undefined });
+	}
+	store.applyFileChange("/repo/lib", undefined, false);
+	expect(files()[0]?.deleted).toBe(true);
+	expect(cwdPanel(useSidePanel.getState(), cwd).fileHistory).toBeUndefined();
+});

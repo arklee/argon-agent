@@ -24,6 +24,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
+import { entryVersion, FileOperations, fileRequestError, projectDirectory, projectEntry } from "./file-operations.ts";
 import {
 	copyEntry,
 	createDir,
@@ -83,6 +84,10 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"fs.delete": "free",
 	"fs.copy": "free",
 	"fs.downloadFile": "free",
+	"fs.statEntry": "free",
+	"fs.mutate": "free",
+	"fs.mutationStatus": "free",
+	"fs.invalidate": "free",
 	"models.list": "free",
 	"sessions.list": "free",
 	"subagents.list": "free",
@@ -324,6 +329,8 @@ export function createHandlers(
 ): HandlerTable {
 	const empty = {} as Record<string, never>;
 	const searchKeys = () => webSearchKeys(config.argonHome);
+	const fileOperations = new FileOperations();
+	const filesChanged = (directories: string[]) => registry.broadcast({ type: "fs_changed", directories });
 	const terminal = () => {
 		if (!terminals) throw new RequestError("internal", "Terminal support unavailable");
 		terminals.requireAvailable();
@@ -374,7 +381,10 @@ export function createHandlers(
 			return empty;
 		},
 		"terminal.list": async (p) => ({ terminals: terminal().list(p.cwd) }),
-		"terminal.create": async (p) => terminal().create(p.cwd, p.cols, p.rows),
+		"terminal.create": async (p) => {
+			const start = p.startDir === undefined ? undefined : await projectDirectory(p.cwd, p.startDir);
+			return terminal().create(p.cwd, p.cols, p.rows, start);
+		},
 		"terminal.attach": async (p, conn) => {
 			conn.detachTerminal(p.terminalId);
 			const result = terminal().attach(p.terminalId, p.sinceSeq);
@@ -406,12 +416,26 @@ export function createHandlers(
 		}),
 		"fs.listDir": async (params) =>
 			listDir(params.path, params.dirsOnly ?? true, params.tree, undefined, params.includeHidden),
+		"fs.statEntry": async (p) => {
+			try {
+				const { info } = await projectEntry(p.cwd, p.path);
+				return { version: entryVersion(info), isDir: info.isDirectory() };
+			} catch (error) {
+				throw fileRequestError(error);
+			}
+		},
+		"fs.mutate": async (p) => fileOperations.run(p.operationId, p.cwd, p.operation, filesChanged),
+		"fs.mutationStatus": async (p) => fileOperations.status(p.operationId),
+		"fs.invalidate": async (p) => {
+			filesChanged([await projectDirectory(p.cwd, p.directory)]);
+			return empty;
+		},
 		"git.repositories": async (params) => gitRepositories(params),
 		"git.status": async (params) => gitStatus(params, registry.gitWatcher),
 		"git.diff": async (params) => gitDiff(params),
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
-		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged),
+		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged, params.literal),
 		"fs.writeFile": async (params) => writeTextFile(params.path, params.text, params.expected, params.force),
 		"fs.createFile": async (params) => createFile(params.path),
 		"fs.createDir": async (params) => createDir(params.path),
@@ -895,6 +919,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
 						"fs.manage",
+						"fs.mutations",
 						"fs.write",
 						"subagents",
 						"subagents.manage",

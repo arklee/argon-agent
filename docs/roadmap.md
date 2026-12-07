@@ -67,6 +67,7 @@
 
 设计见 D26，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)（P2 起是草案，文末"待讨论"到时再定稿）。
 
+- [ ] 文件操作进阶：多选与批量操作、树内拖放、外部编辑器、系统文件剪贴板、远程上传下载、文件属性及查看忽略项；支持带路径的新建名称及文件操作撤销 / 重做（当前只接受单个条目名称，永久删除无法撤销）。
 - [ ] R4 浏览器、side chat
 - [ ] Git P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
 - [ ] Git P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
@@ -132,6 +133,7 @@
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
 - [ ] 本地桌面冒烟偶发在剪贴板检查前未获得焦点（`Document is not focused`）；应等待页面实际获得焦点，而不是固定 200ms 延迟
 - [ ] Windows backend 全量测试适配：models-config 的 POSIX mode 断言、sandbox / uploads-gc 的 symlink 权限、session-prefs 的 ENOTDIR 预期失败，以及文件替换 rename EPERM 日志
+- [ ] Windows desktop 全量测试适配：probe 用例直接调用 `/bin/sh`，local-service 断言固定为 POSIX 路径，SSH 用例依赖 POSIX 权限、symlink 和 Unix socket；本机全量运行失败，需按平台能力设置前提并核对路径语义。
 - [ ] 虚拟滚动：首次打开长会话时拖滚动条到未测量区域仍可能停不准（已按会话缓存行高缓解）；曾观察到一次流式输出时上滚后被拉回约 470px，未再复现
 - [ ] 两个 backend 共用同一个 `ARGON_HOME` 时（例如 `npm run dev` 和 `npm run smoke` 同时跑），启动时并发安装 pi 包，npm 报 `ENOTEMPTY`；可给包安装加锁
 - [ ] `npm run smoke` 直接使用真实的 `~/.argon`，会继承用户设置（例如默认预设为 codemode_only 时 "Sandboxed bash" 会失败）；可改用临时 `ARGON_HOME`，只复制凭据和 environment.json

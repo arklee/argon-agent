@@ -66,6 +66,11 @@ const bridge: ArgonDesktopBridge = {
 				},
 			}
 		: {}),
+	projectFiles: {
+		open: (cwd, path) => ipcRenderer.invoke("argon:project-files:open", cwd, path),
+		reveal: (cwd, path) => ipcRenderer.invoke("argon:project-files:reveal", cwd, path),
+		trash: (cwd, path, version) => ipcRenderer.invoke("argon:project-files:trash", cwd, path, version),
+	},
 	updates: {
 		get: () => ipcRenderer.invoke("argon:updates:get"),
 		setPreferences: (patch) => ipcRenderer.invoke("argon:updates:set-preferences", patch),

@@ -1,5 +1,6 @@
 import type { FileDiff } from "@argon/shared";
 import { create } from "zustand";
+import { backendPathSuffix } from "@/lib/backend-path";
 
 /**
  * The right side panel (decisions D26). Whether it is open, the active tab and its width are global and
@@ -25,6 +26,8 @@ export interface OpenFile {
 	diffs?: FileDiff[];
 	/** Bumped on every open, so opening the same file again scrolls back to its line. */
 	nonce: number;
+	literal?: boolean;
+	deleted?: boolean;
 }
 
 /** What the panel shows for one cwd. */
@@ -132,6 +135,7 @@ interface SidePanelState extends Stored {
 	closeFile(cwd: string, key: string): void;
 	/** Record the absolute path a tab's target resolved to (see OpenFile.resolved). */
 	setResolved(cwd: string, key: string, resolved: string): void;
+	applyFileChange(previous: string, next: string | undefined, windows: boolean): void;
 	/** Show an open file, or the file tree (undefined). */
 	setActiveFile(cwd: string, key: string | undefined): void;
 	setExpanded(cwd: string, path: string, expanded: boolean): void;
@@ -232,6 +236,45 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			if (get().editorExpandedCwd === cwd && cwdPanel(get(), cwd).files.length === 0) {
 				set({ editorExpandedCwd: undefined });
 			}
+		},
+		applyFileChange(previous, next, windows) {
+			const suffix = (path: string) => backendPathSuffix(previous, path, windows);
+			set((state) => ({
+				byCwd: Object.fromEntries(
+					Object.entries(state.byCwd).map(([cwd, panel]) => {
+						const expanded = panel.expanded.flatMap((path) => {
+							const tail = suffix(path);
+							return tail === undefined ? [path] : next ? [next + tail] : [];
+						});
+						let active = panel.active;
+						const files = new Map<string, OpenFile>();
+						for (const file of panel.files) {
+							const tail = suffix(file.resolved ?? file.target);
+							if (tail === undefined) {
+								files.set(file.key, files.get(file.key) ?? file);
+							} else if (next) {
+								const target = next + tail;
+								const key = `${file.cwd ?? ""}\0${target}`;
+								if (active === file.key) active = key;
+								files.set(key, { ...file, key, target, resolved: target, literal: true, deleted: false });
+							} else {
+								files.set(file.key, { ...file, deleted: true });
+							}
+						}
+						const historyTail = panel.fileHistory ? suffix(panel.fileHistory.path) : undefined;
+						const fileHistory =
+							historyTail === undefined
+								? panel.fileHistory
+								: next && panel.fileHistory
+									? { ...panel.fileHistory, path: next + historyTail, repoPath: undefined }
+									: undefined;
+						return [
+							cwd,
+							{ ...panel, fileHistory, expanded: [...new Set(expanded)], active, files: [...files.values()] },
+						];
+					}),
+				),
+			}));
 		},
 		setActiveFile(cwd, key) {
 			patchCwd(cwd, () => ({ active: key }));

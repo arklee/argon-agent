@@ -88,7 +88,7 @@ export class TerminalManager {
 			.filter((t) => cwd === undefined || t.cwd === cwd)
 			.sort((a, b) => a.createdAt - b.createdAt);
 	}
-	create(cwd: string, cols: number, rows: number): TerminalInfo {
+	create(cwd: string, cols: number, rows: number, startDir = cwd): TerminalInfo {
 		this.requireAvailable();
 		try {
 			if (typeof cwd !== "string" || !statSync(cwd).isDirectory()) throw new Error();
@@ -125,8 +125,8 @@ export class TerminalManager {
 				const paths = isAbsolute(shell)
 					? [shell]
 					: shell.includes("/")
-						? [resolve(cwd, shell)]
-						: (env.PATH ?? "/usr/bin:/bin").split(delimiter).map((dir) => resolve(cwd, dir, shell));
+						? [resolve(startDir, shell)]
+						: (env.PATH ?? "/usr/bin:/bin").split(delimiter).map((dir) => resolve(startDir, dir, shell));
 				const executable = paths.find((path) => {
 					try {
 						accessSync(path, constants.X_OK);
@@ -140,7 +140,7 @@ export class TerminalManager {
 			}
 			try {
 				pty = this.spawnPty!(shell, this.platform === "win32" ? [] : ["-l"], {
-					cwd,
+					cwd: startDir,
 					cols,
 					rows,
 					env,

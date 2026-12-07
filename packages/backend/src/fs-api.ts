@@ -53,7 +53,12 @@ export async function listDir(
 			continue;
 		const isDir = dirent.isDirectory();
 		if (dirsOnly && !isDir) continue;
-		entries.push({ name: dirent.name, path: join(target, dirent.name), isDir });
+		entries.push({
+			name: dirent.name,
+			path: join(target, dirent.name),
+			isDir,
+			...(dirent.isSymbolicLink() ? { isSymlink: true } : {}),
+		});
 	}
 	entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
 	const parent = dirname(target);
@@ -106,14 +111,17 @@ export async function readFileForDisplay(
 	target: string,
 	cwd: string | undefined,
 	ifChanged?: { size: number; modifiedAt: number },
+	literal?: boolean,
 ): Promise<FileContent | FileUnchanged>;
 export async function readFileForDisplay(
 	target: string,
 	cwd: string | undefined,
 	ifChanged?: { size: number; modifiedAt: number },
+	literal?: boolean,
 ): Promise<FileContent | FileUnchanged> {
 	try {
-		const resolved = resolveDisplayTarget(target, cwd);
+		if (literal && !isAbsolute(target)) throw new RequestError("bad_request", "Expected an absolute file path");
+		const resolved = literal ? { path: target } : resolveDisplayTarget(target, cwd);
 		const info = await stat(resolved.path);
 		if (!info.isFile()) throw new RequestError("bad_request", `Not a regular file: ${resolved.path}`);
 		const base = { ...resolved, size: info.size, modifiedAt: info.mtimeMs };
