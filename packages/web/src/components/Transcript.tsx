@@ -11,6 +11,7 @@ import {
 	Info,
 	Layers,
 	Loader2,
+	LocateFixed,
 	Sparkles,
 	TerminalSquare,
 } from "lucide-react";
@@ -66,7 +67,9 @@ import {
 	turnTiming,
 } from "@/lib/turns";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
+import { useSidePanel } from "@/stores/side-panel";
+import { findTreeNodeForEntry, useTreeView } from "@/stores/tree-view";
 import { artifactFor, displayFor, type ToolCallRef } from "@/tools";
 
 type Tools = SessionState["tools"];
@@ -178,6 +181,7 @@ function UserMessage({
 	const { t } = useTranslation();
 	const editMessage = useApp((s) => s.editMessage);
 	const sessionId = useApp((s) => s.activeSessionId);
+	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
 	const switchBranch = useApp((s) => s.switchBranch);
 	const forkMessage = useApp((s) => s.forkMessage);
 	const [editing, setEditing] = useState(false);
@@ -245,6 +249,13 @@ function UserMessage({
 				)}
 				<div className="flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
 					<CopyButton text={item.text} />
+					{sessionId && hasTree && item.id !== "sending" && (
+						<IconAction
+							title={t("chat.locateInTree")}
+							icon={LocateFixed}
+							onClick={() => void useTreeView.getState().locateEntry(sessionId, item.id)}
+						/>
+					)}
 					{sessionId && (
 						<IconAction title={t("chat.fork")} icon={GitFork} onClick={() => void forkMessage(sessionId, item.id)} />
 					)}
@@ -662,13 +673,16 @@ function TurnAnswer({
 	isLast: boolean;
 }) {
 	const { t } = useTranslation();
+	const sessionId = useApp((s) => s.activeSessionId);
+	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
 	const last = turn.items.at(-1);
 	if (!last) return null;
 	const answerBlocks: AssistantBlock[] = turn.answer?.blocks ?? [];
 	const failed = last.stopReason !== "aborted" && (last.errorMessage || last.stopReason === "error");
 	const text = assistantText(answerBlocks);
 	const settled = !turn.live;
-	const actions = settled && (text.trim() !== "" || (regenerate && !failed));
+	const canLocate = Boolean(sessionId && hasTree && last.id);
+	const actions = settled && (text.trim() !== "" || (regenerate && !failed) || canLocate);
 	return (
 		<div className="group">
 			{answerBlocks.map((block, index) =>
@@ -698,6 +712,13 @@ function TurnAnswer({
 							)}
 						>
 							{text.trim() !== "" && <CopyButton text={text} />}
+							{canLocate && sessionId && (
+								<IconAction
+									title={t("chat.locateInTree")}
+									icon={LocateFixed}
+									onClick={() => void useTreeView.getState().locateEntry(sessionId, last.id)}
+								/>
+							)}
 							{regenerate && !failed && (
 								<IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />
 							)}
@@ -737,6 +758,21 @@ const ItemRow = memo(function ItemRow({
 	if (item.kind === "notice") return <Notice item={item} />;
 	return null;
 });
+
+function rowEntryId(rows: readonly TranscriptRow[], index: number): string | undefined {
+	for (let i = Math.min(index, rows.length - 1); i >= 0; i -= 1) {
+		const row = rows[i];
+		if (!row) continue;
+		if (row.kind === "item") {
+			if (row.item.id !== "sending") return row.item.id;
+			continue;
+		}
+		if (row.kind === "turnHeader" || row.kind === "answer") {
+			return row.turn.items[0]?.id;
+		}
+	}
+	return undefined;
+}
 
 function rowSpacingClass(row: TranscriptRow | undefined, previous: TranscriptRow | undefined, index: number): string {
 	if (index === 0) {
@@ -963,6 +999,38 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	}, [count]);
 	useLayoutEffect(follow, [follow]);
 
+	// Bidirectional sync between chat transcript and session tree.
+	const scrollChatRequest = useTreeView((s) => s.scrollChatRequest);
+	const suppressTreeSyncUntilRef = useRef(0);
+	const scrollSyncTimerRef = useRef<number | undefined>(undefined);
+	const rowsRef = useRef(rows);
+	rowsRef.current = rows;
+
+	useEffect(() => {
+		return () => {
+			if (scrollSyncTimerRef.current !== undefined) {
+				window.clearTimeout(scrollSyncTimerRef.current);
+				scrollSyncTimerRef.current = undefined;
+			}
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!scrollChatRequest || scrollChatRequest.sessionId !== session.sessionId) return;
+		const idSet = new Set(scrollChatRequest.entryIds);
+		const targetIndex = rowsRef.current.findIndex((row) => {
+			if (row.kind === "item") return idSet.has(row.item.id);
+			if (row.kind === "turnHeader" || row.kind === "answer") {
+				return row.turn.items.some((item) => idSet.has(item.id));
+			}
+			return false;
+		});
+		if (targetIndex < 0) return;
+		pinned.current = false;
+		suppressTreeSyncUntilRef.current = performance.now() + 500;
+		list.current?.scrollToIndex(targetIndex, { align: "start", smooth: true });
+	}, [scrollChatRequest, session.sessionId]);
+
 	const renderRow = (row: TranscriptRow) => (
 		<RenderBoundary
 			fallback={() => (
@@ -1062,6 +1130,28 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					if (offset < lastOffset.current && distance > 1) unpin();
 					else if (offset > lastOffset.current && distance < 80) pinned.current = true;
 					lastOffset.current = offset;
+
+					if (scrollSyncTimerRef.current === undefined) {
+						scrollSyncTimerRef.current = window.setTimeout(() => {
+							scrollSyncTimerRef.current = undefined;
+							if (performance.now() < suppressTreeSyncUntilRef.current) return;
+							const treeState = useTreeView.getState();
+							if (!treeState.syncWithChat) return;
+							const panelState = useSidePanel.getState();
+							if (!(panelState.open && panelState.tab === "tree")) return;
+							const currentHandle = list.current;
+							if (!currentHandle) return;
+							const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
+							const entryId = rowEntryId(rowsRef.current, idx);
+							if (!entryId) return;
+							const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
+							const current = treeState.scrollHighlight;
+							if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
+								treeState.setScrollHighlight(session.sessionId, node.id);
+								treeState.requestFocusNode(session.sessionId, node.id);
+							}
+						}, 100);
+					}
 				}}
 			>
 				{(_: unknown, index: number) => {

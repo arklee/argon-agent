@@ -1,5 +1,5 @@
 import type { SessionState, SessionTreeNode } from "@argon/shared";
-import { Bookmark, Crosshair, GitFork, Maximize2 } from "lucide-react";
+import { Bookmark, Crosshair, GitFork, Link2, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -71,9 +71,17 @@ export function SessionTreeRail({
 	const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
 	const loading = useTreeView((s) => s.loading);
 	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
+	const highlightedNodeId = useTreeView((s) =>
+		s.scrollHighlight?.sessionId === session.sessionId ? s.scrollHighlight.nodeId : undefined,
+	);
+	const syncWithChat = useTreeView((s) => s.syncWithChat);
+	const focusRequest = useTreeView((s) => s.focusRequest);
 	const ensureSession = useTreeView((s) => s.ensureSession);
 	const loadTree = useTreeView((s) => s.loadTree);
 	const selectNode = useTreeView((s) => s.selectNode);
+	const setScrollHighlight = useTreeView((s) => s.setScrollHighlight);
+	const toggleSyncWithChat = useTreeView((s) => s.toggleSyncWithChat);
+	const requestScrollChat = useTreeView((s) => s.requestScrollChat);
 
 	const [hoveredNodeId, setHoveredNodeId] = useState<string>();
 	const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -82,6 +90,7 @@ export function SessionTreeRail({
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const nodeRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 	const centeredSessionRef = useRef<string | undefined>(undefined);
+	const prevActiveLeafRef = useRef<{ sessionId: string; activeLeafId: string | null } | undefined>(undefined);
 	const overflowCloseTimerRef = useRef<number | undefined>(undefined);
 
 	const { preview, scheduleOpen, scheduleClose, cancelClose, cancelAndClose } = useTreeHoverPreview(disabledHover);
@@ -217,6 +226,29 @@ export function SessionTreeRail({
 		requestAnimationFrame(() => scrollNodeIntoView(active.id, "auto"));
 	}, [snapshot, layout, orientation, scrollNodeIntoView]);
 
+	// Honor explicit focus requests (e.g. from chat locate button or chat scroll sync).
+	useEffect(() => {
+		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
+		scrollNodeIntoView(focusRequest.nodeId, "smooth");
+	}, [focusRequest, session.sessionId, scrollNodeIntoView]);
+
+	// Auto-follow the latest active leaf when syncWithChat is enabled (highlight only, never select).
+	useEffect(() => {
+		if (!snapshot) return;
+		const prev = prevActiveLeafRef.current;
+		prevActiveLeafRef.current = { sessionId: snapshot.sessionId, activeLeafId: snapshot.activeLeafId };
+		if (
+			syncWithChat &&
+			prev &&
+			prev.sessionId === snapshot.sessionId &&
+			prev.activeLeafId !== snapshot.activeLeafId &&
+			snapshot.activeLeafId
+		) {
+			setScrollHighlight(snapshot.sessionId, snapshot.activeLeafId);
+			scrollNodeIntoView(snapshot.activeLeafId, "smooth");
+		}
+	}, [snapshot, syncWithChat, setScrollHighlight, scrollNodeIntoView]);
+
 	// Sort edges so muted draw first, hovered ancestors next, and active path on top.
 	const orderedEdges = useMemo(() => {
 		if (!layout) return [];
@@ -235,8 +267,12 @@ export function SessionTreeRail({
 			cancelAndClose();
 			closeOverflowPopover();
 			selectNode(node.id, stepId);
+			if (useTreeView.getState().syncWithChat) {
+				// Only follow in chat when the node is on the visible branch; switching branches is an explicit action.
+				if (node.isOnActivePath) requestScrollChat(session.sessionId, node.entryIds);
+			}
 		},
-		[cancelAndClose, closeOverflowPopover, selectNode],
+		[cancelAndClose, closeOverflowPopover, selectNode, requestScrollChat, session.sessionId],
 	);
 
 	const moveSelectionBy = (delta: -1 | 1, currentIndex: number) => {
@@ -357,6 +393,7 @@ export function SessionTreeRail({
 							const { x, y } = coordsFor(index, lane);
 							const selected = selectedNodeId === node.id;
 							const hoveredPath = hoveredAncestors.has(node.id);
+							const highlighted = !selected && highlightedNodeId === node.id;
 							const isMilestone = node.kind === "compaction" || node.kind === "branch_summary";
 							const title = nodeLabelText(node, t);
 
@@ -407,6 +444,7 @@ export function SessionTreeRail({
 														: "border-[1.5px] border-muted-foreground/60 bg-background",
 												node.isActiveLeaf && "ring-2 ring-primary/35 ring-offset-1 ring-offset-background",
 												selected && "scale-125 ring-2 ring-primary/45 ring-offset-1 ring-offset-background",
+												highlighted && "scale-125 ring-2 ring-primary/25 ring-offset-1 ring-offset-background",
 												!selected && node.isError && "ring-2 ring-destructive/60",
 												!selected && !node.isError && node.aborted && "ring-2 ring-amber-500/60",
 											)}
@@ -471,13 +509,25 @@ export function SessionTreeRail({
 				</div>
 			</div>
 
-			{/* End edge control: focus active leaf */}
+			{/* End edge control: sync toggle & focus active leaf */}
 			<div
 				className={cn(
-					"flex shrink-0 items-center justify-center bg-background/60",
-					isVertical ? "h-9 border-t px-1" : "w-9 border-l py-1",
+					"flex shrink-0 items-center justify-center gap-0.5 bg-background/60",
+					isVertical ? "h-9 flex-row border-t px-1" : "w-9 flex-col border-l py-1",
 				)}
 			>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={syncWithChat ? t("tree.syncWithChatOn") : t("tree.syncWithChat")}
+					aria-label={syncWithChat ? t("tree.syncWithChatOn") : t("tree.syncWithChat")}
+					aria-pressed={syncWithChat}
+					onClick={toggleSyncWithChat}
+					className={cn(syncWithChat && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary")}
+				>
+					<Link2 className="size-3.5" />
+				</Button>
 				<Button
 					type="button"
 					variant="ghost"

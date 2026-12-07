@@ -1,13 +1,13 @@
 import type { SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
 
-export const TREE_TURN_WIDTH = 220;
-export const TREE_TURN_COMPACT_HEIGHT = 68;
+export const TREE_TURN_WIDTH = 160;
+export const TREE_TURN_COMPACT_HEIGHT = 50;
 export const TREE_STEP_ROW_HEIGHT = 28;
 export const TREE_STEP_LIST_PADDING = 10;
-export const TREE_MILESTONE_WIDTH = 188;
+export const TREE_MILESTONE_WIDTH = 148;
 export const TREE_MILESTONE_HEIGHT = 34;
-export const TREE_H_GAP = 28;
-export const TREE_V_GAP = 44;
+export const TREE_H_GAP = 20;
+export const TREE_V_GAP = 36;
 
 export const TREE_RAIL_STEP_GAP = 28;
 export const TREE_RAIL_LANE_GAP = 14;

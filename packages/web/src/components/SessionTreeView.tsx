@@ -8,6 +8,7 @@ import {
 	Crosshair,
 	GitBranch,
 	GitFork,
+	Link2,
 	Maximize2,
 	Minimize2,
 	PanelBottom,
@@ -351,11 +352,19 @@ function SessionTreeCanvas({
 	const loading = useTreeView((s) => s.loading);
 	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
 	const selectedStepId = useTreeView((s) => s.selectedStepId);
+	const highlightedNodeId = useTreeView((s) =>
+		s.scrollHighlight?.sessionId === session.sessionId ? s.scrollHighlight.nodeId : undefined,
+	);
 	const expandedNodeIds = useTreeView((s) => s.expandedNodeIds);
+	const syncWithChat = useTreeView((s) => s.syncWithChat);
+	const focusRequest = useTreeView((s) => s.focusRequest);
 	const ensureSession = useTreeView((s) => s.ensureSession);
 	const loadTree = useTreeView((s) => s.loadTree);
 	const selectNode = useTreeView((s) => s.selectNode);
+	const setScrollHighlight = useTreeView((s) => s.setScrollHighlight);
 	const toggleNodeExpanded = useTreeView((s) => s.toggleNodeExpanded);
+	const toggleSyncWithChat = useTreeView((s) => s.toggleSyncWithChat);
+	const requestScrollChat = useTreeView((s) => s.requestScrollChat);
 
 	const [hoveredNodeId, setHoveredNodeId] = useState<string>();
 	const [transform, setTransform] = useState({ x: 40, y: 40, scale: 1 });
@@ -376,6 +385,8 @@ function SessionTreeCanvas({
 		moved: boolean;
 	} | null>(null);
 	const initializedSessionRef = useRef<string | undefined>(undefined);
+	const prevActiveLeafRef = useRef<{ sessionId: string; activeLeafId: string | null } | undefined>(undefined);
+	const handledFocusNonceRef = useRef<number | undefined>(undefined);
 
 	// Reload when session switches or transcript updates (e.g. turn finishes or branch switches).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Reload when status or item count changes.
@@ -432,6 +443,32 @@ function SessionTreeCanvas({
 		if (active) focusNode(active.id);
 		else fitView();
 	}, [snapshot, focusNode, fitView]);
+
+	// Honor explicit focus requests (e.g. from chat locate button or chat scroll sync).
+	useEffect(() => {
+		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
+		// focusNode changes identity on zoom / layout reload; only honor each request once.
+		if (handledFocusNonceRef.current === focusRequest.nonce) return;
+		handledFocusNonceRef.current = focusRequest.nonce;
+		focusNode(focusRequest.nodeId);
+	}, [focusRequest, session.sessionId, focusNode]);
+
+	// Auto-follow the latest active leaf when syncWithChat is enabled (highlight only, never select).
+	useEffect(() => {
+		if (!snapshot) return;
+		const prev = prevActiveLeafRef.current;
+		prevActiveLeafRef.current = { sessionId: snapshot.sessionId, activeLeafId: snapshot.activeLeafId };
+		if (
+			syncWithChat &&
+			prev &&
+			prev.sessionId === snapshot.sessionId &&
+			prev.activeLeafId !== snapshot.activeLeafId &&
+			snapshot.activeLeafId
+		) {
+			setScrollHighlight(snapshot.sessionId, snapshot.activeLeafId);
+			focusNode(snapshot.activeLeafId);
+		}
+	}, [snapshot, syncWithChat, setScrollHighlight, focusNode]);
 
 	// Center the view when opening a session's tree for the first time.
 	useEffect(() => {
@@ -508,6 +545,10 @@ function SessionTreeCanvas({
 	const handleSelectNode = (node: SessionTreeNode, stepId?: string) => {
 		cancelAndClose();
 		selectNode(node.id, stepId);
+		if (useTreeView.getState().syncWithChat) {
+			// Only follow in chat when the node is on the visible branch; switching branches is an explicit action.
+			if (node.isOnActivePath) requestScrollChat(session.sessionId, node.entryIds);
+		}
 		if (expanded) {
 			useSidePanel.getState().show("tree");
 		}
@@ -662,6 +703,18 @@ function SessionTreeCanvas({
 				>
 					<Crosshair />
 				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					title={syncWithChat ? t("tree.syncWithChatOn") : t("tree.syncWithChat")}
+					aria-label={syncWithChat ? t("tree.syncWithChatOn") : t("tree.syncWithChat")}
+					aria-pressed={syncWithChat}
+					onClick={toggleSyncWithChat}
+					className={cn(syncWithChat && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary")}
+				>
+					<Link2 />
+				</Button>
 				<div className="mx-0.5 h-4 w-px bg-border" />
 				<Button
 					type="button"
@@ -721,6 +774,7 @@ function SessionTreeCanvas({
 						selected={selectedNodeId === item.node.id}
 						selectedStepId={selectedNodeId === item.node.id ? selectedStepId : undefined}
 						hoveredPath={hoveredAncestors.has(item.node.id)}
+						highlighted={highlightedNodeId === item.node.id}
 						onHover={(hover, el) => {
 							if (hover) {
 								setHoveredNodeId(item.node.id);
@@ -1170,6 +1224,7 @@ function TreeNodeCard({
 	selected,
 	selectedStepId,
 	hoveredPath,
+	highlighted,
 	onHover,
 	onSelect,
 	onToggleExpand,
@@ -1178,6 +1233,7 @@ function TreeNodeCard({
 	selected: boolean;
 	selectedStepId?: string;
 	hoveredPath: boolean;
+	highlighted: boolean;
 	onHover: (hover: boolean, el?: HTMLElement) => void;
 	onSelect: (stepId?: string) => void;
 	onToggleExpand: () => void;
@@ -1208,11 +1264,13 @@ function TreeNodeCard({
 					"bg-background hover:bg-muted/60",
 					selected
 						? "border-primary ring-2 ring-primary/25"
-						: node.isOnActivePath
-							? "border-primary/60"
-							: hoveredPath
-								? "border-foreground/40"
-								: "border-border",
+						: highlighted
+							? "border-primary/80 ring-2 ring-primary/15"
+							: node.isOnActivePath
+								? "border-primary/60"
+								: hoveredPath
+									? "border-foreground/40"
+									: "border-border",
 				)}
 			>
 				{isCompaction ? (
@@ -1255,26 +1313,28 @@ function TreeNodeCard({
 				}
 			}}
 			className={cn(
-				"absolute flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-background shadow-xs transition-[border-color,box-shadow] hover:bg-muted/30",
+				"absolute flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-background shadow-xs transition-[border-color,box-shadow] hover:bg-muted/30",
 				selected
 					? "border-primary ring-2 ring-primary/25"
-					: node.isOnActivePath
-						? "border-primary/65"
-						: hoveredPath
-							? "border-foreground/40"
-							: "border-border",
+					: highlighted
+						? "border-primary/80 ring-2 ring-primary/15"
+						: node.isOnActivePath
+							? "border-primary/65"
+							: hoveredPath
+								? "border-foreground/40"
+								: "border-border",
 			)}
 		>
-			<div style={{ height: TREE_TURN_COMPACT_HEIGHT }} className="flex shrink-0 flex-col justify-between px-2.5 py-2">
+			<div style={{ height: TREE_TURN_COMPACT_HEIGHT }} className="flex shrink-0 flex-col justify-center gap-1 px-2">
 				<div className="flex items-start justify-between gap-1.5">
-					<p className="line-clamp-1 min-w-0 flex-1 text-xs font-medium text-foreground" title={title}>
+					<p className="line-clamp-1 min-w-0 flex-1 text-[11.5px] leading-4 font-medium text-foreground" title={title}>
 						{title}
 					</p>
 					<div className="flex shrink-0 items-center gap-1">
 						{node.label && (
 							<span
 								title={node.label}
-								className="inline-flex max-w-16 items-center gap-0.5 truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+								className="inline-flex max-w-12 items-center gap-0.5 truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
 							>
 								<Bookmark className="size-2.5 shrink-0" />
 								<span className="truncate">{node.label}</span>
@@ -1286,7 +1346,7 @@ function TreeNodeCard({
 					</div>
 				</div>
 
-				<div className="flex items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+				<div className="flex h-4 items-center justify-between gap-1.5 text-[10.5px] text-muted-foreground">
 					<div className="flex min-w-0 items-center gap-1.5 truncate">
 						{contextTokens !== undefined ? (
 							<span className="tabular-nums" title={t("tree.usage.endContext")}>
