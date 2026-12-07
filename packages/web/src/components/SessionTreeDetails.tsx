@@ -54,6 +54,18 @@ export function StepKindIcon({ kind }: { kind: SessionTreeStep["kind"] }) {
 	}
 }
 
+function nestedStatusIcon(status: SessionTreeNestedCall["status"]) {
+	if (status === "ok") return <CircleCheck className="size-3 shrink-0 text-emerald-500" />;
+	if (status === "error") return <CircleX className="size-3 shrink-0 text-destructive" />;
+	return <CircleDashed className="size-3 shrink-0 text-muted-foreground" />;
+}
+
+function summarizeNestedCalls(calls: readonly SessionTreeNestedCall[]): string {
+	const counts = new Map<string, number>();
+	for (const call of calls) counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
+	return [...counts.entries()].map(([name, count]) => (count > 1 ? `${name} × ${count}` : name)).join(", ");
+}
+
 function ToolStatusIcon({ result, className }: { result?: SessionTreeStep; className?: string }) {
 	if (!result) return <CircleDashed className={cn("size-3 shrink-0 text-muted-foreground", className)} />;
 	if (result.isError) return <CircleX className={cn("size-3 shrink-0 text-destructive", className)} />;
@@ -378,6 +390,56 @@ export function TurnTimeline({
 						{item.calls.length > 0 && (
 							<div className="divide-y border-t bg-muted/15">
 								{item.calls.map((pc) => {
+									const nested = pc.result?.nestedCalls;
+									if (nested && nested.length > 0) {
+										const single = nested.length === 1 ? nested[0] : undefined;
+										const title = single ? single.name : summarizeNestedCalls(nested);
+										const summary = single ? summarizeToolArgs(single.argsJson ?? "") : "";
+										return (
+											<div key={pc.call.id}>
+												<button
+													type="button"
+													onClick={() => onSelectToolCall(pc)}
+													className="flex w-full items-center gap-2 py-1.5 pr-2.5 pl-6 text-left text-[11px] transition-colors hover:bg-muted/60"
+												>
+													<ToolStatusIcon result={pc.result} />
+													<span className="shrink-0 font-mono font-medium text-foreground">{title}</span>
+													<span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+														{t("tools.via", { name: pc.call.name })}
+													</span>
+													<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{summary}</span>
+													{pc.result?.durationMs !== undefined && (
+														<span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+															{formatDuration(pc.result.durationMs)}
+														</span>
+													)}
+												</button>
+												{nested.length > 1 && (
+													<div className="divide-y divide-border/50 border-t border-border/40 bg-muted/10">
+														{nested.map((child) => (
+															<button
+																key={child.id}
+																type="button"
+																onClick={() => onSelectToolCall(pc)}
+																className="flex w-full items-center gap-2 py-1 pr-2.5 pl-10 text-left text-[10px] transition-colors hover:bg-muted/50"
+															>
+																{nestedStatusIcon(child.status)}
+																<span className="shrink-0 font-mono font-medium text-foreground/90">{child.name}</span>
+																<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
+																	{summarizeToolArgs(child.argsJson ?? "")}
+																</span>
+																{child.durationMs !== undefined && (
+																	<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+																		{formatDuration(child.durationMs)}
+																	</span>
+																)}
+															</button>
+														))}
+													</div>
+												)}
+											</div>
+										);
+									}
 									const summary = summarizeToolArgs(pc.call.argsJson);
 									return (
 										<button
@@ -482,28 +544,37 @@ export function LlmCallDetail({
 			{calls.length > 0 && (
 				<DetailBlock title={t("tree.llm.toolCalls", { count: calls.length })}>
 					<div className="divide-y overflow-hidden rounded-lg border">
-						{calls.map((pc) => (
-							<button
-								key={pc.call.id}
-								type="button"
-								onClick={() => onSelectToolCall(pc)}
-								className="block w-full px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
-							>
-								<div className="flex items-center gap-2">
-									<ToolStatusIcon result={pc.result} />
-									<span className="font-mono text-[11px] font-medium text-foreground">{pc.call.name}</span>
-									<span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
-										{pc.result?.durationMs !== undefined && (
-											<span className="font-mono tabular-nums">{formatDuration(pc.result.durationMs)}</span>
+						{calls.map((pc) => {
+							const nested = pc.result?.nestedCalls;
+							const title = nested && nested.length > 0 ? summarizeNestedCalls(nested) : pc.call.name;
+							return (
+								<button
+									key={pc.call.id}
+									type="button"
+									onClick={() => onSelectToolCall(pc)}
+									className="block w-full px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
+								>
+									<div className="flex items-center gap-2">
+										<ToolStatusIcon result={pc.result} />
+										<span className="font-mono text-[11px] font-medium text-foreground">{title}</span>
+										{nested && nested.length > 0 && (
+											<span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+												{t("tools.via", { name: pc.call.name })}
+											</span>
 										)}
-										<ChevronRight className="size-3" />
-									</span>
-								</div>
-								<pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all pl-5 font-mono text-[10px] leading-relaxed text-muted-foreground">
-									{pc.call.argsJson === "{}" ? t("tree.toolCall.noArgs") : pc.call.argsJson}
-								</pre>
-							</button>
-						))}
+										<span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+											{pc.result?.durationMs !== undefined && (
+												<span className="font-mono tabular-nums">{formatDuration(pc.result.durationMs)}</span>
+											)}
+											<ChevronRight className="size-3" />
+										</span>
+									</div>
+									<pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all pl-5 font-mono text-[10px] leading-relaxed text-muted-foreground">
+										{pc.call.argsJson === "{}" ? t("tree.toolCall.noArgs") : pc.call.argsJson}
+									</pre>
+								</button>
+							);
+						})}
 					</div>
 				</DetailBlock>
 			)}

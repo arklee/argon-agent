@@ -6,16 +6,28 @@ import { Collapse } from "@/components/Collapse";
 import { callState, isCardCall, ToolCallCard } from "@/components/ToolCallCard";
 import { CallIcon, useCountLabels, useToolVerb } from "@/components/ToolSummary";
 import { basename } from "@/lib/format";
-import { flattenCalls, summarize, type ToolCallBlock } from "@/lib/turns";
+import { categoryOf, flattenCalls, summarize, type ToolCallBlock } from "@/lib/turns";
 import { cn } from "@/lib/utils";
-import { displayFor } from "@/tools";
+import { childToolsOf, displayFor } from "@/tools";
 
 type Part = { type: "single"; call: ToolCallBlock } | { type: "group"; calls: ToolCallBlock[] };
 
-const EXPLORE_GROUP_MIN = 4;
+const EXPLORE_GROUP_MIN = 2;
 
-/** Cards stand alone; bursts of 4+ consecutive exploration calls fold into one scannable group line. */
-function partition(calls: readonly ToolCallBlock[], pending: ReadonlySet<string>): Part[] {
+function isExploration(call: ToolCallBlock, tools: Record<string, ToolCallState>): boolean {
+	const tool = tools[call.toolCallId];
+	const category = categoryOf(
+		displayFor(call.name, tool?.args ?? call.args, call.display ?? tool?.display, call.argsText),
+	);
+	return category === "read" || category === "search" || category === "list";
+}
+
+/** Reads, searches and listings in a row fold into one scannable line; every other call stands alone. */
+function partition(
+	calls: readonly ToolCallBlock[],
+	pending: ReadonlySet<string>,
+	tools: Record<string, ToolCallState>,
+): Part[] {
 	const parts: Part[] = [];
 	let run: ToolCallBlock[] = [];
 	const flush = () => {
@@ -27,7 +39,12 @@ function partition(calls: readonly ToolCallBlock[], pending: ReadonlySet<string>
 		run = [];
 	};
 	for (const call of calls) {
-		if (isCardCall({ ...call, awaitingApproval: pending.has(call.toolCallId) })) {
+		const isContainer = childToolsOf(tools, call.toolCallId).length > 0;
+		if (
+			isContainer ||
+			!isExploration(call, tools) ||
+			isCardCall({ ...call, awaitingApproval: pending.has(call.toolCallId) })
+		) {
 			flush();
 			parts.push({ type: "single", call });
 		} else run.push(call);
@@ -175,7 +192,7 @@ export function ToolRun({
 }) {
 	return (
 		<div>
-			{partition(calls, pendingApprovals).map((part) =>
+			{partition(calls, pendingApprovals, tools).map((part) =>
 				part.type === "single" ? (
 					<Call key={part.call.toolCallId} call={part.call} tools={tools} pending={pendingApprovals} />
 				) : (

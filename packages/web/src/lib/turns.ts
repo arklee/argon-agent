@@ -7,7 +7,6 @@
  */
 
 import type { AssistantBlock, FileDiff, ToolCallState, ToolDisplay, TranscriptItem } from "@argon/shared";
-import type { ProcessFold } from "@/lib/process-fold";
 
 export type AssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
 export type UserItem = Extract<TranscriptItem, { kind: "user" }>;
@@ -262,15 +261,13 @@ function pushSplit(
  * tool call may still be commentary (the next call is not known yet), so "auto" keeps the process open
  * until the turn ends. A finished turn without an answer (a failure, a stop) stays open in every mode.
  */
-export function defaultOpen(turn: Turn, fold: ProcessFold = "auto"): boolean {
-	if (fold === "expanded") return true;
-	if (!turn.live) return turn.answer === undefined;
-	return fold === "auto";
+export function defaultOpen(turn: Turn): boolean {
+	return turn.live || turn.answer === undefined;
 }
 
 /** Default fold state before user overrides: open by default flows inline without a redundant header. */
-export function defaultFold(turn: Turn, fold: ProcessFold = "auto"): FoldState {
-	return defaultOpen(turn, fold) ? "inline" : "closed";
+export function defaultFold(turn: Turn): FoldState {
+	return defaultOpen(turn) ? "inline" : "closed";
 }
 
 // ---------------------------------------------------------------------------

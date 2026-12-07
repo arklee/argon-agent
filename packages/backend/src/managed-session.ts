@@ -160,6 +160,15 @@ const IDEMPOTENCY_CACHE_SIZE = 200;
 const MAX_PENDING_WRITE_DIFFS = 100;
 const MAX_DIAGNOSTICS = 100;
 
+function extractImages(content: unknown): ImageData[] {
+	if (!Array.isArray(content)) return [];
+	return content.flatMap((part: { type?: string; data?: unknown; mimeType?: unknown }) =>
+		part?.type === "image" && typeof part.data === "string" && typeof part.mimeType === "string"
+			? [{ mimeType: part.mimeType, data: part.data }]
+			: [],
+	);
+}
+
 export interface ManagedSessionDeps {
 	packageBunHost?: PackageBunHost;
 	agentDir: string;
@@ -262,6 +271,7 @@ export class ManagedSession {
 	private readonly modeRegistry: ModeRegistry;
 	private readonly presetStore?: PresetStore;
 	private readonly writeDiffs = new Map<string, FileDiff[]>();
+	private readonly nestedImages = new Map<string, ImageData[]>();
 	private unsubscribe: (() => void) | undefined;
 	private liveItemCounter = 0;
 	private currentAssistantItemId: string | undefined;
@@ -1321,12 +1331,9 @@ export class ManagedSession {
 			const entry = entryId ? branch.find((e) => e.id === entryId) : undefined;
 			content = entry?.type === "message" ? (entry.message as { content?: unknown }).content : undefined;
 		}
-		if (!Array.isArray(content)) return [];
-		return content.flatMap((part: { type?: string; data?: unknown; mimeType?: unknown }) =>
-			part?.type === "image" && typeof part.data === "string" && typeof part.mimeType === "string"
-				? [{ mimeType: part.mimeType, data: part.data }]
-				: [],
-		);
+		const images = extractImages(content);
+		if (images.length > 0) return images;
+		return ref.toolCallId ? (this.nestedImages.get(ref.toolCallId) ?? []) : [];
 	}
 
 	// -------------------------------------------------------------------------
@@ -2833,6 +2840,17 @@ export class ManagedSession {
 					this.renderToolView(event.toolCallId, "result");
 				}
 				const { output, imageCount } = toolResultOutput(event.result);
+				// Nested (codemode) calls have no transcript entry of their own, so keep their images here.
+				const images = this.state.tools[event.toolCallId]?.parentToolCallId
+					? extractImages((event.result as { content?: unknown } | undefined)?.content)
+					: [];
+				if (images.length > 0) {
+					this.nestedImages.set(event.toolCallId, images);
+					if (this.nestedImages.size > 64) {
+						const oldest = this.nestedImages.keys().next().value;
+						if (oldest !== undefined) this.nestedImages.delete(oldest);
+					}
+				}
 				const display = subagentDisplayFromResult(event.result);
 				this.emit({
 					type: "tool_ended",

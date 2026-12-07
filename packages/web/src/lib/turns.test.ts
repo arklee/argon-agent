@@ -60,21 +60,15 @@ describe("buildTurn", () => {
 		const items = [assistant("a1", [call("1"), text("Now the tests")])];
 		const live = buildTurn(items, undefined, true);
 		expect(live.answer).toBeDefined();
-		expect(defaultFold(live, "auto")).toBe("inline");
-		expect(defaultFold(live, "collapsed")).toBe("closed");
-		expect(defaultFold(live, "expanded")).toBe("inline");
+		expect(defaultFold(live)).toBe("inline");
 		const done = buildTurn(items, undefined, false);
-		expect(defaultFold(done, "auto")).toBe("closed");
-		expect(defaultFold(done, "collapsed")).toBe("closed");
-		expect(defaultFold(done, "expanded")).toBe("inline");
+		expect(defaultFold(done)).toBe("closed");
 	});
 
-	it("a finished turn without an answer stays inline in every mode", () => {
+	it("a finished turn without an answer stays inline", () => {
 		const turn = buildTurn([assistant("a1", [call("1")])], undefined, false);
-		for (const fold of ["auto", "expanded", "collapsed"] as const) {
-			expect(defaultOpen(turn, fold)).toBe(true);
-			expect(defaultFold(turn, fold)).toBe("inline");
-		}
+		expect(defaultOpen(turn)).toBe(true);
+		expect(defaultFold(turn)).toBe("inline");
 	});
 
 	it("does not wrap a lone finished thought in a second fold header", () => {
