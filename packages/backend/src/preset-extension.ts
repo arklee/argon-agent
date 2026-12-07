@@ -133,6 +133,52 @@ export function renderForcePromptTemplate(
 	return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => (key in vars ? vars[key]! : match));
 }
 
+/** Mirror Pi's `<tools>` section when `customPrompt` bypasses `buildSystemPromptSections`'s default branch. */
+export function buildToolsSection(opts: BeforeAgentStartEvent["systemPromptOptions"]): string {
+	const hidden = new Set(opts.hiddenTools);
+	const visibleTools = opts.selectedTools.filter((name) => !hidden.has(name) && Boolean(opts.toolSnippets[name]));
+	const tools =
+		visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${opts.toolSnippets[name]}`).join("\n") : "(none)";
+	return `${tools}\n\nAdditional tools may be available.`;
+}
+
+/** Mirror Pi's `<rules>` section when `customPrompt` bypasses `buildSystemPromptSections`'s default branch. */
+export function buildRulesSection(opts: BeforeAgentStartEvent["systemPromptOptions"]): string {
+	const hidden = new Set(opts.hiddenTools);
+	const declaredTools = opts.selectedTools.filter((name) => !hidden.has(name));
+	const rules: string[] = [];
+	const seen = new Set<string>();
+	const addRule = (rule: string) => {
+		const normalized = rule.trim();
+		if (!normalized || seen.has(normalized)) return;
+		seen.add(normalized);
+		rules.push(normalized);
+	};
+
+	const hasBash = declaredTools.includes("bash");
+	const hasPowerShell = declaredTools.includes("powershell");
+	const hasGrep = declaredTools.includes("grep");
+	const hasFind = declaredTools.includes("find");
+	const hasLs = declaredTools.includes("ls");
+	if ((hasBash || hasPowerShell) && !hasGrep && !hasFind && !hasLs) {
+		if (hasBash && hasPowerShell) {
+			addRule("Use bash or PowerShell for file operations like listing, searching, and finding files");
+		} else if (hasPowerShell) {
+			addRule("Use PowerShell for file operations like listing, searching, and finding files");
+		} else {
+			addRule("Use bash for file operations like ls, rg, find");
+		}
+	}
+
+	for (const name of declaredTools) {
+		for (const rule of opts.toolGuidelines[name] ?? []) addRule(rule);
+	}
+	for (const rule of opts.promptGuidelines) addRule(rule);
+	addRule("Be concise in your responses");
+	addRule("Show file paths clearly when working with files");
+	return rules.map((rule) => `- ${rule}`).join("\n");
+}
+
 export function createPresetExtension(options: {
 	isEnabled: () => boolean;
 	getPreset: () => ToolPreset;
@@ -163,6 +209,12 @@ export function createPresetExtension(options: {
 					if (!text) continue;
 					if (slot.target === "customPrompt") {
 						event.systemPromptOptions.customPrompt = text;
+						if (!event.systemPromptOptions.sections.tools) {
+							event.systemPromptOptions.sections.tools = buildToolsSection(event.systemPromptOptions);
+						}
+						if (!event.systemPromptOptions.sections.rules) {
+							event.systemPromptOptions.sections.rules = buildRulesSection(event.systemPromptOptions);
+						}
 					} else if (slot.target === "append") {
 						event.systemPromptOptions.appendSystemPrompt = event.systemPromptOptions.appendSystemPrompt
 							? `${event.systemPromptOptions.appendSystemPrompt}\n\n${text}`

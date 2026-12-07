@@ -42,8 +42,14 @@ function harness(initialActive = false) {
 	return {
 		callTool: (toolName: string, input: unknown) =>
 			handlers.get("tool_call")?.({ toolName, input }) as { block?: boolean } | undefined,
-		beforeAgentStart: (systemPrompt = "BASE") =>
-			handlers.get("before_agent_start")?.({ systemPrompt }) as { systemPrompt?: string } | undefined,
+		beforeAgentStart: (systemPrompt = "BASE", forceSystemPrompt?: string) => {
+			const sections: Record<string, string> = {};
+			const result = handlers.get("before_agent_start")?.({
+				systemPrompt,
+				systemPromptOptions: { sections, forceSystemPrompt },
+			}) as { systemPrompt?: string } | undefined;
+			return { result, sections };
+		},
 		propose: (title: string, plan: string) => proposeTool!.execute("p1", { title, plan }),
 		callUi: (method: string, params?: unknown) => serveHandle!(method, params),
 		promptCurrent,
@@ -67,7 +73,11 @@ describe("isReadOnlyPlanCommand", () => {
 describe("builtin:plan-mode", () => {
 	it("blocks mutating tools and non-readonly shell commands while active", async () => {
 		const h = harness(true);
-		expect(h.beforeAgentStart()?.systemPrompt).toContain("Plan Mode");
+		const normalPrompt = h.beforeAgentStart();
+		expect(normalPrompt.result).toBeUndefined();
+		expect(normalPrompt.sections.plan_mode).toContain("Plan Mode");
+		const forcedPrompt = h.beforeAgentStart("FORCED", "FORCED");
+		expect(forcedPrompt.result?.systemPrompt).toContain("Plan Mode");
 		expect(h.callTool("edit", { path: "a.ts" })?.block).toBe(true);
 		expect(h.callTool("write", { path: "a.ts" })?.block).toBe(true);
 		expect(h.callTool("apply_patch", { input: "..." })?.block).toBe(true);

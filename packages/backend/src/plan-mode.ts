@@ -271,9 +271,12 @@ export function createPlanModeExtension(host: () => PlanModeHost): InlineExtensi
 					"2. Use `ask` to clarify ambiguous requirements or architectural tradeoffs with the user before finalizing.",
 					"3. Once your plan is decision-complete, call `propose_plan` with a clear title and detailed Markdown implementation plan, then wait for the user's approval.",
 				].join("\n");
-				return {
-					systemPrompt: `${event.systemPrompt}\n\n${instructions}`,
-				};
+				if (event.systemPromptOptions.forceSystemPrompt !== undefined) {
+					return {
+						systemPrompt: `${event.systemPrompt}\n\n${instructions}`,
+					};
+				}
+				event.systemPromptOptions.sections.plan_mode = instructions;
 			});
 
 			pi.on("tool_call", (event) => {

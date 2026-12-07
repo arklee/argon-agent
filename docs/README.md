@@ -27,6 +27,7 @@
 | [session-tree.md](session-tree.md)                   | 会话树导图与请求检查器                       |          |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile                       | D35      |
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                             | D13、D17 |
+| [oh-my-pi-comparison.md](oh-my-pi-comparison.md)     | Oh My Pi 模型智能性与防呆机制调研            |          |
 | [package-size.md](package-size.md)                   | 安装包与运行包体积优化（草案）               |          |
 
 扩展作者文档随 backend 发布，在 [packages/backend/skills/argon-extension/references/](../packages/backend/skills/argon-extension/references/extension-ui.md)（D28、D36）。
