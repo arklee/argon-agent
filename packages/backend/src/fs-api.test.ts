@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -32,6 +32,21 @@ it("manages files and directories without overwriting targets", async () => {
 	await expect(deleteEntry(moved)).resolves.toEqual({ ok: true });
 	for (const operation of [() => renameEntry(moved, copy), () => copyEntry(moved, copy), () => deleteEntry(moved)])
 		await expect(operation()).rejects.toMatchObject({ code: "not_found" });
+});
+
+it("treats dangling symlinks as existing entries", async () => {
+	const file = join(dir, "file.txt");
+	await writeFile(file, "hello");
+	const dangling = join(dir, "dangling");
+	await symlink(join(dir, "missing"), dangling);
+	await expect(renameEntry(file, dangling)).rejects.toMatchObject({ code: "conflict" });
+	await expect(copyEntry(file, dangling)).rejects.toMatchObject({ code: "conflict" });
+	expect(await readlink(dangling)).toBe(join(dir, "missing"));
+	expect(await readFile(file, "utf8")).toBe("hello");
+	// The link itself can be renamed and deleted.
+	const moved = join(dir, "moved-link");
+	await expect(renameEntry(dangling, moved)).resolves.toEqual({ path: moved });
+	await expect(deleteEntry(moved)).resolves.toEqual({ ok: true });
 });
 
 it("rejects relative paths and protects root and home", async () => {

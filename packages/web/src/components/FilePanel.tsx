@@ -123,6 +123,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const [findOpen, setFindOpen] = useState(false);
 	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
 	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
+	const setResolved = useSidePanel((s) => s.setResolved);
 	const connected = useApp((s) => s.connection?.status === "connected");
 	const request = useRef(0);
 	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
@@ -139,6 +140,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			});
 			if (id !== request.current) return;
 			known.current = { size: content.size, modifiedAt: content.modifiedAt };
+			setResolved(sessionCwd, file.key, content.path);
 			if ("unchanged" in content) return;
 			// Older backends always send the content: keep the state object when nothing changed.
 			setLoad((current) =>
@@ -162,7 +164,7 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					: t("files.error", { error: error instanceof Error ? error.message : String(error) });
 			setLoad({ status: "error", message });
 		}
-	}, [file.target, file.cwd, t]);
+	}, [file.target, file.cwd, file.key, sessionCwd, setResolved, t]);
 
 	useEffect(() => {
 		if (!connected) return;

@@ -1,7 +1,7 @@
 /** Minimal file-system browsing for picking project folders. Runs on the backend machine. */
 
 import { randomUUID } from "node:crypto";
-import { access, cp, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { DirEntry, FileContent, FileUnchanged } from "@argon/shared";
@@ -184,6 +184,30 @@ async function refuseProtectedPath(path: string): Promise<void> {
 		throw new RequestError("bad_request", "Cannot move or delete home");
 }
 
+/**
+ * Whether the directory entry itself exists, without following symlinks: a dangling link is an entry
+ * that rename / cp would replace. Only ENOENT means absent; other errors (EACCES…) are passed on.
+ */
+async function entryExists(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
+}
+
+/** not_found unless the entry (possibly a dangling symlink) exists. */
+async function requireEntry(path: string): Promise<void> {
+	await lstat(path);
+}
+
+/** conflict when anything, including a dangling symlink, already has the target's name. */
+async function refuseExisting(path: string): Promise<void> {
+	if (await entryExists(path)) throw new RequestError("conflict", `Target already exists: ${path}`);
+}
+
 function mapFsError(error: unknown): never {
 	if (error instanceof RequestError) throw error;
 	const code = (error as NodeJS.ErrnoException).code;
@@ -222,12 +246,8 @@ export async function renameEntry(from: string, to: string): Promise<{ path: str
 	const toResolved = validateFsPath(to);
 	try {
 		await refuseProtectedPath(fromResolved);
-		await access(fromResolved);
-		const exists = await access(toResolved).then(
-			() => true,
-			() => false,
-		);
-		if (exists) throw new RequestError("conflict", `Target already exists: ${toResolved}`);
+		await requireEntry(fromResolved);
+		await refuseExisting(toResolved);
 		await rename(fromResolved, toResolved);
 		return { path: toResolved };
 	} catch (error) {
@@ -239,7 +259,7 @@ export async function deleteEntry(target: string): Promise<{ ok: true }> {
 	const resolved = validateFsPath(target);
 	try {
 		await refuseProtectedPath(resolved);
-		await access(resolved);
+		await requireEntry(resolved);
 		await rm(resolved, { recursive: true, force: false });
 		return { ok: true };
 	} catch (error) {
@@ -251,12 +271,8 @@ export async function copyEntry(from: string, to: string): Promise<{ path: strin
 	const fromResolved = validateFsPath(from);
 	const toResolved = validateFsPath(to);
 	try {
-		await access(fromResolved);
-		const exists = await access(toResolved).then(
-			() => true,
-			() => false,
-		);
-		if (exists) throw new RequestError("conflict", `Target already exists: ${toResolved}`);
+		await requireEntry(fromResolved);
+		await refuseExisting(toResolved);
 		await cp(fromResolved, toResolved, { recursive: true, errorOnExist: true, force: false });
 		return { path: toResolved };
 	} catch (error) {

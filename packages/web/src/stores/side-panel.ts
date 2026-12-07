@@ -15,6 +15,12 @@ export interface OpenFile {
 	target: string;
 	/** The directory `target` resolves against; may differ from the cwd the panel is keyed by. */
 	cwd?: string;
+	/**
+	 * The absolute backend path `target` resolved to, as fs.readFile last reported it (tabs are read
+	 * when shown, and opening a file shows it). Matches the file tree's paths on rename / delete
+	 * whatever form `target` has (relative, `~/…`, with a line anchor).
+	 */
+	resolved?: string;
 	/** Changes to this file known where it was opened from (a tool call or the turn's change list). */
 	diffs?: FileDiff[];
 	/** Bumped on every open, so opening the same file again scrolls back to its line. */
@@ -121,6 +127,8 @@ interface SidePanelState extends Stored {
 	/** Show a file in the files tab for `cwd` (the session's cwd), opening the panel. */
 	openFile(cwd: string, file: Omit<OpenFile, "nonce" | "key">): void;
 	closeFile(cwd: string, key: string): void;
+	/** Record the absolute path a tab's target resolved to (see OpenFile.resolved). */
+	setResolved(cwd: string, key: string, resolved: string): void;
 	/** Show an open file, or the file tree (undefined). */
 	setActiveFile(cwd: string, key: string | undefined): void;
 	setExpanded(cwd: string, path: string, expanded: boolean): void;
@@ -185,13 +193,20 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		toggleWordWrap: () => update({ wordWrap: !(get().wordWrap ?? true) }),
 		openFile(cwd, file) {
 			const key = fileKey(file);
-			const opened: OpenFile = { ...file, key, nonce: ++nonce };
 			patchCwd(cwd, (current) => {
 				const index = current.files.findIndex((x) => x.key === key);
+				const opened: OpenFile = { resolved: current.files[index]?.resolved, ...file, key, nonce: ++nonce };
 				const files = index < 0 ? [...current.files, opened] : current.files.map((x, i) => (i === index ? opened : x));
 				return { files, active: key };
 			});
 			update({ open: true, tab: "files" });
+		},
+		setResolved(cwd, key, resolved) {
+			patchCwd(cwd, (current) =>
+				current.files.some((x) => x.key === key && x.resolved !== resolved)
+					? { files: current.files.map((x) => (x.key === key ? { ...x, resolved } : x)) }
+					: {},
+			);
 		},
 		closeFile(cwd, key) {
 			patchCwd(cwd, (current) => {
@@ -237,8 +252,10 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			patchCwd(cwd, (current) => {
 				let active = current.active;
 				const files = current.files.map((file) => {
-					if (!under(file.target, from)) return file;
-					const moved = { ...file, target: move(file.target) };
+					const path = file.resolved ?? file.target;
+					if (!under(path, from)) return file;
+					// The new absolute path replaces a relative / anchored target (the line anchor is dropped).
+					const moved = { ...file, target: move(path), resolved: move(path) };
 					const key = fileKey(moved);
 					if (active === file.key) active = key;
 					return { ...moved, key };
@@ -253,7 +270,7 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		},
 		pathRemoved(cwd, path) {
 			patchCwd(cwd, (current) => {
-				const files = current.files.filter((file) => !under(file.target, path));
+				const files = current.files.filter((file) => !under(file.resolved ?? file.target, path));
 				const active = files.some((file) => file.key === current.active) ? current.active : undefined;
 				return {
 					files,

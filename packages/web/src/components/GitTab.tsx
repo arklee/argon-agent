@@ -1212,6 +1212,9 @@ function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () =>
 	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(undefined);
 	const [commits, setCommits] = useState<GitCommit[]>([]);
 	const [hasMore, setHasMore] = useState(false);
+	const [loadingMore, setLoadingMore] = useState(false);
+	// Guards against a second click before the state update lands (both would use the same cursor).
+	const loadingMoreRef = useRef(false);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string>();
 	const [selectedCommit, setSelectedCommit] = useState<GitCommit>();
@@ -1250,8 +1253,10 @@ function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () =>
 	}, [filePath]);
 
 	const loadMore = async () => {
-		if (!repoRoot || commits.length === 0) return;
+		if (!repoRoot || commits.length === 0 || loadingMoreRef.current) return;
 		const last = commits[commits.length - 1]!;
+		loadingMoreRef.current = true;
+		setLoadingMore(true);
 		try {
 			const res = await getClient().request("git.log", {
 				repoRoot,
@@ -1263,6 +1268,9 @@ function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () =>
 			setHasMore(res.hasMore);
 		} catch (err) {
 			toast.error(errorText(err));
+		} finally {
+			loadingMoreRef.current = false;
+			setLoadingMore(false);
 		}
 	};
 
@@ -1354,8 +1362,8 @@ function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () =>
 						))}
 						{hasMore && (
 							<div className="p-2 text-center">
-								<Button variant="ghost" size="xs" onClick={() => void loadMore()}>
-									{t("git.loadMore")}
+								<Button variant="ghost" size="xs" disabled={loadingMore} onClick={() => void loadMore()}>
+									{loadingMore ? t("common.loading") : t("git.loadMore")}
 								</Button>
 							</div>
 						)}
