@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { useApp } from "@/stores/app";
+import { useQuickOpenRequest } from "@/stores/quick-open";
 import { openSettings } from "@/stores/settings";
 import { useSidePanel } from "@/stores/side-panel";
 import { useSidebar } from "@/stores/sidebar";
@@ -16,6 +17,7 @@ export const shortcutLabels = {
 	toggleSidebar: mac ? "⌘B" : "Ctrl+B",
 	toggleSidePanel: mac ? "⌘⌥B" : "Ctrl+Alt+B",
 	steer: mac ? "⌥↵" : "Alt+Enter",
+	quickOpen: mac ? "⌘P" : "Ctrl+P",
 };
 
 export function useGlobalShortcuts() {
@@ -37,6 +39,9 @@ export function useGlobalShortcuts() {
 			if (mod && !event.shiftKey && !event.altKey && event.key === "," && state.environment) {
 				event.preventDefault();
 				openSettings();
+			} else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p" && state.activeSessionId) {
+				event.preventDefault();
+				useQuickOpenRequest.getState().setOpen(true);
 			} else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
 				event.preventDefault();
 				useSidebar.getState().toggle();

@@ -10,6 +10,7 @@ import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
+import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
 import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SessionTreeMainView } from "@/components/SessionTreeView";
@@ -133,6 +134,7 @@ export function ChatView({ session }: { session: SessionState }) {
 								<Minimize2 />
 							</Button>
 						)}
+						<QuickOpenButton />
 						<SidePanelToggle />
 					</div>
 				</header>
@@ -245,6 +247,7 @@ export function ChatView({ session }: { session: SessionState }) {
 				)}
 			</div>
 			<SidePanel cwd={session.cwd} />
+			<QuickOpen cwd={session.cwd} />
 		</div>
 	);
 }

@@ -2071,6 +2071,15 @@ export const zhCN = {
 			capabilities: "能力",
 		},
 	},
+	quickOpen: {
+		title: "转到文件",
+		open: "转到文件（{{shortcut}}）",
+		placeholder: "按文件名或路径搜索（加 :行号 可跳转）",
+		recent: "已打开的文件",
+		empty: "没有匹配的文件",
+		error: "搜索失败：{{error}}",
+		hint: "输入以搜索本项目中的文件",
+	},
 	shortcuts: {
 		focus: "聚焦输入框",
 		printable: "任意可输入字符",

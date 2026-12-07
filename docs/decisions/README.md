@@ -57,3 +57,4 @@
 | [D40](D40-linux-desktop.md)                  | Linux 桌面：打包格式、标题栏与托盘                  | 实现中                             | 沙箱仍见 D15                    |
 | [D41](D41-browser-aria-ref.md)               | 浏览器元素引用改用 Playwright AI 快照               | 实现中                             | 修订 D37                        |
 | [D42](D42-code-editor.md)                    | 右侧面板代码编辑采用 CodeMirror 6                   | 一期、二期已实施                   | 修订 D26                        |
+| [D43](D43-quick-open.md)                     | Quick Open：后端枚举文件并模糊打分（移植 VS Code）  | 已实施                             |                                 |

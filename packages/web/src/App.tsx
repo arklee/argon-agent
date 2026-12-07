@@ -184,6 +184,7 @@ function KeyboardShortcuts() {
 						[t("shortcuts.switchSession"), shortcutLabels.switchSession],
 						[t("shortcuts.toggleSidebar"), shortcutLabels.toggleSidebar],
 						[t("shortcuts.toggleSidePanel"), shortcutLabels.toggleSidePanel],
+						[t("quickOpen.title"), shortcutLabels.quickOpen],
 						[t("shortcuts.stop"), "Esc"],
 						[t("shortcuts.focus"), shortcutLabels.focus],
 						[t("settings.title"), shortcutLabels.settings],

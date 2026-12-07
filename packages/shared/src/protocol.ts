@@ -35,6 +35,8 @@ export const MIN_PROTOCOL_VERSION = 2;
  * - "fs.tree": fs.listDir understands `tree` (decisions D26). Without it, the side panel's file tree
  *   falls back to plain listings (no dotfiles, no gitignore filtering).
  * - "fs.listDir.includeHidden": fs.listDir can include dot-prefixed entries in plain listings.
+ * - "fs.findFiles": fs.findFiles, fuzzy file search for Quick Open (decisions D43). Without it the client
+ *   hides Quick Open.
  * - "fs.write": fs.writeFile (decisions D42, docs/editor.md) and `FileContent.hash`. Without it the side
  *   panel's editor is read-only.
  * - "git": the read-only git.* methods and `git_changed` (decisions D26, docs/git.md P1). Absent when
@@ -94,6 +96,7 @@ export type Capability =
 	| "fs.listDir.includeHidden"
 	| "fs.manage"
 	| "fs.write"
+	| "fs.findFiles"
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
@@ -1910,6 +1913,22 @@ export interface ImageData {
 	data: string;
 }
 
+/** One fs.findFiles result (decisions D43). */
+export interface FoundFile {
+	/** Absolute path on the backend machine. */
+	path: string;
+	/** Path relative to the searched root, `/`-separated. */
+	relative: string;
+	/** Basename (the label). */
+	name: string;
+	/** Higher is better; only comparable within one response. */
+	score: number;
+	/** Matched UTF-16 offsets in `name`, ascending, for highlighting. */
+	nameMatches: number[];
+	/** Matched UTF-16 offsets in the directory part of `relative` (without the trailing `/`), ascending. */
+	dirMatches: number[];
+}
+
 export interface DirEntry {
 	name: string;
 	path: string;
@@ -2356,6 +2375,17 @@ export interface Methods {
 	 * line-anchor parsing, so `a.ts:12` is the file named that. bad_request when not absolute. Older backends
 	 * ignore it.
 	 */
+	/**
+	 * Fuzzy file search for Quick Open (capability "fs.findFiles", decisions D43). Lists files under `root`
+	 * (absolute, `~/…` allowed; bad_request otherwise, not_found when missing) like `rg --files`: respects
+	 * .gitignore / .ignore, skips hidden files and `.git`. Scores with VS Code's Quick Open rules and returns at
+	 * most `limit` (default 50, max 200) best first; an empty `query` returns []. The listing is cached per root
+	 * and refreshed in the background; `truncated` when the root has more files than the backend indexes.
+	 */
+	"fs.findFiles": {
+		params: { root: string; query: string; limit?: number };
+		result: { files: FoundFile[]; truncated?: boolean };
+	};
 	"fs.readFile": {
 		params: { target: string; cwd?: string; literal?: boolean; ifChanged?: { size: number; modifiedAt: number } };
 		result: FileContent | FileUnchanged;

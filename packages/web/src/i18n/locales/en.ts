@@ -2121,6 +2121,15 @@ export const en = {
 			capabilities: "Capabilities",
 		},
 	},
+	quickOpen: {
+		title: "Go to file",
+		open: "Go to file ({{shortcut}})",
+		placeholder: "Search files by name or path (append :line to jump)",
+		recent: "Open files",
+		empty: "No matching files",
+		error: "Search failed: {{error}}",
+		hint: "Type to search files in this project",
+	},
 	shortcuts: {
 		focus: "Focus composer",
 		printable: "Any printable character",

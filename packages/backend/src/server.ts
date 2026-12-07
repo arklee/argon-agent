@@ -26,6 +26,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
+import { FileFinder } from "./find-files.ts";
 import {
 	copyEntry,
 	createDir,
@@ -79,6 +80,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"extensions.globalUi": "free",
 	"environment.info": "free",
 	"fs.listDir": "free",
+	"fs.findFiles": "free",
 	"fs.writeFile": "free",
 	"fs.createFile": "free",
 	"fs.createDir": "free",
@@ -327,9 +329,13 @@ export function createHandlers(
 ): HandlerTable {
 	const empty = {} as Record<string, never>;
 	const fsOperations = new FsOperations();
+	const fileFinder = new FileFinder(config.agentDir);
 	const parent = (path: string) => dirname(resolve(path.replace(/^~(?=$|[/\\])/, homedir())));
-	const changed = (paths: string[]) =>
-		registry.broadcast({ type: "fs_changed", directories: [...new Set(paths.map(parent))] });
+	const changed = (paths: string[]) => {
+		const directories = [...new Set(paths.map(parent))];
+		fileFinder.invalidate(directories);
+		registry.broadcast({ type: "fs_changed", directories });
+	};
 	const searchKeys = () => webSearchKeys(config.argonHome);
 	const terminal = () => {
 		if (!terminals) throw new RequestError("internal", "Terminal support unavailable");
@@ -411,6 +417,7 @@ export function createHandlers(
 		"tools.upload": async (params) => ({
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
+		"fs.findFiles": async (params) => fileFinder.find(params.root, params.query, params.limit),
 		"fs.listDir": async (params) =>
 			listDir(
 				params.path,
@@ -933,6 +940,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.client",
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
+						"fs.findFiles",
 						"fs.tree.includeIgnored",
 						"fs.manage",
 						"fs.write",
