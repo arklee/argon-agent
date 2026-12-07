@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { homedir, release } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type {
 	CreateSshHostInput,
@@ -376,6 +377,73 @@ ipcMain.handle("argon:updates:reveal", (event) => {
 	checkSender(event);
 	return updater.revealInstaller();
 });
+/** Extensions the OS would run (or hand to an interpreter) instead of opening in a viewer. */
+const LAUNCHABLE_EXTENSIONS = new Set([
+	".app",
+	".appimage",
+	".bat",
+	".cmd",
+	".com",
+	".command",
+	".cpl",
+	".desktop",
+	".exe",
+	".hta",
+	".jar",
+	".js",
+	".jse",
+	".lnk",
+	".msi",
+	".msp",
+	".pif",
+	".ps1",
+	".reg",
+	".scr",
+	".sh",
+	".url",
+	".vbe",
+	".vbs",
+	".wsf",
+	".wsh",
+]);
+
+/** Whether opening `path` with the OS default handler would execute it rather than show it. */
+async function isLaunchable(path: string): Promise<boolean> {
+	if (LAUNCHABLE_EXTENSIONS.has(extname(path).toLowerCase())) return true;
+	if (process.platform === "win32") return false;
+	const info = await stat(path);
+	return info.isFile() && (info.mode & 0o111) !== 0;
+}
+
+function localPathArg(event: Electron.IpcMainInvokeEvent, targetPath: unknown): string {
+	checkSender(event);
+	if (activeId !== "local") throw new Error("Opening files is only available for the local environment");
+	if (typeof targetPath !== "string" || !targetPath || !isAbsolute(targetPath)) throw new Error("Invalid path");
+	return targetPath;
+}
+
+ipcMain.handle("argon:open-path", async (event, targetPath: unknown) => {
+	const path = localPathArg(event, targetPath);
+	// Never run programs or scripts from a click in the file tree: show them in the file manager instead.
+	if (await isLaunchable(path)) {
+		shell.showItemInFolder(path);
+		return;
+	}
+	const error = await shell.openPath(path);
+	if (error) throw new Error(error);
+});
+
+ipcMain.handle("argon:show-item-in-folder", (event, targetPath: unknown) => {
+	shell.showItemInFolder(localPathArg(event, targetPath));
+});
+
+ipcMain.handle("argon:trash-item", async (event, targetPath: unknown) => {
+	const path = resolve(localPathArg(event, targetPath));
+	if (dirname(path) === path || path === resolve(homedir()))
+		throw new Error("Cannot delete the root or home directory");
+	await shell.trashItem(path);
+});
+
 ipcMain.handle("argon:pick-directory", async (event, defaultPath: unknown) => {
 	checkSender(event);
 	if (activeId !== "local") throw new Error("Native folder picker is only available for the local environment");

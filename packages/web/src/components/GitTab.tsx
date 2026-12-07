@@ -102,20 +102,25 @@ type Select = (items: DiffTarget[], index: number) => void;
  */
 export function GitTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
+	const fileHistory = useSidePanel((s) => cwdPanel(s, cwd).fileHistory);
+	const clearFileHistory = useSidePanel((s) => s.clearFileHistory);
 	const [repos, setRepos] = useState<Load<{ repositories: GitRepositoryRef[]; truncated?: boolean }>>({
 		status: "loading",
 	});
 	const [selection, setSelection] = useState<Selection>();
 	const [lastKey, setLastKey] = useState<string>();
+	// Once the user asks to scan subdirectories, rescans and refreshes keep doing so for this cwd.
+	const [subdirsFor, setSubdirsFor] = useState<string>();
+	const scanSubdirs = subdirsFor === cwd;
 
 	const scan = useCallback(async () => {
 		setRepos((current) => (current.status === "ready" ? { status: "loading", value: current.value } : current));
 		try {
-			setRepos({ status: "ready", value: await getClient().request("git.repositories", { cwd }) });
+			setRepos({ status: "ready", value: await getClient().request("git.repositories", { cwd, scanSubdirs }) });
 		} catch (error) {
 			setRepos({ status: "error", message: errorText(error) });
 		}
-	}, [cwd]);
+	}, [cwd, scanSubdirs]);
 
 	useEffect(() => {
 		setRepos({ status: "loading" });
@@ -142,6 +147,10 @@ export function GitTab({ cwd }: { cwd: string }) {
 		</Button>
 	);
 	const current = selection?.items[selection.index];
+
+	if (fileHistory) {
+		return <FileHistoryView key={fileHistory.nonce} filePath={fileHistory.path} onBack={() => clearFileHistory(cwd)} />;
+	}
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
@@ -170,7 +179,12 @@ export function GitTab({ cwd }: { cwd: string }) {
 					) : !list ? (
 						<Note>{t("common.loading")}</Note>
 					) : list.repositories.length === 0 ? (
-						<Note>{t("git.noRepository")}</Note>
+						<div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+							<p className="text-sm text-muted-foreground">{t("git.noRepository")}</p>
+							<Button variant="outline" size="sm" onClick={() => setSubdirsFor(cwd)}>
+								{t("git.scanSubdirs")}
+							</Button>
+						</div>
 					) : single ? (
 						<RepositorySection
 							key={list.repositories[0]!.root}
@@ -1178,5 +1192,176 @@ function DiffDetail({
 function Note({ tone, children }: { tone?: "error"; children: ReactNode }) {
 	return (
 		<p className={cn("px-3 py-2 text-xs text-muted-foreground", tone === "error" && "text-destructive")}>{children}</p>
+	);
+}
+
+function parentDirOf(path: string): string {
+	const idx = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+	return idx > 0 ? path.slice(0, idx) : path;
+}
+
+function relativeToRepo(repoRoot: string, filePath: string): string {
+	const normRoot = repoRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+	const normFile = filePath.replace(/\\/g, "/");
+	if (normFile.startsWith(`${normRoot}/`)) return normFile.slice(normRoot.length + 1);
+	return basename(filePath);
+}
+
+function FileHistoryView({ filePath, onBack }: { filePath: string; onBack: () => void }) {
+	const { t } = useTranslation();
+	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(undefined);
+	const [commits, setCommits] = useState<GitCommit[]>([]);
+	const [hasMore, setHasMore] = useState(false);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState<string>();
+	const [selectedCommit, setSelectedCommit] = useState<GitCommit>();
+	const [diff, setDiff] = useState<Load<MethodResult<"git.commitDiff">>>();
+
+	useEffect(() => {
+		let live = true;
+		setLoading(true);
+		setError(undefined);
+		setSelectedCommit(undefined);
+		setCommits([]);
+		void (async () => {
+			try {
+				const repos = await getClient().request("git.repositories", { cwd: parentDirOf(filePath) });
+				if (!live) return;
+				const root = repos.repositories[0]?.root ?? null;
+				setRepoRoot(root);
+				if (!root) {
+					setLoading(false);
+					return;
+				}
+				// The backend resolves the absolute path through symlinks against its canonical root.
+				const res = await getClient().request("git.log", { repoRoot: root, path: filePath, limit: LOG_PAGE });
+				if (!live) return;
+				setCommits(res.commits);
+				setHasMore(res.hasMore);
+			} catch (err) {
+				if (live) setError(errorText(err));
+			} finally {
+				if (live) setLoading(false);
+			}
+		})();
+		return () => {
+			live = false;
+		};
+	}, [filePath]);
+
+	const loadMore = async () => {
+		if (!repoRoot || commits.length === 0) return;
+		const last = commits[commits.length - 1]!;
+		try {
+			const res = await getClient().request("git.log", {
+				repoRoot,
+				path: filePath,
+				limit: LOG_PAGE,
+				before: last.hash,
+			});
+			setCommits((prev) => [...prev, ...res.commits]);
+			setHasMore(res.hasMore);
+		} catch (err) {
+			toast.error(errorText(err));
+		}
+	};
+
+	useEffect(() => {
+		if (!selectedCommit || !repoRoot) {
+			setDiff(undefined);
+			return;
+		}
+		let live = true;
+		setDiff({ status: "loading" });
+		void getClient()
+			.request("git.commitDiff", {
+				repoRoot,
+				hash: selectedCommit.hash,
+				// The file's name in that commit (before a rename it differs from today's).
+				path: selectedCommit.path ?? relativeToRepo(repoRoot, filePath),
+			})
+			.then((value) => {
+				if (live) setDiff({ status: "ready", value });
+			})
+			.catch((err) => {
+				if (live) setDiff({ status: "error", message: errorText(err) });
+			});
+		return () => {
+			live = false;
+		};
+	}, [selectedCommit, repoRoot, filePath]);
+
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex h-8 shrink-0 items-center gap-1 border-b px-2">
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("common.back")}
+					title={t("common.back")}
+					onClick={() => (selectedCommit ? setSelectedCommit(undefined) : onBack())}
+				>
+					<ArrowLeft />
+				</Button>
+				<span className="min-w-0 flex-1 truncate text-xs font-medium" title={filePath}>
+					{selectedCommit
+						? `${selectedCommit.shortHash} — ${selectedCommit.subject}`
+						: `${t("git.fileHistory")}: ${basename(filePath)}`}
+				</span>
+			</div>
+			<div className="min-h-0 flex-1 overflow-auto">
+				{selectedCommit ? (
+					diff?.status === "loading" ? (
+						<Note>{t("common.loading")}</Note>
+					) : diff?.status === "error" ? (
+						<Note tone="error">{diff.message}</Note>
+					) : diff?.status === "ready" ? (
+						diff.value.diffs.length === 0 ? (
+							<Note>{t("git.noDiff")}</Note>
+						) : (
+							diff.value.diffs.map((d, i) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
+								<DiffView key={i} diff={d.diff} className="overflow-visible rounded-none border-0" />
+							))
+						)
+					) : null
+				) : loading ? (
+					<Note>{t("common.loading")}</Note>
+				) : error ? (
+					<Note tone="error">{error}</Note>
+				) : repoRoot === null ? (
+					<Note>{t("git.notInRepoForFile")}</Note>
+				) : commits.length === 0 ? (
+					<Note>{t("git.noFileHistory")}</Note>
+				) : (
+					<div className="divide-y">
+						{commits.map((c) => (
+							<button
+								key={c.hash}
+								type="button"
+								onClick={() => setSelectedCommit(c)}
+								className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/60"
+							>
+								<div className="flex items-center gap-2">
+									<span className="truncate text-xs font-medium">{c.subject}</span>
+								</div>
+								<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+									<span className="font-mono">{c.shortHash}</span>
+									<span className="truncate">{c.authorName}</span>
+									<span className="ml-auto shrink-0">{relativeTime(c.authoredAt)}</span>
+								</div>
+							</button>
+						))}
+						{hasMore && (
+							<div className="p-2 text-center">
+								<Button variant="ghost" size="xs" onClick={() => void loadMore()}>
+									{t("git.loadMore")}
+								</Button>
+							</div>
+						)}
+					</div>
+				)}
+			</div>
+		</div>
 	);
 }

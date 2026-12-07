@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { watch } from "node:fs";
-import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -98,7 +98,10 @@ describe.skipIf(!installed)("Git read APIs", () => {
 		await init(join(root, "node_modules", "pkg"));
 		await init(join(root, "ignored"));
 		await writeFile(join(root, ".gitignore"), "ignored/\n");
-		expect((await gitRepositories({ cwd: root })).repositories.map((r) => [r.label, r.containsCwd])).toEqual([
+		expect((await gitRepositories({ cwd: root })).repositories).toEqual([{ root, label: "", containsCwd: true }]);
+		expect(
+			(await gitRepositories({ cwd: root, scanSubdirs: true })).repositories.map((r) => [r.label, r.containsCwd]),
+		).toEqual([
 			["", true],
 			["one", false],
 			["one/two", false],
@@ -110,7 +113,8 @@ describe.skipIf(!installed)("Git read APIs", () => {
 	});
 	it("caps repository scans", async () => {
 		for (let i = 0; i < 21; i++) await init(join(base, `nested${i}`));
-		const result = await gitRepositories({ cwd: base });
+		expect((await gitRepositories({ cwd: base })).repositories).toEqual([]);
+		const result = await gitRepositories({ cwd: base, scanSubdirs: true });
 		expect(result.repositories).toHaveLength(20);
 		expect(result.truncated).toBe(true);
 	});
@@ -239,6 +243,43 @@ describe.skipIf(!installed)("Git read APIs", () => {
 		const next = await gitLog({ repoRoot: root, limit: 2, before: first.commits[1]?.hash });
 		expect(next.commits.map((c) => c.subject)).toEqual(["first"]);
 		expect(next.hasMore).toBe(false);
+	});
+	it("follows file history and paginates across renames", async () => {
+		await writeFile(join(root, "old name"), "initial\n");
+		await commit("initial file");
+		const initial = await git(root, "rev-parse", "HEAD");
+		await rename(join(root, "old name"), join(root, "new name"));
+		await commit("rename file");
+		const renamed = await git(root, "rev-parse", "HEAD");
+		await writeFile(join(root, "new name"), "changed\n");
+		await commit("edit file");
+		const history = await gitLog({ repoRoot: root, path: "new name" });
+		expect(history.commits.map((c) => [c.subject, c.path])).toEqual([
+			["edit file", "new name"],
+			["rename file", "new name"],
+			["initial file", "old name"],
+		]);
+		expect((await gitLog({ repoRoot: root, path: join(root, "new name") })).commits).toEqual(history.commits);
+		if (process.platform !== "win32") {
+			await symlink(root, join(base, "link"));
+			expect((await gitLog({ repoRoot: root, path: join(base, "link", "new name") })).commits).toEqual(history.commits);
+		}
+		await expect(gitLog({ repoRoot: root, path: join(base, "outside") })).rejects.toMatchObject({
+			code: "bad_request",
+		});
+		let before: string | undefined;
+		for (const expected of history.commits) {
+			const page = await gitLog({ repoRoot: root, path: "new name", limit: 1, before });
+			expect(page.commits).toEqual([expected]);
+			before = expected.hash;
+		}
+		expect((await gitLog({ repoRoot: root })).commits.every((c) => !("path" in c))).toBe(true);
+		const diff = await gitCommitDiff({ repoRoot: root, hash: renamed, path: "new name" });
+		expect(diff.diffs).toHaveLength(1);
+		expect(diff.diffs[0]?.diff).toContain("rename from old name");
+		expect((await gitCommitDiff({ repoRoot: root, hash: initial, path: "old name" })).diffs[0]?.diff).toContain(
+			"+initial",
+		);
 	});
 	it("ignores inherited Git repository overrides", async () => {
 		vi.stubEnv("GIT_DIR", join(base, "missing"));

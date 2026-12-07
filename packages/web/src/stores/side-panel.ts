@@ -33,6 +33,8 @@ export interface CwdPanelState {
 	gitCollapsed: string[];
 	/** The terminal shown in the terminal tab. */
 	terminal?: string;
+	/** File whose git commit history is shown in the Git tab. */
+	fileHistory?: { path: string; nonce: number };
 }
 
 const emptyCwd: CwdPanelState = { files: [], expanded: [], gitCollapsed: [] };
@@ -125,6 +127,21 @@ interface SidePanelState extends Stored {
 	collapseAll(cwd: string): void;
 	setGitCollapsed(cwd: string, repoRoot: string, collapsed: boolean): void;
 	setActiveTerminal(cwd: string, terminalId: string): void;
+	openFileHistory(cwd: string, path: string): void;
+	clearFileHistory(cwd: string): void;
+	/** A file or directory was renamed / moved from the file tree: follow it in open tabs and expanded dirs. */
+	pathMoved(cwd: string, from: string, to: string): void;
+	/** A file or directory was deleted from the file tree: close its tabs and forget it. */
+	pathRemoved(cwd: string, path: string): void;
+}
+
+/** `path` itself or something inside it, when `path` is an absolute backend path (either separator). */
+function under(candidate: string, path: string): boolean {
+	return candidate === path || candidate.startsWith(`${path}/`) || candidate.startsWith(`${path}\\`);
+}
+
+function fileKey(file: Pick<OpenFile, "cwd" | "target">): string {
+	return `${file.cwd ?? ""}\0${file.target}`;
 }
 
 export function cwdPanel(state: { byCwd: Record<string, CwdPanelState> }, cwd: string): CwdPanelState {
@@ -167,7 +184,7 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		setWordWrap: (wordWrap) => update({ wordWrap }),
 		toggleWordWrap: () => update({ wordWrap: !(get().wordWrap ?? true) }),
 		openFile(cwd, file) {
-			const key = `${file.cwd ?? ""}\0${file.target}`;
+			const key = fileKey(file);
 			const opened: OpenFile = { ...file, key, nonce: ++nonce };
 			patchCwd(cwd, (current) => {
 				const index = current.files.findIndex((x) => x.key === key);
@@ -207,6 +224,44 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					? [...current.gitCollapsed.filter((x) => x !== repoRoot), repoRoot]
 					: current.gitCollapsed.filter((x) => x !== repoRoot),
 			}));
+		},
+		openFileHistory(cwd, path) {
+			patchCwd(cwd, () => ({ fileHistory: { path, nonce: ++nonce } }));
+			update({ open: true, tab: "git" });
+		},
+		clearFileHistory(cwd) {
+			patchCwd(cwd, () => ({ fileHistory: undefined }));
+		},
+		pathMoved(cwd, from, to) {
+			const move = (p: string) => (under(p, from) ? to + p.slice(from.length) : p);
+			patchCwd(cwd, (current) => {
+				let active = current.active;
+				const files = current.files.map((file) => {
+					if (!under(file.target, from)) return file;
+					const moved = { ...file, target: move(file.target) };
+					const key = fileKey(moved);
+					if (active === file.key) active = key;
+					return { ...moved, key };
+				});
+				return {
+					files,
+					active,
+					expanded: current.expanded.map(move),
+					fileHistory: current.fileHistory && { ...current.fileHistory, path: move(current.fileHistory.path) },
+				};
+			});
+		},
+		pathRemoved(cwd, path) {
+			patchCwd(cwd, (current) => {
+				const files = current.files.filter((file) => !under(file.target, path));
+				const active = files.some((file) => file.key === current.active) ? current.active : undefined;
+				return {
+					files,
+					active,
+					expanded: current.expanded.filter((p) => !under(p, path)),
+					fileHistory: current.fileHistory && under(current.fileHistory.path, path) ? undefined : current.fileHistory,
+				};
+			});
 		},
 	};
 });

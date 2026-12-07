@@ -1,9 +1,9 @@
 /** Minimal file-system browsing for picking project folders. Runs on the backend machine. */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { DirEntry, FileContent, FileUnchanged } from "@argon/shared";
 
 import { ignoredEntries } from "./git.ts";
@@ -157,5 +157,130 @@ export async function readFileForDisplay(
 			code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "bad_request",
 			error instanceof Error ? error.message : String(error),
 		);
+	}
+}
+
+const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+
+function validateFsPath(target: string): string {
+	if (!target || target.includes("\0")) {
+		throw new RequestError("bad_request", "Invalid path");
+	}
+	const expanded = target.replace(/^~(?=$|[/\\])/, homedir());
+	if (!isAbsolute(expanded) && !win32.isAbsolute(expanded))
+		throw new RequestError("bad_request", "Path must be absolute");
+	return isAbsolute(expanded) ? resolve(expanded) : win32.resolve(expanded);
+}
+
+async function refuseProtectedPath(path: string): Promise<void> {
+	const home = resolve(homedir());
+	if (dirname(path) === path || path === home)
+		throw new RequestError("bad_request", "Cannot move or delete root or home");
+	const [targetReal, homeReal] = await Promise.all([
+		realpath(path).catch(() => undefined),
+		realpath(home).catch(() => undefined),
+	]);
+	if (targetReal && homeReal && targetReal === homeReal)
+		throw new RequestError("bad_request", "Cannot move or delete home");
+}
+
+function mapFsError(error: unknown): never {
+	if (error instanceof RequestError) throw error;
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code === "ENOENT" || code === "ENOTDIR") {
+		throw new RequestError("not_found", error instanceof Error ? error.message : String(error));
+	}
+	if (code === "EEXIST") {
+		throw new RequestError("conflict", error instanceof Error ? error.message : String(error));
+	}
+	throw new RequestError("bad_request", error instanceof Error ? error.message : String(error));
+}
+
+export async function createFile(target: string): Promise<{ path: string }> {
+	const resolved = validateFsPath(target);
+	try {
+		const handle = await open(resolved, "wx");
+		await handle.close();
+		return { path: resolved };
+	} catch (error) {
+		mapFsError(error);
+	}
+}
+
+export async function createDir(target: string): Promise<{ path: string }> {
+	const resolved = validateFsPath(target);
+	try {
+		await mkdir(resolved, { recursive: false });
+		return { path: resolved };
+	} catch (error) {
+		mapFsError(error);
+	}
+}
+
+export async function renameEntry(from: string, to: string): Promise<{ path: string }> {
+	const fromResolved = validateFsPath(from);
+	const toResolved = validateFsPath(to);
+	try {
+		await refuseProtectedPath(fromResolved);
+		await access(fromResolved);
+		const exists = await access(toResolved).then(
+			() => true,
+			() => false,
+		);
+		if (exists) throw new RequestError("conflict", `Target already exists: ${toResolved}`);
+		await rename(fromResolved, toResolved);
+		return { path: toResolved };
+	} catch (error) {
+		mapFsError(error);
+	}
+}
+
+export async function deleteEntry(target: string): Promise<{ ok: true }> {
+	const resolved = validateFsPath(target);
+	try {
+		await refuseProtectedPath(resolved);
+		await access(resolved);
+		await rm(resolved, { recursive: true, force: false });
+		return { ok: true };
+	} catch (error) {
+		mapFsError(error);
+	}
+}
+
+export async function copyEntry(from: string, to: string): Promise<{ path: string }> {
+	const fromResolved = validateFsPath(from);
+	const toResolved = validateFsPath(to);
+	try {
+		await access(fromResolved);
+		const exists = await access(toResolved).then(
+			() => true,
+			() => false,
+		);
+		if (exists) throw new RequestError("conflict", `Target already exists: ${toResolved}`);
+		await cp(fromResolved, toResolved, { recursive: true, errorOnExist: true, force: false });
+		return { path: toResolved };
+	} catch (error) {
+		mapFsError(error);
+	}
+}
+
+export async function downloadFile(target: string): Promise<{ name: string; data: string; mimeType: string }> {
+	const resolved = validateFsPath(target);
+	try {
+		const info = await stat(resolved);
+		if (!info.isFile()) {
+			throw new RequestError("bad_request", "Cannot download a directory");
+		}
+		if (info.size > MAX_DOWNLOAD_BYTES) {
+			throw new RequestError("bad_request", "File is too large to download (max 20 MiB)");
+		}
+		const buf = await readFile(resolved);
+		return {
+			name: basename(resolved),
+			data: buf.toString("base64"),
+			mimeType: "application/octet-stream",
+		};
+	} catch (error) {
+		mapFsError(error);
 	}
 }

@@ -18,6 +18,18 @@ const bridge: ArgonDesktopBridge = {
 			throw new TypeError("defaultPath must be a string");
 		return ipcRenderer.invoke("argon:pick-directory", defaultPath);
 	},
+	openPath: (path: string) => {
+		if (typeof path !== "string" || !path) throw new TypeError("path must be a non-empty string");
+		return ipcRenderer.invoke("argon:open-path", path);
+	},
+	showItemInFolder: (path: string) => {
+		if (typeof path !== "string" || !path) throw new TypeError("path must be a non-empty string");
+		return ipcRenderer.invoke("argon:show-item-in-folder", path);
+	},
+	trashItem: (path: string) => {
+		if (typeof path !== "string" || !path) throw new TypeError("path must be a non-empty string");
+		return ipcRenderer.invoke("argon:trash-item", path);
+	},
 	...(process.platform === "linux"
 		? {
 				window: {

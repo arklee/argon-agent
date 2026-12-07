@@ -81,6 +81,12 @@ interface DesktopState {
 	 * in-app folder browser, or `null` when the user canceled the native dialog.
 	 */
 	pickLocalDirectory(defaultPath?: string): Promise<string | null | undefined>;
+	openLocalPath(path: string): Promise<boolean>;
+	/** Whether deleting from the file tree can move to the OS trash (desktop, local environment). */
+	canTrash(): boolean;
+	/** Move a local path to the OS trash; throws with a readable message on failure. */
+	trashLocalPath(path: string): Promise<void>;
+	revealLocalPath(path: string): Promise<boolean>;
 }
 
 const desktopBridge = typeof window === "undefined" ? undefined : window.argonDesktop;
@@ -365,6 +371,39 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 		} catch (error) {
 			toast.error(cleanIpcError(error));
 			return null;
+		}
+	},
+	async openLocalPath(path) {
+		if (!desktopBridge?.openPath) return false;
+		if (bridge && get().activeId !== "local") return false;
+		try {
+			await desktopBridge.openPath(path);
+			return true;
+		} catch (error) {
+			toast.error(cleanIpcError(error));
+			return false;
+		}
+	},
+	canTrash() {
+		return !!desktopBridge?.trashItem && (!bridge || get().activeId === "local");
+	},
+	async trashLocalPath(path) {
+		if (!get().canTrash()) throw new Error("The trash is only available for the local environment");
+		try {
+			await desktopBridge!.trashItem!(path);
+		} catch (error) {
+			throw new Error(cleanIpcError(error));
+		}
+	},
+	async revealLocalPath(path) {
+		if (!desktopBridge?.showItemInFolder) return false;
+		if (bridge && get().activeId !== "local") return false;
+		try {
+			await desktopBridge.showItemInFolder(path);
+			return true;
+		} catch (error) {
+			toast.error(cleanIpcError(error));
+			return false;
 		}
 	},
 }));

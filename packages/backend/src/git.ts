@@ -125,6 +125,7 @@ function inside(root: string, path: string): boolean {
 
 export async function gitRepositories({
 	cwd,
+	scanSubdirs = false,
 }: MethodParams<"git.repositories">): Promise<MethodResult<"git.repositories">> {
 	let start: string;
 	try {
@@ -163,7 +164,9 @@ export async function gitRepositories({
 			if (truncated) return;
 		}
 	}
-	await scan(start, 0);
+	if (scanSubdirs) {
+		await scan(start, 0);
+	}
 	repositories.sort((a, b) => Number(b.containsCwd) - Number(a.containsCwd) || a.label.localeCompare(b.label));
 	return { repositories, ...(truncated ? { truncated: true } : {}) };
 }
@@ -370,9 +373,11 @@ export async function gitDiff({ repoRoot, path, staged }: MethodParams<"git.diff
 export async function gitCommitDiff({
 	repoRoot,
 	hash,
+	path,
 }: MethodParams<"git.commitDiff">): Promise<MethodResult<"git.commitDiff">> {
 	if (typeof hash !== "string" || !/^[0-9a-f]{4,64}$/i.test(hash))
 		throw new RequestError("bad_request", "Invalid commit hash");
+	validatePath(path);
 	const root = await validateRoot(repoRoot);
 	let commit: string;
 	try {
@@ -382,6 +387,20 @@ export async function gitCommitDiff({
 	}
 	const parents = (await runGit(root, ["rev-list", "--parents", "-n", "1", commit, "--"])).stdout.trim().split(" ");
 	const parent = parents[1];
+	const paths = path ? [path] : [];
+	if (parent && path) {
+		const records = (await runGit(root, ["diff", "--name-status", "-M", "-z", parent, commit, "--"])).stdout.split(
+			"\0",
+		);
+		for (let i = 0; i < records.length; ) {
+			const status = records[i++] ?? "";
+			const source = records[i++];
+			if (status.startsWith("R") || status.startsWith("C")) {
+				const destination = records[i++];
+				if (destination === path && source) paths.push(source);
+			}
+		}
+	}
 	const output = await runGit(
 		root,
 		[
@@ -393,6 +412,7 @@ export async function gitCommitDiff({
 			"--src-prefix=a/",
 			"--dst-prefix=b/",
 			"--",
+			...paths,
 		],
 		{ diff: true },
 	);
@@ -412,12 +432,29 @@ export async function gitLog({
 	repoRoot,
 	limit = 50,
 	before,
+	path,
 }: MethodParams<"git.log">): Promise<MethodResult<"git.log">> {
 	if (before !== undefined && !/^[0-9a-f]{4,64}$/i.test(before))
 		throw new RequestError("bad_request", "Invalid commit hash");
 	if (!Number.isInteger(limit) || limit < 1) throw new RequestError("bad_request", "Invalid log limit");
 	limit = Math.min(limit, 200);
 	const root = await validateRoot(repoRoot);
+	if (path !== undefined && (isAbsolute(path) || win32.isAbsolute(path))) {
+		if (path.includes("\0")) throw new RequestError("bad_request", "Invalid path");
+		const absolutePath = path;
+		let canonical: string;
+		try {
+			canonical = await realpath(absolutePath).catch(async (error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+				return join(await realpath(dirname(absolutePath)), basename(absolutePath));
+			});
+		} catch {
+			throw new RequestError("bad_request", "Cannot resolve path");
+		}
+		if (!inside(root, canonical)) throw new RequestError("bad_request", "Path is outside repository");
+		path = relative(root, canonical).split(sep).join("/");
+	}
+	validatePath(path);
 	// Distinguish an unborn HEAD from a bad pagination cursor or another log error.
 	if (
 		!(await runGit(root, ["rev-parse", "--verify", "HEAD"]).then(
@@ -430,11 +467,48 @@ export async function gitLog({
 		"log",
 		"-z",
 		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%D",
-		"-n",
-		String(limit + 1),
-		...(before ? [before, "--skip=1"] : []),
+		...(path ? ["--follow", "--name-status"] : ["-n", String(limit + 1)]),
+		...(!path && before ? [before, "--skip=1"] : []),
 		"--",
+		...(path ? [path] : []),
 	]);
+	if (path) {
+		const records = stdout.split("\0");
+		const commits: MethodResult<"git.log">["commits"] = [];
+		let currentPath = path;
+		let pastCursor = !before;
+		for (let i = 0; i < records.length && records[i]; ) {
+			const [hash = "", shortHash = "", subject = "", authorName = "", at = "0", refs = ""] = (
+				records[i++] ?? ""
+			).split("\x1f");
+			const commitPath = currentPath;
+			while (
+				i < records.length &&
+				records[i] &&
+				!/^[0-9a-f]{40,64}$/i.test((records[i] ?? "").split("\x1f")[0] ?? "")
+			) {
+				const status = (records[i++] ?? "").replace(/^\n/, "");
+				const source = records[i++];
+				if (status.startsWith("R") || status.startsWith("C")) {
+					const destination = records[i++];
+					if (destination === currentPath && source) currentPath = source;
+				}
+			}
+			if (pastCursor)
+				commits.push({
+					hash,
+					shortHash,
+					subject,
+					authorName,
+					authoredAt: Number(at) * 1000,
+					path: commitPath,
+					...(refs ? { refs: refs.split(", ") } : {}),
+				});
+			else if (hash.startsWith(before?.toLowerCase() ?? "")) pastCursor = true;
+			if (commits.length > limit) break;
+		}
+		return { commits: commits.slice(0, limit), hasMore: commits.length > limit };
+	}
 	const commits = stdout
 		.split("\0")
 		.filter(Boolean)

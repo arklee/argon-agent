@@ -24,7 +24,17 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import type { BackendConfig } from "./config.ts";
-import { listDir, readFileForDisplay, saveUpload } from "./fs-api.ts";
+import {
+	copyEntry,
+	createDir,
+	createFile,
+	deleteEntry,
+	downloadFile,
+	listDir,
+	readFileForDisplay,
+	renameEntry,
+	saveUpload,
+} from "./fs-api.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
 
@@ -65,6 +75,12 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"extensions.globalUi": "free",
 	"environment.info": "free",
 	"fs.listDir": "free",
+	"fs.createFile": "free",
+	"fs.createDir": "free",
+	"fs.rename": "free",
+	"fs.delete": "free",
+	"fs.copy": "free",
+	"fs.downloadFile": "free",
 	"models.list": "free",
 	"sessions.list": "free",
 	"subagents.list": "free",
@@ -394,6 +410,12 @@ export function createHandlers(
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged),
+		"fs.createFile": async (params) => createFile(params.path),
+		"fs.createDir": async (params) => createDir(params.path),
+		"fs.rename": async (params) => renameEntry(params.from, params.to),
+		"fs.delete": async (params) => deleteEntry(params.path),
+		"fs.copy": async (params) => copyEntry(params.from, params.to),
+		"fs.downloadFile": async (params) => downloadFile(params.path),
 		"files.upload": async (params) => saveUpload(config.argonHome, params.name, params.data),
 		"files.uploadBegin": async (p) => uploads.begin(p.name, p.size),
 		"files.uploadChunk": async (p) => uploads.chunk(p.uploadId, p.offset, p.data),
@@ -869,6 +891,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.client",
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
+						"fs.manage",
 						"subagents",
 						"subagents.manage",
 						"subagents.customize",

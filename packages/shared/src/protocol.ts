@@ -88,6 +88,7 @@ export type Capability =
 	| "interaction.ask"
 	| "fs.tree"
 	| "fs.listDir.includeHidden"
+	| "fs.manage"
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
@@ -1982,6 +1983,8 @@ export interface GitCommit {
 	authorName: string;
 	/** Author date, ms since the epoch. */
 	authoredAt: number;
+	/** With `git.log { path }`: the file's path (relative to the root) in this commit, which differs before a rename. */
+	path?: string;
 	/** Branch / tag names pointing at this commit, as `git log --decorate` shows them ("HEAD -> main", "tag: v1"). */
 	refs?: string[];
 }
@@ -2229,17 +2232,13 @@ export interface Methods {
 		result: { status: SearchToolsStatus };
 	};
 	/**
-	 * Read a file for the in-app viewer. `target` is a path as a model or tool wrote it: absolute,
-	 * relative to `cwd`, `~/…` or `file://…`, possibly wrapped in quotes / backticks / brackets, with an
-	 * optional line anchor. not_found when it does not exist; bad_request for a directory or empty target.
-	 */
-	/**
-	 * Repositories for the side panel's Git tab: the one containing `cwd` (if any) and those found below
-	 * it, at most 2 directory levels deep (not descending into `.git`, `node_modules` or ignored
-	 * directories), at most 20. Repositories nested in a found repository are listed separately.
+	 * Repositories for the side panel's Git tab: the one containing `cwd` (if any), and with `scanSubdirs`
+	 * also those found below it, at most 2 directory levels deep (not descending into `.git`,
+	 * `node_modules` or ignored directories), at most 20. Repositories nested in a found repository are
+	 * listed separately.
 	 */
 	"git.repositories": {
-		params: { cwd: string };
+		params: { cwd: string; scanSubdirs?: boolean };
 		result: { repositories: GitRepositoryRef[]; truncated?: boolean };
 	};
 	/** not_found when `repoRoot` is no longer a repository. */
@@ -2255,14 +2254,23 @@ export interface Methods {
 		params: { repoRoot: string; path?: string; staged?: boolean };
 		result: { diffs: FileDiff[]; truncated?: boolean };
 	};
-	/** Immutable commit diff against its first parent, or the empty tree for a root commit. Requires git.commitDiff. */
+	/**
+	 * Immutable commit diff against its first parent, or the empty tree for a root commit. Requires git.commitDiff.
+	 * `path` (relative to the root) limits it to one file; when the commit renamed a file to `path`, the
+	 * rename source is included so the diff shows the rename rather than an added file.
+	 */
 	"git.commitDiff": {
-		params: { repoRoot: string; hash: string };
+		params: { repoRoot: string; hash: string; path?: string };
 		result: { hash: string; parent?: string; diffs: FileDiff[]; truncated?: boolean };
 	};
-	/** Newest first from HEAD. `before`: continue after this commit hash. `limit` defaults to 50, at most 200. */
+	/**
+	 * Newest first from HEAD. `before`: continue after this commit hash. `limit` defaults to 50, at most 200.
+	 * `path`: only commits touching this file, following renames (`--follow`). Relative to the root, or
+	 * absolute on the backend machine (resolved through symlinks; bad_request when outside the repository).
+	 * Each commit then carries `path`, the file's root-relative path in that commit.
+	 */
 	"git.log": {
-		params: { repoRoot: string; limit?: number; before?: string };
+		params: { repoRoot: string; limit?: number; before?: string; path?: string };
 		result: { commits: GitCommit[]; hasMore: boolean };
 	};
 	/** Terminals owned by `cwd`, or all of them. Oldest first. */
@@ -2293,6 +2301,10 @@ export interface Methods {
 	/** Kill the shell (if running) and forget the terminal and its history. Closing an unknown id is a no-op. */
 	"terminal.close": { params: { terminalId: string }; result: Record<string, never> };
 	/**
+	 * Read a file for the in-app viewer. `target` is a path as a model or tool wrote it: absolute,
+	 * relative to `cwd`, `~/…` or `file://…`, possibly wrapped in quotes / backticks / brackets, with an
+	 * optional line anchor. not_found when it does not exist; bad_request for a directory or empty target.
+	 *
 	 * `ifChanged`: size and modifiedAt of the copy the client already has; when both still match, the
 	 * result is a FileUnchanged without content. Backends that predate it ignore the field and always
 	 * send FileContent, so callers must accept either.
@@ -2300,6 +2312,41 @@ export interface Methods {
 	"fs.readFile": {
 		params: { target: string; cwd?: string; ifChanged?: { size: number; modifiedAt: number } };
 		result: FileContent | FileUnchanged;
+	};
+	/*
+	 * File management for the side panel's file tree (capability fs.manage). Paths are absolute on the
+	 * backend machine (`~/…` allowed); relative paths are bad_request. not_found when a source is
+	 * missing, conflict when a target already exists (nothing is overwritten).
+	 */
+	/** Create an empty file. */
+	"fs.createFile": {
+		params: { path: string };
+		result: { path: string };
+	};
+	/** Create one directory (the parent must exist). */
+	"fs.createDir": {
+		params: { path: string };
+		result: { path: string };
+	};
+	/** Rename or move a file or directory. */
+	"fs.rename": {
+		params: { from: string; to: string };
+		result: { path: string };
+	};
+	/** Delete a file or a directory recursively. Refuses (bad_request) the filesystem root and the home directory. */
+	"fs.delete": {
+		params: { path: string };
+		result: { ok: true };
+	};
+	/** Copy a file or a directory recursively. */
+	"fs.copy": {
+		params: { from: string; to: string };
+		result: { path: string };
+	};
+	/** A file's bytes, base64 in `data`, for saving on the client. At most 20 MiB, else bad_request. */
+	"fs.downloadFile": {
+		params: { path: string };
+		result: { name: string; data: string; mimeType: string };
 	};
 	/**
 	 * Re-send a user message with new text: the conversation branches off before that message (the old

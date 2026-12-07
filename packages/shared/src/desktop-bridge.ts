@@ -338,6 +338,12 @@ export interface ArgonDesktopBridge {
 	setTheme(theme: unknown): void;
 	/** Open the host OS folder picker (only meaningful when the active connection is "local"). */
 	pickDirectory?(defaultPath?: string): Promise<string | null>;
+	/** Open a local file with the OS default app; programs and scripts are revealed instead of run. Local environment only. */
+	openPath?(path: string): Promise<void>;
+	/** Show a local file in the OS file manager. Local environment only. */
+	showItemInFolder?(path: string): Promise<void>;
+	/** Move a local file or directory to the OS trash. Local environment only. */
+	trashItem?(path: string): Promise<void>;
 	/** Absent in builds without connection management. */
 	connections?: DesktopConnectionsBridge;
 	/** Absent in plain browser builds. */
