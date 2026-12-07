@@ -966,7 +966,10 @@ function SessionTreeInspector({
 	};
 
 	return (
-		<aside aria-label={t("tree.inspector.title")} className="flex min-h-0 flex-1 select-text flex-col bg-background">
+		<aside
+			aria-label={t("tree.inspector.title")}
+			className="@container/inspector flex min-h-0 flex-1 select-text flex-col bg-background"
+		>
 			<div className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5">
 				<div className="min-w-0">
 					<div className="flex items-center gap-1.5 text-sm font-medium">
@@ -1058,29 +1061,33 @@ function SessionTreeInspector({
 			</div>
 
 			{/* Action bar */}
-			<div className="space-y-2 border-b bg-muted/25 px-3.5 py-2.5">
-				<div className="flex flex-wrap gap-1.5">
+			<div className="space-y-2 border-b bg-muted/25 px-2.5 py-2">
+				<div className="flex flex-nowrap items-center gap-1">
 					<Button
 						type="button"
 						size="xs"
 						variant="default"
 						disabled={!canMutate}
-						title={disabledReason}
+						title={disabledReason ?? t("tree.actions.jumpHereTitle")}
+						aria-label={t("tree.actions.jumpHereTitle")}
+						className="h-6 min-w-0 gap-1 px-1.5 text-[11px]"
 						onClick={() => void handleJumpHere()}
 					>
-						<Play className="size-3" />
-						{t("tree.actions.jumpHere")}
+						<Play className="size-3 shrink-0" />
+						<span>{t("tree.actions.jumpHere")}</span>
 					</Button>
 					<Button
 						type="button"
 						size="xs"
 						variant="outline"
 						disabled={!canMutate}
-						title={disabledReason}
+						title={disabledReason ?? t("tree.actions.branchHereTitle")}
+						aria-label={t("tree.actions.branchHereTitle")}
+						className="h-6 min-w-0 gap-1 px-1.5 text-[11px]"
 						onClick={() => void handleBranchFromHere()}
 					>
-						<GitBranch className="size-3" />
-						{t("tree.actions.branchHere")}
+						<GitBranch className="size-3 shrink-0" />
+						<span className="hidden @[20rem]/inspector:inline">{t("tree.actions.branchHere")}</span>
 					</Button>
 					{selectedNode.userEntryId && (
 						<Button
@@ -1088,11 +1095,13 @@ function SessionTreeInspector({
 							size="xs"
 							variant="outline"
 							disabled={!canMutate}
-							title={disabledReason}
+							title={disabledReason ?? t("tree.actions.editAndBranchTitle")}
+							aria-label={t("tree.actions.editAndBranchTitle")}
+							className="h-6 min-w-0 gap-1 px-1.5 text-[11px]"
 							onClick={() => void handleEditAndBranch()}
 						>
-							<Pencil className="size-3" />
-							{t("tree.actions.editAndBranch")}
+							<Pencil className="size-3 shrink-0" />
+							<span className="hidden @[20rem]/inspector:inline">{t("tree.actions.editAndBranch")}</span>
 						</Button>
 					)}
 					<Button
@@ -1100,25 +1109,29 @@ function SessionTreeInspector({
 						size="xs"
 						variant="outline"
 						disabled={!canMutate}
-						title={disabledReason}
+						title={disabledReason ?? t("tree.actions.labelTitle")}
+						aria-label={t("tree.actions.labelTitle")}
+						className="h-6 min-w-0 gap-1 px-1.5 text-[11px]"
 						onClick={() => {
 							setLabelDraft(selectedStep?.label ?? selectedNode.label ?? "");
 							setEditingLabel((v) => !v);
 						}}
 					>
-						<Tag className="size-3" />
-						{t("tree.actions.label")}
+						<Tag className="size-3 shrink-0" />
+						<span className="hidden @[20rem]/inspector:inline">{t("tree.actions.label")}</span>
 					</Button>
 					<Button
 						type="button"
 						size="xs"
 						variant="outline"
 						disabled={!canMutate}
-						title={disabledReason}
+						title={disabledReason ?? t("tree.actions.cloneTitle")}
+						aria-label={t("tree.actions.cloneTitle")}
+						className="h-6 min-w-0 gap-1 px-1.5 text-[11px]"
 						onClick={() => void handleCloneBranch()}
 					>
-						<CopyPlus className="size-3" />
-						{t("tree.actions.clone")}
+						<CopyPlus className="size-3 shrink-0" />
+						<span className="hidden @[20rem]/inspector:inline">{t("tree.actions.clone")}</span>
 					</Button>
 				</div>
 
