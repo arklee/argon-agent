@@ -171,10 +171,10 @@ export const en = {
 		placeholder: "Ask Argon…",
 		queuedFollowUp: "Queued · sent when the agent finishes",
 		queuedSteering: "Queued · sent when the agent can take it",
-		queueFollowUp: "Queue a follow-up… ({{shortcut}} to steer)",
+		queueFollowUp: "Send after this task… ({{shortcut}} to interject)",
 		restoreQueue: "Move queued messages back into the input",
-		steerQueue: "Steer",
-		steerQueueTooltip: "Convert to steering message (injects after the current step)",
+		steerQueue: "Interject",
+		steerQueueTooltip: "Deliver queued messages during the current task, when the agent can next accept them",
 		stop: "Stop (Esc)",
 		resultUnknown:
 			"The connection dropped while sending. The message may have arrived — check the conversation after reconnecting before sending it again.",
