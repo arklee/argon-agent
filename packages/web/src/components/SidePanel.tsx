@@ -196,10 +196,7 @@ export function SidePanel({ cwd }: { cwd: string }) {
 									return (
 										<span
 											key={x.id}
-											className={cn(
-												"flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap",
-												x.id === tab.id && "font-medium",
-											)}
+											className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap"
 										>
 											<Icon className="size-4" />
 											{x.title(t)}

@@ -8,7 +8,7 @@
 
 - **一期（文件编辑基础）**：用 CodeMirror 6 替换 `FilePanel.tsx` 里的 `CodeLines`，支持编辑、手动保存、纯内存草稿、脏状态提示，以及外部/Agent 修改时的冲突处理；旧 backend 与大文件自动只读降级。
 - **二期（Diff / 行内评论发给 Agent）**：基于 CM6 的 Gutter / Decoration（以及 Git tab 的 diff 视图），支持对单行或行范围写评论并汇总发给当前会话的 agent。
-- **后续（独立收口任务）**：将输入框 `ComposerEditor` 从 Tiptap 迁到 CodeMirror 6，移除 `@tiptap/*` 依赖。
+- **收口（已完成）**：输入框 `ComposerEditor` 已从 Tiptap 迁到 CodeMirror 6，`@tiptap/*` 依赖已移除。标签模型见 `packages/web/src/lib/composer-doc.ts`。
 
 ## 协议与后端（遵循 D4）
 

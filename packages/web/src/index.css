@@ -546,14 +546,6 @@ body {
 	}
 }
 
-.tiptap p.is-editor-empty:first-child::before {
-	content: attr(data-placeholder);
-	float: left;
-	height: 0;
-	pointer-events: none;
-	color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
-}
-
 /* Syntax colors of the side panel's editor (CodeMirror classHighlighter, decisions D42). */
 .cm-editor {
 	--tok-keyword: #cf222e;

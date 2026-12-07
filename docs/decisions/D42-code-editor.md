@@ -12,7 +12,7 @@
 2. **只做手动保存**（`Cmd/Ctrl+S` 和工具栏保存按钮），不做失焦或定时自动保存，避免半成品写盘触发外部 dev server 报错或与正在运行的 agent 撞车。
 3. **协议新增能力 `"fs.write"` 和方法 `fs.writeFile`**（不升 `PROTOCOL_VERSION`），带乐观锁防覆盖（优先比内容 sha256，旧 backend 退回 `{ size, modifiedAt }`）；写盘用临时文件 + rename，保留权限位并穿透符号链接；旧 backend 或被截断的大文件（> 1 MiB）自动降级为只读。
 4. **换行符与 BOM 遵循主流编辑器做法**：编辑器内部统一 `\n`，前端记录原文件主 EOL（CRLF / LF）并在写回时还原；UTF-8 BOM 由后端在写入时按原文件补回（读取时解码已去掉 BOM，前端看不到）。
-5. **分阶段实施**：一期做文件编辑与冲突处理；二期做行内/Diff 评论发给 agent；后续单独将 `ComposerEditor` 从 Tiptap 迁到 CodeMirror 6，以收口前端编辑器依赖。
+5. **分阶段实施**：一期做文件编辑与冲突处理；二期做行内/Diff 评论发给 agent；后续单独将 `ComposerEditor` 从 Tiptap 迁到 CodeMirror 6，以收口前端编辑器依赖（2026-12-07 已完成）。
 
 ## 理由
 

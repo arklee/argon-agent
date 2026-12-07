@@ -1,167 +1,183 @@
-import Document from "@tiptap/extension-document";
-import Paragraph from "@tiptap/extension-paragraph";
-import Text from "@tiptap/extension-text";
-import { Placeholder, UndoRedo } from "@tiptap/extensions";
-import { Slice } from "@tiptap/pm/model";
-import type { EditorView } from "@tiptap/pm/view";
-import {
-	type Editor,
-	EditorContent,
-	mergeAttributes,
-	Node,
-	type NodeViewProps,
-	NodeViewWrapper,
-	ReactNodeViewRenderer,
-	useEditor,
-} from "@tiptap/react";
+import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirror/commands";
+import { Compartment, EditorSelection, EditorState, Prec } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, keymap, placeholder, WidgetType } from "@codemirror/view";
 import { ClipboardPaste, Folder, X } from "lucide-react";
-import { createContext, forwardRef, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { useTranslation } from "react-i18next";
 import { FileIcon } from "@/components/FileIcon";
 import { openFileInPanel } from "@/components/FileLink";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
 	buildComposerDoc,
-	type ComposerFileAttr,
-	type ComposerPasteAttr,
-	getPlainTextAndCursor,
+	type ComposerTag,
+	composerDocExtension,
+	composerTags,
+	fileTag,
+	getTags,
+	insertWithTags,
+	type PlacedTag,
 	type SerializedComposerDoc,
 	serializeComposerDoc,
+	serializeState,
+	tagToken,
 } from "@/lib/composer-doc";
-import { type FileAttachment, fileReference } from "@/lib/file-attachments";
+import type { FileAttachment } from "@/lib/file-attachments";
+import { hasDraggedPath } from "@/lib/file-drag";
 import { isLargePaste, type Paste, pasteMarker } from "@/lib/pastes";
 import { cn } from "@/lib/utils";
 
 const ARGON_CLIPBOARD_MIME = "application/x-argon-composer";
 
-const PastePreviewContext = createContext<(paste: Paste) => void>(() => {});
-
-function PasteTagView({ node, deleteNode }: NodeViewProps) {
-	const onPreview = useContext(PastePreviewContext);
-	const attrs = node.attrs as ComposerPasteAttr;
-	const label = attrs.marker.replace(/^\[|\]$/g, "");
+function TagPill({ tag, onOpen, onDelete }: { tag: ComposerTag; onOpen: () => void; onDelete: () => void }) {
+	const isPaste = tag.kind === "paste";
+	const label = isPaste ? tag.marker.replace(/^\[|\]$/g, "") : tag.name;
 	return (
-		<NodeViewWrapper as="span" contentEditable={false} className="inline-block px-1 align-baseline">
-			{/* biome-ignore lint/a11y/useKeyWithClickEvents: tag preview is also reachable via keyboard focus; editor handles keys */}
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: inner pill inside NodeViewWrapper */}
-			<span
-				onClick={(e) => {
-					e.preventDefault();
-					onPreview({ id: attrs.id, text: attrs.text, marker: attrs.marker });
-				}}
-				title={attrs.text.slice(0, 300)}
-				className="inline-flex cursor-pointer select-none items-center gap-1 rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-			>
+		// biome-ignore lint/a11y/useKeyWithClickEvents: tag pills sit inside CodeMirror's atomic widget
+		// biome-ignore lint/a11y/noStaticElementInteractions: click opens preview/file while delete button stops propagation
+		<span
+			title={isPaste ? tag.text.slice(0, 300) : tag.ref}
+			onClick={(e) => {
+				e.preventDefault();
+				onOpen();
+			}}
+			className={cn(
+				"inline-flex cursor-pointer select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-xs font-medium leading-none transition-colors",
+				isPaste
+					? "border-primary/20 bg-primary/10 text-primary hover:bg-primary/15"
+					: "border-border bg-muted/70 text-foreground hover:bg-muted",
+			)}
+		>
+			{isPaste ? (
 				<ClipboardPaste className="size-3 shrink-0" />
-				<span className="max-w-48 truncate">{label}</span>
-				<button
-					type="button"
-					aria-label={label}
-					onClick={(e) => {
-						e.stopPropagation();
-						deleteNode();
-					}}
-					className="ml-0.5 rounded-sm p-0.5 text-primary/70 hover:bg-primary/15 hover:text-primary"
-				>
-					<X className="size-2.5" />
-				</button>
-			</span>
-		</NodeViewWrapper>
-	);
-}
-
-function FileTagView({ node, deleteNode }: NodeViewProps) {
-	const attrs = node.attrs as ComposerFileAttr;
-	return (
-		<NodeViewWrapper as="span" contentEditable={false} className="inline-block px-1 align-baseline">
-			{/* biome-ignore lint/a11y/useKeyWithClickEvents: file tag open is triggered on click */}
-			{/* biome-ignore lint/a11y/noStaticElementInteractions: inner pill inside NodeViewWrapper */}
-			<span
+			) : tag.isDir ? (
+				<Folder className="size-3 shrink-0 text-muted-foreground" />
+			) : (
+				<FileIcon name={tag.name} className="size-3 shrink-0" />
+			)}
+			<span className={cn("truncate", isPaste ? "max-w-48" : "max-w-44")}>{label}</span>
+			<button
+				type="button"
+				aria-label={label}
+				onMouseDown={(e) => e.preventDefault()}
 				onClick={(e) => {
-					e.preventDefault();
-					if (attrs.openPath) openFileInPanel(attrs.openPath);
+					e.stopPropagation();
+					onDelete();
 				}}
-				title={attrs.ref}
-				className="inline-flex cursor-pointer select-none items-center gap-1 rounded-md border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-			>
-				{attrs.isDir ? (
-					<Folder className="size-3 shrink-0 text-muted-foreground" />
-				) : (
-					<FileIcon name={attrs.name} className="size-3 shrink-0" />
+				className={cn(
+					"ml-0.5 rounded-sm p-0.5",
+					isPaste
+						? "text-primary/70 hover:bg-primary/15 hover:text-primary"
+						: "text-muted-foreground hover:bg-background/70 hover:text-foreground",
 				)}
-				<span className="max-w-44 truncate">{attrs.name}</span>
-				<button
-					type="button"
-					aria-label={attrs.name}
-					onClick={(e) => {
-						e.stopPropagation();
-						deleteNode();
-					}}
-					className="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-background/70 hover:text-foreground"
-				>
-					<X className="size-2.5" />
-				</button>
-			</span>
-		</NodeViewWrapper>
+			>
+				<X className="size-2.5" />
+			</button>
+		</span>
 	);
 }
 
-const PasteTag = Node.create({
-	name: "pasteTag",
-	inline: true,
-	group: "inline",
-	atom: true,
-	selectable: true,
-	addAttributes() {
-		return {
-			id: { default: 0 },
-			text: { default: "" },
-			marker: { default: "" },
+class TagWidget extends WidgetType {
+	private root?: Root;
+	constructor(
+		readonly tag: ComposerTag,
+		readonly onOpen: (tag: ComposerTag) => void,
+	) {
+		super();
+	}
+	override eq(other: TagWidget): boolean {
+		return other.tag === this.tag;
+	}
+	toDOM(view: EditorView): HTMLElement {
+		const dom = document.createElement("span");
+		dom.className = "inline-block px-1 align-baseline";
+		dom.addEventListener("mousedown", (e) => e.preventDefault());
+		const onDelete = () => {
+			const pos = view.posAtDOM(dom);
+			const found = getTags(view.state).find((t) => t.from === pos && t.tag === this.tag);
+			if (!found) return;
+			view.dispatch({ changes: { from: found.from, to: found.to }, userEvent: "delete" });
+			view.focus();
 		};
-	},
-	parseHTML() {
-		return [{ tag: "span[data-paste-tag]" }];
-	},
-	renderHTML({ HTMLAttributes }) {
-		return ["span", mergeAttributes(HTMLAttributes, { "data-paste-tag": "" })];
-	},
-	renderText({ node }) {
-		return String(node.attrs.text ?? "");
-	},
-	addNodeView() {
-		return ReactNodeViewRenderer(PasteTagView);
-	},
+		this.root = createRoot(dom);
+		this.root.render(<TagPill tag={this.tag} onOpen={() => this.onOpen(this.tag)} onDelete={onDelete} />);
+		return dom;
+	}
+	override destroy(): void {
+		const root = this.root;
+		this.root = undefined;
+		// Unmounting while React renders warns; the widget may be destroyed from inside a render.
+		queueMicrotask(() => root?.unmount());
+	}
+	override ignoreEvent(): boolean {
+		return true;
+	}
+}
+
+function tagDecorations(onOpen: (tag: ComposerTag) => void) {
+	return EditorView.decorations.compute([composerTags], (state): DecorationSet => {
+		const ranges = getTags(state).map(({ from, to, tag }) =>
+			Decoration.replace({ widget: new TagWidget(tag, onOpen) }).range(from, to),
+		);
+		return Decoration.set(ranges);
+	});
+}
+
+const composerTheme = EditorView.theme({
+	"&": { fontSize: "inherit", backgroundColor: "transparent" },
+	"&.cm-focused": { outline: "none" },
+	".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit", overflow: "visible" },
+	".cm-content": { padding: "0", caretColor: "currentColor" },
+	".cm-line": { padding: "0" },
+	".cm-placeholder": { color: "color-mix(in oklab, var(--muted-foreground) 70%, transparent)" },
 });
 
-const FileTag = Node.create({
-	name: "fileTag",
-	inline: true,
-	group: "inline",
-	atom: true,
-	selectable: true,
-	addAttributes() {
-		return {
-			id: { default: "" },
-			name: { default: "" },
-			ref: { default: "" },
-			openPath: { default: "" },
-			isDir: { default: false },
-			source: { default: "workspace" },
-		};
-	},
-	parseHTML() {
-		return [{ tag: "span[data-file-tag]" }];
-	},
-	renderHTML({ HTMLAttributes }) {
-		return ["span", mergeAttributes(HTMLAttributes, { "data-file-tag": "" })];
-	},
-	renderText({ node }) {
-		return fileReference(String(node.attrs.ref ?? ""), Boolean(node.attrs.isDir));
-	},
-	addNodeView() {
-		return ReactNodeViewRenderer(FileTagView);
-	},
-});
+/** The tags (with the text) of the selection, for the clipboard. */
+function selectionClip(state: EditorState): { text: string; tags: PlacedTag[] } | undefined {
+	const { from, to } = state.selection.main;
+	if (from === to) return undefined;
+	return { text: state.sliceDoc(from, to), tags: getTags(state, from, to) };
+}
+
+function writeClipboard(view: EditorView, event: ClipboardEvent, isCut: boolean): boolean {
+	const clip = selectionClip(view.state);
+	if (!clip || !event.clipboardData) return false;
+	event.preventDefault();
+	event.clipboardData.setData("text/plain", serializeComposerDoc(clip.text, clip.tags).expanded);
+	event.clipboardData.setData(ARGON_CLIPBOARD_MIME, JSON.stringify(clip));
+	if (isCut) view.dispatch(view.state.replaceSelection(""), { userEvent: "delete.cut", scrollIntoView: true });
+	return true;
+}
+
+function readClip(raw: string): { text: string; tags: PlacedTag[] } | undefined {
+	try {
+		const value = JSON.parse(raw) as { text?: unknown; tags?: unknown };
+		if (typeof value.text !== "string" || !Array.isArray(value.tags)) return undefined;
+		const text = value.text;
+		const tags = (value.tags as PlacedTag[]).filter(
+			(t) =>
+				typeof t?.from === "number" &&
+				typeof t.to === "number" &&
+				t.tag &&
+				(t.tag.kind === "paste" || t.tag.kind === "file") &&
+				text.slice(t.from, t.to) === tagToken(t.tag),
+		);
+		return { text, tags };
+	} catch {
+		return undefined;
+	}
+}
+
+/** The character before / after `pos`, a tag counting as one non-letter. */
+function charAround(state: EditorState, pos: number, side: -1 | 1): string {
+	if (side < 0 ? pos <= 0 : pos >= state.doc.length) return "";
+	let inTag = false;
+	state.field(composerTags).between(pos, pos, (from, to) => {
+		if (side < 0 ? to === pos : from === pos) inTag = true;
+	});
+	if (inTag) return "￼";
+	return side < 0 ? state.sliceDoc(pos - 1, pos) : state.sliceDoc(pos, pos + 1);
+}
 
 export interface ComposerEditorChange extends SerializedComposerDoc {
 	cursor: number;
@@ -191,39 +207,13 @@ export interface ComposerEditorProps {
 	onPasteFiles?: (files: File[]) => void;
 }
 
-function insertPlainLines(editor: Editor, plain: string) {
-	const lines = plain.split("\n");
-	if (lines.length === 1) {
-		editor.chain().focus().insertContent(plain).run();
-		return;
-	}
-	const chain = editor.chain().focus();
-	lines.forEach((line, index) => {
-		if (index > 0) chain.splitBlock();
-		if (line) chain.insertContent(line);
-	});
-	chain.run();
-}
-
-function writeSelectionToClipboard(view: EditorView, event: ClipboardEvent, isCut: boolean): boolean {
-	if (view.state.selection.empty || !event.clipboardData) return false;
-	const { from, to } = view.state.selection;
-	const plain = view.state.doc.textBetween(from, to, "\n");
-	const sliceJson = view.state.selection.content().toJSON();
-	event.preventDefault();
-	event.clipboardData.setData("text/plain", plain);
-	if (sliceJson) event.clipboardData.setData(ARGON_CLIPBOARD_MIME, JSON.stringify(sliceJson));
-	if (isCut) view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
-	return true;
-}
-
 export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(
 	{
 		id,
 		initialText = "",
 		initialPastes = [],
 		initialFiles = [],
-		placeholder = "",
+		placeholder: placeholderText = "",
 		autoFocus = false,
 		className,
 		onChange,
@@ -235,126 +225,141 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 ) {
 	const { t } = useTranslation();
 	const [preview, setPreview] = useState<Paste>();
+	const hostRef = useRef<HTMLDivElement>(null);
+	const viewRef = useRef<EditorView | null>(null);
+	const placeholderCompartment = useRef(new Compartment()).current;
 	const nextPasteIdRef = useRef(Math.max(0, ...initialPastes.map((p) => p.id)) + 1);
 
-	const onChangeRef = useRef(onChange);
-	onChangeRef.current = onChange;
-	const onCursorChangeRef = useRef(onCursorChange);
-	onCursorChangeRef.current = onCursorChange;
-	const onKeyDownRef = useRef(onKeyDown);
-	onKeyDownRef.current = onKeyDown;
-	const onPasteFilesRef = useRef(onPasteFiles);
-	onPasteFilesRef.current = onPasteFiles;
+	const callbacks = useRef({ onChange, onCursorChange, onKeyDown, onPasteFiles });
+	callbacks.current = { onChange, onCursorChange, onKeyDown, onPasteFiles };
 
-	const editorRef = useRef<Editor | null>(null);
-	const placeholderRef = useRef(placeholder);
-	placeholderRef.current = placeholder;
-
-	const editor = useEditor({
-		extensions: [
-			Document,
-			Paragraph,
-			Text,
-			UndoRedo,
-			Placeholder.configure({ placeholder: () => placeholderRef.current }),
-			PasteTag,
-			FileTag,
-		],
-		content: buildComposerDoc(initialText, initialPastes, initialFiles),
-		autofocus: autoFocus ? "end" : false,
-		editorProps: {
-			attributes: {
-				...(id ? { id } : {}),
-				class: cn("tiptap max-h-64 min-h-14 w-full overflow-y-auto bg-transparent outline-none", className),
-			},
-			handleKeyDown(_view, event) {
-				if (event.isComposing) return false;
-				if (onKeyDownRef.current?.(event)) return true;
-				if (event.key === "Enter" && event.shiftKey) {
-					editorRef.current?.commands.splitBlock();
-					return true;
-				}
-				return false;
-			},
-			handleDOMEvents: {
-				copy(view, event) {
-					return writeSelectionToClipboard(view, event, false);
-				},
-				cut(view, event) {
-					return writeSelectionToClipboard(view, event, true);
-				},
-			},
-			handlePaste(view, event) {
-				const files = [...(event.clipboardData?.files ?? [])];
-				if (files.length > 0) {
-					event.preventDefault();
-					onPasteFilesRef.current?.(files);
-					return true;
-				}
-				const argonSlice = event.clipboardData?.getData(ARGON_CLIPBOARD_MIME);
-				if (argonSlice) {
-					try {
-						const slice = Slice.fromJSON(view.state.schema, JSON.parse(argonSlice));
-						event.preventDefault();
-						view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
-						return true;
-					} catch {
-						// Fall through to plain-text paste if the serialized slice is invalid.
-					}
-				}
-				event.preventDefault();
-				const plain = (event.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
-				if (!plain) return true;
-				const ed = editorRef.current;
-				if (!ed) return true;
-				if (isLargePaste(plain)) {
-					const pasteId = nextPasteIdRef.current++;
-					const marker = pasteMarker(pasteId, plain);
-					ed.chain()
-						.focus()
-						.insertContent({
-							type: "pasteTag",
-							attrs: { id: pasteId, text: plain, marker } satisfies ComposerPasteAttr,
-						})
-						.run();
-					return true;
-				}
-				insertPlainLines(ed, plain);
-				return true;
-			},
-		},
-		onUpdate({ editor: ed }) {
-			const serialized = serializeComposerDoc(ed.getJSON());
-			const { cursor } = getPlainTextAndCursor(ed.state.doc, ed.state.selection.from);
-			onChangeRef.current?.({ ...serialized, cursor });
-		},
-		onSelectionUpdate({ editor: ed }) {
-			const { cursor } = getPlainTextAndCursor(ed.state.doc, ed.state.selection.from);
-			onCursorChangeRef.current?.(cursor);
-		},
-	});
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: re-render placeholder decoration when placeholder text changes
+	// The view is created once; later changes of the initial props are ignored, like an uncontrolled input.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: mount-only
 	useEffect(() => {
-		if (!editor) return;
-		editor.view.dispatch(editor.state.tr);
-	}, [editor, placeholder]);
+		const host = hostRef.current;
+		if (!host) return;
+		const initial = buildComposerDoc(initialText, initialPastes, initialFiles);
+		const onOpen = (tag: ComposerTag) => {
+			if (tag.kind === "paste") setPreview({ id: tag.id, text: tag.text, marker: tag.marker });
+			else if (tag.openPath) openFileInPanel(tag.openPath);
+		};
+		const insertPaste = (view: EditorView, plain: string) => {
+			const pasteId = nextPasteIdRef.current++;
+			const marker = pasteMarker(pasteId, plain);
+			const { from, to } = view.state.selection.main;
+			view.dispatch({
+				...insertWithTags(from, to, marker, [
+					{ from: 0, to: marker.length, tag: { kind: "paste", id: pasteId, text: plain, marker } },
+				]),
+				selection: { anchor: from + marker.length },
+				userEvent: "input.paste",
+				scrollIntoView: true,
+			});
+		};
 
-	editorRef.current = editor;
+		const state = EditorState.create({
+			doc: initial.text,
+			selection: autoFocus ? EditorSelection.cursor(initial.text.length) : undefined,
+			extensions: [
+				composerDocExtension(initial.tags),
+				history(),
+				Prec.highest(
+					EditorView.domEventHandlers({
+						keydown(event, view) {
+							if (event.isComposing || view.composing) return false;
+							if (callbacks.current.onKeyDown?.(event)) {
+								event.preventDefault();
+								return true;
+							}
+							return false;
+						},
+						copy: (event, view) => writeClipboard(view, event, false),
+						cut: (event, view) => writeClipboard(view, event, true),
+						paste(event, view) {
+							const data = event.clipboardData;
+							if (!data) return false;
+							const files = [...data.files];
+							if (files.length > 0) {
+								event.preventDefault();
+								callbacks.current.onPasteFiles?.(files);
+								return true;
+							}
+							const clip = readClip(data.getData(ARGON_CLIPBOARD_MIME));
+							if (clip) {
+								event.preventDefault();
+								nextPasteIdRef.current = Math.max(
+									nextPasteIdRef.current,
+									...clip.tags.flatMap((t) => (t.tag.kind === "paste" ? [t.tag.id + 1] : [])),
+								);
+								const { from, to } = view.state.selection.main;
+								view.dispatch({
+									...insertWithTags(from, to, clip.text, clip.tags),
+									selection: { anchor: from + clip.text.length },
+									userEvent: "input.paste",
+									scrollIntoView: true,
+								});
+								return true;
+							}
+							const plain = data.getData("text/plain").replace(/\r\n?/g, "\n");
+							if (!isLargePaste(plain)) return false;
+							event.preventDefault();
+							insertPaste(view, plain);
+							return true;
+						},
+						// Files and file-tree paths dropped here are attachments, handled by the composer around us.
+						drop: (event) =>
+							!!event.dataTransfer &&
+							(event.dataTransfer.types.includes("Files") || hasDraggedPath(event.dataTransfer)),
+					}),
+				),
+				keymap.of([{ key: "Shift-Enter", run: insertNewline }, ...defaultKeymap, ...historyKeymap]),
+				placeholderCompartment.of(placeholder(placeholderText)),
+				EditorView.lineWrapping,
+				EditorView.contentAttributes.of({
+					...(id ? { id } : {}),
+					"aria-multiline": "true",
+					autocorrect: "off",
+					autocapitalize: "off",
+				}),
+				tagDecorations(onOpen),
+				EditorView.atomicRanges.of((view) => view.state.field(composerTags)),
+				composerTheme,
+				EditorView.updateListener.of((update) => {
+					if (update.docChanged) {
+						callbacks.current.onChange?.({
+							...serializeState(update.state),
+							cursor: update.state.selection.main.head,
+						});
+					} else if (update.selectionSet) {
+						callbacks.current.onCursorChange?.(update.state.selection.main.head);
+					}
+				}),
+			],
+		});
+		const view = new EditorView({ state, parent: host });
+		viewRef.current = view;
+		if (autoFocus) view.focus();
+		return () => {
+			view.destroy();
+			viewRef.current = null;
+		};
+	}, []);
+
+	useEffect(() => {
+		viewRef.current?.dispatch({ effects: placeholderCompartment.reconfigure(placeholder(placeholderText)) });
+	}, [placeholderText, placeholderCompartment]);
 
 	useImperativeHandle(
 		ref,
 		() => ({
-			focus: () => {
-				editorRef.current?.commands.focus();
-			},
-			isFocused: () => editorRef.current?.isFocused ?? false,
+			focus: () => viewRef.current?.focus(),
+			isFocused: () => viewRef.current?.hasFocus ?? false,
 			insertText: (insert, opts) => {
-				const ed = editorRef.current;
-				if (!ed) return;
-				const { from, to } = ed.state.selection;
-				const prevChar = ed.state.doc.textBetween(Math.max(0, from - 1), from, "\n", "\uFFFC");
-				const nextChar = ed.state.doc.textBetween(to, Math.min(ed.state.doc.content.size, to + 1), "\n", "\uFFFC");
+				const view = viewRef.current;
+				if (!view) return;
+				const { from, to } = view.state.selection.main;
+				const prevChar = charAround(view.state, from, -1);
+				const nextChar = charAround(view.state, to, 1);
 				let lead = "";
 				let trail = "";
 				if (opts?.spacer && prevChar && !/\s$/.test(prevChar)) {
@@ -364,49 +369,65 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 					if (latin.test(prevChar) && latin.test(insert[0] ?? "")) lead = " ";
 					if (latin.test(nextChar) && latin.test(insert.at(-1) ?? "")) trail = " ";
 				}
-				insertPlainLines(ed, lead + insert + trail);
+				const text = lead + insert + trail;
+				view.dispatch({
+					changes: { from, to, insert: text },
+					selection: { anchor: from + text.length },
+					userEvent: "input",
+					scrollIntoView: true,
+				});
+				view.focus();
 			},
 			insertFile: (file) => {
-				const ed = editorRef.current;
-				if (!ed) return;
-				ed.chain()
-					.insertContent([
-						{
-							type: "fileTag",
-							attrs: {
-								id: file.id,
-								name: file.name,
-								ref: file.ref,
-								openPath: file.openPath,
-								isDir: file.isDir,
-								source: file.source,
-							} satisfies ComposerFileAttr,
-						},
-						{ type: "text", text: " " },
-					])
-					.run();
+				const view = viewRef.current;
+				if (!view) return;
+				const tag = fileTag(file);
+				const token = tagToken(tag);
+				const { from, to } = view.state.selection.main;
+				view.dispatch({
+					...insertWithTags(from, to, `${token} `, [{ from: 0, to: token.length, tag }]),
+					selection: { anchor: from + token.length + 1 },
+					userEvent: "input",
+					scrollIntoView: true,
+				});
 			},
 			replaceContent: (text, pastes = [], files = []) => {
-				const ed = editorRef.current;
-				if (!ed) return;
+				const view = viewRef.current;
+				if (!view) return;
 				nextPasteIdRef.current = Math.max(nextPasteIdRef.current, ...pastes.map((p) => p.id + 1), 1);
-				ed.commands.setContent(buildComposerDoc(text, pastes, files), { emitUpdate: true });
+				const doc = buildComposerDoc(text, pastes, files);
+				view.dispatch({
+					...insertWithTags(0, view.state.doc.length, doc.text, doc.tags),
+					selection: { anchor: doc.text.length },
+				});
 			},
 			clear: () => {
-				editorRef.current?.commands.clearContent(true);
+				const view = viewRef.current;
+				if (!view) return;
+				view.dispatch({ changes: { from: 0, to: view.state.doc.length } });
 			},
 			getSnapshot: () => {
-				const ed = editorRef.current;
-				if (!ed) return { text: "", expanded: "", pastes: [], files: [] };
-				return serializeComposerDoc(ed.getJSON());
+				const view = viewRef.current;
+				return view ? serializeState(view.state) : { text: "", expanded: "", pastes: [], files: [] };
 			},
 		}),
 		[],
 	);
 
 	return (
-		<PastePreviewContext.Provider value={setPreview}>
-			<EditorContent editor={editor} />
+		<>
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: clicks on the padding focus the editor inside */}
+			<div
+				ref={hostRef}
+				onMouseDown={(e) => {
+					const view = viewRef.current;
+					if (!view || view.contentDOM.contains(e.target as Node)) return;
+					e.preventDefault();
+					view.focus();
+					if (e.target === hostRef.current) view.dispatch({ selection: { anchor: view.state.doc.length } });
+				}}
+				className={cn("max-h-64 min-h-14 w-full cursor-text overflow-y-auto bg-transparent", className)}
+			/>
 			<Dialog open={preview !== undefined} onOpenChange={(open) => !open && setPreview(undefined)}>
 				<DialogContent className="max-w-3xl">
 					<DialogTitle>{preview && t("composer.pastePreview", { id: preview.id })}</DialogTitle>
@@ -415,6 +436,6 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 					</pre>
 				</DialogContent>
 			</Dialog>
-		</PastePreviewContext.Provider>
+		</>
 	);
 });
