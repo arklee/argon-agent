@@ -94,7 +94,8 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 					action === "type" ||
 					action === "highlight" ||
 					action === "snapshot" ||
-					action === "screenshot") &&
+					action === "screenshot" ||
+					action === "evaluate") &&
 				ref
 			) {
 				parts.push(ref);

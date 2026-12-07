@@ -1,123 +1,40 @@
 /**
- * Compact ARIA snapshot builder with stable short refs (`@e1`, `@e2`, ...).
- *
- * Takes Playwright's YAML-like `ariaSnapshot()` output and annotates interactive elements
- * with short refs so the LLM can target them via `click({ ref: "@e12" })` without guessing
- * CSS selectors or pixel coordinates.
+ * Page snapshots for the browser tool, using Playwright's AI aria snapshot (`mode: "ai"`).
+ * Every node carries a `[ref=e3]` (iframes: `f1e2`) that resolves back via the `aria-ref=`
+ * selector, so refs work across iframes and stay bound to their DOM node (decisions D41).
  */
 
 import type { Locator, Page } from "playwright-core";
 
-export interface ElementRef {
-	ref: string;
-	role: string;
-	name?: string;
-	/** 0-based index among elements sharing the same `(role, name)` pair on the page. */
-	nth: number;
-}
-
 export interface SnapshotResult {
 	text: string;
 	fullText: string;
-	refs: Map<string, ElementRef>;
 	truncated: boolean;
 	totalLines: number;
 }
 
-const INTERACTIVE_ROLES = new Set([
-	"button",
-	"link",
-	"textbox",
-	"searchbox",
-	"combobox",
-	"checkbox",
-	"radio",
-	"switch",
-	"tab",
-	"menuitem",
-	"menuitemcheckbox",
-	"menuitemradio",
-	"option",
-	"slider",
-	"spinbutton",
-	"treeitem",
-]);
-
-/**
- * Matches a Playwright ARIA snapshot line such as:
- *   `  - button "Sign in" [disabled]`
- *   `  - textbox "Email": foo@bar.com`
- *   `  - link "Home"`
- *   `  - combobox`
- */
-const ARIA_LINE_RE = /^(\s*-\s+)([a-z]+)(?:\s+"((?:[^"\\]|\\.)*)")?(.*)$/;
-
-function unescapeQuoted(raw: string): string {
-	return raw.replace(/\\(["\\])/g, "$1");
-}
-
-export function annotateAriaSnapshot(rawSnapshot: string, maxChars = 12_000): SnapshotResult {
-	const lines = rawSnapshot.split("\n");
-	const refs = new Map<string, ElementRef>();
-	const roleNameCounts = new Map<string, number>();
-	const outLines: string[] = [];
-	const allLines: string[] = [];
-
-	let refCounter = 0;
-	let charCount = 0;
-	let truncated = false;
-
+/** Truncates a snapshot to `maxChars`, keeping the full text for spilling to disk. */
+export function truncateSnapshot(raw: string, maxChars = 12_000): SnapshotResult {
+	const lines = raw.split("\n");
+	const out: string[] = [];
+	let chars = 0;
 	for (const line of lines) {
-		let formatted = line;
-		const match = ARIA_LINE_RE.exec(line);
-		if (match) {
-			const prefix = match[1] ?? "";
-			const role = match[2] ?? "";
-			const rawName = match[3];
-			const rest = match[4] ?? "";
-
-			if (INTERACTIVE_ROLES.has(role)) {
-				const name = rawName !== undefined ? unescapeQuoted(rawName) : undefined;
-				const key = `${role}\0${name ?? ""}`;
-				const nth = roleNameCounts.get(key) ?? 0;
-				roleNameCounts.set(key, nth + 1);
-
-				refCounter += 1;
-				const ref = `@e${refCounter}`;
-				refs.set(ref, { ref, role, name, nth });
-
-				const namePart = rawName !== undefined ? ` "${rawName}"` : "";
-				formatted = `${prefix}${role}${namePart} [${ref}]${rest}`;
-			}
-		}
-
-		allLines.push(formatted);
-		if (!truncated) {
-			if (charCount + formatted.length + 1 > maxChars) {
-				truncated = true;
-			} else {
-				outLines.push(formatted);
-				charCount += formatted.length + 1;
-			}
-		}
+		if (chars + line.length + 1 > maxChars) break;
+		out.push(line);
+		chars += line.length + 1;
 	}
-
-	if (truncated) {
-		outLines.push(`... (snapshot truncated at ${maxChars} chars; ${lines.length - outLines.length} lines omitted)`);
-	}
-
-	return {
-		text: outLines.join("\n"),
-		fullText: allLines.join("\n"),
-		refs,
-		truncated,
-		totalLines: lines.length,
-	};
+	const truncated = out.length < lines.length;
+	if (truncated) out.push(`... (snapshot truncated at ${maxChars} chars; ${lines.length - out.length} lines omitted)`);
+	return { text: out.join("\n"), fullText: raw, truncated, totalLines: lines.length };
 }
-
-export async function capturePageSnapshot(page: Page, maxChars = 12_000, target?: Locator): Promise<SnapshotResult> {
-	const raw = await (target ?? page.locator(":root")).ariaSnapshot();
-	return annotateAriaSnapshot(raw, maxChars);
+export async function capturePageSnapshot(
+	page: Page,
+	maxChars = 12_000,
+	target?: Locator,
+	depth?: number,
+): Promise<SnapshotResult> {
+	const raw = await (target ?? page).ariaSnapshot({ mode: "ai", depth });
+	return truncateSnapshot(raw, maxChars);
 }
 
 export interface SnapshotFindResult {
@@ -201,17 +118,14 @@ export function findInSnapshot(fullText: string, query: string, contextLines = 2
 	};
 }
 
-/**
- * Resolves a ref (e.g. `@e3` or `e3`) back to a Playwright Locator.
- */
-export function resolveRefLocator(page: Page, refs: Map<string, ElementRef>, rawRef: string): Locator {
-	const normalized = rawRef.startsWith("@") ? rawRef : `@${rawRef}`;
-	const entry = refs.get(normalized);
-	if (!entry) {
-		throw new Error(`Unknown element ref "${rawRef}". Call snapshot first to get fresh refs for the current page.`);
-	}
-	const role = entry.role as Parameters<Page["getByRole"]>[0];
-	const locator =
-		entry.name !== undefined ? page.getByRole(role, { name: entry.name, exact: true }) : page.getByRole(role);
-	return locator.nth(entry.nth);
+// aria-ref= is an undocumented selector shared by playwright-cli and playwright-mcp; see decisions D41.
+export async function resolveRef(page: Page, rawRef: string): Promise<Locator> {
+	const ref = rawRef.replace(/^@/, "");
+	if (!/^(f\d+)?e\d+$/.test(ref)) throw new Error(`Invalid element ref "${rawRef}". Expected e3 or f1e2.`);
+	const locator = page.locator(`aria-ref=${ref}`);
+	if ((await locator.count()) === 0)
+		throw new Error(
+			`Element ref "${ref}" no longer exists on the current page (the page changed or the ref came from another tab). Take a new snapshot.`,
+		);
+	return locator;
 }

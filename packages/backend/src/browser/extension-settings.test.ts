@@ -9,6 +9,7 @@ vi.mock("./controller.ts", () => ({
 	BrowserController: class {
 		close = vi.fn(async () => {});
 		tabs = vi.fn(async () => []);
+		drainEvents = vi.fn(async () => [] as string[]);
 		constructor(public options: unknown) {
 			mocks.instances.push(this);
 		}

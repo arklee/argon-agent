@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
 	acquireSharedBrowser,
-	annotateAriaSnapshot,
 	BrowserController,
 	type BrowserProvider,
 	CdpBrowserProvider,
@@ -14,38 +13,35 @@ import {
 	ExtensionBridgeServer,
 	findInSnapshot,
 	isReadOnlyBrowserCall,
+	truncateSnapshot,
 } from "../src/browser/index.ts";
+import { capturePageSnapshot, resolveRef } from "../src/browser/snapshot.ts";
 import { describeToolCall } from "../src/tool-display.ts";
 
-describe("annotateAriaSnapshot", () => {
-	it("assigns sequential refs to interactive elements and tracks duplicate role/name pairs", () => {
-		const raw = [
-			"- document:",
-			'  - heading "Welcome" [level=1]',
-			'  - textbox "Email"',
-			'  - button "Submit"',
-			'  - button "Submit"',
-			'  - link "Forgot password?"',
-		].join("\n");
-
-		const res = annotateAriaSnapshot(raw);
-		expect(res.truncated).toBe(false);
-		expect(res.refs.size).toBe(4);
-		expect(res.refs.get("@e1")).toEqual({ ref: "@e1", role: "textbox", name: "Email", nth: 0 });
-		expect(res.refs.get("@e2")).toEqual({ ref: "@e2", role: "button", name: "Submit", nth: 0 });
-		expect(res.refs.get("@e3")).toEqual({ ref: "@e3", role: "button", name: "Submit", nth: 1 });
-		expect(res.refs.get("@e4")).toEqual({ ref: "@e4", role: "link", name: "Forgot password?", nth: 0 });
-		expect(res.text).toContain('textbox "Email" [@e1]');
-		expect(res.text).toContain('button "Submit" [@e2]');
-		expect(res.text).toContain('button "Submit" [@e3]');
-		expect(res.text).not.toContain('heading "Welcome" [@e');
+describe("snapshot formatting and refs", () => {
+	it("truncates on line boundaries while preserving the full snapshot", () => {
+		const raw = Array.from({ length: 50 }, (_, i) => `  - button "Action ${i}" [ref=e${i}]`).join("\n");
+		const result = truncateSnapshot(raw, 120);
+		expect(result.truncated).toBe(true);
+		expect(result.fullText).toBe(raw);
+		expect(result.text).toContain("snapshot truncated at 120 chars");
 	});
-
-	it("truncates snapshots exceeding maxChars", () => {
-		const raw = Array.from({ length: 50 }, (_, i) => `  - button "Action ${i}"`).join("\n");
-		const res = annotateAriaSnapshot(raw, 120);
-		expect(res.truncated).toBe(true);
-		expect(res.text).toContain("snapshot truncated at 120 chars");
+	it("passes depth to Playwright AI snapshots", async () => {
+		const ariaSnapshot = vi.fn(async () => "- generic [ref=e1]");
+		await capturePageSnapshot({ ariaSnapshot } as never, 120, undefined, 2);
+		expect(ariaSnapshot).toHaveBeenCalledWith({ mode: "ai", depth: 2 });
+	});
+	it("normalizes and validates refs", async () => {
+		const locator = { count: async () => 1 };
+		const page = { locator: vi.fn((_selector: string) => locator) };
+		for (const ref of ["e3", "@e3", "f1e2", "@f1e2"]) await resolveRef(page as never, ref);
+		expect(page.locator.mock.calls.map(([selector]) => selector)).toEqual([
+			"aria-ref=e3",
+			"aria-ref=e3",
+			"aria-ref=f1e2",
+			"aria-ref=f1e2",
+		]);
+		await expect(resolveRef(page as never, "e3 bad")).rejects.toThrow("Invalid element ref");
 	});
 });
 
@@ -191,38 +187,60 @@ describe("describeToolCall for browser", () => {
 	});
 });
 
-describe("BrowserController end-to-end", () => {
-	it("navigates, snapshots, fills, clicks, captures console & screenshot in headless Chrome", async () => {
+// Mirror ProfileBrowserProvider: an explicit executable, otherwise system Chrome, then Edge.
+async function canLaunchProfileBrowser(): Promise<boolean> {
+	if (process.env.ARGON_BROWSER_EXECUTABLE) return true;
+	for (const channel of ["chrome", "msedge"]) {
+		try {
+			await (await chromium.launch({ channel, headless: true })).close();
+			return true;
+		} catch {}
+	}
+	return false;
+}
+const browserAvailable = await canLaunchProfileBrowser();
+describe.skipIf(!browserAvailable)("BrowserController end-to-end", () => {
+	it("uses node-bound refs across frames and saves downloads", async () => {
 		const profileDir = mkdtempSync(join(tmpdir(), "argon-browser-test-"));
 		const controller = new BrowserController({
 			connectOptions: { profileDir, headless: true },
+			snapshotDir: profileDir,
 		});
 		try {
-			const html = [
-				"<!doctype html><html><head><title>Argon Browser Test</title></head><body>",
-				'<input aria-label="Greeting" />',
-				"<button onclick=\"const v=document.querySelector('input').value; document.getElementById('out').textContent='Hello '+v; console.log('clicked:'+v);\">Say Hi</button>",
-				'<div id="out"></div>',
-				"</body></html>",
-			].join("");
-
+			const html = `<!doctype html><title>Test</title><input aria-label="Greeting"><button onclick="document.querySelector('input').value='clicked'">Say Hi</button><button id="one" onclick="document.body.dataset.clicked='one'">Same</button><button id="two" onclick="document.body.dataset.clicked='two'">Same</button><div style="cursor:pointer" onclick="document.body.dataset.pointer='yes'">Fake</div><iframe srcdoc="&lt;button onclick=&quot;this.textContent='Done'&quot;&gt;Inner&lt;/button&gt;"></iframe><a href="data:text/plain,hello" download="hello.txt">Download</a>`;
 			const nav = await controller.navigate(`data:text/html,${encodeURIComponent(html)}`);
-			expect(nav.title).toBe("Argon Browser Test");
-			expect(nav.snapshot).toContain('textbox "Greeting" [@e1]');
-			expect(nav.snapshot).toContain('button "Say Hi" [@e2]');
-
-			await controller.fill("@e1", "Argon");
-			await controller.click("@e2");
-
-			const snap = await controller.snapshot();
-			expect(snap.snapshot).toContain("Hello Argon");
-
-			const logs = controller.getConsoleLogs();
-			expect(logs.some((l) => l.text === "clicked:Argon")).toBe(true);
-
-			const shot = await controller.screenshot();
-			expect(shot.mimeType).toBe("image/png");
-			expect(shot.base64.length).toBeGreaterThan(100);
+			const getRef = (text: string, label: string) => {
+				const line = text.split("\n").find((entry) => entry.includes(label));
+				const ref = line?.match(/\[ref=((?:f\d+)?e\d+)\]/)?.[1];
+				if (!ref) throw new Error(`No ref for ${label}: ${text}`);
+				return ref;
+			};
+			const greeting = getRef(nav.snapshot, 'textbox "Greeting"');
+			const say = getRef(nav.snapshot, 'button "Say Hi"');
+			const same = [...nav.snapshot.matchAll(/button "Same" \[ref=(e\d+)\]/g)].map((m) => m[1]!);
+			expect(same).toHaveLength(2);
+			await controller.fill(greeting, "Argon");
+			await controller.click(say);
+			expect(await controller.evaluate("el => el.value", greeting)).toBe("clicked");
+			await controller.click(getRef(nav.snapshot, "Fake"));
+			expect(await controller.evaluate("document.body.dataset.pointer")).toBe("yes");
+			await controller.click(getRef(nav.snapshot, 'button "Inner"'));
+			expect((await controller.snapshot()).snapshot).toMatch(/button "Done".*\[ref=f\d+e\d+\]/);
+			expect((await controller.snapshot(undefined, undefined, 1)).snapshot).toBeTruthy();
+			await controller.evaluate("document.getElementById('one').remove()");
+			await controller.click(same[1]!);
+			expect(await controller.evaluate("document.body.dataset.clicked")).toBe("two");
+			const start = Date.now();
+			await expect(controller.click(same[0]!)).rejects.toThrow("no longer exists");
+			expect(Date.now() - start).toBeLessThan(3000);
+			const download = getRef(nav.snapshot, 'link "Download"');
+			await controller.click(download);
+			expect((await controller.drainEvents()).join("\n")).toContain("Downloaded hello.txt to");
+			expect(readFileSync(join(profileDir, "downloads", "hello.txt"), "utf8")).toBe("hello");
+			await controller.click(download);
+			expect((await controller.drainEvents()).join("\n")).toContain("hello (1).txt");
+			expect(readFileSync(join(profileDir, "downloads", "hello (1).txt"), "utf8")).toBe("hello");
+			expect((await controller.screenshot()).base64.length).toBeGreaterThan(100);
 		} finally {
 			await controller.close();
 			rmSync(profileDir, { recursive: true, force: true });
@@ -311,6 +329,7 @@ describe("BrowserController CDP foreground tracking & dialogs", () => {
 				for (const fn of handlers.get(event) ?? []) fn(...args);
 			},
 			evaluate: async () => ({ visible: false, focused: false }),
+			ariaSnapshot: async () => `- document:\n  - heading "${title}"`,
 			bringToFront: async () => {},
 			close: async () => {},
 			locator: () => ({

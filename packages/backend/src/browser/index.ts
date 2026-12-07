@@ -23,11 +23,10 @@ export {
 	ProfileBrowserProvider,
 } from "./provider.ts";
 export {
-	annotateAriaSnapshot,
 	capturePageSnapshot,
-	type ElementRef,
 	findInSnapshot,
-	resolveRefLocator,
+	resolveRef,
 	type SnapshotFindResult,
 	type SnapshotResult,
+	truncateSnapshot,
 } from "./snapshot.ts";

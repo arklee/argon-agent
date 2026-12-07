@@ -346,5 +346,6 @@
 - [x] `npm run smoke` 的 "Write diff" 步骤还在读 D17 之前的 `ToolCallState.diff`，GPT 模型下也不会用 write：改为检查 `diffs`，并接受 write 或 apply_patch
 - [x] 常规 CI 的两项远程测试失败已修复（2026-11-29，[通过记录](https://github.com/arklee/argon-agent/actions/runs/46192749813)）：5 MiB bridge 校验改用 `Buffer.equals()`，CI 耗时 318 ms；清理失败诊断确认为同用户 systemd 的 `/proc/<pid>/exe` 返回 EACCES，触发保守跳过清理。清理规则测试改用可控 procfs 夹具，增加权限不足时保留全部版本、活动旧运行包保留及退出后回收测试；不放宽生产清理保护，保留 stderr 诊断。全量 typecheck、lint、tests 通过。
 - [x] 内置浏览器控制（`builtin:browser`）：基于 `playwright-core` 实现 ARIA 快照 + `@eN` 引用、多会话共享连接池、读写分级审批、`tool-display` 摘要、超长快照落盘，以及 `ExtensionBridgeServer` + `packages/chrome-extension/`（Manifest V3）扩展桥接骨架
+- [x] 浏览器元素引用改用 Playwright AI 快照和 aria-ref（支持 iframe、cursor:pointer、节点绑定，D41），新增下载保存、动作结果附带增量事件、按元素 evaluate 和 snapshot depth。
 - [x] 浏览器设置 UI：在通用设置页暴露浏览器模式切换（独立 Profile / Chrome 扩展 / CDP）、headless 开关、自定义浏览器路径和 CDP 地址，动态生效
 - [x] CDP 地址留空时默认连接 `http://127.0.0.1:9222`，保留显式地址和 `ARGON_BROWSER_CDP_URL` 的优先级，同步连接池键与设置说明

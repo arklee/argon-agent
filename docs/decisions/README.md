@@ -55,3 +55,4 @@
 | [D38](D38-voice-input.md)                    | 语音输入：前端录音，backend 转写                    | 第一版已实施                       |                                 |
 | [D39](D39-web-search-services.md)            | 联网搜索：模型自带搜索与独立搜索服务共用一个入口    | 已实施                             | 扩充 D19 后的搜索入口           |
 | [D40](D40-linux-desktop.md)                  | Linux 桌面：打包格式、标题栏与托盘                  | 实现中                             | 沙箱仍见 D15                    |
+| [D41](D41-browser-aria-ref.md)               | 浏览器元素引用改用 Playwright AI 快照               | 实现中                             | 修订 D37                        |
