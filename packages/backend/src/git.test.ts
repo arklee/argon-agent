@@ -90,6 +90,36 @@ describe.skipIf(!installed)("Git read APIs", () => {
 		expect((await listDir(root, true)).entries.map((e) => e.name)).toEqual(["ignored", "node_modules", "visible"]);
 		expect(await listDir(root, false, true, 2)).toMatchObject({ entries: tree.entries.slice(0, 2), truncated: true });
 	});
+	it("includes and marks ignored files and directories when requested", async () => {
+		await writeFile(join(root, ".gitignore"), ".env\nignored/\nnode_modules/\n*.tmp\n");
+		for (const name of ["ignored", "node_modules", "visible"]) await mkdir(join(root, name));
+		for (const name of [".env", "a.tmp", "a.txt"]) await writeFile(join(root, name), "text");
+		await writeFile(join(root, "ignored", "child.txt"), "text");
+		const tree = await listDir(root, false, true, undefined, false, true);
+		expect(tree.entries.map((e) => e.name)).toEqual([
+			"ignored",
+			"node_modules",
+			"visible",
+			".env",
+			".gitignore",
+			"a.tmp",
+			"a.txt",
+		]);
+		expect(tree.entries.filter((e) => e.ignored).map((e) => e.name)).toEqual([
+			"ignored",
+			"node_modules",
+			".env",
+			"a.tmp",
+		]);
+		expect((await listDir(join(root, "ignored"), false, true, undefined, false, true)).entries).toEqual([
+			{ name: "child.txt", path: join(root, "ignored", "child.txt"), isDir: false, ignored: true },
+		]);
+		expect(await listDir(root, false, true, 2, false, true)).toMatchObject({
+			entries: tree.entries.slice(0, 2),
+			truncated: true,
+		});
+		expect((await listDir(root, false, false, undefined, false, true)).entries.some((e) => e.ignored)).toBe(false);
+	});
 	it("finds containing and nested repositories within two levels, including inside found repos", async () => {
 		await init(join(root, "one"));
 		await init(join(root, "one", "two"));

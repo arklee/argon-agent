@@ -238,6 +238,8 @@
 
 ## 右侧面板（设计见 decisions D26）
 
+- [x] 文件树保留 Git 忽略的文件和目录（如 `.env`、`node_modules`），名称置灰、仍可打开和展开；仅隐藏 `.git`。通过新增 `fs.tree.includeIgnored` 能力和可选参数兼容旧客户端 / backend。
+
 - [x] R0 外壳：开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，现有文件面板（D22）迁入“文件”tab
 - [x] R1 文件（只读）：文件树（`fs.listDir` 的 `tree` 模式：显示点文件，隐藏 `.git`、`node_modules` 和 gitignore 的条目）、多个打开的文件用二级 tab 切换、文件拖进输入框插入 `@path`（图片作为附件）
 - [x] R2 Git（只读）：当前分支、改动列表、diff、最近提交记录，cwd 下有多个仓库时分组显示；即下一节的 P1。刷新靠 `git_changed`（`.git` 目录 watch + 一轮结束）加前端 10 秒轮询

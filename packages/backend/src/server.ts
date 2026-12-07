@@ -405,7 +405,14 @@ export function createHandlers(
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
 		"fs.listDir": async (params) =>
-			listDir(params.path, params.dirsOnly ?? true, params.tree, undefined, params.includeHidden),
+			listDir(
+				params.path,
+				params.dirsOnly ?? true,
+				params.tree,
+				undefined,
+				params.includeHidden,
+				params.includeIgnored,
+			),
 		"git.repositories": async (params) => gitRepositories(params),
 		"git.status": async (params) => gitStatus(params, registry.gitWatcher),
 		"git.diff": async (params) => gitDiff(params),
@@ -894,6 +901,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.client",
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
+						"fs.tree.includeIgnored",
 						"fs.manage",
 						"fs.write",
 						"subagents",

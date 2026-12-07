@@ -89,6 +89,7 @@ export type Capability =
 	| "upload.chunked"
 	| "interaction.ask"
 	| "fs.tree"
+	| "fs.tree.includeIgnored"
 	| "fs.listDir.includeHidden"
 	| "fs.manage"
 	| "fs.write"
@@ -1894,6 +1895,8 @@ export interface DirEntry {
 	name: string;
 	path: string;
 	isDir: boolean;
+	/** Git-ignored entry, included by tree listings with `includeIgnored`. */
+	ignored?: boolean;
 }
 
 /**
@@ -2087,7 +2090,9 @@ export interface Methods {
 	 * Without `tree` (folder picker): no dotfiles unless `includeHidden` (capability
 	 * "fs.listDir.includeHidden") is true. With `tree` (capability
 	 * "fs.tree", the side panel's file tree): dotfiles are listed, except `.git`; inside a git work tree,
-	 * entries git ignores are left out, and `node_modules` always is. At most 5000 entries, then `truncated`.
+	 * entries git ignores are left out, and `node_modules` always is. With `includeIgnored` (capability
+	 * "fs.tree.includeIgnored"), both remain visible and Git-ignored entries carry `ignored: true`;
+	 * `.git` stays hidden. At most 5000 entries, then `truncated`.
 	 */
 	/**
 	 * Whether dictation can run and with which credentials (capability "audio.transcribe"). `source` is the one
@@ -2126,7 +2131,7 @@ export interface Methods {
 	 */
 	"webSearch.setKey": { params: { service: string; key: string | null }; result: Record<string, never> };
 	"fs.listDir": {
-		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
+		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean; includeIgnored?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
 	};
 	/**

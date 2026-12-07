@@ -39,7 +39,7 @@
 ### 文件 tab
 
 - 上面是文件树，下面或右边是打开的文件。**可以同时打开多个文件，用二级 tab 切换**（2026-11-29 确定）；打开的文件按 cwd 保存（见“面板外壳”）。
-- 文件树按需逐层加载 `fs.listDir`。要隐藏 `.git`、`node_modules` 和被 gitignore 的文件，需要 backend 支持：给 `fs.listDir` 加可选参数（例如 `respectGitignore`），或者新增方法，用 `git ls-files` / fd（D23 已内置）实现。
+- 文件树按需逐层加载 `fs.listDir`。仅隐藏 `.git`；Git 忽略的文件和目录（包括 `node_modules`）仍显示，名称置灰。backend 通过 `fs.tree.includeIgnored` 能力声明支持可选 `includeIgnored` 参数，返回条目的 `ignored` 标记；旧客户端仍沿用原来的过滤行为。
 - 打开文件后的查看沿用现有 FilePanelContent：行号、高亮、Markdown 预览、从改动处打开时显示 diff。
 - **把文件交给 agent**（2026-11-29 确定）：文件树里的文件或目录可以直接拖进输入框，在光标处插入 `@path` 引用，格式和现在上传文件后插入的引用一致（`Attachments.tsx`，含空格时加引号）。文件本来就在 backend 机器上，不需要上传。路径相对会话 cwd。拖入图片时作为图片附件（2026-11-29 确定），和从本机上传的图片一样直接发给模型，需要 backend 读出图片内容（`fs.readFile` 已支持 10 MiB 以内的图片）。
 - **只读**（2026-11-29 确定），不提供编辑和保存，也就不存在和 agent 同时改同一文件的冲突。
@@ -98,7 +98,7 @@
 ## 分阶段
 
 - **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。实现：`components/SidePanel.tsx`（tab 注册表 `sidePanelTabs`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，按 cwd 的内容在 `byCwd`：打开的文件、展开的目录、Git 分组折叠、当前终端）。面板内按 Esc 收起面板。
-- **R1 文件（只读，已完成）：** 文件树（含 gitignore 过滤）、多个打开的文件用二级 tab 切换、拖进输入框。实现：`components/FileTree.tsx`、`FilePanel.tsx` 的 `FilesTab`、`lib/file-drag.ts`；backend 为 `fs.listDir` 的 `tree` 参数（能力 `fs.tree`）。
+- **R1 文件（只读，已完成）：** 文件树（Git 忽略条目可见并置灰）、多个打开的文件用二级 tab 切换、拖进输入框。实现：`components/FileTree.tsx`、`FilePanel.tsx` 的 `FilesTab`、`lib/file-drag.ts`；backend 为 `fs.listDir` 的 `tree` 参数（能力 `fs.tree`）。
 - **R2 Git（只读，已完成）：** 对应 git.md 的 P1，含多仓库分组、最近提交及点击提交展开文件列表和 diff。实现：`components/GitTab.tsx`、`lib/unified-diff.ts`（统一 diff 转成 DiffView 的格式）；backend `git.ts`。历史详情用 `git.commitDiff` 能力独立协商。
 - **R3 终端（已完成）：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。实现：`components/TerminalTab.tsx`、`lib/composer-insert.ts`；backend `terminals.ts`。用 `@lydell/node-pty`，一份 N-API 预编译包同时适用于 Node 和 Electron，不存在两种 ABI 的问题。
 - **R4：** 浏览器、side chat。

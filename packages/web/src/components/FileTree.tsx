@@ -52,6 +52,9 @@ interface Row {
 export function FileTree({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const tree = useApp((s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.tree"));
+	const includeIgnored = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.tree.includeIgnored"),
+	);
 	const expanded = useSidePanel((s) => cwdPanel(s, cwd).expanded);
 	const setExpanded = useSidePanel((s) => s.setExpanded);
 	const collapseAll = useSidePanel((s) => s.collapseAll);
@@ -84,7 +87,12 @@ export function FileTree({ cwd }: { cwd: string }) {
 				[path]: { status: "loading", entries: current[path]?.status === "ready" ? current[path].entries : undefined },
 			}));
 			try {
-				const result = await getClient().request("fs.listDir", { path, dirsOnly: false, tree });
+				const result = await getClient().request("fs.listDir", {
+					path,
+					dirsOnly: false,
+					tree,
+					...(includeIgnored ? { includeIgnored: true } : {}),
+				});
 				setDirs((current) => ({
 					...current,
 					[path]: { status: "ready", entries: result.entries, truncated: result.truncated },
@@ -96,7 +104,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 				}));
 			}
 		},
-		[tree],
+		[tree, includeIgnored],
 	);
 	// One listing per directory at a time; a refresh that lands mid-request reruns once afterwards.
 	const loader = useMemo(() => coalescer(fetchDir), [fetchDir]);
@@ -522,7 +530,7 @@ function TreeRow({ row, onActivate, menu }: { row: Row; onActivate: () => void; 
 						) : (
 							<FileIcon name={entry.name} className="size-4 shrink-0" />
 						)}
-						<span className="min-w-0 truncate">{entry.name}</span>
+						<span className={cn("min-w-0 truncate", entry.ignored && "text-muted-foreground")}>{entry.name}</span>
 						{expanded && dir?.status === "loading" && !dir.entries && (
 							<span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("common.loading")}</span>
 						)}
