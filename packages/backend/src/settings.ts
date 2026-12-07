@@ -539,9 +539,10 @@ export class ArgonSettingsStore {
 	private current: ArgonSettings = DEFAULT_ARGON;
 	private readonly path: string;
 	private writes: Promise<void> = Promise.resolve();
-	private resolvePresetId: (id: unknown) => string = (id) => resolveToolPreset(id).id;
+	private resolvePresetId: (id: unknown, fallback?: string) => string = (id, fallback) =>
+		resolveToolPreset(id, fallback).id;
 
-	setPresetResolver(resolver: (id: unknown) => string): void {
+	setPresetResolver(resolver: (id: unknown, fallback?: string) => string): void {
 		this.resolvePresetId = resolver;
 	}
 
@@ -620,7 +621,7 @@ export class ArgonSettingsStore {
 	}
 
 	get(): ArgonSettings {
-		return this.current;
+		return { ...this.current, defaultToolPreset: this.resolvePresetId(this.current.defaultToolPreset) };
 	}
 
 	get defaultPermissionMode(): PermissionMode {
@@ -726,7 +727,22 @@ export class ArgonSettingsStore {
 	}
 
 	toolPresetFor(cwd: string) {
-		return this.getProject(cwd).toolPreset ?? this.get().defaultToolPreset;
+		return this.resolvePresetId(this.getProject(cwd).toolPreset, this.get().defaultToolPreset);
+	}
+
+	async removePresetReferences(id: string, replacement?: string): Promise<void> {
+		if (this.current.defaultToolPreset === id && replacement) this.current.defaultToolPreset = replacement;
+		for (const [cwd, project] of this.projects) {
+			if (project.toolPreset !== id) continue;
+			const { toolPreset: _removed, ...remaining } = project;
+			if (Object.keys(remaining).length) this.projects.set(cwd, remaining);
+			else this.projects.delete(cwd);
+		}
+		await this.save();
+	}
+
+	storedDefaultToolPreset(): string {
+		return this.current.defaultToolPreset;
 	}
 
 	allowedDomainsFor(cwd?: string): string[] {

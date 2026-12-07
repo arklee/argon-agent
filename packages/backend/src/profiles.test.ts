@@ -177,13 +177,13 @@ it("persists first-run progress, deduplicates concurrent updates, finishes and r
 	const path = await home();
 	const store = new OnboardingStore(path);
 	await store.load(async () => false);
-	expect(store.get()).toEqual({ state: { version: 0, completedSteps: [], done: false }, currentVersion: 1 });
+	expect(store.get()).toEqual({ state: { version: 0, completedSteps: [], done: false }, currentVersion: 2 });
 	await Promise.all([
 		store.update({ completeSteps: ["models", "models"] }),
 		store.update({ completeSteps: ["profiles", "models"] }),
 	]);
 	expect((await store.update({ done: true })).state).toEqual({
-		version: 1,
+		version: 2,
 		completedSteps: ["models", "profiles"],
 		done: true,
 	});
@@ -214,7 +214,11 @@ it.each(["api_key", "oauth"])("recognizes %s credentials for onboarding migratio
 	);
 	const store = new OnboardingStore(path);
 	await store.load(() => hasProviderCredentials(agentDir));
-	expect(store.get().state).toEqual({ version: 1, completedSteps: [], done: true });
+	expect(store.get().state).toEqual({
+		version: 1,
+		completedSteps: ["permissions", "extensions", "models", "project"],
+		done: false,
+	});
 });
 
 it.each(["preset", "session"])("migrates existing installs with a saved %s", async (kind) => {
@@ -230,5 +234,63 @@ it.each(["preset", "session"])("migrates existing installs with a saved %s", asy
 	await settings.load();
 	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
 	registries.push(registry);
-	expect(registry.onboarding.get().state).toEqual({ version: 1, completedSteps: [], done: true });
+	expect(registry.onboarding.get().state).toEqual({
+		version: 1,
+		completedSteps: ["permissions", "extensions", "models", "project"],
+		done: false,
+	});
+});
+
+it("upgrades only completed old onboarding states and persists the result", async () => {
+	const path = await home();
+	const file = join(path, "onboarding.json");
+	await writeFile(file, JSON.stringify({ version: 1, completedSteps: ["profiles", "custom"], done: true }));
+	const store = new OnboardingStore(path);
+	await store.load(async () => false);
+	expect(store.get().state).toEqual({
+		version: 1,
+		completedSteps: ["custom", "permissions", "extensions", "models", "project"],
+		done: false,
+	});
+	expect(JSON.parse(await readFile(file, "utf8"))).toEqual(store.get().state);
+	const current = { version: 2, completedSteps: ["profiles"], done: true };
+	await writeFile(file, JSON.stringify(current));
+	await store.load(async () => false);
+	expect(store.get().state).toEqual(current);
+});
+
+it("repairs deleted profile references and switches open sessions", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	const first = (await registry.createPresetFromTemplate({ templateId: "standard", id: "first", setDefault: true }))
+		.preset;
+	await expect(registry.deletePreset("classic")).rejects.toMatchObject({ code: "bad_request" });
+	await expect(registry.deletePreset(first.id)).rejects.toMatchObject({ code: "bad_request" });
+	const second = (await registry.createPresetFromTemplate({ templateId: "minimal", id: "second" })).preset;
+	const third = (await registry.createPresetFromTemplate({ templateId: "traditional", id: "third" })).preset;
+	await settings.updateProject(path, { toolPreset: first.id });
+	await settings.updateProject(join(path, "other"), { toolPreset: first.id, permissionMode: "ask" });
+	const session = await registry.create(path);
+	expect(session.snapshot().state.toolPreset).toBe(first.id);
+	const busy = await registry.create(path);
+	const internals = busy as unknown as { isIdleForChanges(): boolean; resumePendingChanges(): void };
+	const idle = vi.spyOn(internals, "isIdleForChanges").mockReturnValue(false);
+	expect(await registry.deletePreset(first.id)).toEqual({ replacement: second.id, switchedSessions: 2 });
+	expect(busy.snapshot().state).toMatchObject({ toolPreset: second.id, toolPresetPending: true });
+	idle.mockReturnValue(true);
+	internals.resumePendingChanges();
+	expect(busy.snapshot().state).toMatchObject({ toolPreset: second.id, toolPresetPending: undefined });
+	expect(session.snapshot().state.toolPreset).toBe(second.id);
+	expect(settings.get().defaultToolPreset).toBe(second.id);
+	expect(settings.getProject(path).toolPreset).toBeUndefined();
+	expect(settings.getProject(join(path, "other"))).toEqual({ permissionMode: "ask" });
+	expect(JSON.parse(await readFile(join(path, "settings.json"), "utf8")).defaultToolPreset).toBe(second.id);
+	await settings.updateProject(path, { toolPreset: third.id });
+	expect(settings.toolPresetFor(path)).toBe(third.id);
+	await settings.updateProject(path, { toolPreset: "missing" });
+	expect(settings.toolPresetFor(path)).toBe(second.id);
+	expect(registry.presetStore.resolve("missing", "missing").id).toBe(second.id);
 });

@@ -907,6 +907,9 @@ export const zhCN = {
 		},
 	},
 	presets: {
+		deletedDefaultMoved: "默认 Profile 已改为「{{name}}」。",
+		deletedSessionsSwitched_one: "{{count}} 个已打开的会话已切换到新的 Profile。",
+		deletedSessionsSwitched_other: "{{count}} 个已打开的会话已切换到新的 Profile。",
 		applyNote: "只对当前会话生效，从下一轮起切换，下一次请求会重建提示词缓存。",
 		descriptions: {
 			classic: "分开的工具：read、bash、edit、write…",

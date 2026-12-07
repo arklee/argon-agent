@@ -672,7 +672,16 @@ function GeneralDefaults() {
 						<Choice
 							ariaLabel={t("settings.general.toolPreset")}
 							value={(isProject ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset}
-							options={presets.map((preset) => ({ value: preset.id, label: presetLabel(preset.id, presets, t) }))}
+							options={presets
+								.filter(
+									(preset) =>
+										!preset.builtin ||
+										preset.id === ((isProject ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset),
+								)
+								.map((preset) => ({
+									value: preset.id,
+									label: preset.builtin ? presetLabel(preset.id, presets, t) : preset.label,
+								}))}
 							onChange={(toolPreset) =>
 								void (isProject ? updateArgonProject({ toolPreset }) : updateArgon({ defaultToolPreset: toolPreset }))
 							}

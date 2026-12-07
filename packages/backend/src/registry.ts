@@ -221,7 +221,7 @@ export class SessionRegistry {
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
 		this.presetStore = new PresetStore(options.argonHome);
 		this.onboarding = new OnboardingStore(options.argonHome);
-		options.settings.setPresetResolver((id) => this.presetStore.resolve(id).id);
+		options.settings.setPresetResolver((id, fallback) => this.presetStore.resolve(id, fallback).id);
 		this.packages = new PackageManagement(
 			options.agentDir,
 			{
@@ -532,9 +532,18 @@ export class SessionRegistry {
 		return { preset };
 	}
 
-	async deletePreset(id: string): Promise<void> {
+	async deletePreset(id: string): Promise<MethodResult<"presets.delete">> {
 		await this.presetStore.delete(id);
+		const replacement =
+			this.options.settings.storedDefaultToolPreset() === id
+				? this.presetStore.list().find((preset) => !preset.builtin)?.id
+				: undefined;
+		await this.options.settings.removePresetReferences(id, replacement);
+		const switchedSessions = [...this.sessions.values()].filter(
+			(open) => open.snapshot().state.toolPreset === id,
+		).length;
 		for (const open of this.sessions.values()) open.reloadPresetDefinition();
+		return { ...(replacement ? { replacement } : {}), ...(switchedSessions ? { switchedSessions } : {}) };
 	}
 
 	async updateArgonProject({ cwd, set, unset }: MethodParams<"settings.updateArgonProject">) {

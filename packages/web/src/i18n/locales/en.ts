@@ -922,6 +922,9 @@ export const en = {
 		},
 	},
 	presets: {
+		deletedDefaultMoved: 'Default profile is now "{{name}}".',
+		deletedSessionsSwitched_one: "{{count}} open conversation switched to its new profile.",
+		deletedSessionsSwitched_other: "{{count}} open conversations switched to their new profile.",
 		applyNote: "Applies to this session only, from the next turn on. The next request rebuilds the prompt cache.",
 		descriptions: {
 			classic: "Separate tools: read, bash, edit, write…",

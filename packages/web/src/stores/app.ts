@@ -642,8 +642,21 @@ export const useApp = create<AppState>((set, get) => ({
 	async deletePreset(id) {
 		if (!client) return false;
 		try {
-			await client.request("presets.delete", { id });
+			const { replacement, switchedSessions } = await client.request("presets.delete", { id });
 			await get().refreshToolPresets();
+			if (replacement || switchedSessions) {
+				const name = replacement
+					? (get().toolPresets.find((p) => p.id === replacement)?.label ?? replacement)
+					: undefined;
+				toast(
+					[
+						name && t("presets.deletedDefaultMoved", { name }),
+						switchedSessions && t("presets.deletedSessionsSwitched", { count: switchedSessions }),
+					]
+						.filter(Boolean)
+						.join(" "),
+				);
+			}
 			return true;
 		} catch (error) {
 			toast.error(t("notifications.save", { error: errorMessage(error) }));
@@ -668,6 +681,8 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 	async setArchived(summary, archived) {
+		const { activeSessionId, sessionStates, environment } = get();
+		const wasActive = Boolean(activeSessionId && sessionStates[activeSessionId]?.sessionPath === summary.sessionPath);
 		try {
 			await getClient().request("sessions.setArchived", { sessionPath: summary.sessionPath, archived });
 			await get().refreshSessions();
@@ -675,10 +690,23 @@ export const useApp = create<AppState>((set, get) => ({
 			toast.error(errorMessage(error));
 			return;
 		}
-		if (archived)
-			toast(t("sessionMenu.archivedToast"), {
-				action: { label: t("common.undo"), onClick: () => void get().setArchived(summary, false) },
-			});
+		if (!archived) return;
+		// Archiving the open conversation closes it, like delete; undo brings it back.
+		if (wasActive) {
+			get().clearActiveSession();
+			if (environment && localStorage.getItem(LAST_SESSION_KEY(environment.id)) === summary.sessionPath)
+				localStorage.removeItem(LAST_SESSION_KEY(environment.id));
+		}
+		toast(t("sessionMenu.archivedToast"), {
+			action: {
+				label: t("common.undo"),
+				onClick: () =>
+					void get()
+						.setArchived(summary, false)
+						.then(() => (wasActive ? activatePath(summary.sessionPath) : undefined))
+						.catch((e) => toast.error(errorMessage(e))),
+			},
+		});
 	},
 	async setPinned(summary, pinned) {
 		try {

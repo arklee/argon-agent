@@ -317,7 +317,12 @@ export class PresetStore {
 	}
 
 	resolve(id: unknown, defaultId?: string, modes: readonly AgentModeInfo[] = BUILTIN_MODES): ToolPreset {
-		return this.find(id, modes) ?? this.find(defaultId, modes) ?? classic;
+		return (
+			this.find(id, modes) ??
+			this.find(defaultId, modes) ??
+			this.find(this.userPresets.keys().next().value, modes) ??
+			classic
+		);
 	}
 
 	matchForModel(
@@ -387,6 +392,8 @@ export class PresetStore {
 		if (BUILTIN_IDS.has(id)) {
 			throw new RequestError("bad_request", `Built-in preset "${id}" cannot be deleted`);
 		}
+		if (this.userPresets.has(id) && this.userPresets.size === 1)
+			throw new RequestError("bad_request", "The last profile cannot be deleted");
 		if (!this.userPresets.delete(id)) {
 			throw new RequestError("not_found", `Unknown preset: ${id}`);
 		}

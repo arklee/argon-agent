@@ -1026,7 +1026,12 @@ export class ManagedSession {
 			return;
 		}
 		if (this.state.toolPresetPending && this.isIdleForChanges()) {
-			const preset = resolveToolPreset(this.state.toolPreset, undefined, this.presetStore, this.modeRegistry.list());
+			const preset = resolveToolPreset(
+				this.state.toolPreset,
+				this.settings?.toolPresetFor(this.state.cwd),
+				this.presetStore,
+				this.modeRegistry.list(),
+			);
 			this.applyToolSet(preset);
 			this.emit({ type: "tool_preset_changed", preset: preset.id, pending: false });
 		}
@@ -1704,7 +1709,12 @@ export class ManagedSession {
 	}
 
 	reloadPresetDefinition(): void {
-		const next = resolveToolPreset(this.state.toolPreset, undefined, this.presetStore, this.modeRegistry.list());
+		const next = resolveToolPreset(
+			this.state.toolPreset,
+			this.settings?.toolPresetFor(this.state.cwd),
+			this.presetStore,
+			this.modeRegistry.list(),
+		);
 		const idChanged = next.id !== this.state.toolPreset;
 		if (idChanged) {
 			const pending = !this.isIdleForChanges();

@@ -3,7 +3,9 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { MethodParams, OnboardingState } from "@argon/shared";
 
-export const ONBOARDING_VERSION = 1;
+export const ONBOARDING_VERSION = 2;
+const BACKEND_STEPS = ["profiles", "permissions", "extensions", "models", "project"];
+const REQUIRED_SINCE: Record<number, string[]> = { 2: ["profiles"] };
 const emptyState = (): OnboardingState => ({ version: 0, completedSteps: [], done: false });
 
 /** Backend-owned progress. Initialize once at startup, before new configuration can affect migration. */
@@ -31,7 +33,22 @@ export class OnboardingStore {
 		} catch (error) {
 			// A corrupt file must not stop the backend: treat it like a missing one.
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-			if (await isConfigured()) this.state = { version: ONBOARDING_VERSION, completedSteps: [], done: true };
+			if (await isConfigured()) this.state = { version: 1, completedSteps: [...BACKEND_STEPS], done: true };
+			await this.persist(this.state);
+		}
+		if (this.state.done && this.state.version < ONBOARDING_VERSION) {
+			const required = new Set(
+				Object.entries(REQUIRED_SINCE)
+					.filter(([version]) => Number(version) > this.state.version && Number(version) <= ONBOARDING_VERSION)
+					.flatMap(([, steps]) => steps),
+			);
+			this.state = {
+				...this.state,
+				completedSteps: [...new Set([...this.state.completedSteps, ...BACKEND_STEPS])].filter(
+					(step) => !required.has(step),
+				),
+				done: false,
+			};
 			await this.persist(this.state);
 		}
 	}

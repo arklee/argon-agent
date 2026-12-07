@@ -113,9 +113,12 @@ function OnboardingFlow({
 		void settings.refreshSettings();
 		void settings.refreshProviders();
 	}, [includeBackend]);
+	// Only backend steps still pending when the flow opens: after a version bump the backend marks the rest as
+	// completed, so returning users see just the new steps. Snapshot so finishing a step doesn't reshuffle the list.
+	const [pendingBackend] = useState(() => BACKEND_STEPS.filter((s) => !completed.includes(s)));
 	const steps = useMemo<StepId[]>(
-		() => [...(includeClient ? CLIENT_STEPS : ["welcome" as const]), ...(includeBackend ? BACKEND_STEPS : []), "done"],
-		[includeClient, includeBackend],
+		() => [...(includeClient ? CLIENT_STEPS : ["welcome" as const]), ...(includeBackend ? pendingBackend : []), "done"],
+		[includeClient, includeBackend, pendingBackend],
 	);
 	// Resume the appearance page after the desktop shell recreates its window; otherwise use normal progress.
 	const [index, setIndex] = useState(() => {

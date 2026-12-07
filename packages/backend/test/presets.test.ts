@@ -47,6 +47,8 @@ describe("PresetStore", () => {
 		await expect(reloaded.save({ id: "classic", name: "Hack", mode: "classic" })).rejects.toThrow(/Built-in preset/);
 		await expect(reloaded.delete("classic")).rejects.toThrow(/Built-in preset/);
 
+		await expect(reloaded.delete("gpt-patch")).rejects.toThrow(/last profile/);
+		await reloaded.save({ id: "other", name: "Other", mode: "classic" });
 		await reloaded.delete("gpt-patch");
 		expect(reloaded.find("gpt-patch")).toBeUndefined();
 	});

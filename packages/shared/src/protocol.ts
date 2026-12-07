@@ -2532,7 +2532,15 @@ export interface Methods {
 		result: { state: OnboardingState };
 	};
 	"presets.save": { params: { preset: AgentPreset }; result: { preset: ToolPresetInfo } };
-	"presets.delete": { params: { id: ToolPresetId }; result: Record<string, never> };
+	/**
+	 * Deletes a user profile. Refused (bad_request) for built-ins and for the last remaining user profile.
+	 * References to it are repaired: when it was the global default, `replacement` becomes the new default; project
+	 * overrides pointing at it are cleared; open sessions using it move to their new effective profile.
+	 */
+	"presets.delete": {
+		params: { id: ToolPresetId };
+		result: { replacement?: ToolPresetId; switchedSessions?: number };
+	};
 	"sessions.rename": { params: { sessionId: string; name: string }; result: Record<string, never> };
 	/** `exposure` is required for the "exposure" action. Resolves when the action finished or started in the background. */
 	"sessions.mcpAction": {

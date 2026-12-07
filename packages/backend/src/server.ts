@@ -553,10 +553,7 @@ export function createHandlers(
 		"presets.createFromTemplate": async (params) => registry.createPresetFromTemplate(params),
 		"onboarding.get": async () => registry.onboarding.get(),
 		"onboarding.update": async (params) => registry.onboarding.update(params),
-		"presets.delete": async (params) => {
-			await registry.deletePreset(params.id);
-			return empty;
-		},
+		"presets.delete": async (params) => registry.deletePreset(params.id),
 		"sessions.setToolPreset": async (params) => {
 			const preset = findToolPreset(params.preset, registry.presetStore);
 			if (!preset) throw new RequestError("bad_request", "Unknown tool preset");
