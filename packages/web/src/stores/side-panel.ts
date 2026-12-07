@@ -58,6 +58,8 @@ interface Stored {
 	width?: number;
 	/** Height of the bottom subagent transcript pane when split in the Subagents tab. */
 	subagentDetailHeight?: number;
+	/** Whether lines wrap in the file viewer (defaults to true). */
+	wordWrap?: boolean;
 }
 
 function read(): Stored {
@@ -74,9 +76,10 @@ function read(): Stored {
 			tab: typeof stored.tab === "string" && stored.tab ? stored.tab : "files",
 			width: width >= SIDE_PANEL_MIN_WIDTH ? width : undefined,
 			subagentDetailHeight,
+			wordWrap: stored.wordWrap !== false,
 		};
 	} catch {
-		return { open: false, tab: "files" };
+		return { open: false, tab: "files", wordWrap: true };
 	}
 }
 
@@ -89,6 +92,7 @@ function write(state: Stored): void {
 				tab: state.tab,
 				width: state.width,
 				subagentDetailHeight: state.subagentDetailHeight,
+				wordWrap: state.wordWrap,
 			}),
 		);
 		localStorage.removeItem(legacyWidthKey);
@@ -110,6 +114,8 @@ interface SidePanelState extends Stored {
 	/** Open the panel on `tab`. */
 	show(tab: SidePanelTabId): void;
 	setWidth(width: number | undefined): void;
+	setWordWrap(wordWrap: boolean): void;
+	toggleWordWrap(): void;
 	/** Show a file in the files tab for `cwd` (the session's cwd), opening the panel. */
 	openFile(cwd: string, file: Omit<OpenFile, "nonce" | "key">): void;
 	closeFile(cwd: string, key: string): void;
@@ -158,6 +164,8 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		toggle: () => update({ open: !get().open }),
 		show: (tab) => update({ open: true, tab }),
 		setWidth: (width) => update({ width }),
+		setWordWrap: (wordWrap) => update({ wordWrap }),
+		toggleWordWrap: () => update({ wordWrap: !(get().wordWrap ?? true) }),
 		openFile(cwd, file) {
 			const key = `${file.cwd ?? ""}\0${file.target}`;
 			const opened: OpenFile = { ...file, key, nonce: ++nonce };

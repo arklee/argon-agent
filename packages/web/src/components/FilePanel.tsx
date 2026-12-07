@@ -1,6 +1,18 @@
 import { AgentClientError, type FileContent } from "@argon/shared";
 import { code, type HighlightResult } from "@streamdown/code";
-import { Copy, FileText, FolderTree, RotateCw, X } from "lucide-react";
+import {
+	CaseSensitive,
+	ChevronDown,
+	ChevronUp,
+	Copy,
+	FileText,
+	FolderTree,
+	Link2,
+	RotateCw,
+	Search,
+	WrapText,
+	X,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -108,6 +120,9 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const [load, setLoad] = useState<Load>({ status: "loading" });
 	const [tab, setTab] = useState<"file" | "changes">("file");
 	const [preview, setPreview] = useState(true);
+	const [findOpen, setFindOpen] = useState(false);
+	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
+	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
 	const connected = useApp((s) => s.connection?.status === "connected");
 	const request = useRef(0);
 	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
@@ -171,6 +186,8 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 	const path = content?.path ?? file.target;
 	const diffs = file.diffs?.length ? file.diffs : undefined;
 	const markdown = content?.kind === "text" && isMarkdownPath(content.path);
+	const hasText = tab === "file" && content?.kind === "text" && content.text !== undefined;
+	const isCodeView = hasText && !(markdown && preview);
 
 	const copyPath = () =>
 		navigator.clipboard.writeText(path).then(
@@ -178,14 +195,68 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 			() => toast.error(t("chat.copyFailed")),
 		);
 
+	const copyContent = () => {
+		if (content?.kind !== "text" || content.text === undefined) return;
+		navigator.clipboard.writeText(content.text).then(
+			() => toast(t("files.contentCopied")),
+			() => toast.error(t("chat.copyFailed")),
+		);
+	};
+
 	return (
 		<>
-			<div className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-3">
-				<FileText className="size-4 shrink-0 text-muted-foreground" />
+			<div className="flex h-9 shrink-0 items-center gap-1 border-b pr-1.5 pl-3">
+				<FileText className="mr-1 size-4 shrink-0 text-muted-foreground" />
 				<div className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
 					<span className="shrink-0 truncate text-sm font-medium">{basename(path)}</span>
 					<span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{displayPath(path, homeDir)}</span>
 				</div>
+				{isCodeView && (
+					<>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={t("files.find")}
+							title={t("files.find")}
+							aria-pressed={findOpen}
+							className={cn(findOpen && "bg-muted text-foreground")}
+							onClick={() => setFindOpen((open) => !open)}
+						>
+							<Search />
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={t("files.wordWrap")}
+							title={t("files.wordWrap")}
+							aria-pressed={wordWrap}
+							className={cn(wordWrap && "bg-muted text-foreground")}
+							onClick={toggleWordWrap}
+						>
+							<WrapText />
+						</Button>
+					</>
+				)}
+				{hasText && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.copyContent")}
+						title={t("files.copyContent")}
+						onClick={copyContent}
+					>
+						<Copy />
+					</Button>
+				)}
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					aria-label={t("files.copyPath")}
+					title={t("files.copyPath")}
+					onClick={copyPath}
+				>
+					<Link2 />
+				</Button>
 				<Button
 					variant="ghost"
 					size="icon-xs"
@@ -194,15 +265,6 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					onClick={() => void fetchFile()}
 				>
 					<RotateCw />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					aria-label={t("files.copyPath")}
-					title={t("files.copyPath")}
-					onClick={copyPath}
-				>
-					<Copy />
 				</Button>
 			</div>
 			{(diffs || markdown || content?.truncated) && (
@@ -267,11 +329,35 @@ function FilePanelContent({ file, sessionCwd }: { file: OpenFile; sessionCwd: st
 					)
 				) : content?.kind === "text" && content.text !== undefined ? (
 					markdown && preview ? (
-						<div className="overflow-auto px-5 py-4">
+						// biome-ignore lint/a11y/noStaticElementInteractions: scoped Ctrl/Cmd+A selection inside preview
+						<div
+							tabIndex={-1}
+							className="overflow-auto px-5 py-4 outline-none"
+							onKeyDown={(e) => {
+								if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a") {
+									e.preventDefault();
+									e.stopPropagation();
+									const selection = window.getSelection();
+									if (selection) {
+										const range = document.createRange();
+										range.selectNodeContents(e.currentTarget);
+										selection.removeAllRanges();
+										selection.addRange(range);
+									}
+								}
+							}}
+						>
 							<Markdown text={content.text} cwd={parentOf(content.path)} />
 						</div>
 					) : (
-						<CodeLines content={content} text={content.text} nonce={file.nonce} />
+						<CodeLines
+							content={content}
+							text={content.text}
+							nonce={file.nonce}
+							wordWrap={wordWrap}
+							findOpen={findOpen}
+							onFindOpenChange={setFindOpen}
+						/>
 					)
 				) : content ? (
 					<Message>{t("files.binary", { size: formatBytes(content.size) })}</Message>
@@ -333,15 +419,29 @@ function useHighlighted(path: string, text: string): Token[][] | undefined {
 	return tokens;
 }
 
+interface FindMatch {
+	line: number;
+	start: number;
+	end: number;
+	id: number;
+}
+
 const CodeLines = memo(function CodeLines({
 	content,
 	text,
 	nonce,
+	wordWrap,
+	findOpen,
+	onFindOpenChange,
 }: {
 	content: FileContent;
 	text: string;
 	nonce: number;
+	wordWrap: boolean;
+	findOpen: boolean;
+	onFindOpenChange: (open: boolean) => void;
 }) {
+	const { t } = useTranslation();
 	const lines = useMemo(() => {
 		const split = text.split(/\r?\n/);
 		if (split.length > 1 && split[split.length - 1] === "") split.pop();
@@ -349,10 +449,25 @@ const CodeLines = memo(function CodeLines({
 	}, [text]);
 	const tokens = useHighlighted(content.path, text);
 	const list = useRef<VListHandle>(null);
+	const containerRef = useRef<HTMLDivElement>(null);
+	const listWrapperRef = useRef<HTMLDivElement>(null);
+	const findInputRef = useRef<HTMLInputElement>(null);
+	const allSelectedRef = useRef(false);
+
 	const first = content.line;
 	const last = content.endLine ?? content.line;
 	const scrolled = useRef<string | undefined>(undefined);
 	const gutter = `${String(lines.length).length + 1}ch`;
+
+	const [selectedLines, setSelectedLines] = useState<{ start: number; end: number } | undefined>(undefined);
+	const [query, setQuery] = useState("");
+	const [caseSensitive, setCaseSensitive] = useState(false);
+	const [activeMatch, setActiveMatch] = useState(0);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset user line selection when navigating to a new target/nonce
+	useEffect(() => {
+		setSelectedLines(undefined);
+	}, [content.line, content.endLine, nonce]);
 
 	useEffect(() => {
 		if (!first || nonce < 0) return;
@@ -365,28 +480,349 @@ const CodeLines = memo(function CodeLines({
 		return () => cancelAnimationFrame(frame);
 	}, [first, lines.length, nonce]);
 
+	useEffect(() => {
+		if (findOpen) {
+			requestAnimationFrame(() => {
+				findInputRef.current?.focus();
+				findInputRef.current?.select();
+			});
+		}
+	}, [findOpen]);
+
+	const matches = useMemo<FindMatch[]>(() => {
+		if (!findOpen || !query) return [];
+		const needle = caseSensitive ? query : query.toLowerCase();
+		const found: FindMatch[] = [];
+		for (let i = 0; i < lines.length; i++) {
+			const raw = lines[i]!;
+			const haystack = caseSensitive ? raw : raw.toLowerCase();
+			let pos = 0;
+			while (pos <= haystack.length - needle.length) {
+				const idx = haystack.indexOf(needle, pos);
+				if (idx === -1) break;
+				found.push({ line: i, start: idx, end: idx + needle.length, id: found.length });
+				pos = idx + Math.max(1, needle.length);
+			}
+		}
+		return found;
+	}, [findOpen, query, caseSensitive, lines]);
+
+	const matchesByLine = useMemo(() => {
+		const map = new Map<number, FindMatch[]>();
+		for (const m of matches) {
+			const existing = map.get(m.line);
+			if (existing) existing.push(m);
+			else map.set(m.line, [m]);
+		}
+		return map;
+	}, [matches]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset active match index when search parameters or text change
+	useEffect(() => {
+		setActiveMatch(0);
+	}, [query, caseSensitive, text]);
+
+	useEffect(() => {
+		if (!findOpen || matches.length === 0) return;
+		const match = matches[activeMatch];
+		if (match) {
+			list.current?.scrollToIndex(match.line, { align: "center" });
+		}
+	}, [findOpen, matches, activeMatch]);
+
+	const stepMatch = (delta: number) => {
+		if (matches.length === 0) return;
+		setActiveMatch((prev) => (prev + delta + matches.length) % matches.length);
+	};
+
+	const activeMatchId = matches[activeMatch]?.id;
+
 	return (
-		<VList ref={list} className="flex-1 select-text py-2 font-mono fs-code leading-5">
-			{lines.map((line, i) => {
-				const number = i + 1;
-				const marked = first !== undefined && last !== undefined && number >= first && number <= last;
-				return (
-					<div key={number} className={cn("flex", marked && "bg-amber-500/15")}>
-						<span
-							className="shrink-0 pr-3 text-right text-muted-foreground/60 select-none"
-							style={{ width: gutter, minWidth: gutter, boxSizing: "content-box", paddingLeft: "0.75rem" }}
-						>
-							{number}
+		// biome-ignore lint/a11y/noStaticElementInteractions: scoped keyboard shortcuts (Ctrl+A, Ctrl+F, Copy) for code viewer
+		<div
+			ref={containerRef}
+			tabIndex={-1}
+			className="flex min-h-0 flex-1 flex-col outline-none"
+			onKeyDown={(e) => {
+				const target = e.target;
+				const isInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+				if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "a" && !isInput) {
+					e.preventDefault();
+					e.stopPropagation();
+					allSelectedRef.current = true;
+					const selection = window.getSelection();
+					if (selection && listWrapperRef.current) {
+						const range = document.createRange();
+						range.selectNodeContents(listWrapperRef.current);
+						selection.removeAllRanges();
+						selection.addRange(range);
+					}
+					return;
+				}
+				if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
+					e.preventDefault();
+					e.stopPropagation();
+					onFindOpenChange(true);
+					requestAnimationFrame(() => {
+						findInputRef.current?.focus();
+						findInputRef.current?.select();
+					});
+					return;
+				}
+				if (e.key === "Escape" && allSelectedRef.current && !isInput) {
+					allSelectedRef.current = false;
+					window.getSelection()?.removeAllRanges();
+				}
+			}}
+			onCopy={(e) => {
+				const target = e.target;
+				const isInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+				if (allSelectedRef.current && !isInput) {
+					e.preventDefault();
+					e.clipboardData.setData("text/plain", text);
+				}
+			}}
+		>
+			{findOpen && (
+				<div className="flex shrink-0 items-center gap-1 border-b bg-muted/30 px-2 py-1 text-xs">
+					<input
+						ref={findInputRef}
+						type="text"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						placeholder={t("files.findPlaceholder")}
+						aria-label={t("files.find")}
+						onKeyDown={(e) => {
+							if (e.nativeEvent.isComposing) return;
+							if (e.key === "Enter") {
+								e.preventDefault();
+								stepMatch(e.shiftKey ? -1 : 1);
+							} else if (e.key === "Escape") {
+								e.preventDefault();
+								e.stopPropagation();
+								onFindOpenChange(false);
+								containerRef.current?.focus();
+							}
+						}}
+						className="h-6 min-w-0 flex-1 rounded border bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
+					/>
+					{query && (
+						<span className="shrink-0 px-1 text-muted-foreground tabular-nums">
+							{matches.length > 0
+								? t("files.findMatches", { current: String(activeMatch + 1), total: String(matches.length) })
+								: t("files.findNoMatches")}
 						</span>
-						<span className="min-w-0 flex-1 pr-4 whitespace-pre-wrap break-all">
-							{tokens?.[i] ? <TokenLine tokens={tokens[i]} /> : line || "​"}
-						</span>
-					</div>
-				);
-			})}
-		</VList>
+					)}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.findCaseSensitive")}
+						title={t("files.findCaseSensitive")}
+						aria-pressed={caseSensitive}
+						className={cn(caseSensitive && "bg-muted text-foreground")}
+						onClick={() => setCaseSensitive((v) => !v)}
+					>
+						<CaseSensitive />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.findPrev")}
+						title={t("files.findPrev")}
+						disabled={matches.length === 0}
+						onClick={() => stepMatch(-1)}
+					>
+						<ChevronUp />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.findNext")}
+						title={t("files.findNext")}
+						disabled={matches.length === 0}
+						onClick={() => stepMatch(1)}
+					>
+						<ChevronDown />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.closeFind")}
+						title={t("files.closeFind")}
+						onClick={() => {
+							onFindOpenChange(false);
+							containerRef.current?.focus();
+						}}
+					>
+						<X />
+					</Button>
+				</div>
+			)}
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: clear full-file selection flag on mouse interaction */}
+			<div
+				ref={listWrapperRef}
+				className="flex min-h-0 flex-1 flex-col"
+				onMouseDown={() => {
+					allSelectedRef.current = false;
+				}}
+			>
+				<VList
+					ref={list}
+					className={cn("flex-1 select-text py-2 font-mono fs-code leading-5", !wordWrap && "overflow-x-auto")}
+				>
+					{lines.map((line, i) => {
+						const number = i + 1;
+						const marked = selectedLines
+							? number >= Math.min(selectedLines.start, selectedLines.end) &&
+								number <= Math.max(selectedLines.start, selectedLines.end)
+							: first !== undefined && last !== undefined && number >= first && number <= last;
+						const lineMatches = matchesByLine.get(i);
+						return (
+							<div key={number} className={cn("flex", !wordWrap && "w-max min-w-full", marked && "bg-amber-500/15")}>
+								{/* biome-ignore lint/a11y/noStaticElementInteractions: line number click/shift-click highlights line range */}
+								{/* biome-ignore lint/a11y/useKeyWithClickEvents: line selection is pointer-driven */}
+								<span
+									onClick={(e) => {
+										if (e.shiftKey && selectedLines) {
+											setSelectedLines({ start: selectedLines.start, end: number });
+										} else {
+											setSelectedLines({ start: number, end: number });
+										}
+									}}
+									className="shrink-0 cursor-pointer pr-3 text-right text-muted-foreground/60 select-none hover:text-foreground"
+									style={{ width: gutter, minWidth: gutter, boxSizing: "content-box", paddingLeft: "0.75rem" }}
+								>
+									{number}
+								</span>
+								<span
+									className={cn("min-w-0 flex-1 pr-4", wordWrap ? "whitespace-pre-wrap break-all" : "whitespace-pre")}
+								>
+									{lineMatches ? (
+										<HighlightedMatches
+											line={line}
+											tokens={tokens?.[i]}
+											matches={lineMatches}
+											activeMatchId={activeMatchId}
+										/>
+									) : tokens?.[i] ? (
+										<TokenLine tokens={tokens[i]} />
+									) : (
+										line || "​"
+									)}
+								</span>
+							</div>
+						);
+					})}
+				</VList>
+			</div>
+		</div>
 	);
 });
+
+function HighlightedMatches({
+	line,
+	tokens,
+	matches,
+	activeMatchId,
+}: {
+	line: string;
+	tokens?: Token[];
+	matches: FindMatch[];
+	activeMatchId?: number;
+}) {
+	if (!tokens) {
+		const parts: React.ReactNode[] = [];
+		let cursor = 0;
+		for (const m of matches) {
+			if (m.start > cursor) parts.push(line.slice(cursor, m.start));
+			parts.push(
+				<mark
+					key={m.id}
+					className={cn(
+						"rounded-[2px] text-inherit",
+						m.id === activeMatchId ? "bg-amber-500/70 text-foreground" : "bg-amber-400/35",
+					)}
+				>
+					{line.slice(m.start, m.end)}
+				</mark>,
+			);
+			cursor = m.end;
+		}
+		if (cursor < line.length) parts.push(line.slice(cursor));
+		return <>{parts}</>;
+	}
+
+	const parts: React.ReactNode[] = [];
+	let offset = 0;
+	let matchIdx = 0;
+
+	for (let ti = 0; ti < tokens.length; ti++) {
+		const token = tokens[ti]!;
+		const tokenStart = offset;
+		const tokenEnd = offset + token.content.length;
+		offset = tokenEnd;
+
+		const style: Record<string, string> = {};
+		if (token.color) style["--sdm-c"] = token.color;
+		for (const [key, value] of Object.entries(token.htmlStyle ?? {})) {
+			if (key === "color") style["--sdm-c"] = value;
+			else if (key.startsWith("--")) style[key] = value;
+			else if (key !== "background-color") style[key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
+		}
+
+		let localCursor = 0;
+		const tokenChildren: React.ReactNode[] = [];
+
+		while (matchIdx < matches.length && matches[matchIdx]!.end <= tokenStart) {
+			matchIdx++;
+		}
+
+		let scanIdx = matchIdx;
+		while (scanIdx < matches.length && matches[scanIdx]!.start < tokenEnd) {
+			const m = matches[scanIdx]!;
+			const relStart = Math.max(0, m.start - tokenStart);
+			const relEnd = Math.min(token.content.length, m.end - tokenStart);
+			if (relStart > localCursor) {
+				tokenChildren.push(token.content.slice(localCursor, relStart));
+			}
+			if (relEnd > relStart) {
+				tokenChildren.push(
+					<mark
+						key={`${ti}-${m.id}`}
+						className={cn(
+							"rounded-[2px] text-inherit",
+							m.id === activeMatchId ? "bg-amber-500/70 text-foreground" : "bg-amber-400/35",
+						)}
+					>
+						{token.content.slice(relStart, relEnd)}
+					</mark>,
+				);
+			}
+			localCursor = Math.max(localCursor, relEnd);
+			if (m.end <= tokenEnd) {
+				scanIdx++;
+			} else {
+				break;
+			}
+		}
+
+		if (localCursor < token.content.length) {
+			tokenChildren.push(token.content.slice(localCursor));
+		}
+
+		parts.push(
+			<span
+				key={ti}
+				className="text-[var(--sdm-c,inherit)] dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]"
+				style={style}
+			>
+				{tokenChildren}
+			</span>,
+		);
+	}
+
+	return <>{parts}</>;
+}
 
 function TokenLine({ tokens }: { tokens: Token[] }) {
 	if (tokens.length === 0) return "​";
