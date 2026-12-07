@@ -8,7 +8,7 @@
 
 1. **面板外壳**：会话标题栏右侧有开关按钮和快捷键，面板在标题栏之下（沿用 D22）。tab 由注册项描述，backend 没声明对应能力（例如 `git`、`terminal`）时不显示。`stores/file-panel.ts` 升级为 `stores/side-panel.ts`，对话里点文件链接时展开面板并切到文件 tab。
 2. **状态全局一份，内容跟着当前会话的 cwd**：展开与否、当前 tab、宽度是全局的，切换会话时不变；文件树展开状态、打开的文件、Git 分组折叠状态按 cwd 保存。所有 tab 的作用范围都按 cwd：Argon 的项目本来就以 cwd 为键，不必先用 git 识别仓库；以后 worktree 会话的 cwd 不同，自然各有一份。
-3. **文件 tab**：文件树（支持按 gitignore 过滤）加多个只读预览，查看沿用 D22。文件或目录可拖进输入框或从右键菜单插入 `@path`；拖入图片作为图片附件。右键支持新建、重命名、复制、剪切粘贴、副本、删除、复制路径及打开终端。文件写操作由 backend 的 `fs.mutations` 能力提供，桌面本机额外提供系统回收站和原生打开。
+3. **文件 tab**（编辑能力见 D42）：文件树显示 Git 忽略的文件和目录（包括 `node_modules`），名称置灰而不是隐藏；仅隐藏 `.git` 元数据。新行为由 `fs.tree.includeIgnored` 能力与可选 `includeIgnored` 参数启用，旧客户端仍沿用过滤行为。多个打开的文件用二级 tab 切换，查看沿用 D22。文件或目录可拖进输入框或从右键菜单插入 `@path`（相对 cwd，不上传）；拖入图片作为图片附件，由 backend 读出内容。右键支持新建、重命名、复制、剪切粘贴、副本、删除、复制路径及打开终端。文件写操作由 backend 的 `fs.mutations` 能力提供，桌面本机额外提供系统回收站和原生打开。
 4. **Git tab 只读**：当前分支、upstream 与领先/落后数、分组的改动列表和 diff、最近的提交记录。暂存、提交、切换分支和 worktree 推后（git.md P2 起）。git 只在 backend 执行，状态不进 reducer，用“查询 + `git_changed` 失效事件”同步。
 5. **一个目录下有多个仓库**：backend 的 `git.repositories { cwd }` 返回 cwd 所在的仓库和 cwd 下面的仓库，默认往下扫描 2 层，跳过 `node_modules`，submodule 单独列出；`git.status` / `git.diff` / `git.log` / `git_changed` 以仓库根为键。多个仓库时每个一个可折叠分组。父仓库的改动列表里隐藏独立的子仓库目录。
 6. **终端在 backend**：PTY（node-pty，Windows 用 ConPTY）在 backend 运行，前端用 xterm.js，本机、SSH、WSL 和以后的 server 模式同一套实现。终端按 cwd 归属，每个 cwd 可以开多个，用二级 tab 切换；生命周期独立于客户端和会话，重连时按 seq 补发输出，输出不进会话 reducer。backend 重启后进程无法保留，只保留每个终端最后一段输出记录，以只读方式显示并可在同一 cwd 新开 shell。终端是用户自己的操作，不走 agent 的审批和沙箱。

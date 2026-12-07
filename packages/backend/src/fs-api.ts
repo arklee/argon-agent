@@ -30,6 +30,7 @@ export async function listDir(
 	tree = false,
 	limit = 5000,
 	includeHidden = false,
+	includeIgnored = false,
 ): Promise<{ path: string; parent?: string; entries: DirEntry[]; truncated?: boolean }> {
 	const target = resolve(path && path.length > 0 ? path.replace(/^~(?=$|[/\\])/, homedir()) : homedir());
 	const info = await stat(target);
@@ -46,8 +47,8 @@ export async function listDir(
 		if (
 			tree
 				? dirent.name === ".git" ||
-					dirent.name === "node_modules" ||
-					ignored.has(dirent.name + (dirent.isDirectory() ? "/" : ""))
+					(!includeIgnored &&
+						(dirent.name === "node_modules" || ignored.has(dirent.name + (dirent.isDirectory() ? "/" : ""))))
 				: !includeHidden && dirent.name.startsWith(".")
 		)
 			continue;
@@ -58,6 +59,7 @@ export async function listDir(
 			path: join(target, dirent.name),
 			isDir,
 			...(dirent.isSymbolicLink() ? { isSymlink: true } : {}),
+			...(tree && includeIgnored && ignored.has(dirent.name + (isDir ? "/" : "")) ? { ignored: true } : {}),
 		});
 	}
 	entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));

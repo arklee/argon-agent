@@ -91,6 +91,7 @@ export type Capability =
 	| "upload.chunked"
 	| "interaction.ask"
 	| "fs.tree"
+	| "fs.tree.includeIgnored"
 	| "fs.listDir.includeHidden"
 	| "fs.manage"
 	| "fs.mutations"
@@ -1434,6 +1435,17 @@ export interface ArgonSettings {
 	transcriptionSource?: "auto" | TranscriptionSource;
 	/** Settings for the custom OpenAI-compatible speech-to-text endpoint (capability "audio.transcribe.services"). */
 	transcriptionCustom?: CustomTranscriptionSettings;
+	/** Built-in image generation settings (`codex_imagegen` tool). */
+	imageGen?: ImageGenSettings;
+}
+
+export type ImageGenProvider = "auto" | "openai-codex" | "openai";
+
+export interface ImageGenSettings {
+	/** Which provider to use for image generation. Default: "auto". */
+	provider?: ImageGenProvider;
+	/** Model name for OpenAI Images API (e.g. "gpt-image-2", "gpt-image-1.5", "gpt-image-1"). Default: "gpt-image-2". */
+	model?: string;
 }
 
 /** Standalone OpenAI-compatible speech-to-text service ids (capability "audio.transcribe.services"). */
@@ -1899,6 +1911,8 @@ export interface DirEntry {
 	path: string;
 	isDir: boolean;
 	isSymlink?: boolean;
+	/** Git-ignored entry, included by tree listings with `includeIgnored`. */
+	ignored?: boolean;
 }
 
 export type FileMutation =
@@ -2109,7 +2123,9 @@ export interface Methods {
 	 * Without `tree` (folder picker): no dotfiles unless `includeHidden` (capability
 	 * "fs.listDir.includeHidden") is true. With `tree` (capability
 	 * "fs.tree", the side panel's file tree): dotfiles are listed, except `.git`; inside a git work tree,
-	 * entries git ignores are left out, and `node_modules` always is. At most 5000 entries, then `truncated`.
+	 * entries git ignores are left out, and `node_modules` always is. With `includeIgnored` (capability
+	 * "fs.tree.includeIgnored"), both remain visible and Git-ignored entries carry `ignored: true`;
+	 * `.git` stays hidden. At most 5000 entries, then `truncated`.
 	 */
 	/**
 	 * Whether dictation can run and with which credentials (capability "audio.transcribe"). `source` is the one
@@ -2148,7 +2164,7 @@ export interface Methods {
 	 */
 	"webSearch.setKey": { params: { service: string; key: string | null }; result: Record<string, never> };
 	"fs.listDir": {
-		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean };
+		params: { path?: string; dirsOnly?: boolean; tree?: boolean; includeHidden?: boolean; includeIgnored?: boolean };
 		result: { path: string; parent?: string; entries: DirEntry[]; truncated?: boolean };
 	};
 	"fs.statEntry": {

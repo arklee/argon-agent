@@ -51,7 +51,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { type Activity, callKind, liveActivity, thoughtTitle, turnStartedAt } from "@/lib/activity";
 import { extractLeadingFileRefs } from "@/lib/file-attachments";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
-import { useProcessFold } from "@/lib/process-fold";
 import {
 	defaultFold,
 	type FoldState,
@@ -83,10 +82,20 @@ function useTicker(active: boolean, ms = 1000): number {
 	return now;
 }
 
+function firstLine(text: string): string | undefined {
+	const line = text
+		.trimStart()
+		.split(/\r?\n/, 1)[0]
+		?.replace(/^[#>*\-\s]+/, "")
+		.trim();
+	return line ? (line.length > 80 ? `${line.slice(0, 80)}…` : line) : undefined;
+}
+
 function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const heading = streaming ? thoughtTitle(text) : undefined;
+	// The latest bold heading the model wrote, or its first line: one glance at what it was thinking about.
+	const heading = thoughtTitle(text) ?? (streaming ? undefined : firstLine(text));
 	return (
 		<div className="my-0.5">
 			<button
@@ -811,7 +820,6 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const idle = session.status === "idle" && !session.compacting;
 	const running = session.status === "running";
 
-	const processFold = useProcessFold();
 	const [openVersion, bumpOpen] = useReducer((n: number) => n + 1, 0);
 	const openChoices = useMemo(() => {
 		let map = turnOpenState.get(session.sessionId);
@@ -847,7 +855,6 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const artifactRoots = useMemo(() => new Set(artifactKey ? artifactKey.split("\n") : []), [artifactKey]);
 	const rows = useMemo(() => {
 		void openVersion;
-		const split = processFold === "collapsed";
 		return transcriptRows(
 			items,
 			running,
@@ -859,12 +866,12 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				const choice = openChoices.get(group.id);
 				if (choice !== undefined) return choice ? "open" : "closed";
 				// Split folds: only the last one may open by default (a turn that ended without an answer).
-				return last ? defaultFold(turn, processFold) : "closed";
+				return last ? defaultFold(turn) : "closed";
 			},
-			split,
+			false,
 			(segments) => groupCalls(segments).some((call) => artifactRoots.has(call.toolCallId)),
 		);
-	}, [items, running, pendingApprovals, openChoices, openVersion, processFold, artifactRoots]);
+	}, [items, running, pendingApprovals, openChoices, openVersion, artifactRoots]);
 	// The fold the user just opened: its rows ease in (rows mounting as the list scrolls do not).
 	const [justOpened, setJustOpened] = useState<string>();
 	useEffect(() => {

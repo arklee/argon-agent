@@ -650,6 +650,7 @@ describe("ManagedSession event translation", () => {
 			},
 		] satisfies SessionEvent[]);
 		expect(Object.keys(managed.snapshot().state.tools)).toEqual(["t1/1", "t1"]);
+		expect(managed.getImages({ toolCallId: "t1/1" })).toEqual([{ mimeType: "image/png", data: "aW1hZ2U=" }]);
 		expect(managed.snapshot().state.status).toBe("running");
 		expect(managed.snapshot().state.items).toEqual([]);
 	});

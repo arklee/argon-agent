@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 
 // Run npm run dev first. Uses a separate browser profile and temporary project; no model calls.
 // Defaults to Edge on Windows and Chrome elsewhere; ARGON_BROWSER_EXECUTABLE overrides the browser.
 const cwd = await mkdtemp(join(tmpdir(), "argon-filetree-review-"));
+await promisify(execFile)("git", ["init", "-b", "main", cwd]);
+await writeFile(join(cwd, ".gitignore"), ".env\nignored/\nnode_modules/\n");
+await writeFile(join(cwd, ".env"), "fixture");
+await mkdir(join(cwd, "ignored"));
+await mkdir(join(cwd, "node_modules"));
 await mkdir(join(cwd, "folder"));
 await mkdir(join(cwd, "target"));
 await writeFile(join(cwd, "original.txt"), "original");
@@ -38,6 +45,7 @@ try {
 		const rootModule = await import("/node_modules/.vite/deps/react-dom_client.js");
 		const { createRoot } = rootModule.default ?? rootModule;
 		const { FileTree } = await import("/src/components/FileTree.tsx");
+		const { LegacyFileTree } = await import("/src/components/LegacyFileTree.tsx");
 		const { setLanguagePreference } = await import("/src/i18n/index.ts");
 		await setLanguagePreference("en");
 		document.getElementById("root").style.display = "none";
@@ -49,8 +57,14 @@ try {
 		outside.setAttribute("aria-label", "Outside");
 		document.body.append(outside);
 		const root = createRoot(host);
-		window.reviewRender = (path) =>
-			root.render(React.createElement(React.StrictMode, null, React.createElement(FileTree, { cwd: path })));
+		window.reviewRender = (path, legacy = false) =>
+			root.render(
+				React.createElement(
+					React.StrictMode,
+					null,
+					React.createElement(legacy ? LegacyFileTree : FileTree, { cwd: path }),
+				),
+			);
 		window.reviewRender(cwd);
 	}, cwd);
 	const exactRow = (name) =>
@@ -71,13 +85,29 @@ try {
 		assert.equal(await readFile(join(cwd, path), "utf8"), expected);
 	};
 	await exactRow("original.txt").waitFor();
+	const ignoredNames = [".env", "ignored", "node_modules"];
+	for (const name of ignoredNames) {
+		await exactRow(name).waitFor();
+		assert.match(await exactRow(name).locator("span").first().getAttribute("class"), /text-muted-foreground/);
+	}
+	assert.equal(await exactRow(".git").count(), 0);
+	console.log("PASS ignored files and directories are visible and dimmed; .git stays hidden");
 
 	step = "empty create blur";
 	await newFile.click();
 	await input().waitFor();
 	await outside.click();
 	await noInput();
-	assert.deepEqual((await readdir(cwd)).sort(), ["folder", "original.txt", "target"]);
+	assert.deepEqual((await readdir(cwd)).sort(), [
+		".env",
+		".git",
+		".gitignore",
+		"folder",
+		"ignored",
+		"node_modules",
+		"original.txt",
+		"target",
+	]);
 	console.log("PASS empty new-file blur cancels");
 
 	step = "empty folder blur";
@@ -247,6 +277,27 @@ try {
 	await checkFile("target/renamed copy 2.txt", "destination");
 	console.log("PASS move collision cancel/keep-both preserves destination");
 
+	step = "manage ignored files";
+	await menu("ignored", "New File…");
+	await input().fill("ignored-new.txt");
+	await input().press("Enter");
+	await noInput();
+	await exactRow("ignored-new.txt").waitFor();
+	assert.match(
+		await exactRow("ignored-new.txt").locator("span").first().getAttribute("class"),
+		/text-muted-foreground/,
+	);
+	await menu("ignored-new.txt", "Rename…");
+	await input().fill("ignored-renamed.txt");
+	await input().press("Enter");
+	await noInput();
+	await menu("ignored-renamed.txt", "Copy");
+	await exactRow("ignored-renamed.txt").press("Control+v");
+	await exactRow("ignored-renamed copy.txt").waitFor();
+	await checkFile("ignored/ignored-renamed.txt");
+	await checkFile("ignored/ignored-renamed copy.txt");
+	console.log("PASS ignored files support create, rename and copy-paste");
+
 	step = "switch cwd while editing";
 	await menu("target", "New File…");
 	await input().fill("not-created.txt");
@@ -255,6 +306,24 @@ try {
 	await exactRow("renamed.txt").waitFor();
 	assert.equal((await readdir(join(cwd, "target"))).includes("not-created.txt"), false);
 	console.log("PASS cwd switch clears obsolete edit state");
+
+	step = "legacy tree keeps upstream ignored-file behavior";
+	await page.evaluate((cwd) => window.reviewRender(cwd, true), cwd);
+	for (const name of ignoredNames) {
+		const item = page.locator('#review [role="treeitem"]').filter({
+			has: page.locator("span").filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }),
+		});
+		await item.waitFor();
+		assert.match(await item.locator("span").first().getAttribute("class"), /text-muted-foreground/);
+	}
+	assert.equal(
+		await page
+			.locator('#review [role="treeitem"]')
+			.filter({ hasText: /^\.git$/ })
+			.count(),
+		0,
+	);
+	console.log("PASS legacy tree also shows and dims ignored entries");
 	assert.deepEqual(errors, []);
 } catch (error) {
 	console.error("FAILED step:", step);

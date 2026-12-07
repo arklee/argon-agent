@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { GlobalEvent } from "@argon/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FileOperations } from "./file-operations.ts";
 import { listDir } from "./fs-api.ts";
 import {
 	GitWatcher,
@@ -89,6 +90,62 @@ describe.skipIf(!installed)("Git read APIs", () => {
 		expect(tree.entries.map((e) => e.name)).toEqual([".config", "visible", ".env", ".gitignore", "a.txt"]);
 		expect((await listDir(root, true)).entries.map((e) => e.name)).toEqual(["ignored", "node_modules", "visible"]);
 		expect(await listDir(root, false, true, 2)).toMatchObject({ entries: tree.entries.slice(0, 2), truncated: true });
+	});
+	it("includes and marks ignored files and directories when requested", async () => {
+		await writeFile(join(root, ".gitignore"), ".env\nignored/\nnode_modules/\n*.tmp\n");
+		for (const name of ["ignored", "node_modules", "visible"]) await mkdir(join(root, name));
+		for (const name of [".env", "a.tmp", "a.txt"]) await writeFile(join(root, name), "text");
+		await writeFile(join(root, "ignored", "child.txt"), "text");
+		const tree = await listDir(root, false, true, undefined, false, true);
+		expect(tree.entries.map((e) => e.name)).toEqual([
+			"ignored",
+			"node_modules",
+			"visible",
+			".env",
+			".gitignore",
+			"a.tmp",
+			"a.txt",
+		]);
+		expect(tree.entries.filter((e) => e.ignored).map((e) => e.name)).toEqual([
+			"ignored",
+			"node_modules",
+			".env",
+			"a.tmp",
+		]);
+		expect((await listDir(join(root, "ignored"), false, true, undefined, false, true)).entries).toEqual([
+			{ name: "child.txt", path: join(root, "ignored", "child.txt"), isDir: false, ignored: true },
+		]);
+		expect(await listDir(root, false, true, 2, false, true)).toMatchObject({
+			entries: tree.entries.slice(0, 2),
+			truncated: true,
+		});
+		expect((await listDir(root, false, false, undefined, false, true)).entries.some((e) => e.ignored)).toBe(false);
+	});
+	it("keeps ignored and symlink markers together while managing ignored files", async () => {
+		await writeFile(join(root, ".gitignore"), "ignored/\nignored-link\n");
+		await mkdir(join(root, "ignored"));
+		await mkdir(join(root, "visible"));
+		const link = join(root, "ignored-link");
+		await symlink(join(root, "visible"), link, "junction");
+		const operations = new FileOperations();
+		const changed = vi.fn();
+		const created = await operations.run(
+			"create-ignored",
+			root,
+			{ kind: "create", directory: join(root, "ignored"), name: "new.txt", isDir: false },
+			changed,
+		);
+		expect(created.path).toBe(join(root, "ignored", "new.txt"));
+		await operations.run("rename-ignored", root, { kind: "rename", path: created.path!, name: "renamed.txt" }, changed);
+		const tree = await listDir(root, false, true, undefined, false, true);
+		expect(tree.entries.find((entry) => entry.path === link)).toMatchObject({ isSymlink: true, ignored: true });
+		expect((await listDir(join(root, "ignored"), false, true, undefined, false, true)).entries).toEqual([
+			{ name: "renamed.txt", path: join(root, "ignored", "renamed.txt"), isDir: false, ignored: true },
+		]);
+		expect((await listDir(root, false, true)).entries.some((entry) => entry.ignored || entry.path === link)).toBe(
+			false,
+		);
+		expect(changed).toHaveBeenCalledTimes(2);
 	});
 	it("finds containing and nested repositories within two levels, including inside found repos", async () => {
 		await init(join(root, "one"));

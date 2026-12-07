@@ -415,7 +415,14 @@ export function createHandlers(
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
 		"fs.listDir": async (params) =>
-			listDir(params.path, params.dirsOnly ?? true, params.tree, undefined, params.includeHidden),
+			listDir(
+				params.path,
+				params.dirsOnly ?? true,
+				params.tree,
+				undefined,
+				params.includeHidden,
+				params.includeIgnored,
+			),
 		"fs.statEntry": async (p) => {
 			try {
 				const { info } = await projectEntry(p.cwd, p.path);
@@ -918,6 +925,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.client",
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
+						"fs.tree.includeIgnored",
 						"fs.manage",
 						"fs.mutations",
 						"fs.write",

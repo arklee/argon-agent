@@ -37,6 +37,7 @@ import { DictationSettingsGroup } from "@/components/settings/DictationSettingsG
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
+import { ImageGenSettingsGroup } from "@/components/settings/ImageGenSettingsGroup";
 import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { PluginsSection, usePluginUpdateCount } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
@@ -61,7 +62,6 @@ import {
 	setFont,
 } from "@/lib/fonts";
 import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
-import { type ProcessFold, setProcessFold, useProcessFold } from "@/lib/process-fold";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
@@ -525,7 +525,6 @@ function AppearanceSection() {
 	const { t } = useTranslation();
 	const [preference, setPreference] = useState(getLanguagePreference);
 	const theme = useThemePreference();
-	const processFold = useProcessFold();
 	return (
 		<>
 			<Group title={t("settings.general.appearance")}>
@@ -554,21 +553,6 @@ function AppearanceSection() {
 							{ value: "dark", label: t("settings.general.themeDark") },
 						]}
 						onChange={setThemePreference}
-					/>
-				</Row>
-				<Row
-					label={t("settings.general.processFold")}
-					description={t(`settings.general.processFoldDescription.${processFold}`)}
-				>
-					<Choice<ProcessFold>
-						ariaLabel={t("settings.general.processFold")}
-						value={processFold}
-						options={[
-							{ value: "auto", label: t("settings.general.processFoldAuto") },
-							{ value: "expanded", label: t("settings.general.processFoldExpanded") },
-							{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
-						]}
-						onChange={setProcessFold}
 					/>
 				</Row>
 				{(["ui", "content", "code"] as const).map((role) => (
@@ -783,6 +767,7 @@ function GeneralDefaults() {
 			{global && <SearchToolsSection />}
 			{global && <WebSearchSettingsGroup />}
 			{global && <DictationSettingsGroup />}
+			{global && <ImageGenSettingsGroup />}
 			{global && <BrowserSettingsGroup />}
 			{global && <ProxySettingsGroup />}
 			{global && (
