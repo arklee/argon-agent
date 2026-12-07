@@ -37,6 +37,7 @@ import { DictationSettingsGroup } from "@/components/settings/DictationSettingsG
 import { EnabledModelsEditor, enabledModelsSummary } from "@/components/settings/EnabledModelsEditor";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
+import { ImageGenSettingsGroup } from "@/components/settings/ImageGenSettingsGroup";
 import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
 import { PluginsSection, usePluginUpdateCount } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
@@ -783,6 +784,7 @@ function GeneralDefaults() {
 			{global && <SearchToolsSection />}
 			{global && <WebSearchSettingsGroup />}
 			{global && <DictationSettingsGroup />}
+			{global && <ImageGenSettingsGroup />}
 			{global && <BrowserSettingsGroup />}
 			{global && <ProxySettingsGroup />}
 			{global && (

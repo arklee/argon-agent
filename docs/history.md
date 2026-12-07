@@ -208,6 +208,10 @@
 - [x] 联网搜索：vendor `@howaboua/pi-codex-web-run` 0.0.14 的请求、认证和 HTTP 核心（D18），工具 `web_run`；复用 Argon ModelRegistry 的 Codex 登录，支持其他聊天模型调用。由系统设置 → 常规 → 工具的“OpenAI 专属功能”统一控制；来源卡片提供可点击链接和完整检索内容，沿用工具输出保存历史。离线测试覆盖认证路由、开关、取消、失败和历史投影；真实账号搜索及服务端 ref_id 跨重启有效期尚未实测。
 - [x] OpenAI 专属功能统一配置：生图、联网搜索、服务端压缩共用“强制关闭 / 强制开启 / 仅 OpenAI”三态，默认仅 OpenAI（精确匹配 `openai` / `openai-codex`）。模型切换和设置修改即时生效，各会话独立判断；移除原来的三个布尔开关，旧配置缺少新字段时采用新默认值。
 
+- [x] 通用设置的生图模型固定列表补充 Image 2.5 / 2.6（flare、sunburst 及反代的 `gpt-image-2.6` 别名），供 OpenAI API Key 通道选择；默认仍为 `gpt-image-2`，Codex OAuth 通道仍固定使用 `gpt-image-2`。
+
+- [x] 生图模型选择移除 Image 1 / 1.5 预设，新增“自定义…”模型 ID 输入，失焦或非输入法组合态 Enter 保存；已有非预设模型仍可编辑，Codex OAuth 保持固定模型。
+
 ## 用户自定义预设（设计见 decisions D29）
 
 - [x] Profile 模板新增“传统”（与标准配置相同，仅改用传统工具模式）；Codex 风格默认改为“仅 Codemode”，已有 Profile 不变；新建 Profile 和首次启动引导不再用首个可选模式覆盖模板默认模式

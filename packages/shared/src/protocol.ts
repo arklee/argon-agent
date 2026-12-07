@@ -1432,6 +1432,17 @@ export interface ArgonSettings {
 	transcriptionSource?: "auto" | TranscriptionSource;
 	/** Settings for the custom OpenAI-compatible speech-to-text endpoint (capability "audio.transcribe.services"). */
 	transcriptionCustom?: CustomTranscriptionSettings;
+	/** Built-in image generation settings (`codex_imagegen` tool). */
+	imageGen?: ImageGenSettings;
+}
+
+export type ImageGenProvider = "auto" | "openai-codex" | "openai";
+
+export interface ImageGenSettings {
+	/** Which provider to use for image generation. Default: "auto". */
+	provider?: ImageGenProvider;
+	/** Model name for OpenAI Images API (e.g. "gpt-image-2", "gpt-image-1.5", "gpt-image-1"). Default: "gpt-image-2". */
+	model?: string;
 }
 
 /** Standalone OpenAI-compatible speech-to-text service ids (capability "audio.transcribe.services"). */

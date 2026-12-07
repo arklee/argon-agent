@@ -16,6 +16,8 @@ import type {
 	ArgonSettings,
 	BrowserSettings,
 	CustomTranscriptionSettings,
+	ImageGenProvider,
+	ImageGenSettings,
 	ModelRef,
 	PermissionMode,
 	PermissionRule,
@@ -520,6 +522,17 @@ function sanitizeCustomTranscriptionSettings(raw: unknown): CustomTranscriptionS
 	if (typeof data.model === "string" && data.model.trim()) out.model = data.model.trim();
 	return Object.keys(out).length ? out : undefined;
 }
+function isImageGenProvider(v: unknown): v is ImageGenProvider {
+	return v === "auto" || v === "openai-codex" || v === "openai";
+}
+function sanitizeImageGenSettings(raw: unknown): ImageGenSettings | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const data = raw as Record<string, unknown>;
+	const out: ImageGenSettings = {};
+	if (isImageGenProvider(data.provider)) out.provider = data.provider;
+	if (typeof data.model === "string" && data.model.trim()) out.model = data.model.trim();
+	return Object.keys(out).length ? out : undefined;
+}
 
 export class ArgonSettingsStore {
 	private readonly projects = new Map<string, ArgonProjectSettings>();
@@ -577,6 +590,7 @@ export class ArgonSettingsStore {
 				autoCheckin: typeof data.autoCheckin === "boolean" ? data.autoCheckin : false,
 				transcriptionSource: isTranscriptionSource(data.transcriptionSource) ? data.transcriptionSource : "auto",
 				transcriptionCustom: sanitizeCustomTranscriptionSettings(data.transcriptionCustom),
+				imageGen: sanitizeImageGenSettings(data.imageGen),
 			};
 		} catch {
 			this.current = {
@@ -655,6 +669,17 @@ export class ArgonSettingsStore {
 				throw new RequestError("bad_request", "Invalid transcriptionCustom.model");
 			}
 		}
+		if (patch.imageGen !== undefined) {
+			if (!patch.imageGen || typeof patch.imageGen !== "object" || Array.isArray(patch.imageGen)) {
+				throw new RequestError("bad_request", "Invalid imageGen");
+			}
+			if (patch.imageGen.provider !== undefined && !isImageGenProvider(patch.imageGen.provider)) {
+				throw new RequestError("bad_request", "Invalid imageGen.provider");
+			}
+			if (patch.imageGen.model !== undefined && typeof patch.imageGen.model !== "string") {
+				throw new RequestError("bad_request", "Invalid imageGen.model");
+			}
+		}
 		this.current = {
 			...this.current,
 			...patch,
@@ -681,6 +706,10 @@ export class ArgonSettingsStore {
 				patch.transcriptionCustom === undefined
 					? this.current.transcriptionCustom
 					: sanitizeCustomTranscriptionSettings({ ...this.current.transcriptionCustom, ...patch.transcriptionCustom }),
+			imageGen:
+				patch.imageGen === undefined
+					? this.current.imageGen
+					: sanitizeImageGenSettings({ ...this.current.imageGen, ...patch.imageGen }),
 		};
 		await this.save();
 	}
