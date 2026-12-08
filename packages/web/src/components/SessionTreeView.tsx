@@ -605,7 +605,7 @@ function SessionTreeCanvas({
 	return (
 		<div
 			ref={setViewportRef}
-			className="@container/canvas relative min-h-0 min-w-0 flex-1 select-none overflow-hidden bg-[radial-gradient(color-mix(in_oklch,var(--border),transparent_40%)_1px,transparent_1px)] [background-size:20px_20px]"
+			className="@container/canvas relative min-h-0 min-w-0 flex-1 select-none overflow-hidden bg-[radial-gradient(color-mix(in_oklab,var(--border),transparent_40%)_1px,transparent_1px)] [background-size:20px_20px]"
 			onPointerDown={(e) => {
 				if (e.button !== 0) return;
 				const target = e.target as HTMLElement;
