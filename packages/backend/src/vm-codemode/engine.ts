@@ -1,0 +1,542 @@
+import { randomUUID } from "node:crypto";
+import { Worker } from "node:worker_threads";
+import { transformCell } from "./transform.ts";
+import type {
+	VmBindingSummary,
+	VmFailureKind,
+	VmOutputItem,
+	VmRunOptions,
+	VmRunOutcome,
+	VmToolBinding,
+	VmToolResult,
+	VmWaitOptions,
+} from "./types.ts";
+import { WORKER_SOURCE } from "./worker-source.ts";
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
+const DEFAULT_MAX_PARALLEL_CALLS = 10;
+const WORKER_HEAP_MB = 256;
+
+type WorkerOutbound =
+	| { runId: number; kind: "output"; item: VmOutputItem }
+	| { runId: number; kind: "tool_call"; callId: number; name: string; json: string }
+	| { runId: number; kind: "done"; valueJson?: string; bindings: VmBindingSummary[] }
+	| { runId: number; kind: "error"; error: string; bindings: VmBindingSummary[] }
+	| { kind: "reset_done" };
+
+interface ActiveRun {
+	runId: number;
+	cellId: string;
+	options: VmRunOptions;
+	startedAt: number;
+	abortController: AbortController;
+	output: VmOutputItem[];
+	outputChars: number;
+	outputTruncated: boolean;
+	maxOutputChars: number;
+	toolMap: Map<string, VmToolBinding>;
+	toolCallCount: number;
+	activeCalls: number;
+	writeInFlight: boolean;
+	waitQueue: Array<{ readOnly: boolean; start: () => void }>;
+	settled: boolean;
+	settledOutcome?: Exclude<VmRunOutcome, { status: "yielded" }>;
+	waiter?: {
+		resolve: (outcome: VmRunOutcome) => void;
+		timer?: ReturnType<typeof setTimeout>;
+		cleanupSignal?: () => void;
+	};
+	timeoutTimer?: ReturnType<typeof setTimeout>;
+	cleanupCallerSignal?: () => void;
+}
+
+/**
+ * Single-session Node VM execution engine backed by a persistent `worker_threads` Worker.
+ * Supports `scoped-repl` persistent state, `stateless` runs, yield/resume (`exec`/`wait`),
+ * read/write concurrency barriers, tool-call quotas, and hard termination on timeout/abort.
+ */
+export class VmEngine {
+	private worker: Worker | undefined;
+	private nextRunId = 0;
+	private active: ActiveRun | undefined;
+	private knownBindings: string[] = [];
+	private pendingResetWaiter: (() => void) | undefined;
+	private disposed = false;
+
+	get bindings(): readonly string[] {
+		return this.knownBindings;
+	}
+
+	private ensureWorker(): Worker {
+		if (this.worker) return this.worker;
+		const worker = new Worker(WORKER_SOURCE, {
+			eval: true,
+			resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
+		});
+		worker.on("message", (msg: WorkerOutbound) => this.handleWorkerMessage(msg));
+		worker.on("error", (err) => {
+			this.handleWorkerExit(`VM worker error: ${err.message}`);
+		});
+		worker.on("exit", (code) => {
+			if (this.worker === worker) {
+				this.handleWorkerExit(`VM worker exited unexpectedly (code ${code})`);
+			}
+		});
+		this.worker = worker;
+		return worker;
+	}
+
+	private terminateWorker(): void {
+		const worker = this.worker;
+		this.worker = undefined;
+		this.knownBindings = [];
+		if (worker) {
+			void worker.terminate().catch(() => {});
+		}
+		if (this.pendingResetWaiter) {
+			const resolve = this.pendingResetWaiter;
+			this.pendingResetWaiter = undefined;
+			resolve();
+		}
+	}
+
+	private handleWorkerExit(reason: string): void {
+		this.worker = undefined;
+		this.knownBindings = [];
+		if (this.pendingResetWaiter) {
+			const resolve = this.pendingResetWaiter;
+			this.pendingResetWaiter = undefined;
+			resolve();
+		}
+		const active = this.active;
+		if (active && !active.settled) {
+			this.finishRun(active, {
+				status: "failed",
+				kind: "worker-exit",
+				error: reason,
+				output: active.output,
+				outputTruncated: active.outputTruncated,
+				bindings: [],
+				stateReset: true,
+				durationMs: Date.now() - active.startedAt,
+			});
+		}
+	}
+
+	async run(options: VmRunOptions): Promise<VmRunOutcome> {
+		if (this.disposed) {
+			return {
+				status: "failed",
+				kind: "worker-exit",
+				error: "VM engine has been disposed",
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				stateReset: false,
+				durationMs: 0,
+			};
+		}
+		if (this.active && !this.active.settled) {
+			return {
+				status: "failed",
+				kind: "exception",
+				error: `Another cell (${this.active.cellId}) is still running; wait for or terminate it first.`,
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				stateReset: false,
+				durationMs: 0,
+			};
+		}
+
+		const startedAt = Date.now();
+		const transformed = transformCell(options.code, {
+			stripTypes: options.stripTypes,
+			stateMode: options.stateMode,
+			allowTopLevelReturn: options.allowTopLevelReturn,
+			existingBindings: options.stateMode === "scoped-repl" ? this.knownBindings : [],
+		});
+
+		if (!transformed.ok) {
+			return {
+				status: "failed",
+				kind: "syntax",
+				error: transformed.error,
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				stateReset: false,
+				durationMs: Date.now() - startedAt,
+			};
+		}
+
+		const runId = ++this.nextRunId;
+		const cellId = `cell_${runId}_${randomUUID().slice(0, 8)}`;
+		const abortController = new AbortController();
+		const toolMap = new Map<string, VmToolBinding>();
+		for (const t of options.tools) toolMap.set(t.name, t);
+
+		const active: ActiveRun = {
+			runId,
+			cellId,
+			options,
+			startedAt,
+			abortController,
+			output: [],
+			outputChars: 0,
+			outputTruncated: false,
+			maxOutputChars: options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS,
+			toolMap,
+			toolCallCount: 0,
+			activeCalls: 0,
+			writeInFlight: false,
+			waitQueue: [],
+			settled: false,
+		};
+		this.active = active;
+
+		const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+		if (timeoutMs > 0) {
+			active.timeoutTimer = setTimeout(() => {
+				if (active.settled) return;
+				this.abortAndTerminate(active, "timeout", `Execution timed out after ${timeoutMs}ms`);
+			}, timeoutMs);
+		}
+
+		if (options.signal) {
+			const onAbort = () => {
+				if (active.settled) return;
+				this.abortAndTerminate(active, "abort", "Execution aborted");
+			};
+			if (options.signal.aborted) {
+				onAbort();
+				return active.settledOutcome!;
+			}
+			options.signal.addEventListener("abort", onAbort, { once: true });
+			active.cleanupCallerSignal = () => options.signal?.removeEventListener("abort", onAbort);
+		}
+
+		const worker = this.ensureWorker();
+		const toolsJson = JSON.stringify(
+			options.tools.map((t) => ({ name: t.name, exposed: t.exposed, description: t.description })),
+		);
+
+		worker.postMessage({
+			kind: "run",
+			runId,
+			code: transformed.code,
+			stateMode: options.stateMode,
+			discardReturn: options.discardReturn,
+			errorClass: options.errorClass,
+			toolsJson,
+		});
+
+		return this.awaitRunOrYield(active, options.yieldTimeMs, options.signal);
+	}
+
+	async wait(cellId: string, options: VmWaitOptions = {}): Promise<VmRunOutcome> {
+		const active = this.active;
+		if (!active || active.cellId !== cellId) {
+			return {
+				status: "failed",
+				kind: "exception",
+				error: `No active or pending cell found for cell_id "${cellId}"`,
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				stateReset: false,
+				durationMs: 0,
+			};
+		}
+
+		if (active.settled && active.settledOutcome) {
+			const drained = active.output.splice(0, active.output.length);
+			const outcome = { ...active.settledOutcome, output: drained };
+			this.active = undefined;
+			return outcome;
+		}
+
+		if (options.terminate) {
+			this.abortAndTerminate(active, "abort", "Cell terminated by wait(terminate: true)");
+			const outcome = active.settledOutcome!;
+			this.active = undefined;
+			return outcome;
+		}
+
+		return this.awaitRunOrYield(active, options.yieldTimeMs, options.signal);
+	}
+
+	async reset(): Promise<void> {
+		if (this.active && !this.active.settled) {
+			this.abortAndTerminate(this.active, "abort", "VM reset");
+			return;
+		}
+		this.active = undefined;
+		this.knownBindings = [];
+		if (!this.worker) return;
+		await new Promise<void>((resolve) => {
+			this.pendingResetWaiter = resolve;
+			this.worker?.postMessage({ kind: "reset" });
+		});
+	}
+
+	async dispose(): Promise<void> {
+		this.disposed = true;
+		if (this.active && !this.active.settled) {
+			this.abortAndTerminate(this.active, "abort", "VM disposed");
+		}
+		this.active = undefined;
+		this.terminateWorker();
+	}
+
+	private awaitRunOrYield(active: ActiveRun, yieldTimeMs?: number, waitSignal?: AbortSignal): Promise<VmRunOutcome> {
+		return new Promise<VmRunOutcome>((resolve) => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let cleanupSignal: (() => void) | undefined;
+
+			const cleanup = () => {
+				if (timer) clearTimeout(timer);
+				cleanupSignal?.();
+				if (active.waiter?.resolve === finishWaiter) {
+					active.waiter = undefined;
+				}
+			};
+
+			const finishWaiter = (outcome: VmRunOutcome) => {
+				cleanup();
+				resolve(outcome);
+			};
+
+			if (yieldTimeMs !== undefined && yieldTimeMs >= 0) {
+				timer = setTimeout(() => {
+					if (active.settled) return;
+					const drained = active.output.splice(0, active.output.length);
+					const truncated = active.outputTruncated;
+					active.outputTruncated = false;
+					active.outputChars = 0;
+					finishWaiter({
+						status: "yielded",
+						cellId: active.cellId,
+						output: drained,
+						outputTruncated: truncated,
+						durationMs: Date.now() - active.startedAt,
+					});
+				}, yieldTimeMs);
+			}
+
+			if (waitSignal && waitSignal !== active.options.signal) {
+				const onWaitAbort = () => {
+					if (!active.settled) {
+						this.abortAndTerminate(active, "abort", "Wait aborted");
+					}
+				};
+				if (waitSignal.aborted) {
+					onWaitAbort();
+					return;
+				}
+				waitSignal.addEventListener("abort", onWaitAbort, { once: true });
+				cleanupSignal = () => waitSignal.removeEventListener("abort", onWaitAbort);
+			}
+
+			active.waiter = { resolve: finishWaiter, timer, cleanupSignal };
+		});
+	}
+
+	private abortAndTerminate(active: ActiveRun, kind: VmFailureKind, error: string): void {
+		if (active.settled) return;
+		active.abortController.abort();
+		this.terminateWorker();
+		this.finishRun(active, {
+			status: "failed",
+			kind,
+			error,
+			output: active.output.splice(0, active.output.length),
+			outputTruncated: active.outputTruncated,
+			bindings: [],
+			stateReset: true,
+			durationMs: Date.now() - active.startedAt,
+		});
+	}
+
+	private finishRun(active: ActiveRun, outcome: Exclude<VmRunOutcome, { status: "yielded" }>): void {
+		if (active.settled) return;
+		active.settled = true;
+		if (active.timeoutTimer) clearTimeout(active.timeoutTimer);
+		active.cleanupCallerSignal?.();
+		active.waitQueue.length = 0;
+
+		if (outcome.status === "completed" && active.options.stateMode === "scoped-repl") {
+			this.knownBindings = outcome.bindings.map((b) => b.name);
+		} else if (outcome.status === "failed" && !outcome.stateReset && active.options.stateMode === "scoped-repl") {
+			this.knownBindings = outcome.bindings.map((b) => b.name);
+		}
+
+		active.settledOutcome = outcome;
+		if (active.waiter) {
+			const waiter = active.waiter;
+			active.waiter = undefined;
+			const drained = active.output.splice(0, active.output.length);
+			this.active = undefined;
+			waiter.resolve({ ...outcome, output: drained });
+		}
+	}
+
+	private handleWorkerMessage(msg: WorkerOutbound): void {
+		if (msg.kind === "reset_done") {
+			const resolve = this.pendingResetWaiter;
+			this.pendingResetWaiter = undefined;
+			resolve?.();
+			return;
+		}
+		const active = this.active;
+		if (!active || active.runId !== msg.runId || active.settled) return;
+
+		switch (msg.kind) {
+			case "output": {
+				const textLen = msg.item.type === "image" ? 512 : msg.item.text.length;
+				if (active.outputChars + textLen > active.maxOutputChars) {
+					active.outputTruncated = true;
+					return;
+				}
+				active.outputChars += textLen;
+				active.output.push(msg.item);
+				break;
+			}
+			case "tool_call": {
+				this.dispatchToolCall(active, msg.callId, msg.name, msg.json);
+				break;
+			}
+			case "done": {
+				let value: unknown;
+				if (!active.options.discardReturn && msg.valueJson !== undefined) {
+					try {
+						value = JSON.parse(msg.valueJson);
+					} catch {
+						value = msg.valueJson;
+					}
+				}
+				this.finishRun(active, {
+					status: "completed",
+					value,
+					output: active.output,
+					outputTruncated: active.outputTruncated,
+					bindings: msg.bindings,
+					durationMs: Date.now() - active.startedAt,
+				});
+				break;
+			}
+			case "error": {
+				this.finishRun(active, {
+					status: "failed",
+					kind: "exception",
+					error: msg.error,
+					output: active.output,
+					outputTruncated: active.outputTruncated,
+					bindings: msg.bindings,
+					stateReset: false,
+					durationMs: Date.now() - active.startedAt,
+				});
+				break;
+			}
+		}
+	}
+
+	private dispatchToolCall(active: ActiveRun, callId: number, name: string, json: string): void {
+		active.toolCallCount += 1;
+		if (active.options.maxToolCalls !== undefined && active.toolCallCount > active.options.maxToolCalls) {
+			this.abortAndTerminate(
+				active,
+				"quota",
+				`Exceeded tool call quota (${active.options.maxToolCalls} calls per run); possible infinite loop.`,
+			);
+			return;
+		}
+
+		let args: unknown;
+		try {
+			args = json === "" ? undefined : JSON.parse(json);
+		} catch (error) {
+			this.worker?.postMessage({
+				kind: "tool_result",
+				callId,
+				error: `Invalid tool arguments JSON: ${error instanceof Error ? error.message : String(error)}`,
+				toolName: name,
+			});
+			return;
+		}
+
+		const binding = active.toolMap.get(name);
+		const readOnly = binding?.readOnly ?? false;
+		const enforceBarrier = active.options.enforceWriteBarrier ?? false;
+		const maxParallel = active.options.maxParallelCalls ?? DEFAULT_MAX_PARALLEL_CALLS;
+
+		const start = () => {
+			if (active.settled || active.abortController.signal.aborted) return;
+			active.activeCalls += 1;
+			if (!readOnly && enforceBarrier) active.writeInFlight = true;
+
+			Promise.resolve()
+				.then(() => active.options.callTool(name, args, active.abortController.signal))
+				.then(
+					(res: VmToolResult) => {
+						if (active.settled) return;
+						let valueJson = "";
+						try {
+							valueJson = res.value === undefined ? "" : JSON.stringify(res.value);
+						} catch {
+							valueJson = JSON.stringify(String(res.value));
+						}
+						this.worker?.postMessage({
+							kind: "tool_result",
+							callId,
+							valueJson,
+							inspectText: res.inspectText,
+							toolName: name,
+						});
+					},
+					(err: unknown) => {
+						if (active.settled) return;
+						this.worker?.postMessage({
+							kind: "tool_result",
+							callId,
+							error: err instanceof Error ? err.message : String(err),
+							toolName: name,
+						});
+					},
+				)
+				.finally(() => {
+					active.activeCalls -= 1;
+					if (!readOnly && enforceBarrier) active.writeInFlight = false;
+					this.drainWaitQueue(active, enforceBarrier, maxParallel);
+				});
+		};
+
+		const canStart = enforceBarrier
+			? readOnly
+				? !active.writeInFlight && active.activeCalls < maxParallel
+				: active.activeCalls === 0
+			: active.activeCalls < maxParallel;
+
+		if (canStart) {
+			start();
+		} else {
+			active.waitQueue.push({ readOnly, start });
+		}
+	}
+
+	private drainWaitQueue(active: ActiveRun, enforceBarrier: boolean, maxParallel: number): void {
+		if (active.settled) return;
+		while (active.waitQueue.length > 0) {
+			const next = active.waitQueue[0]!;
+			const canStart = enforceBarrier
+				? next.readOnly
+					? !active.writeInFlight && active.activeCalls < maxParallel
+					: active.activeCalls === 0
+				: active.activeCalls < maxParallel;
+			if (!canStart) break;
+			active.waitQueue.shift();
+			next.start();
+		}
+	}
+}

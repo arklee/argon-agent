@@ -179,6 +179,31 @@ function inferStreamingDisplay(name: string, args: unknown, argsText?: string): 
 					.find((line) => line && !line.startsWith("// @options:")) ?? "";
 			return { kind: "script", title: name, language: "javascript", source, summary };
 		}
+		case "exec": {
+			const source = argField(args, argsText, ["code"], true) ?? "";
+			const summary =
+				source
+					.split(/\r\n?|\n/)
+					.map((line) => line.trim())
+					.find(Boolean) ?? "";
+			return { kind: "script", title: name, language: "typescript", source, summary };
+		}
+		case "run_code": {
+			const source = argField(args, argsText, ["code"], true) ?? "";
+			const desc = argField(args, argsText, ["description"]);
+			const summary =
+				desc?.trim() ||
+				source
+					.split(/\r\n?|\n/)
+					.map((line) => line.trim())
+					.find(Boolean) ||
+				"";
+			return { kind: "script", title: name, language: "typescript", source, summary };
+		}
+		case "wait": {
+			const cellId = argField(args, argsText, ["cell_id"]) ?? "";
+			return { kind: "generic", title: name, summary: cellId };
+		}
 		case "subagent": {
 			const task = argField(args, argsText, ["task"], true) ?? "";
 			const agent = argField(args, argsText, ["agent"]) || "worker";

@@ -1,0 +1,206 @@
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import type { VmEngine } from "../engine.ts";
+import { formatCodexToolSummary, sanitizeJsIdentifier } from "../sdk-declarations.ts";
+import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
+import type { VmToolBinding } from "../types.ts";
+
+const CODEX_VM_SELF_TOOLS = new Set(["exec", "wait", "run_code", "codemode"]);
+
+const CODEX_VM_INSTRUCTIONS = [
+	"Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`).",
+	"Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared.",
+	"",
+	"Globals:",
+	"- `tools.<name>(args)` — call an available tool asynchronously (`await tools.read({ path: 'README.md' })`).",
+	"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
+	"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
+	"- `store(key, value)` / `load(key)` — store/load small JSON state in the VM.",
+	"- `exit()` — finish the cell early.",
+	"- `yield_time_ms` — optionally yield control after N ms and return a `cell_id` you can resume with `wait`.",
+].join("\n");
+
+interface McpServerGroup {
+	serverName: string;
+	exposed: string;
+	tools: Map<string, AgentTool>;
+}
+
+function buildCodexBindings(callableTools: readonly AgentTool[]): {
+	bindings: VmToolBinding[];
+	mcpServers: Map<string, McpServerGroup>;
+	directTools: Map<string, AgentTool>;
+} {
+	const mcpServers = new Map<string, McpServerGroup>();
+	const directTools = new Map<string, AgentTool>();
+	const bindings: VmToolBinding[] = [];
+
+	for (const tool of callableTools) {
+		if (CODEX_VM_SELF_TOOLS.has(tool.name)) continue;
+		const nsName = (tool as { namespace?: { name?: string } }).namespace?.name;
+		const serverName = nsName?.startsWith("mcp__")
+			? nsName
+			: tool.name.startsWith("mcp__")
+				? tool.name.split("__").slice(0, 2).join("__")
+				: undefined;
+
+		if (serverName) {
+			let group = mcpServers.get(serverName);
+			if (!group) {
+				group = {
+					serverName,
+					exposed: sanitizeJsIdentifier(serverName),
+					tools: new Map(),
+				};
+				mcpServers.set(serverName, group);
+			}
+			const shortName = tool.name.startsWith(`${serverName}__`) ? tool.name.slice(serverName.length + 2) : tool.name;
+			group.tools.set(shortName, tool);
+			group.tools.set(tool.name, tool);
+		} else {
+			directTools.set(tool.name, tool);
+			bindings.push({
+				name: tool.name,
+				exposed: sanitizeJsIdentifier(tool.name),
+				description: tool.description,
+			});
+		}
+	}
+
+	for (const [serverName, group] of mcpServers) {
+		bindings.push({
+			name: serverName,
+			exposed: group.exposed,
+			description: `MCP server ${serverName} (${group.tools.size / 2} tools). Call () to list, ({ tool }) for schema, ({ tool, args }) to call.`,
+		});
+	}
+
+	return { bindings, mcpServers, directTools };
+}
+
+export function buildCodexExecDescription(loadout: ToolLoadout): string {
+	const callable = loadout.callable.filter((t) => !CODEX_VM_SELF_TOOLS.has(t.name));
+	const summary = formatCodexToolSummary(callable, (name) => loadout.getNamespace(name));
+	return `${CODEX_VM_INSTRUCTIONS}\n\n${summary}`;
+}
+
+export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void {
+	pi.registerTool({
+		name: "exec",
+		label: "exec",
+		description: CODEX_VM_INSTRUCTIONS,
+		exposure: "model-only",
+		defaultActive: false,
+		reachesTools: () => "all",
+		parameters: Type.Object({
+			code: Type.String({ description: "JavaScript or erasable TypeScript code to execute in the session VM." }),
+			yield_time_ms: Type.Optional(
+				Type.Number({ description: "Optional milliseconds to wait before yielding a running cell_id." }),
+			),
+			max_output_tokens: Type.Optional(
+				Type.Number({ description: "Optional output budget in approximate tokens (4 chars/token)." }),
+			),
+		}),
+		prepareLoadout(loadout) {
+			const hiddenDeclarations = loadout.declared
+				.map((t) => t.name)
+				.filter((name) => name !== "exec" && name !== "wait");
+			return {
+				hiddenDeclarations,
+				descriptions: {
+					exec: buildCodexExecDescription(loadout),
+				},
+			};
+		},
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const { bindings, mcpServers } = buildCodexBindings(ctx.tools);
+			const maxOutputChars =
+				params.max_output_tokens !== undefined ? Math.max(1000, Math.floor(params.max_output_tokens * 4)) : 64_000;
+
+			const outcome = await engine.run({
+				code: params.code,
+				stateMode: "scoped-repl",
+				stripTypes: true,
+				allowTopLevelReturn: true,
+				discardReturn: false,
+				errorClass: "Error",
+				timeoutMs: 120_000,
+				yieldTimeMs: params.yield_time_ms,
+				maxOutputChars,
+				tools: bindings,
+				signal,
+				async callTool(name, args, callSignal) {
+					const mcpGroup = mcpServers.get(name);
+					if (mcpGroup) {
+						const req = (args && typeof args === "object" ? args : {}) as {
+							tool?: unknown;
+							args?: unknown;
+						};
+						if (typeof req.tool !== "string" || !req.tool.trim()) {
+							const seen = new Set<string>();
+							const list: Array<{ name: string; description: string }> = [];
+							for (const t of mcpGroup.tools.values()) {
+								if (seen.has(t.name)) continue;
+								seen.add(t.name);
+								const shortName = t.name.startsWith(`${mcpGroup.serverName}__`)
+									? t.name.slice(mcpGroup.serverName.length + 2)
+									: t.name;
+								list.push({ name: shortName, description: t.description });
+							}
+							return { value: { server: mcpGroup.serverName, tools: list } };
+						}
+						const target = mcpGroup.tools.get(req.tool);
+						if (!target) {
+							throw new Error(`Unknown tool "${req.tool}" on MCP server "${mcpGroup.serverName}"`);
+						}
+						if (req.args === undefined) {
+							return {
+								value: {
+									server: mcpGroup.serverName,
+									tool: req.tool,
+									description: target.description,
+									parameters: target.parameters,
+								},
+							};
+						}
+						const res = await ctx.executeTool(target.name, req.args, { signal: callSignal });
+						const extracted = extractToolResult(res);
+						if (!extracted.ok) throw new Error(extracted.error);
+						return extracted.result;
+					}
+
+					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });
+					const extracted = extractToolResult(res);
+					if (!extracted.ok) throw new Error(extracted.error);
+					return extracted.result;
+				},
+			});
+
+			return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
+		},
+	});
+
+	pi.registerTool({
+		name: "wait",
+		label: "wait",
+		description: "Wait for a yielded `exec` cell_id to produce more output or complete, or terminate it.",
+		exposure: "model-only",
+		defaultActive: false,
+		parameters: Type.Object({
+			cell_id: Type.String({ description: "The cell_id returned by a yielded exec call." }),
+			yield_time_ms: Type.Optional(
+				Type.Number({ description: "Optional milliseconds to wait before yielding again." }),
+			),
+			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const outcome = await engine.wait(params.cell_id, {
+				yieldTimeMs: params.yield_time_ms,
+				terminate: params.terminate,
+				signal,
+			});
+			return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
+		},
+	});
+}

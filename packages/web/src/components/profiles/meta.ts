@@ -59,6 +59,8 @@ export function modeLabel(mode: Pick<AgentModeInfo, "id" | "label">, t: typeof t
 		case "classic":
 		case "codemode":
 		case "codemode_only":
+		case "codex_vm":
+		case "ptc":
 		case "passthrough":
 			return t(`presets.labels.${mode.id}`);
 		default:
@@ -71,6 +73,8 @@ export function modeDescription(mode: Pick<AgentModeInfo, "id" | "description">,
 		case "classic":
 		case "codemode":
 		case "codemode_only":
+		case "codex_vm":
+		case "ptc":
 		case "passthrough":
 			return t(`presets.descriptions.${mode.id}`);
 		default:

@@ -150,6 +150,27 @@ const FALLBACK_TOOLS: readonly AvailableToolInfo[] = [
 		exposure: "model-only",
 		defaultActive: false,
 	},
+	{
+		name: "exec",
+		description: "Execute JavaScript or TypeScript in a persistent session VM",
+		source: "builtin",
+		exposure: "model-only",
+		defaultActive: false,
+	},
+	{
+		name: "wait",
+		description: "Wait for or terminate a yielded exec cell",
+		source: "builtin",
+		exposure: "model-only",
+		defaultActive: false,
+	},
+	{
+		name: "run_code",
+		description: "Execute TypeScript programs calling SDK-bound tools",
+		source: "builtin",
+		exposure: "model-only",
+		defaultActive: false,
+	},
 ];
 
 /** pi's session directory (bootstrap.ts points PI_CODING_AGENT_SESSION_DIR at Argon's). */

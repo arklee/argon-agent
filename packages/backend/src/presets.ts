@@ -82,7 +82,7 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 		version: 3,
 		label: "Codex style",
 		description: "OpenAI features with apply_patch and codemode-only mode by default.",
-		modeChoices: ["codemode", "codemode_only"],
+		modeChoices: ["codemode", "codemode_only", "codex_vm"],
 		defaults: {
 			mode: "codemode_only",
 			editTool: "apply_patch",

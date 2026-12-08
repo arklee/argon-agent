@@ -191,6 +191,32 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				.find((line) => line && !line.startsWith("// @options:"));
 			return { kind: "script", title, language: "javascript", source, summary: summary ?? "" };
 		}
+		case "exec": {
+			const source = stringArg(args.code);
+			if (!source?.trim()) break;
+			const summary = source
+				.split(/\r\n?|\n/)
+				.map((line) => line.trim())
+				.find(Boolean);
+			return { kind: "script", title, language: "typescript", source, summary: summary ?? "" };
+		}
+		case "run_code": {
+			const source = stringArg(args.code);
+			if (!source?.trim()) break;
+			const desc = stringArg(args.description);
+			const summary =
+				desc?.trim() ||
+				source
+					.split(/\r\n?|\n/)
+					.map((line) => line.trim())
+					.find(Boolean);
+			return { kind: "script", title, language: "typescript", source, summary: summary ?? "" };
+		}
+		case "wait": {
+			const cellId = stringArg(args.cell_id) || "";
+			const terminate = args.terminate === true;
+			return { kind: "generic", title, summary: terminate ? `terminate ${cellId}` : cellId };
+		}
 		case "subagent": {
 			const tasks = Array.isArray(args.tasks) ? args.tasks : undefined;
 			if (tasks && tasks.length > 0) {

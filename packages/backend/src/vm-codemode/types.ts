@@ -1,0 +1,83 @@
+export type VmStateMode = "stateless" | "scoped-repl";
+
+export interface VmToolBinding {
+	/** Canonical tool name dispatched to host `callTool`. */
+	name: string;
+	/** JavaScript property name exposed on `globalThis.tools`. */
+	exposed: string;
+	/** Optional description for `ALL_TOOLS`. */
+	description?: string;
+	/** Whether the tool is read-only (safe for concurrent execution under write barrier). */
+	readOnly?: boolean;
+}
+
+export interface VmToolResult {
+	/** Structured or JSON-compatible value delivered to the script. */
+	value: unknown;
+	/** Host-authored text shown when the unmodified `value` is passed directly to `inspect()` or `text()`. */
+	inspectText?: string;
+}
+
+export type VmOutputItem =
+	| { type: "text"; text: string }
+	| { type: "image"; data: string; mimeType: string; detail?: string }
+	| { type: "console"; text: string };
+
+export interface VmBindingSummary {
+	name: string;
+	kind: string;
+	summary: string;
+}
+
+export interface VmRunOptions {
+	code: string;
+	stateMode: VmStateMode;
+	stripTypes: boolean;
+	allowTopLevelReturn: boolean;
+	discardReturn: boolean;
+	errorClass: "Error" | "ToolCallError";
+	timeoutMs?: number;
+	yieldTimeMs?: number;
+	maxOutputChars?: number;
+	maxToolCalls?: number;
+	maxParallelCalls?: number;
+	enforceWriteBarrier?: boolean;
+	tools: readonly VmToolBinding[];
+	callTool: (name: string, args: unknown, signal: AbortSignal) => Promise<VmToolResult>;
+	signal?: AbortSignal;
+}
+
+export interface VmWaitOptions {
+	yieldTimeMs?: number;
+	terminate?: boolean;
+	signal?: AbortSignal;
+}
+
+export type VmFailureKind = "syntax" | "exception" | "timeout" | "abort" | "quota" | "worker-exit";
+
+export type VmRunOutcome =
+	| {
+			status: "completed";
+			value?: unknown;
+			output: VmOutputItem[];
+			outputTruncated: boolean;
+			bindings: VmBindingSummary[];
+			durationMs: number;
+	  }
+	| {
+			status: "yielded";
+			cellId: string;
+			output: VmOutputItem[];
+			outputTruncated: boolean;
+			durationMs: number;
+	  }
+	| {
+			status: "failed";
+			kind: VmFailureKind;
+			error: string;
+			output: VmOutputItem[];
+			outputTruncated: boolean;
+			bindings: VmBindingSummary[];
+			stateReset: boolean;
+			durationMs: number;
+	  };

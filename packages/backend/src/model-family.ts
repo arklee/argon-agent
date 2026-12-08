@@ -7,6 +7,7 @@ export function activeToolNames(
 		shellTool?: string;
 		registered: string[];
 		requiredTools?: readonly string[];
+		modeManagedTools?: readonly string[];
 		include?: readonly string[];
 		exclude?: readonly string[];
 		previousAdded?: readonly string[];
@@ -17,6 +18,7 @@ export function activeToolNames(
 	const include = new Set(options.include ?? []);
 	const exclude = new Set(options.exclude ?? []);
 	const required = new Set(options.requiredTools ?? []);
+	const modeManaged = new Set(options.modeManagedTools ?? ["exec", "wait", "run_code"]);
 	if (options.codemode) required.add("codemode");
 
 	const active = new Set(current);
@@ -25,6 +27,7 @@ export function activeToolNames(
 	for (const name of options.previousRemoved ?? []) if (registered.has(name)) active.add(name);
 	for (const name of options.previousAdded ?? []) active.delete(name);
 
+	for (const name of modeManaged) if (!required.has(name)) active.delete(name);
 	if (options.codemode) active.add("codemode");
 	else active.delete("codemode");
 	for (const name of required) if (registered.has(name)) active.add(name);

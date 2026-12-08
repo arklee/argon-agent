@@ -1,0 +1,102 @@
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { READ_ONLY_TOOLS } from "../../permissions.ts";
+import type { VmEngine } from "../engine.ts";
+import { formatToolSdkDeclarations, sanitizeJsIdentifier } from "../sdk-declarations.ts";
+import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
+import type { VmToolBinding } from "../types.ts";
+
+const PTC_SELF_TOOLS = new Set(["exec", "wait", "run_code", "codemode"]);
+
+const PTC_INSTRUCTIONS = [
+	"## Writing code for run_code",
+	"",
+	"`run_code` executes erasable TypeScript in a persistent `scoped-repl` Node VM (top-level `const`, `let`, `var`, `function`, and `class` bindings persist across calls and may be re-declared; top-level `return` is not allowed).",
+	"The declarations below are SDK bindings for this program. Only `run_code` may be called directly.",
+	"",
+	"Inside the program:",
+	"- Call tools as `await tools.name(args)`. Tool arguments must be lossless JSON.",
+	"- A failed tool call rejects with `ToolCallError` (`err.toolName`, `err.message`) — `try/catch` it to handle and continue.",
+	"- Independent read-only calls may overlap under `Promise.all`; mutating calls run serially as barriers.",
+	"- Show selected values and images with `inspect(...values)`; return values are discarded.",
+	"- Passing an unmodified tool result directly to `inspect(result)` displays the tool's formatted text output; inspect `{ ...result }` or a field to view raw structure.",
+].join("\n");
+
+function isReadOnlyTool(tool: AgentTool): boolean {
+	if (READ_ONLY_TOOLS.has(tool.name)) return true;
+	const annotations = (tool as { annotations?: { readOnlyHint?: boolean } }).annotations;
+	return annotations?.readOnlyHint === true;
+}
+
+export function buildPtcDescription(loadout: ToolLoadout): string {
+	const callable = loadout.callable.filter((t) => !PTC_SELF_TOOLS.has(t.name));
+	const sdk = formatToolSdkDeclarations(callable, (name) => loadout.getNamespace(name));
+	return `${PTC_INSTRUCTIONS}\n\n${sdk}`;
+}
+
+export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
+	pi.registerTool({
+		name: "run_code",
+		label: "run_code",
+		description: PTC_INSTRUCTIONS,
+		exposure: "model-only",
+		defaultActive: false,
+		reachesTools: () => "all",
+		parameters: Type.Object({
+			code: Type.String({ description: "Erasable TypeScript program body (no top-level return)." }),
+			description: Type.String({ description: "Short summary of what the program does." }),
+			timeout_ms: Type.Optional(
+				Type.Number({ description: "Optional timeout in milliseconds (default 120000, max 600000)." }),
+			),
+		}),
+		prepareLoadout(loadout) {
+			const hiddenDeclarations = loadout.declared.map((t) => t.name).filter((name) => name !== "run_code");
+			return {
+				hiddenDeclarations,
+				descriptions: {
+					run_code: buildPtcDescription(loadout),
+				},
+			};
+		},
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 120_000, 1_000), 600_000);
+			const maxToolCalls = Math.max(32, Math.floor((timeoutMs / 60_000) * 1024));
+			const bindings: VmToolBinding[] = ctx.tools
+				.filter((t) => !PTC_SELF_TOOLS.has(t.name))
+				.map((t) => ({
+					name: t.name,
+					exposed: sanitizeJsIdentifier(t.name),
+					description: t.description,
+					readOnly: isReadOnlyTool(t),
+				}));
+
+			const outcome = await engine.run({
+				code: params.code,
+				stateMode: "scoped-repl",
+				stripTypes: true,
+				allowTopLevelReturn: false,
+				discardReturn: true,
+				errorClass: "ToolCallError",
+				timeoutMs,
+				maxOutputChars: 64_000,
+				maxToolCalls,
+				maxParallelCalls: 10,
+				enforceWriteBarrier: true,
+				tools: bindings,
+				signal,
+				async callTool(name, args, callSignal) {
+					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });
+					const extracted = extractToolResult(res);
+					if (!extracted.ok) throw new Error(extracted.error);
+					return extracted.result;
+				},
+			});
+
+			return formatOutcomeToAgentToolResult(outcome, {
+				includeBindings: false,
+				emptyText: "(no inspect() output emitted)",
+			});
+		},
+	});
+}

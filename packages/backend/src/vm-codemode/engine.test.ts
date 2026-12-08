@@ -1,0 +1,204 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { VmEngine } from "./engine.ts";
+
+describe("VmEngine", () => {
+	const engines: VmEngine[] = [];
+	const createEngine = () => {
+		const e = new VmEngine();
+		engines.push(e);
+		return e;
+	};
+
+	afterEach(async () => {
+		await Promise.all(engines.splice(0).map((e) => e.dispose()));
+	});
+
+	it("persists scoped-repl bindings, allows re-declaration, and resets cleanly", async () => {
+		const engine = createEngine();
+		const r1 = await engine.run({
+			code: "const x: number = 10; let count = 1; function inc(n: number) { return n + x; }",
+			stateMode: "scoped-repl",
+			stripTypes: true,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "ToolCallError",
+			tools: [],
+			callTool: async () => ({ value: null }),
+		});
+		expect(r1.status).toBe("completed");
+		if (r1.status === "completed") {
+			expect(r1.bindings.map((b) => b.name).sort()).toEqual(["count", "inc", "x"]);
+		}
+
+		// Re-declare const x, mutate count, and call previously defined inc
+		const r2 = await engine.run({
+			code: "const x = 100; count += inc(5); inspect(x, count);",
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "ToolCallError",
+			tools: [],
+			callTool: async () => ({ value: null }),
+		});
+		expect(r2.status).toBe("completed");
+		if (r2.status === "completed") {
+			expect(r2.output).toEqual([{ type: "text", text: "100 16" }]);
+		}
+
+		await engine.reset();
+		expect(engine.bindings).toEqual([]);
+	});
+
+	it("retains earlier declarations when a later statement throws", async () => {
+		const engine = createEngine();
+		const r1 = await engine.run({
+			code: "const saved = 42; throw new Error('boom');",
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "Error",
+			tools: [],
+			callTool: async () => ({ value: null }),
+		});
+		expect(r1.status).toBe("failed");
+		if (r1.status === "failed") {
+			expect(r1.stateReset).toBe(false);
+		}
+
+		const r2 = await engine.run({
+			code: "inspect(saved);",
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "Error",
+			tools: [],
+			callTool: async () => ({ value: null }),
+		});
+		expect(r2.status).toBe("completed");
+		if (r2.status === "completed") {
+			expect(r2.output).toEqual([{ type: "text", text: "42" }]);
+		}
+	});
+
+	it("supports ToolCallError and direct-inspection text for unmodified tool results", async () => {
+		const engine = createEngine();
+		const r = await engine.run({
+			code: `
+				const res = await tools.read({ path: "a.txt" });
+				inspect(res);
+				inspect({ ...res });
+				try {
+					await tools.failTool({});
+				} catch (e) {
+					inspect(e instanceof ToolCallError, e.toolName, e.message);
+				}
+			`,
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "ToolCallError",
+			tools: [
+				{ name: "read", exposed: "read", readOnly: true },
+				{ name: "failTool", exposed: "failTool", readOnly: true },
+			],
+			callTool: async (name) => {
+				if (name === "read") {
+					return { value: { lines: ["hello"] }, inspectText: "1: hello" };
+				}
+				throw new Error("permission denied");
+			},
+		});
+		expect(r.status).toBe("completed");
+		if (r.status === "completed") {
+			expect(r.output[0]).toEqual({ type: "text", text: "1: hello" });
+			expect(r.output[1]).toEqual({ type: "text", text: JSON.stringify({ lines: ["hello"] }, null, 2) });
+			expect(r.output[2]).toEqual({ type: "text", text: "true failTool permission denied" });
+		}
+	});
+
+	it("supports yield and wait resume / terminate", async () => {
+		const engine = createEngine();
+		const r1 = await engine.run({
+			code: `
+				await tools.slow({});
+				text("finished");
+				return 123;
+			`,
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: true,
+			discardReturn: false,
+			errorClass: "Error",
+			yieldTimeMs: 20,
+			tools: [{ name: "slow", exposed: "slow" }],
+			callTool: async () => {
+				await new Promise((res) => setTimeout(res, 80));
+				return { value: "ok" };
+			},
+		});
+		expect(r1.status).toBe("yielded");
+		if (r1.status === "yielded") {
+			const r2 = await engine.wait(r1.cellId, { yieldTimeMs: 2000 });
+			expect(r2.status).toBe("completed");
+			if (r2.status === "completed") {
+				expect(r2.value).toBe(123);
+				expect(r2.output).toEqual([{ type: "text", text: "finished" }]);
+			}
+		}
+	});
+
+	it("terminates infinite loops on timeout and enforces tool call quota & write barrier", async () => {
+		const engine = createEngine();
+		const timeoutRes = await engine.run({
+			code: "while (true) {}",
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "ToolCallError",
+			timeoutMs: 80,
+			tools: [],
+			callTool: async () => ({ value: null }),
+		});
+		expect(timeoutRes.status).toBe("failed");
+		if (timeoutRes.status === "failed") {
+			expect(timeoutRes.kind).toBe("timeout");
+			expect(timeoutRes.stateReset).toBe(true);
+		}
+
+		const order: string[] = [];
+		const quotaRes = await engine.run({
+			code: `
+				await Promise.all([tools.write({}), tools.read({}), tools.read({})]);
+				await tools.read({});
+			`,
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "ToolCallError",
+			maxToolCalls: 3,
+			enforceWriteBarrier: true,
+			tools: [
+				{ name: "write", exposed: "write", readOnly: false },
+				{ name: "read", exposed: "read", readOnly: true },
+			],
+			callTool: async (name) => {
+				order.push(`start:${name}`);
+				await new Promise((r) => setTimeout(r, 15));
+				order.push(`end:${name}`);
+				return { value: name };
+			},
+		});
+		expect(quotaRes.status).toBe("failed");
+		if (quotaRes.status === "failed") {
+			expect(quotaRes.kind).toBe("quota");
+		}
+		// Write barrier: write must finish before reads start
+		expect(order.slice(0, 2)).toEqual(["start:write", "end:write"]);
+	});
+});

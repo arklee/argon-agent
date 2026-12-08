@@ -1,0 +1,158 @@
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { ToolNamespace } from "@earendil-works/pi-coding-agent";
+
+const NON_IDENT = /[^A-Za-z0-9_$]/g;
+
+/** Convert any tool or namespace name into a valid JavaScript identifier. */
+export function sanitizeJsIdentifier(name: string): string {
+	const cleaned = name.replace(NON_IDENT, "_");
+	return /^[A-Za-z_$]/.test(cleaned) ? cleaned : `_${cleaned}`;
+}
+
+/** Convert a JSON Schema / TypeBox parameter schema into a concise TypeScript type string. */
+export function jsonSchemaToTs(schema: unknown, indent = 0): string {
+	if (!schema || typeof schema !== "object") return "unknown";
+	const s = schema as Record<string, unknown>;
+
+	if (Array.isArray(s.enum) && s.enum.length > 0) {
+		return s.enum.map((v) => JSON.stringify(v)).join(" | ");
+	}
+	if ("const" in s && s.const !== undefined) {
+		return JSON.stringify(s.const);
+	}
+	const union = Array.isArray(s.anyOf) ? s.anyOf : Array.isArray(s.oneOf) ? s.oneOf : undefined;
+	if (union && union.length > 0) {
+		return union.map((item) => jsonSchemaToTs(item, indent)).join(" | ");
+	}
+
+	const type = s.type;
+	if (type === "string") return "string";
+	if (type === "number" || type === "integer") return "number";
+	if (type === "boolean") return "boolean";
+	if (type === "null") return "null";
+	if (type === "array") {
+		const itemTs = s.items ? jsonSchemaToTs(s.items, indent) : "unknown";
+		return itemTs.includes("|") ? `(${itemTs})[]` : `${itemTs}[]`;
+	}
+	if (type === "object" || (s.properties && typeof s.properties === "object")) {
+		const props = (s.properties ?? {}) as Record<string, unknown>;
+		const required = new Set(
+			Array.isArray(s.required) ? s.required.filter((k): k is string => typeof k === "string") : [],
+		);
+		const entries = Object.entries(props);
+		if (entries.length === 0) return "Record<string, unknown>";
+		const pad = "  ".repeat(indent + 1);
+		const closePad = "  ".repeat(indent);
+		const lines = entries.map(([key, propSchema]) => {
+			const safeKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key);
+			const opt = required.has(key) ? "" : "?";
+			const desc =
+				propSchema &&
+				typeof propSchema === "object" &&
+				typeof (propSchema as { description?: unknown }).description === "string"
+					? ` // ${String((propSchema as { description: string }).description)
+							.replace(/\s+/g, " ")
+							.trim()
+							.slice(0, 100)}`
+					: "";
+			return `${pad}${safeKey}${opt}: ${jsonSchemaToTs(propSchema, indent + 1)};${desc}`;
+		});
+		return `{\n${lines.join("\n")}\n${closePad}}`;
+	}
+	if (Array.isArray(type)) {
+		return type.map((t) => jsonSchemaToTs({ type: t }, indent)).join(" | ");
+	}
+	return "unknown";
+}
+
+function oneLine(text: string | undefined, max = 140): string {
+	if (!text) return "";
+	return text.replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/**
+ * Generate deterministic TypeScript SDK declarations for DeepSeek-style PTC mode.
+ * Tools are grouped by namespace (e.g. MCP server) for readability and KV-cache stability.
+ */
+export function formatToolSdkDeclarations(
+	tools: readonly AgentTool[],
+	getNamespace: (name: string) => ToolNamespace | undefined,
+): string {
+	const sorted = [...tools].sort((a, b) => a.name.localeCompare(b.name));
+	const groups = new Map<string, { ns?: ToolNamespace; items: AgentTool[] }>();
+
+	for (const tool of sorted) {
+		const ns = getNamespace(tool.name);
+		const groupKey = ns?.name ?? "";
+		let group = groups.get(groupKey);
+		if (!group) {
+			group = { ns, items: [] };
+			groups.set(groupKey, group);
+		}
+		group.items.push(tool);
+	}
+
+	const lines: string[] = ["```ts", "declare const tools: {"];
+	for (const [groupKey, group] of groups) {
+		if (groupKey) {
+			const nsDesc = oneLine(group.ns?.description);
+			lines.push(`  // Namespace: ${groupKey}${nsDesc ? ` — ${nsDesc}` : ""}`);
+		}
+		for (const tool of group.items) {
+			const ident = sanitizeJsIdentifier(tool.name);
+			const desc = oneLine(tool.description);
+			if (desc) lines.push(`  /** ${desc} */`);
+			const paramsTs = jsonSchemaToTs(tool.parameters, 1);
+			const returnTs = tool.outputSchema ? jsonSchemaToTs(tool.outputSchema, 1) : "unknown";
+			lines.push(`  ${ident}(args: ${paramsTs}): Promise<${returnTs}>;`);
+		}
+	}
+	lines.push("};", "```");
+	return lines.join("\n");
+}
+
+/**
+ * Compact Codex-style tool summary where built-in/regular tools show concise signatures
+ * and each `mcp__<server>` namespace is collapsed into a single `tools.mcp__<server>(req?)` binding.
+ */
+export function formatCodexToolSummary(
+	tools: readonly AgentTool[],
+	getNamespace: (name: string) => ToolNamespace | undefined,
+): string {
+	const regular: AgentTool[] = [];
+	const mcpServers = new Map<string, { description?: string; count: number }>();
+
+	for (const tool of [...tools].sort((a, b) => a.name.localeCompare(b.name))) {
+		const ns = getNamespace(tool.name);
+		const mcpName = ns?.name.startsWith("mcp__")
+			? ns.name
+			: tool.name.startsWith("mcp__")
+				? tool.name.split("__").slice(0, 2).join("__")
+				: undefined;
+		if (mcpName) {
+			const entry = mcpServers.get(mcpName) ?? { description: ns?.description, count: 0 };
+			entry.count += 1;
+			mcpServers.set(mcpName, entry);
+		} else {
+			regular.push(tool);
+		}
+	}
+
+	const lines: string[] = ["```ts", "declare const tools: {"];
+	for (const tool of regular) {
+		const ident = sanitizeJsIdentifier(tool.name);
+		const desc = oneLine(tool.description, 100);
+		if (desc) lines.push(`  /** ${desc} */`);
+		lines.push(`  ${ident}(args: ${jsonSchemaToTs(tool.parameters, 1)}): Promise<unknown>;`);
+	}
+	for (const [server, info] of mcpServers) {
+		const ident = sanitizeJsIdentifier(server);
+		const desc = oneLine(info.description, 80);
+		lines.push(
+			`  /** MCP server (${info.count} tools${desc ? ` — ${desc}` : ""}). Call () to list, ({ tool }) for schema, ({ tool, args }) to invoke. */`,
+		);
+		lines.push(`  ${ident}(req?: { tool?: string; args?: Record<string, unknown> }): Promise<unknown>;`);
+	}
+	lines.push("};", "```");
+	return lines.join("\n");
+}

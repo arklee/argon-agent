@@ -478,6 +478,7 @@ export class ManagedSession {
 						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
 						(id) => self?.featureState[id] ?? false,
+						() => (self?.appliedConfig ?? initialConfig).mode,
 					).filter((ext) => {
 						if (ext.name === "todo") return false;
 						if (ext.name === "mcp") return subagentConfig.enableMcp;
@@ -488,6 +489,7 @@ export class ManagedSession {
 						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
 						(id) => self?.featureState[id] ?? false,
+						() => (self?.appliedConfig ?? initialConfig).mode,
 					);
 
 			subagentDeps = deps.sessionHost?.spawnSubagent
@@ -730,9 +732,11 @@ export class ManagedSession {
 					for (const name of EDIT_TOOLS) allowed.delete(name);
 					for (const name of managed.resolvedEditTools) allowed.add(name);
 				}
-				// Preserve codemode when the session uses codemode / codemode_only so pi's
-				// prepareCodemodeLoadout exposes only the allowlisted tools to scripts.
+				// Preserve codemode and VM codemode entry tools when the session uses them so
+				// prepareLoadout exposes only the allowlisted tools to scripts.
 				if (initialConfig.codemodeMode !== undefined) allowed.add("codemode");
+				const activeModeInfo = managed.modeRegistry.get(initialConfig.mode);
+				for (const req of activeModeInfo?.requiredTools ?? []) allowed.add(req);
 				managed.session.setActiveToolsByName(
 					managed.session
 						.getAllTools()
@@ -2228,6 +2232,9 @@ export class ManagedSession {
 			"url_context",
 			"codex_imagegen",
 			"codemode",
+			"exec",
+			"wait",
+			"run_code",
 		]);
 		const sourceInfo = this.session.getAllTools().find((tool) => tool.name === name)?.sourceInfo;
 		const overridden =
