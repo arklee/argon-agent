@@ -18,6 +18,7 @@ import {
 } from "@/components/profiles/meta";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { useSlots } from "@/slots/registry";
 
 /** Small segmented control used by profile choices and three-state overrides. */
 export function Segmented<T extends string>({
@@ -210,6 +211,18 @@ export function WorkModeFields({
 }
 
 /** Three-state feature overrides. `only` limits and orders the rows (e.g. the headline core features). */
+/** Each model feature comes from the built-in extension of the same name (`subagents` from `builtin:subagent`). */
+function featureExtension(id: string): string {
+	return `builtin:${id === "subagents" ? "subagent" : id}`;
+}
+
+/** Hides features whose extension is turned off globally (e.g. plan-mode, off by default); unknown counts as on. */
+function useEnabledFeatures(features: readonly ModelFeatureInfo[]): readonly ModelFeatureInfo[] {
+	const globalExtensions = useSlots((s) => s.globalExtensions);
+	if (!globalExtensions) return features;
+	return features.filter((f) => globalExtensions.find((x) => x.id === featureExtension(f.id))?.enabled !== false);
+}
+
 export function FeatureToggles({
 	draft,
 	onChange,
@@ -226,9 +239,10 @@ export function FeatureToggles({
 	compact?: boolean;
 }) {
 	const { t } = useTranslation();
+	const enabled = useEnabledFeatures(features);
 	const list = only
-		? only.map((id) => features.find((f) => f.id === id)).filter((f): f is ModelFeatureInfo => Boolean(f))
-		: features;
+		? only.map((id) => enabled.find((f) => f.id === id)).filter((f): f is ModelFeatureInfo => Boolean(f))
+		: enabled;
 	if (list.length === 0) return null;
 	return (
 		<div className="divide-y rounded-md border">
@@ -349,11 +363,12 @@ export function KeyFeatureSwitches({
 	withAsk?: boolean;
 }) {
 	const { t } = useTranslation();
+	const enabled = useEnabledFeatures(features);
 	const rows = KEY_FEATURES.filter((row) => withAsk || row.id !== "ask")
 		.map((row) => ({
 			...row,
 			members: row.features
-				.map((id) => features.find((f) => f.id === id))
+				.map((id) => enabled.find((f) => f.id === id))
 				.filter((f): f is ModelFeatureInfo => Boolean(f) && !(ownsTools && f?.kind === "replacement")),
 		}))
 		.filter((row) => row.members.length > 0);

@@ -86,7 +86,7 @@
 - [x] 在 GUI 中展示扩展加载诊断（diagnostics）和扩展错误：`SessionState.diagnostics`，顶栏警告图标显示数量，弹层列出来源、信息和路径
 - [x] 更丰富地渲染扩展 widget：`SessionState.widgets` 记录 key、行和位置（输入框上方或下方），组件型 widget 由 backend 以 100 列无头渲染成文本（剥离 ANSI，`requestRender` 时重绘）；`setWorkingMessage` 替换“正在处理”提示
 - [x] pi 原生资源管理（设置 → 技能与资源）：支持全局（`$ARGON_HOME/agent`）与项目（`<cwd>`）作用域下 `AGENTS.md` / `CLAUDE.md` 上下文文件链查看、创建、编辑与删除（上级目录只读），Skills（含 `.agents/skills` 与扩展包来源）和 Prompt Templates 的新建、编辑、启停（写 pi `settings.json`）与删除，变更后自动重载受影响会话并支持按后端 `resources.manage` 能力协商降级
-- [x] 借鉴 oh-my-pi 的六个内置扩展（bash-interceptor、edit-guard、edit-fuzzy、read-enhance、read-supersede、turn-recovery），连同 plan-mode 默认关闭、需在扩展页手动开启；拦截/改写参数的扩展排在权限审批之前。见 [oh-my-pi 对比](oh-my-pi-comparison.md) 第 5 节
+- [x] 借鉴 oh-my-pi 的六个内置扩展（bash-interceptor、edit-guard、edit-fuzzy、read-enhance、read-supersede、turn-recovery），连同 plan-mode 默认关闭、需在扩展页手动开启；拦截/改写参数的扩展排在权限审批之前。Profile / 引导里的功能开关在对应内置扩展全局关闭时隐藏。见 [oh-my-pi 对比](oh-my-pi-comparison.md) 第 5 节
 
 ### 质量
 
