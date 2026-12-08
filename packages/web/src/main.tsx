@@ -15,17 +15,6 @@ if (windowChrome === "darwin" || windowChrome === "win32" || windowChrome === "l
 const platform =
 	(navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;
 if (/mac/i.test(platform)) document.documentElement.dataset.platform = "mac";
-// The native material shows through only while the window is focused; unfocused, the sidebar is solid again.
-if (new URLSearchParams(window.location.search).get("windowMaterial") === "1") {
-	const root = document.documentElement;
-	const sync = () => {
-		if (document.hasFocus()) root.dataset.windowMaterial = "";
-		else delete root.dataset.windowMaterial;
-	};
-	window.addEventListener("focus", sync);
-	window.addEventListener("blur", sync);
-	sync();
-}
 
 applyFonts();
 initTheme();

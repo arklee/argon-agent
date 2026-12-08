@@ -32,19 +32,24 @@ import { cn } from "@/lib/utils";
 
 function SchemeSwatch({ scheme }: { scheme: ColorScheme }) {
 	const [bg, sidebar, primary, fg] = scheme.preview;
-	const border = scheme.tokens?.border ?? (scheme.polarity === "dark" ? "#333333" : "#e5e5e5");
+	const border = scheme.tokens?.border ?? (scheme.polarity === "dark" ? "#ffffff17" : "#e5e5e5");
+	const card = scheme.tokens?.card ?? bg;
+	const accent = scheme.tokens?.ring ?? primary;
 	return (
 		<div className="flex h-11 w-full overflow-hidden rounded-md border" style={{ borderColor: border }}>
 			<div className="flex w-1/4 flex-col gap-1 p-1.5" style={{ backgroundColor: sidebar }}>
-				<span className="h-1 w-full rounded-full opacity-35" style={{ backgroundColor: fg }} />
+				<span className="h-1 w-full rounded-full opacity-40" style={{ backgroundColor: fg }} />
 				<span className="h-1 w-3/4 rounded-full opacity-20" style={{ backgroundColor: fg }} />
+				<span className="mt-auto h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
 			</div>
 			<div className="flex flex-1 flex-col justify-between p-1.5" style={{ backgroundColor: bg }}>
-				<div className="flex flex-col gap-1">
-					<span className="h-1 w-3/4 rounded-full opacity-80" style={{ backgroundColor: fg }} />
-					<span className="h-1 w-1/2 rounded-full opacity-35" style={{ backgroundColor: fg }} />
+				<div className="rounded px-1.5 py-1" style={{ backgroundColor: card }}>
+					<div className="flex flex-col gap-1">
+						<span className="h-1 w-3/4 rounded-full opacity-80" style={{ backgroundColor: fg }} />
+						<span className="h-1 w-1/2 rounded-full opacity-35" style={{ backgroundColor: fg }} />
+					</div>
 				</div>
-				<span className="h-2 w-5 self-end rounded-full" style={{ backgroundColor: primary }} />
+				<span className="h-2 w-6 self-end rounded-full" style={{ backgroundColor: primary }} />
 			</div>
 		</div>
 	);

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { homedir, release } from "node:os";
+import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type {
@@ -473,9 +473,6 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 app.on("second-instance", () => focusWindow());
 const integratedChrome = process.platform === "darwin" || process.platform === "win32";
-// Translucent sidebar: macOS vibrancy, Windows 11 22H2+ (build 22621) Mica. The renderer keeps the chat pane opaque.
-const windowMaterial =
-	process.platform === "darwin" || (process.platform === "win32" && Number(release().split(".")[2] ?? 0) >= 22621);
 const overlayColors = () => ({
 	color: "#00000000",
 	symbolColor: nativeTheme.shouldUseDarkColors ? "#eeeeee" : "#202020",
@@ -552,14 +549,6 @@ async function loadWindowNow(): Promise<void> {
 			...(process.platform === "linux"
 				? { frame: linuxPreferences.systemTitleBar ?? true, autoHideMenuBar: true }
 				: {}),
-			...(windowMaterial
-				? {
-						backgroundColor: "#00000000",
-						...(process.platform === "darwin"
-							? { vibrancy: "sidebar" as const, visualEffectState: "followWindow" as const }
-							: { backgroundMaterial: "mica" as const }),
-					}
-				: {}),
 			...bounds,
 			minWidth: Math.min(760, bounds.width),
 			minHeight: Math.min(540, bounds.height),
@@ -625,7 +614,6 @@ async function loadWindowNow(): Promise<void> {
 	const url = new URL(rendererUrl ?? `${origin}/index.html`);
 	if (integratedChrome || (process.platform === "linux" && !(linuxPreferences.systemTitleBar ?? true)))
 		url.searchParams.set("windowChrome", process.platform);
-	if (windowMaterial) url.searchParams.set("windowMaterial", "1");
 	// Changing only the fragment can be a same-document navigation. A remote id in the
 	// query ensures switching discards all renderer state, including service → embedded.
 	if (activeId !== "local") url.searchParams.set("connection", activeId);

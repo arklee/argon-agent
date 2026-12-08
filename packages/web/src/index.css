@@ -132,15 +132,21 @@
 
 /* Defaults until lib/fonts.ts applies the saved preferences. */
 :root {
-	--ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+	--ui-font:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+		"Helvetica Neue", Helvetica, Arial, sans-serif;
 	--content-font: var(--ui-font);
-	--code-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--code-font:
+		"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei",
+		ui-monospace, monospace;
 	--ui-font-size: 13px;
-	--content-font-size: 13px;
-	--code-font-size: 12.5px;
+	--content-font-size: 14px;
+	--code-font-size: 13px;
 }
 body {
 	font-size: var(--ui-font-size);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 	/* App chrome is not selectable, as in native apps; content areas opt back in below or with `select-text`. */
 	user-select: none;
 	-webkit-user-select: none;
@@ -157,7 +163,7 @@ body {
 .argon-chat {
 	font-family: var(--content-font);
 	font-size: var(--content-font-size);
-	line-height: 1.72;
+	line-height: 1.65;
 	-webkit-font-smoothing: antialiased;
 }
 .argon-chat :is(code, pre, kbd, samp) {
@@ -501,34 +507,6 @@ body {
 }
 :root:is([data-window-chrome="win32"], [data-window-chrome="linux"]) .window-offline-banner {
 	padding-right: var(--window-controls-space);
-}
-
-/*
- * Native window material (macOS vibrancy, Windows 11 Mica) shows through wherever the page is
- * transparent. Only the app shell opts in: the sidebar tints it, the chat pane stays opaque,
- * and every other screen (setup, errors) keeps the normal page background.
- *
- * Only the neutral default schemes go translucent. The material picks up the wallpaper's hue
- * (strongly so in dark mode), which clashes with any scheme that has a hue of its own, so
- * those keep an opaque sidebar in their own color.
- */
-:root[data-window-material] body:has(.window-sidebar) {
-	background: transparent;
-}
-:root[data-window-material]:not([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
-	background-color: var(--sidebar);
-}
-:root[data-window-material]:is([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
-	background-color: color-mix(in oklch, var(--sidebar) 85%, transparent);
-	--sidebar-accent: oklch(0 0 0 / 8%);
-	--sidebar-border: oklch(0 0 0 / 8%);
-}
-:root.dark[data-window-material]:is([data-scheme="default-light"], [data-scheme="default-dark"]) .window-sidebar {
-	--sidebar-accent: oklch(1 0 0 / 9%);
-	--sidebar-border: oklch(1 0 0 / 8%);
-}
-:root[data-window-material] .window-workspace {
-	background: var(--background);
 }
 
 /* Keep content at its expanded width while the outer panel slides shut. */

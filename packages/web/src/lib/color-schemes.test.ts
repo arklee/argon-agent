@@ -83,7 +83,7 @@ describe("derived scheme tokens", () => {
 		for (const { id, polarity, tokens } of themed) {
 			const t = tokens!;
 			for (const surface of [t.background, t.card, t.muted, t.sidebar, t.sidebarAccent]) {
-				expect(hexToOklch(surface).c, `${id} surface chroma`).toBeLessThanOrEqual(0.025);
+				expect(hexToOklch(surface).c, `${id} surface chroma`).toBeLessThanOrEqual(0.03);
 			}
 			const bg = hexToOklch(t.background).l;
 			const mutedL = hexToOklch(t.muted).l;

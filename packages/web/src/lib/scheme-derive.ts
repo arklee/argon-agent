@@ -5,14 +5,14 @@ import type { SchemePolarity, SchemeTokens } from "./color-schemes";
  *
  * Editor palettes are made for syntax highlighting, not app chrome. Used as-is they paint every
  * surface in a saturated hue and make buttons, selections and focus rings loud. The derivation
- * keeps a scheme's identity (its background hue, its accent hue) but follows the same surface
- * ladder as the neutral default schemes in index.css:
+ * keeps a scheme's identity (its background hue, its accent hue) while tuning polarity
+ * differently:
  *
- * - surfaces keep the background hue with chroma capped low, separated by lightness steps;
- * - primary is a near-neutral ink lightly tinted with the accent hue (it fills buttons and also
- *   marks selections and links, so it has to read like the default's near-black / near-white);
- * - the full-strength accent only goes to focus rings and the sidebar's primary;
- * - text contrast is enforced: foreground ≥ 10:1, muted text ≥ 4.5:1 on every surface it sits on.
+ * - dark schemes use a deep base (around L = 0.14–0.175) with a subtly recessed sidebar,
+ *   translucent borders, and a primary tinted with the scheme's accent hue;
+ * - light schemes keep calm low-chroma surfaces separated by lightness steps and a crisp
+ *   accent-tinted ink primary;
+ * - text contrast is enforced: foreground >= 10:1, muted text >= 4.5:1 on every surface it sits on.
  */
 export interface SchemeSeed {
 	polarity: SchemePolarity;
@@ -33,7 +33,7 @@ export interface Oklch {
 }
 
 // ---------------------------------------------------------------------------
-// Color math (sRGB hex ↔ OKLCH), enough for derivation; no dependency needed.
+// Color math (sRGB hex <-> OKLCH), enough for derivation; no dependency needed.
 // ---------------------------------------------------------------------------
 
 function parseHex(hex: string): [number, number, number] {
@@ -81,7 +81,7 @@ function oklchToLinear({ l: L, c, h }: Oklch): [number, number, number] {
 
 const inGamut = (rgb: number[]) => rgb.every((v) => v >= -1e-4 && v <= 1 + 1e-4);
 
-/** OKLCH → hex, reducing chroma until the color fits in sRGB (keeps lightness and hue). */
+/** OKLCH -> hex, reducing chroma until the color fits in sRGB (keeps lightness and hue). */
 export function oklchToHex(color: Oklch): string {
 	const l = Math.min(1, Math.max(0, color.l));
 	let lo = 0;
@@ -142,9 +142,9 @@ function enforceContrast(
 	return make(l);
 }
 
-/** Lightness steps relative to the background, matching the default schemes in index.css. */
+/** Lightness steps relative to the background. */
 const LADDER = {
-	dark: { card: 0.042, muted: 0.075, sidebar: 0.03, sidebarAccent: 0.095, border: 0.082, input: 0.11 },
+	dark: { card: 0.036, muted: 0.068, sidebar: -0.016, sidebarAccent: 0.052, border: 0.08, input: 0.105 },
 	light: { card: 0.022, muted: -0.03, sidebar: -0.03, sidebarAccent: -0.08, border: -0.062, input: -0.062 },
 } as const;
 
@@ -154,9 +154,9 @@ export function deriveSchemeTokens(seed: SchemeSeed): SchemeTokens {
 	const fgSeed = hexToOklch(seed.foreground);
 	const accentSeed = hexToOklch(seed.accent);
 	const hue = bgSeed.h;
-	// Surfaces keep their hue but stay calm; a near-gray seed stays near-gray.
-	const surfaceC = Math.min(bgSeed.c, dark ? 0.022 : 0.016);
-	const bgL = dark ? clamp(bgSeed.l, 0.17, 0.31) : clamp(bgSeed.l, 0.965, 0.995);
+	// Surfaces keep their hue; dark mode allows slightly richer surface warmth/coolness while staying calm.
+	const surfaceC = Math.min(bgSeed.c, dark ? 0.028 : 0.016);
+	const bgL = dark ? clamp(bgSeed.l, 0.14, 0.185) : clamp(bgSeed.l, 0.965, 0.995);
 	const surface = (dl: number, cScale = 1) => oklchToHex({ l: bgL + dl, c: surfaceC * cScale, h: hue });
 
 	const steps = dark ? LADDER.dark : LADDER.light;
@@ -165,29 +165,29 @@ export function deriveSchemeTokens(seed: SchemeSeed): SchemeTokens {
 	const muted = surface(steps.muted);
 	const sidebar = surface(steps.sidebar);
 	const sidebarAccent = surface(steps.sidebarAccent);
-	const border = surface(steps.border, 0.8);
-	const input = surface(steps.input, 0.8);
+	const border = dark ? `oklch(0.95 0.01 ${hue.toFixed(1)} / 9%)` : surface(steps.border, 0.8);
+	const input = dark ? `oklch(0.95 0.012 ${hue.toFixed(1)} / 13%)` : surface(steps.input, 0.8);
 
-	const inkC = Math.min(fgSeed.c, 0.018);
+	const inkC = Math.min(fgSeed.c, 0.02);
 	const inkHue = fgSeed.c > 0.01 ? fgSeed.h : hue;
 	const ink = (l: number) => oklchToHex({ l, c: inkC, h: inkHue });
 	const textSurfaces = [background, card, sidebar];
-	const fgStart = dark ? clamp(fgSeed.l, 0.9, 0.96) : clamp(fgSeed.l, 0.16, 0.26);
+	const fgStart = dark ? clamp(fgSeed.l, 0.91, 0.96) : clamp(fgSeed.l, 0.16, 0.26);
 	const foreground = enforceContrast(fgStart, dark ? 1 : -1, ink, textSurfaces, 10);
 
 	const fgL = hexToOklch(foreground).l;
-	const mutedStart = dark ? bgL + (fgL - bgL) * 0.69 : bgL - (bgL - fgL) * 0.52;
+	const mutedStart = dark ? bgL + (fgL - bgL) * 0.68 : bgL - (bgL - fgL) * 0.52;
 	const mutedForeground = enforceContrast(mutedStart, dark ? 1 : -1, ink, [...textSurfaces, muted], 4.5);
 
-	// Primary: near-neutral ink with a hint of the accent hue.
-	const primaryC = Math.min(accentSeed.c, dark ? 0.05 : 0.09);
-	const primaryL = dark ? 0.88 : 0.38;
+	// Primary: retains accent identity without overpowering text contrast on buttons or links.
+	const primaryC = Math.min(accentSeed.c, dark ? 0.12 : 0.09);
+	const primaryL = dark ? 0.76 : 0.38;
 	const primaryAt = (l: number) => oklchToHex({ l, c: primaryC, h: accentSeed.h });
 	const primary = enforceContrast(primaryL, dark ? 1 : -1, primaryAt, [background, card], 7);
 	const primaryForeground = enforceContrast(
-		dark ? bgL : 0.99,
+		dark ? 0.14 : 0.99,
 		dark ? -1 : 1,
-		(l) => oklchToHex({ l, c: surfaceC, h: hue }),
+		(l) => oklchToHex({ l, c: surfaceC * 0.5, h: hue }),
 		[primary],
 		7,
 	);
@@ -196,9 +196,9 @@ export function deriveSchemeTokens(seed: SchemeSeed): SchemeTokens {
 	const accentAt = (l: number) => oklchToHex({ l, c: accentSeed.c, h: accentSeed.h });
 	const ring = enforceContrast(accentSeed.l, dark ? 1 : -1, accentAt, [background], 3);
 	const sidebarPrimaryForeground = enforceContrast(
-		dark ? bgL : 0.99,
+		dark ? 0.14 : 0.99,
 		dark ? -1 : 1,
-		(l) => oklchToHex({ l, c: surfaceC, h: hue }),
+		(l) => oklchToHex({ l, c: surfaceC * 0.5, h: hue }),
 		[ring],
 		4.5,
 	);
