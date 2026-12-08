@@ -54,7 +54,7 @@ describe("parseImportedScheme", () => {
 		expect(res.scheme.polarity).toBe("dark");
 		expect(res.scheme.custom).toBe(true);
 		// Tokens are derived from base00 / base05 / base0D: same hue, calmer surfaces, enforced contrast.
-		expect(res.scheme.tokens?.background).toBe("#0d131d");
+		expect(res.scheme.tokens?.background).toBe("#1e242f");
 		expect(res.scheme.terminal?.red).toBe("#bf616a");
 		expect(res.scheme.shikiTheme).toBe("github-dark");
 	});

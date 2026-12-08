@@ -8,10 +8,14 @@ import type { SchemePolarity, SchemeTokens } from "./color-schemes";
  * keeps a scheme's identity (its background hue, its accent hue) while tuning polarity
  * differently:
  *
- * - dark schemes use a deep base (around L = 0.14–0.175) with a subtly recessed sidebar,
- *   translucent borders, and a primary tinted with the scheme's accent hue;
- * - light schemes keep calm low-chroma surfaces separated by lightness steps and a crisp
- *   accent-tinted ink primary;
+ * - surfaces keep the background hue with chroma capped low, separated by lightness steps. The
+ *   sidebar sits on the same side of the page as in the default schemes (lighter in dark mode,
+ *   darker in light mode). Dark backgrounds are clamped to L = 0.14–0.26, so mid-gray palettes
+ *   (Nord, Dracula, One Dark…) get deeper but stay distinguishable;
+ * - dark schemes use translucent borders and a primary that keeps visible accent chroma, so
+ *   buttons, selections and links carry the scheme's accent color;
+ * - light schemes keep a crisp, near-neutral ink primary lightly tinted with the accent hue;
+ * - the full-strength accent goes to focus rings and the sidebar's primary;
  * - text contrast is enforced: foreground >= 10:1, muted text >= 4.5:1 on every surface it sits on.
  */
 export interface SchemeSeed {
@@ -144,7 +148,7 @@ function enforceContrast(
 
 /** Lightness steps relative to the background. */
 const LADDER = {
-	dark: { card: 0.036, muted: 0.068, sidebar: -0.016, sidebarAccent: 0.052, border: 0.08, input: 0.105 },
+	dark: { card: 0.036, muted: 0.068, sidebar: 0.03, sidebarAccent: 0.09, border: 0.08, input: 0.105 },
 	light: { card: 0.022, muted: -0.03, sidebar: -0.03, sidebarAccent: -0.08, border: -0.062, input: -0.062 },
 } as const;
 
@@ -156,7 +160,7 @@ export function deriveSchemeTokens(seed: SchemeSeed): SchemeTokens {
 	const hue = bgSeed.h;
 	// Surfaces keep their hue; dark mode allows slightly richer surface warmth/coolness while staying calm.
 	const surfaceC = Math.min(bgSeed.c, dark ? 0.028 : 0.016);
-	const bgL = dark ? clamp(bgSeed.l, 0.14, 0.185) : clamp(bgSeed.l, 0.965, 0.995);
+	const bgL = dark ? clamp(bgSeed.l, 0.14, 0.26) : clamp(bgSeed.l, 0.965, 0.995);
 	const surface = (dl: number, cScale = 1) => oklchToHex({ l: bgL + dl, c: surfaceC * cScale, h: hue });
 
 	const steps = dark ? LADDER.dark : LADDER.light;
