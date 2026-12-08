@@ -47,7 +47,8 @@ OMP 采用**“强提示词约束 + 运行时硬拦截”**双重防线：
 
 - **OMP**：`packages/catalog/src/compat/rules/classes/*.kdl` 为每个模型系列（deepseek、qwen、glm、kimi、minimax、mimo、stepfun 等）声明兼容规则，从模型 id 推出系列和版本，**无论经哪个服务商转发都生效**。规则涵盖：开启思考的格式（`thinking-format`）、推理强度映射（`reasoning-effort-map` / `thinking-efforts`）、是否支持 developer 角色、思考内容能否跨服务商回放（`portable-reasoning`，见 `reasoning-carry.ts`）、是否开启思考死循环检测（`thinking-loop-guard`）等。
 - **pi 1.8**：`pi-ai` 的 `openai-completions.js` 只按 `provider` 名或 baseUrl 是否含 `deepseek.com`、`api.moonshot.`、`bigmodel.cn` 等识别。经硅基流动、百炼、自建 vLLM 或其他中转使用 DeepSeek / Kimi / GLM 时会被当作普通 OpenAI 接口：`thinkingFormat` 退回 `"openai"`，可能发错开启思考的参数；DeepSeek 要求的助手消息 `reasoning_content` 字段不会补上；`max_tokens` 字段也可能选错。这会直接影响多轮工具调用质量，且比提示词问题更隐蔽。
-- **Argon 可行做法**：按模型 id 推断 pi-ai 的 `compat`（`thinkingFormat`、`requiresReasoningContentOnAssistantMessages`、`maxTokensField` 等），在 `models-config.ts` 生成模型配置时填入（SDK 参数，无需补丁）。落地前先用请求检查器确认常用国产模型经中转时实际发出的请求体。
+- **Argon 可行做法**：按模型 id 推断 pi-ai 的 `compat`（`thinkingFormat`、`requiresReasoningContentOnAssistantMessages`、`maxTokensField` 等），在 `models-config.ts` 生成模型配置时填入（SDK 参数，无需补丁）。`magpie` 插件经 `MagpieHost` 调用 `runtime.registerNativeProvider` 注册，不经过 `models.json`，因此需将 `inferModelCompat` 抽成公共函数，在 `magpie-host.ts` 注册原生 provider 时对 `api === "openai-completions"` 且未显式声明 `compat` 的模型同步补全。落地前先用请求检查器确认常用国产模型经中转时实际发出的请求体。
+- **排期**：P0 中的 `compat` 推断与预设推荐暂缓，待后续预设重构时一并落地。
 
 OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则，并在多个环节对模型做差异化处理：
 
@@ -61,6 +62,15 @@ OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则�
    - **特殊 token 中和**：对输入中的 `<｜…｜>` 控制符做中和（`neutralize-deepseek-special-tokens`），防止服务端 tokenizer 报错。
    - **思考死循环守卫（`packages/ai/src/utils/thinking-loop.ts`）**：针对 **DeepSeek、Gemini、Grok** 开启 `semantic` 级别检测（Claude 关闭），识别重复词三元组与无实质进展的套话循环，命中后截断并提示立即调用工具。
    - **接口能力标记**：标注 `supports-developer-role: false`、`requires-reasoning-content-for-tool-calls: true`。
+4. **其他模型的专属调整（`packages/catalog/src/compat/rules/classes/*.kdl`）**
+   - **Qwen**：`thinking-format "qwen"`、`supports-developer-role: false`（部分平台）、部分纯文本版本 `strip-image-input: true`、特定版本（如 `qwen 3.8.0`）编辑模式回退 `replace`。
+   - **GLM**：`supports-developer-role: false`（部分平台）、GLM 5+ 流空闲超时加长（600s）、GLM 5.2+ Z.AI 方言（`zai-reasoning-effort-dialect`）与输出上限钳制、特定版本（`flash 5.3.0`）编辑模式回退 `replace`。
+   - **Kimi**：`supports-developer-role: false`、流式内容可能回改（`stream-revision: possible`）、K2.6/K2.7/K3 流空闲超时加长（300s）、编辑模式回退 `replace`。
+   - **MiniMax**：`supports-developer-role: false`、推理增量可能为累积式（`reasoning-deltas-may-be-cumulative: true`）、M2 强制推理、M2/M3/M4 走 Anthropic Messages 时用 `anthropic-adaptive`、开启 `thinking-loop-guard: semantic`、编辑模式回退 `replace`。
+   - **MiMo**：`thinking-format "zai"`、编辑模式回退 `replace`。
+   - **Gemini**：`inline-tool-descriptors`（`auto` 模式下仅对 Gemini 将工具描述内联到 system prompt）、开启 `thinking-loop-guard: semantic`。
+   - **Grok（xAI）**：开启 `thinking-loop-guard: semantic`。
+   - **Claude（Anthropic）**：显式关闭 `thinking-loop-guard: off`。
 
 ---
 
@@ -84,17 +94,21 @@ OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则�
 
 ## 5. Argon 吸收建议与优先级
 
-结合 Argon 边界原则（`inline extension > SDK 参数 > patch-package > fork`）：
+结合 Argon 边界原则（`inline extension > SDK 参数 > patch-package > fork`），将吸收项拆分为两层：
 
-- **P0（低成本、高收益，优先落地）**
-  - **按模型 id 补全 pi-ai `compat`**（见 3.0）：先用请求检查器验证中转场景下的请求体，再在 `models-config.ts` 填入推断结果。优先于 bash 拦截器。
-  - **修复系统提示词管线**（已完成）：`preset-extension.ts` 保留 `tools`/`rules`，`file-link-prompt.ts` 与 `plan-mode.ts` 改用 `sections`。
-  - **新增 `argon-bash-interceptor` inline extension**：基于 `tool_call` 拦截 `cat/head/tail/sed -i/perl -i/echo >`（放行管道下游），返回明确的工具替代提示；可作为 preset 开关，对 DeepSeek 等模型默认开启。
-  - **利用 `PresetStore.matchForModel` 提供 DeepSeek 推荐预设**：结合 `classic` 模式、`edit` 工具、强约束提示词与 bash 拦截，改善开箱体验。
-- **P1（进一步提升改代码稳定性）**
-  - **轻量运行时纠偏 inline extension**：检测连续重复失败的 `tool_call` 循环并注入换策略提示；处理“说了要做但未调工具就结束”的续跑。
-  - **增强 `edit` 容错**：在合适层引入高阈值空白模糊匹配与“未读先改”提示。
-- **P2（按需评估，成本较高）**
-  - **编辑后 LSP 诊断**：需引入 language server 生命周期管理。
-  - **`hashline` 编辑模式**：OMP 本身已对 DeepSeek 回退到 `replace`，若核心痛点在 DeepSeek 暂无需优先引入。
-  - **DSML 流式自愈与思考死循环检测**：更适合沉淀在 `@earendil-works/pi-ai` 层，视上游演进或中转兼容性按需考虑。
+### 第一层：提示词 + 扩展层（当前优先落地）
+
+采用内置扩展（`builtin:<name>`，全局可开关）+ 预设开关配合，零 patch，升级 pi 零冲突：
+
+- **`builtin:bash-interceptor`**（已落地）：基于 `tool_call` 拦截 `cat/head/tail/less/more`、`grep/rg`、`find/fd`、`sed -i/perl -i/awk -i inplace`、`echo/printf/cat <<` 重定向写文件等，放行管道下游（如 `git diff | head`），按当前会话可用工具动态过滤。
+- **轻量运行时纠偏（`builtin:turn-recovery`）**（已落地）：检测连续重复失败的 `tool_call` 循环并注入换策略提示。
+- **读文件上下文去重（`builtin:read-supersede`）**（已落地）：通过 `context` 事件裁掉已被完整读取或同范围读取覆盖的旧分段 `read` 结果。
+- **`edit` 未读先改防护（`builtin:edit-guard`）**（已落地）：记录已读/已写文件，拦截未读先改。
+- **按模型强约束提示词与推荐预设**：待后续预设重构时一并接入（利用 `PresetStore.matchForModel` 提供 DeepSeek 等推荐预设）。
+
+### 第二层：`pi-ai` / 服务商协议层（暂缓，按需维护）
+
+- **按模型 id 补全 `compat`**：不打 patch，走 SDK 参数（`models-config.ts` + `magpie-host.ts` 共享 `inferModelCompat`），待预设重构时一并评估；落地前先用请求检查器验证中转场景下的请求体。
+- **流式事件后处理**（如思考死循环截断）：优先包装 `ApiProvider`，不打 patch。
+- **必须改 `pi-ai` 内部解析的**（如 DSML 泄漏还原、MiniMax 累积式 reasoning delta）：不提前迁移、不追求与 OMP 完全一致；真实高频踩坑时，将核心逻辑放在 Argon 仓库或 `packages/backend/vendor/`，配合 2–3 行薄 patch 接入，待上游支持后删除。
+- **编辑后即时 LSP 诊断 & `hashline`**：成本高或对国产模型收益有限，暂不引入。

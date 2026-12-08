@@ -22,15 +22,19 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { applyPatchExtension } from "./apply-patch.ts";
 import { createAuthoringSkillExtensions } from "./authoring-skills.ts";
+import { createBashInterceptorExtension } from "./bash-interceptor.ts";
 import { createBrowserExtension } from "./browser/index.ts";
 import { createCompactExtension } from "./codex-compact.ts";
 import { createImagegenExtension } from "./codex-imagegen.ts";
 import { createWebSearchExtension } from "./codex-web-run.ts";
+import { createEditGuardExtension } from "./edit-guard.ts";
 import { log } from "./log.ts";
 import { piMcp } from "./mcp-config.ts";
+import { createReadSupersedeExtension } from "./read-supersede.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
 import type { ToolPreset } from "./tool-presets.ts";
+import { createTurnRecoveryExtension } from "./turn-recovery.ts";
 import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
@@ -59,6 +63,10 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"subagent-authoring",
 	"extension-adapting",
 	"apply-patch",
+	"bash-interceptor",
+	"edit-guard",
+	"read-supersede",
+	"turn-recovery",
 	"codex-compact",
 	"codex-web-run",
 	"codex-imagegen",
@@ -130,6 +138,10 @@ export function createBuiltinExtensions(
 			replaceable: true,
 		},
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
+		{ name: "bash-interceptor", factory: createBashInterceptorExtension(), builtin: true, replaceable: true },
+		{ name: "edit-guard", factory: createEditGuardExtension(), builtin: true, replaceable: true },
+		{ name: "read-supersede", factory: createReadSupersedeExtension(), builtin: true, replaceable: true },
+		{ name: "turn-recovery", factory: createTurnRecoveryExtension(), builtin: true, replaceable: true },
 		{
 			name: "codex-compact",
 			factory: createCompactExtension(settings, featureEnabled),
