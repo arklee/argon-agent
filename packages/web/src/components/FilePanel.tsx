@@ -24,6 +24,7 @@ import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { FilePathMenuItems } from "@/components/FileLink";
 import { FileTree } from "@/components/FileTree";
+import { ImageContextMenu } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import { ReviewCommentsTray } from "@/components/ReviewComments";
 import { Button } from "@/components/ui/button";
@@ -779,11 +780,16 @@ function FilePanelContent({
 				) : content?.kind === "image" ? (
 					content.image ? (
 						<div className="flex flex-1 items-center justify-center overflow-auto bg-muted/30 p-4">
-							<img
-								alt={basename(content.path)}
+							<ImageContextMenu
 								src={`data:${content.image.mimeType};base64,${content.image.data}`}
-								className="max-w-full object-contain"
-							/>
+								filename={basename(content.path)}
+							>
+								<img
+									alt={basename(content.path)}
+									src={`data:${content.image.mimeType};base64,${content.image.data}`}
+									className="max-w-full object-contain"
+								/>
+							</ImageContextMenu>
 						</div>
 					) : (
 						<Message>{t("files.imageTooLarge", { size: formatBytes(content.size) })}</Message>

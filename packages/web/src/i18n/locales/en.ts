@@ -560,11 +560,16 @@ export const en = {
 	},
 	images: {
 		alt: "Image",
+		copied: "Image copied",
+		copy: "Copy image",
+		copyFailed: "Could not copy image",
 		count_one: "{{count, number}} image",
 		count_other: "{{count, number}} images",
 		loadingCount_one: "Loading {{count, number}} image…",
 		loadingCount_other: "Loading {{count, number}} images…",
 		readFailed: "Could not read file",
+		save: "Save image…",
+		saveFailed: "Could not save image",
 	},
 	mcp: {
 		configError: "Config: {{error}}",
@@ -880,12 +885,16 @@ export const en = {
 			classic: "Separate tools: read, bash, edit, write…",
 			codemode: "Codemode scripts alongside the separate tools",
 			codemode_only: "Tools are reached through codemode scripts",
+			codex_vm: "Persistent JS/TS VM with Codex-style exec/wait and folded MCP tools",
+			ptc: "Persistent TypeScript VM with single run_code entry and generated SDK",
 			passthrough: "Argon leaves tools and system prompt to pi and installed extensions",
 		},
 		labels: {
 			classic: "Classic",
 			codemode: "Codemode",
 			codemode_only: "Codemode only",
+			codex_vm: "Codex VM",
+			ptc: "PTC",
 			passthrough: "Managed by extensions",
 		},
 		section: {

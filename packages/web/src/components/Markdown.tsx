@@ -13,6 +13,7 @@ import {
 	Streamdown,
 } from "streamdown";
 import { MarkdownFileLink } from "@/components/FileLink";
+import { ImageContextMenu } from "@/components/Images";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { t } from "@/i18n";
 import { fileLinkTarget, rehypeFileLinks } from "@/lib/file-links";
@@ -50,8 +51,9 @@ function splitWhileStreaming(markdown: string): string[] {
  * Streamdown's link, except file links (decisions D22): those open in the file panel, resolved
  * against `cwd` (the active session's when absent), instead of the external-link dialog.
  */
-function linkComponents(cwd: string | undefined, remoteName: string | undefined): Components {
+function markdownComponents(cwd: string | undefined, remoteName: string | undefined): Components {
 	const DefaultLink = defaultComponents.a;
+	const DefaultImg = defaultComponents.img;
 	return {
 		a: (props) => {
 			const target = typeof props.href === "string" ? fileLinkTarget(props.href) : undefined;
@@ -83,6 +85,15 @@ function linkComponents(cwd: string | undefined, remoteName: string | undefined)
 				<MarkdownFileLink target={target} cwd={cwd}>
 					{props.children}
 				</MarkdownFileLink>
+			);
+		},
+		img: (props) => {
+			const element = DefaultImg ? <DefaultImg {...props} /> : <img {...props} alt={props.alt ?? ""} />;
+			if (typeof props.src !== "string" || props.src.length === 0) return element;
+			return (
+				<ImageContextMenu src={props.src}>
+					<span className="inline-block max-w-full">{element}</span>
+				</ImageContextMenu>
 			);
 		},
 	};
@@ -136,7 +147,7 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 	);
 	const remoteName = useRemoteEnvironmentName();
 	const shikiTheme = useShikiThemes();
-	const components = useMemo(() => linkComponents(cwd, remoteName), [cwd, remoteName]);
+	const components = useMemo(() => markdownComponents(cwd, remoteName), [cwd, remoteName]);
 	const animating = Boolean(streaming) || smooth.pending;
 	return (
 		<Streamdown

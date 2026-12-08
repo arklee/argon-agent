@@ -235,7 +235,7 @@ export function AttachmentStrip({
 		<div className="flex flex-wrap items-center gap-2 px-3 pt-3">
 			{images.map((image) => (
 				<div key={image.id} className="group relative">
-					<Thumbnail src={toDataUrl(image)} className="size-16" />
+					<Thumbnail src={toDataUrl(image)} filename={image.name || undefined} className="size-16" />
 					<Button
 						variant="secondary"
 						size="icon-xs"

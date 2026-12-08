@@ -1,9 +1,13 @@
 import type { ImageData } from "@argon/shared";
-import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Copy, Download, Loader2, XIcon } from "lucide-react";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { t } from "@/i18n";
+import { copyImageToClipboard, saveImage } from "@/lib/image-actions";
 import { cn } from "@/lib/utils";
 import { getClient } from "@/stores/app";
 
@@ -45,30 +49,131 @@ function loadImages(sessionId: string, ref: { toolCallId?: string; itemId?: stri
 	return pending;
 }
 
+function isInsideContextMenu(target: EventTarget | null): boolean {
+	return target instanceof Element && target.closest('[data-slot="context-menu-content"]') !== null;
+}
+
+export function ImageContextMenu({
+	src,
+	filename,
+	children,
+}: {
+	src: string;
+	filename?: string;
+	children: ReactElement;
+}) {
+	const { t } = useTranslation();
+
+	const handleCopy = useCallback(() => {
+		void copyImageToClipboard(src).then(
+			() => toast(t("images.copied")),
+			() => toast.error(t("images.copyFailed")),
+		);
+	}, [src, t]);
+
+	const handleSave = useCallback(() => {
+		void saveImage(src, filename).catch(() => toast.error(t("images.saveFailed")));
+	}, [src, filename, t]);
+
+	return (
+		<ContextMenu>
+			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+			<ContextMenuContent onClick={(e) => e.stopPropagation()}>
+				<ContextMenuItem onSelect={handleCopy}>
+					<Copy />
+					{t("images.copy")}
+				</ContextMenuItem>
+				<ContextMenuItem onSelect={handleSave}>
+					<Download />
+					{t("images.save")}
+				</ContextMenuItem>
+			</ContextMenuContent>
+		</ContextMenu>
+	);
+}
+
 export function Thumbnail({
 	src,
+	filename,
 	className,
 	imgClassName,
 }: {
 	src: string;
+	filename?: string;
 	className?: string;
 	imgClassName?: string;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+
+	const handleCopy = useCallback(() => {
+		void copyImageToClipboard(src).then(
+			() => toast(t("images.copied")),
+			() => toast.error(t("images.copyFailed")),
+		);
+	}, [src, t]);
+
+	const handleSave = useCallback(() => {
+		void saveImage(src, filename).catch(() => toast.error(t("images.saveFailed")));
+	}, [src, filename, t]);
+
 	return (
 		<>
-			<button
-				type="button"
-				onClick={() => setOpen(true)}
-				className={cn("overflow-hidden rounded-lg border bg-muted", className)}
-			>
-				<img src={src} alt="" className={cn("size-full object-cover", imgClassName)} />
-			</button>
+			<ImageContextMenu src={src} filename={filename}>
+				<button
+					type="button"
+					onClick={() => setOpen(true)}
+					className={cn("overflow-hidden rounded-lg border bg-muted", className)}
+				>
+					<img src={src} alt="" className={cn("size-full object-cover", imgClassName)} />
+				</button>
+			</ImageContextMenu>
 			<Dialog open={open} onOpenChange={setOpen}>
-				<DialogContent className="max-w-[90vw] p-2 sm:max-w-[90vw]">
+				<DialogContent
+					showCloseButton={false}
+					className="max-w-[90vw] gap-2 p-2 sm:max-w-[90vw]"
+					onPointerDownOutside={(e) => {
+						if (isInsideContextMenu(e.target)) e.preventDefault();
+					}}
+					onInteractOutside={(e) => {
+						if (isInsideContextMenu(e.target)) e.preventDefault();
+					}}
+					onKeyDown={(e) => {
+						if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+							e.preventDefault();
+							handleCopy();
+						}
+					}}
+				>
 					<DialogTitle className="sr-only">{t("images.alt")}</DialogTitle>
-					<img src={src} alt="" className="max-h-[85vh] w-full object-contain" />
+					<div className="flex items-center justify-end gap-1">
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							title={t("images.copy")}
+							aria-label={t("images.copy")}
+							onClick={handleCopy}
+						>
+							<Copy />
+						</Button>
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							title={t("images.save")}
+							aria-label={t("images.save")}
+							onClick={handleSave}
+						>
+							<Download />
+						</Button>
+						<DialogClose asChild>
+							<Button variant="ghost" size="icon-sm" title={t("common.close")} aria-label={t("common.close")}>
+								<XIcon />
+							</Button>
+						</DialogClose>
+					</div>
+					<ImageContextMenu src={src} filename={filename}>
+						<img src={src} alt="" className="max-h-[82vh] w-full object-contain" />
+					</ImageContextMenu>
 				</DialogContent>
 			</Dialog>
 		</>

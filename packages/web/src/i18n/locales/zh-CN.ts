@@ -552,11 +552,16 @@ export const zhCN = {
 	},
 	images: {
 		alt: "图片",
+		copied: "已复制图片",
+		copy: "复制图片",
+		copyFailed: "无法复制图片",
 		count_one: "{{count, number}} 张图片",
 		count_other: "{{count, number}} 张图片",
 		loadingCount_one: "正在加载 {{count, number}} 张图片…",
 		loadingCount_other: "正在加载 {{count, number}} 张图片…",
 		readFailed: "无法读取文件",
+		save: "保存图片…",
+		saveFailed: "无法保存图片",
 	},
 	mcp: {
 		configError: "配置：{{error}}",
@@ -865,12 +870,16 @@ export const zhCN = {
 			classic: "分开的工具：read、bash、edit、write…",
 			codemode: "在分开的工具之外，再提供 codemode 脚本",
 			codemode_only: "所有工具都通过 codemode 脚本调用",
+			codex_vm: "持久 JS/TS VM，提供 Codex 风格 exec/wait 与折叠的 MCP 工具",
+			ptc: "持久 TypeScript VM，提供唯一 run_code 入口与生成的 SDK",
 			passthrough: "Argon 不介入工具集与系统提示词，完全交给 pi 与已安装扩展",
 		},
 		labels: {
 			classic: "传统",
 			codemode: "Codemode",
 			codemode_only: "仅 Codemode",
+			codex_vm: "Codex VM",
+			ptc: "PTC",
 			passthrough: "由扩展接管",
 		},
 		section: {
