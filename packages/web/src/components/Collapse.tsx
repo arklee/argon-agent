@@ -40,12 +40,12 @@ export function Collapse({ open, className, children }: { open: boolean; classNa
 		<div
 			ref={ref}
 			className={cn(
-				"grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+				"grid grid-cols-[minmax(0,1fr)] transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
 				expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 			)}
 		>
 			{/* Clipped only while moving, so focus rings and overflowing content show once it is open. */}
-			<div className={cn("min-h-0", phase === "open" ? "flow-root" : "overflow-hidden")}>
+			<div className={cn("min-h-0 min-w-0", phase === "open" ? "flow-root" : "overflow-hidden")}>
 				<div className={className}>{children}</div>
 			</div>
 		</div>
