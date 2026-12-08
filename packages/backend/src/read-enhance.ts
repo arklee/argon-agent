@@ -8,7 +8,8 @@ export const READ_LINE_NUMBERS_PROMPT =
 	"Read output prefixes each line with its line number followed by `| `. That prefix is not part of the file: never include it in edit oldText/newText.";
 
 export function addLineNumbers(text: string, startLine = 1): string {
-	if (!text || /^\[Line \d+ is .*exceeds .*limit\. Use bash:/.test(text) || /^Read image file \[/.test(text)) return text;
+	if (!text || /^\[Line \d+ is .*exceeds .*limit\. Use bash:/.test(text) || /^Read image file \[/.test(text))
+		return text;
 	const noticeMatch = TRAILING_NOTICE_RE.exec(text);
 	const body = noticeMatch ? text.slice(0, noticeMatch.index) : text;
 	const footer = noticeMatch ? text.slice(noticeMatch.index) : "";

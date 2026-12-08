@@ -1,4 +1,5 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { loopRedirect, ToolCallLoopGuard } from "./tool-call-loop-guard.ts";
 import { resolveToolPath } from "./tool-path.ts";
 
 export function createFailureLoopTracker(threshold = 3) {
@@ -35,10 +36,32 @@ export function createFailureLoopTracker(threshold = 3) {
 export function createTurnRecoveryExtension(threshold = 3): ExtensionFactory {
 	return (pi) => {
 		const tracker = createFailureLoopTracker(threshold);
-		const reset = () => tracker.reset();
+		const guard = new ToolCallLoopGuard();
+		const reset = () => {
+			tracker.reset();
+			guard.reset();
+		};
 
 		pi.on("agent_start", reset);
 		pi.on("session_start", reset);
+
+		pi.on("turn_end", (event) => {
+			if (event.message.role !== "assistant") {
+				guard.reset();
+				return;
+			}
+			const detection = guard.recordTurn(event.message, event.toolResults);
+			if (detection)
+				pi.sendMessage(
+					{
+						customType: "argon.turn_recovery.loop",
+						content: loopRedirect(detection),
+						display: false,
+						details: detection,
+					},
+					{ deliverAs: "steer" },
+				);
+		});
 
 		pi.on("tool_result", (event, ctx) => {
 			const hint = tracker.record(event.toolName, event.input, event.isError, ctx.cwd);

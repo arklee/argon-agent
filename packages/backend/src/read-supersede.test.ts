@@ -1,6 +1,6 @@
-import type { ContextEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { pruneSupersededReadResults } from "./read-supersede.ts";
+import { createReadSupersedeExtension, pruneSupersededReadResults } from "./read-supersede.ts";
 
 type AgentMessage = ContextEvent["messages"][number];
 
@@ -32,7 +32,7 @@ describe("pruneSupersededReadResults", () => {
 			assistantRead("c3", "a.ts"),
 			readResult("c3", "new full"),
 		];
-		const pruned = pruneSupersededReadResults(messages);
+		const pruned = pruneSupersededReadResults(messages).messages;
 		expect(pruned).toBeDefined();
 		expect((pruned![1] as { content: { text: string }[] }).content[0]?.text).toBe(
 			"[Superseded by a later read of ./a.ts]",
@@ -52,7 +52,7 @@ describe("pruneSupersededReadResults", () => {
 			assistantRead("c2", "a.ts"),
 			readResult("c2", "truncated full", { truncated: true }),
 		];
-		expect(pruneSupersededReadResults(messages)).toBeUndefined();
+		expect(pruneSupersededReadResults(messages).messages).toBeUndefined();
 	});
 
 	it("supersedes identical partial ranges while keeping distinct ranges", () => {
@@ -64,7 +64,7 @@ describe("pruneSupersededReadResults", () => {
 			assistantRead("c3", "a.ts", 10, 20),
 			readResult("c3", "new slice"),
 		];
-		const pruned = pruneSupersededReadResults(messages);
+		const pruned = pruneSupersededReadResults(messages).messages;
 		expect(pruned).toBeDefined();
 		expect((pruned![1] as { content: { text: string }[] }).content[0]?.text).toBe(
 			"[Superseded by a later read of a.ts]",
@@ -80,7 +80,7 @@ describe("pruneSupersededReadResults", () => {
 			assistantRead("c2", "a.ts"),
 			readResult("c2", "ENOENT", { isError: true }),
 		];
-		expect(pruneSupersededReadResults(messages)).toBeUndefined();
+		expect(pruneSupersededReadResults(messages).messages).toBeUndefined();
 	});
 });
 
@@ -92,6 +92,62 @@ it("compares absolute and relative paths using the session cwd", () => {
 		readResult("second", "new"),
 	];
 	expect(
-		(pruneSupersededReadResults(messages, "/repo")![1] as { content: { text: string }[] }).content[0]?.text,
+		(pruneSupersededReadResults(messages, { cwd: "/repo" }).messages![1] as { content: { text: string }[] }).content[0]
+			?.text,
 	).toContain("Superseded");
+});
+
+describe("cache-aware pruning", () => {
+	const messages = [
+		assistantRead("a", "a.ts"),
+		readResult("a", "old"),
+		assistantRead("b", "a.ts"),
+		readResult("b", "new"),
+	];
+	it("defers large suffixes, prunes small suffixes and flushes when idle", () => {
+		const timed = messages.map((message) => (message.role === "assistant" ? { ...message, timestamp: 100 } : message));
+		const options = { now: 200, estimate: () => 10, suffixTokenLimit: 10 };
+		expect(pruneSupersededReadResults(timed, options).messages).toBeUndefined();
+		expect(pruneSupersededReadResults(timed, { ...options, suffixTokenLimit: 20 }).newlyPruned).toEqual(["a"]);
+		expect(pruneSupersededReadResults(timed, { ...options, now: 100_000, idleFlushMs: 1000 }).newlyPruned).toEqual([
+			"a",
+		]);
+	});
+	it("keeps a previously pruned result sticky when no later read remains", () => {
+		const result = pruneSupersededReadResults(messages.slice(0, 2), { pruned: new Set(["a"]) });
+		expect((result.messages![1] as { content: { text: string }[] }).content[0]?.text).toContain("Superseded");
+		expect(result.newlyPruned).toEqual([]);
+	});
+});
+
+it("rebuilds persisted pruning on session start and tree changes and flushes new IDs", () => {
+	const handlers = new Map<string, (...args: unknown[]) => unknown>();
+	const entries: unknown[] = [];
+	const appended: unknown[] = [];
+	const pi = {
+		on: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+		appendEntry: (type: string, data: unknown) => appended.push({ type, data }),
+	} as unknown as ExtensionAPI;
+	createReadSupersedeExtension()(pi);
+	const ctx = { cwd: "/repo", sessionManager: { getBranch: () => entries } };
+	const messages = [
+		assistantRead("a", "a.ts"),
+		readResult("a", "old"),
+		assistantRead("b", "a.ts"),
+		readResult("b", "new"),
+	];
+	handlers.get("session_start")?.({}, ctx);
+	handlers.get("context")?.({ messages }, ctx);
+	expect(appended).toEqual([]);
+	handlers.get("turn_end")?.();
+	expect(appended).toEqual([{ type: "argon.read_supersede", data: { toolCallIds: ["a"] } }]);
+	entries.push(
+		{ type: "custom", customType: "argon.read_supersede", data: { toolCallIds: ["b"] } },
+		{ type: "custom", customType: "argon.read_supersede", data: { toolCallIds: [3] } },
+	);
+	handlers.get("session_tree")?.({}, ctx);
+	const result = handlers.get("context")?.({ messages: messages.slice(2) }, ctx) as {
+		messages: { content: { text: string }[] }[];
+	};
+	expect(result.messages[1]?.content[0]?.text).toContain("Superseded");
 });

@@ -1,4 +1,10 @@
-import type { ContextEvent, ExtensionFactory, ReadToolDetails } from "@earendil-works/pi-coding-agent";
+import {
+	type ContextEvent,
+	type ExtensionContext,
+	type ExtensionFactory,
+	estimateTokens,
+	type ReadToolDetails,
+} from "@earendil-works/pi-coding-agent";
 import { resolveToolPath } from "./tool-path.ts";
 
 type AgentMessage = ContextEvent["messages"][number];
@@ -40,10 +46,31 @@ function extractReadCalls(messages: readonly AgentMessage[], cwd: string): Map<s
  */
 export function pruneSupersededReadResults(
 	messages: readonly AgentMessage[],
-	cwd = process.cwd(),
-): AgentMessage[] | undefined {
+	options: {
+		cwd?: string;
+		pruned?: ReadonlySet<string>;
+		now?: number;
+		suffixTokenLimit?: number;
+		idleFlushMs?: number;
+		estimate?: typeof estimateTokens;
+	} = {},
+): { messages: AgentMessage[] | undefined; newlyPruned: string[] } {
+	const {
+		cwd = process.cwd(),
+		pruned = new Set(),
+		now = Date.now(),
+		suffixTokenLimit = 8000,
+		idleFlushMs = 90 * 60_000,
+		estimate = estimateTokens,
+	} = options;
 	const calls = extractReadCalls(messages, cwd);
-	if (calls.size === 0) return undefined;
+	const lastAssistant = messages.findLast((msg) => msg.role === "assistant");
+	const idle =
+		lastAssistant !== undefined &&
+		typeof lastAssistant.timestamp === "number" &&
+		now - lastAssistant.timestamp > idleFlushMs;
+	const newlyPruned: string[] = [];
+	let suffixTokens = 0;
 
 	const completePaths = new Set<string>();
 	const seenRanges = new Set<string>();
@@ -52,6 +79,8 @@ export function pruneSupersededReadResults(
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const msg = messages[i];
 		if (!msg || typeof msg !== "object") continue;
+		const tokensAfter = suffixTokens;
+		suffixTokens += estimate(msg);
 		const tr = msg as {
 			role?: unknown;
 			toolName?: unknown;
@@ -59,13 +88,24 @@ export function pruneSupersededReadResults(
 			isError?: unknown;
 			details?: unknown;
 		};
-		if (tr.role !== "toolResult" || tr.toolName !== "read" || tr.isError) continue;
+		if (tr.role !== "toolResult" || tr.toolName !== "read") continue;
 		if (typeof tr.toolCallId !== "string") continue;
 		const info = calls.get(tr.toolCallId);
-		if (!info) continue;
+		if (pruned.has(tr.toolCallId)) {
+			if (!result) result = [...messages];
+			result[i] = {
+				...msg,
+				content: [{ type: "text", text: `[Superseded by a later read of ${info?.rawPath ?? "file"}]` }],
+			} as AgentMessage;
+			// Its content is gone, so it cannot supersede earlier reads either.
+			continue;
+		}
+		if (!info || tr.isError) continue;
 
 		const rangeKey = `${info.normPath}\0${info.offset ?? ""}\0${info.limit ?? ""}`;
 		if (completePaths.has(info.normPath) || seenRanges.has(rangeKey)) {
+			if (!idle && tokensAfter > suffixTokenLimit) continue;
+			newlyPruned.push(tr.toolCallId);
 			if (!result) result = [...messages];
 			result[i] = {
 				...(msg as object),
@@ -86,14 +126,38 @@ export function pruneSupersededReadResults(
 		}
 	}
 
-	return result;
+	return { messages: result, newlyPruned };
 }
 
 export function createReadSupersedeExtension(): ExtensionFactory {
 	return (pi) => {
+		const pruned = new Set<string>();
+		let pending: string[] = [];
+		const rebuild = (_event: unknown, ctx: ExtensionContext) => {
+			pruned.clear();
+			pending = [];
+			for (const entry of ctx.sessionManager.getBranch()) {
+				if (entry.type !== "custom" || entry.customType !== "argon.read_supersede") continue;
+				const data = entry.data as { toolCallIds?: unknown } | null;
+				if (Array.isArray(data?.toolCallIds) && data.toolCallIds.every((id: unknown) => typeof id === "string")) {
+					for (const id of data.toolCallIds) pruned.add(id);
+				}
+			}
+		};
+		pi.on("session_start", rebuild);
+		pi.on("session_tree", rebuild);
 		pi.on("context", (event, ctx) => {
-			const messages = pruneSupersededReadResults(event.messages, ctx.cwd);
-			return messages ? { messages } : undefined;
+			const result = pruneSupersededReadResults(event.messages, { cwd: ctx.cwd, pruned });
+			for (const id of result.newlyPruned) pruned.add(id);
+			pending.push(...result.newlyPruned);
+			return result.messages ? { messages: result.messages } : undefined;
 		});
+		const flush = () => {
+			if (!pending.length) return;
+			pi.appendEntry("argon.read_supersede", { toolCallIds: pending });
+			pending = [];
+		};
+		pi.on("turn_end", flush);
+		pi.on("agent_end", flush);
 	};
 }

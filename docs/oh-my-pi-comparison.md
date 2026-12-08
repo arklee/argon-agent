@@ -103,8 +103,8 @@ OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则�
 以下六个扩展连同 `builtin:plan-mode` **默认关闭**（`builtin-extensions.ts` 的 `DEFAULT_DISABLED_BUILTINS`，扩展策略里没有条目时生效），用户在设置 → 扩展里手动开启。会拦截或改写参数的 bash-interceptor、edit-guard、read-enhance、edit-fuzzy 排在权限审批之前（`createPreApprovalExtensions`），用户批准的就是实际执行的参数。
 
 - **`builtin:bash-interceptor`**（已落地）：基于 `tool_call` 拦截 `cat/head/tail/less/more`、`grep/rg`、`find/fd`、`sed -i/perl -i/awk -i inplace`、`echo/printf/cat <<` 重定向写文件等，管道两端的读/搜/查找都放行（如 `git diff | head`、`cat a.json | jq`），跳过 heredoc 正文，`find -delete/-exec` 等工具做不到的用法放行，命令带 `# argon:allow-bash` 注释时不拦；按当前会话可用工具动态过滤。
-- **轻量运行时纠偏（`builtin:turn-recovery`）**（已落地）：检测同一调用（按路径，或 bash 的命令文本）连续失败并注入换策略提示。
-- **读文件上下文去重（`builtin:read-supersede`）**（已落地）：通过 `context` 事件裁掉已被完整读取或同范围读取覆盖的旧分段 `read` 结果。
+- **轻量运行时纠偏（`builtin:turn-recovery`）**（已落地）：两层检测：同一调用（按路径，或 bash 的命令文本）在一轮内连续失败 3 次时，在工具结果末尾追加提示；跨轮次的循环检测移植自 OMP 的 `ToolCallLoopGuard`（`tool-call-loop-guard.ts`），连续 5 轮调用指纹相同（规整时抹掉数字，路径与 offset/cursor 等翻页参数保留原样；仅数字不同时还要求助手文字也相同），或连续几轮都在调不存在的工具时，以隐藏的 custom message 用 steer 方式注入下一轮。
+- **读文件上下文去重（`builtin:read-supersede`）**（已落地）：通过 `context` 事件裁掉已被完整读取或同范围读取覆盖的旧 `read` 结果。参照 OMP 做了缓存感知：只有该结果之后的消息不超过约 8000 token，或距上一条助手消息超过 90 分钟（缓存已冷）时才裁；裁过的保持裁掉，并写进会话条目 `argon.read_supersede`，会话恢复和切分支后照样还原，保持缓存前缀稳定。
 - **`edit` 未读先改防护（`builtin:edit-guard`）**（已落地）：记录已读/已写（含 apply_patch）的文件，按 pi 的规则解析路径，拦截未读先改；会话恢复或切分支时从历史重建记录。
 - **`edit` 缩进模糊对齐（`builtin:edit-fuzzy`）**（已落地）：当 `oldText` 因缩进/空格差异未精确命中时，基于去首尾空白的唯一行匹配自动重对齐，按两边的缩进单位换算 `newText` 每行的缩进层级；相对缩进对不上时放弃改写。
 - **`read` 行号增强（`builtin:read-enhance`）**（已落地）：为 `read` 输出自动加上 `行号| ` 前缀，保留 pi 的截断/续读提示和图片结果；系统提示说明前缀不属于文件，`edit` 时若 oldText 带前缀且原样找不到则自动剥掉。
