@@ -35,7 +35,7 @@
 | [D18](D18-vendor.md)                         | 部分引入第三方代码（vendor）                        | 生效                               |                                      |
 | [D19](D19-codex-web-search.md)               | Codex 联网搜索                                      | 已实施                             |                                      |
 | [D20](D20-openai-features.md)                | 统一 OpenAI 专属功能策略                            | 已实施（多次修订）                 | 应用方式由 D29 接管                  |
-| [D21](D21-turn-folding-fonts.md)             | 对话按"轮"折叠，字体分三种                          | 已实施                             |                                      |
+| [D21](D21-turn-folding-fonts.md)             | 对话按"轮"折叠，字体分三种                          | 已实施                             | 第 1–3 条被 D45 取代                 |
 | [D22](D22-file-links.md)                     | 会话里的文件路径可点击，在应用内面板查看            | 已实施                             | 面板并入 D26                         |
 | [D23](D23-rg-fd.md)                          | rg / fd：桌面版内置，其他情况固定版本下载或手动上传 | 已实施                             |                                      |
 | [D24](D24-extension-switches.md)             | 全局扩展开关与安全移除                              | 已实施                             |                                      |
@@ -59,3 +59,4 @@
 | [D42](D42-code-editor.md)                    | 右侧面板代码编辑采用 CodeMirror 6                   | 一期、二期已实施                   | 修订 D26                             |
 | [D43](D43-quick-open.md)                     | Quick Open：后端枚举文件并模糊打分（移植 VS Code）  | 已实施                             |                                      |
 | [D44](D44-single-config-presets.md)          | 取消多 Profile，改为内置预设 + 全局单一配置         | 已实施                             | 修订 D29、D32、D35                   |
+| [D45](D45-transcript-reading-model.md)       | 对话记录的阅读模型：文本分组、三层展开、两处状态    | 已实施                             | 取代 D21 第 1–3 条                   |

@@ -21,21 +21,24 @@ import {
 } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import type { CategoryCount } from "@/lib/turns";
+import type { CategoryCount } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 
-/** "Read 4 files", "Ran 3 commands", "web_search ×2", in order. */
-export function useCountLabels(): (counts: readonly CategoryCount[]) => string[] {
+/** "Edited a file, read files, ran commands": the first three kinds, in order. */
+export function usePhrase(): (counts: readonly CategoryCount[]) => string {
 	const { t } = useTranslation();
 	return useCallback(
-		(counts) =>
-			counts.map(({ category, title, count }) =>
-				category === "other"
-					? count > 1
-						? t("tools.summary.other", { title: title ?? "", count })
-						: (title ?? "")
-					: t(`tools.summary.${category}`, { count }),
-			),
+		(counts) => {
+			const clauses = counts
+				.slice(0, 3)
+				.map(({ category, title, count }) =>
+					category === "other"
+						? t("tools.phrase.other", { title: title ?? "" })
+						: t(`tools.phrase.${category}`, { count }),
+				);
+			const text = clauses.join(t("tools.phrase.separator"));
+			return text.charAt(0).toUpperCase() + text.slice(1);
+		},
 		[t],
 	);
 }

@@ -1,0 +1,250 @@
+import type { FileDiff, ToolDisplay, TranscriptItem } from "@argon/shared";
+import { childToolsOf, displayFor } from "@/tools/registry";
+import type {
+	AssistantItem,
+	BuildOptions,
+	CallRef,
+	CategoryCount,
+	Group,
+	Segment,
+	Step,
+	ToolCategory,
+	Tools,
+	Turn,
+	TurnEntry,
+	UserItem,
+} from "./types";
+
+/** Builds transcript turns and standalone items from the authoritative item stream. */
+export function buildSegments(items: readonly TranscriptItem[], tools: Tools, options: BuildOptions): Segment[] {
+	const segments: Segment[] = [];
+	let user: UserItem | undefined;
+	let index = 0;
+	while (index < items.length) {
+		const item = items[index];
+		if (!item) break;
+		if (item.kind !== "assistant") {
+			if (item.kind === "user") user = item;
+			segments.push({ type: "item", item });
+			index++;
+			continue;
+		}
+		const turnItems: AssistantItem[] = [];
+		while (items[index]?.kind === "assistant") turnItems.push(items[index++] as AssistantItem);
+		segments.push({
+			type: "turn",
+			turn: buildTurn(turnItems, user, tools, options, options.running && index === items.length),
+		});
+	}
+	return segments;
+}
+
+function buildTurn(
+	items: AssistantItem[],
+	user: UserItem | undefined,
+	tools: Tools,
+	options: BuildOptions,
+	running: boolean,
+): Turn {
+	const last = items.at(-1)!;
+	const lastToolIndex = last.blocks.findLastIndex((block) => block.type === "toolCall");
+	const status = running
+		? "running"
+		: last.stopReason === "aborted"
+			? "stopped"
+			: last.errorMessage || last.stopReason === "error"
+				? "failed"
+				: "done";
+	const entries: TurnEntry[] = [];
+	let steps: Step[] = [];
+	const flush = () => {
+		if (!steps.length) return;
+		const group: Group = {
+			key: steps[0]!.key,
+			steps,
+			live: false,
+			summary: summarizeGroup(steps, tools, false),
+		};
+		entries.push({ type: "group", group });
+		steps = [];
+	};
+	/** Call steps and pinned entries made so far: a script line counts the ones its calls produced. */
+	let produced = 0;
+	const appendCall = (call: CallRef) => {
+		const children = call.display.kind === "script" ? childToolsOf(tools, call.toolCallId) : [];
+		if (children.length) {
+			const before = produced;
+			for (const child of children)
+				appendCall({
+					toolCallId: child.toolCallId,
+					name: child.name,
+					args: child.args,
+					display: displayFor(child.name, child.args, child.display),
+					source: child.source,
+				});
+			steps.push({ type: "script", key: `script:${call.toolCallId}`, call, count: produced - before });
+			return;
+		}
+		produced++;
+		if (options.isPinned(call, tools)) {
+			flush();
+			entries.push({ type: "pinned", key: `pinned:${call.toolCallId}`, call });
+			return;
+		}
+		steps.push({ type: "call", key: `call:${call.toolCallId}`, call });
+	};
+	for (const item of items) {
+		for (let blockIndex = 0; blockIndex < item.blocks.length; blockIndex++) {
+			const block = item.blocks[blockIndex];
+			if (!block) continue;
+			if (block.type === "thinking" && (block.redacted || !block.text.trim())) continue;
+			if (block.type === "text" && !block.text.trim()) continue;
+			const key = `${item.id}:${blockIndex}`;
+			const streaming = item.streaming && blockIndex === item.blocks.length - 1;
+			if (block.type === "text") {
+				flush();
+				entries.push({
+					type: "reply",
+					key,
+					text: block.text,
+					streaming,
+					final: status === "done" && item === last && blockIndex > lastToolIndex,
+				});
+			} else if (block.type === "thinking") {
+				steps.push({ type: "thought", key, text: block.text, streaming });
+			} else {
+				const tool = tools[block.toolCallId];
+				appendCall({
+					toolCallId: block.toolCallId,
+					name: block.name,
+					args: tool?.args ?? block.args,
+					argsText: block.argsText,
+					display: displayFor(block.name, tool?.args ?? block.args, block.display ?? tool?.display, block.argsText),
+					source: block.source ?? tool?.source,
+				});
+			}
+		}
+	}
+	flush();
+	const lastEntry = entries.at(-1);
+	if (lastEntry?.type === "group" && running) {
+		const lastGroup = lastEntry;
+		lastGroup.group.live = true;
+		lastGroup.group.summary = summarizeGroup(lastGroup.group.steps, tools, true);
+	}
+	let endedAt: number | undefined;
+	let tokens = 0;
+	let ms = 0;
+	for (const item of items)
+		if (item.generationMs && item.generationMs > 0 && item.usage) {
+			tokens += item.usage.output;
+			ms += item.generationMs;
+		}
+	if (status !== "running") endedAt = last.completedAt;
+	return {
+		id: items[0]!.id,
+		...(user ? { user } : {}),
+		items,
+		entries,
+		status,
+		...(status === "failed" ? { errorMessage: last.errorMessage ?? last.stopReason } : {}),
+		startedAt: user?.timestamp ?? items[0]!.timestamp,
+		...(endedAt === undefined ? {} : { endedAt }),
+		...(ms > 0 && tokens > 0 ? { tokensPerSecond: (tokens / ms) * 1000 } : {}),
+	};
+}
+
+function summarizeGroup(steps: readonly Step[], tools: Tools, live: boolean): Group["summary"] {
+	const calls = steps
+		.filter((step): step is Extract<Step, { type: "call" }> => step.type === "call")
+		.map((step) => step.call);
+	const failed = calls.filter((call) => ["error", "blocked"].includes(tools[call.toolCallId]?.status ?? "")).length;
+	const running = calls.filter((call) => tools[call.toolCallId]?.status === "running").at(-1);
+	const pending = calls
+		.filter((call) => !tools[call.toolCallId] || tools[call.toolCallId]?.status === "pending")
+		.at(-1);
+	const tail = steps.at(-1);
+	return {
+		counts: summarizeCalls(calls),
+		failed,
+		...(live && (running || pending)
+			? { active: { type: "call" as const, call: running ?? pending! } }
+			: live && tail?.type === "thought" && tail.streaming
+				? { active: { type: "thinking" as const, title: thoughtTitle(tail.text) } }
+				: {}),
+	};
+}
+
+/** Extracts the last bold heading from a thought. */
+export function thoughtTitle(text: string): string | undefined {
+	const title = [...text.matchAll(/^\s*\*\*(.+?)\*\*\s*$/gm)].at(-1)?.[1]?.trim();
+	return title || undefined;
+}
+
+/** Maps a display description to its summary category. */
+export function categoryOf(display: ToolDisplay): ToolCategory {
+	switch (display.kind) {
+		case "file_read":
+			return "read";
+		case "search":
+			return display.mode === "list" ? "list" : "search";
+		case "shell":
+			return "command";
+		case "file_change":
+			return "edit";
+		default:
+			return "other";
+	}
+}
+
+/** Counts calls and ranks the largest categories first, preserving first-seen ties. */
+export function summarizeCalls(calls: readonly CallRef[]): CategoryCount[] {
+	const counts = new Map<string, CategoryCount>();
+	for (const call of calls) {
+		const category = categoryOf(call.display);
+		const title = category === "other" ? call.display.title || call.name : undefined;
+		const key = title === undefined ? category : `other:${title}`;
+		const count = call.display.kind === "file_change" ? Math.max(1, call.display.files.length) : 1;
+		const old = counts.get(key);
+		if (old) old.count += count;
+		else counts.set(key, { category, ...(title ? { title } : {}), count });
+	}
+	return [...counts.values()]
+		.map((value, order) => ({ value, order }))
+		.sort((a, b) => b.value.count - a.value.count || a.order - b.order)
+		.map(({ value }) => value);
+}
+
+/** Returns every call represented in a turn, including pinned entries. */
+export function turnCalls(turn: Turn): CallRef[] {
+	return turn.entries.flatMap((entry) =>
+		entry.type === "pinned"
+			? [entry.call]
+			: entry.type === "group"
+				? entry.group.steps.flatMap((step) => (step.type === "call" ? [step.call] : []))
+				: [],
+	);
+}
+
+/** Collects successful diffs from turn calls and their nested calls, grouped by path. */
+export function turnChanges(turn: Turn, tools: Tools): FileDiff[] {
+	const byPath = new Map<string, string[]>();
+	const visited = new Set<string>();
+	const visit = (id: string) => {
+		if (visited.has(id)) return;
+		visited.add(id);
+		const tool = tools[id];
+		if (tool?.status === "done")
+			for (const diff of tool.diffs ?? []) {
+				const list = byPath.get(diff.path);
+				if (list) list.push(diff.diff);
+				else byPath.set(diff.path, [diff.diff]);
+			}
+		for (const child of childToolsOf(tools, id)) visit(child.toolCallId);
+	};
+	for (const call of turnCalls(turn)) visit(call.toolCallId);
+	for (const entry of turn.entries)
+		if (entry.type === "group")
+			for (const step of entry.group.steps) if (step.type === "script") visit(step.call.toolCallId);
+	return [...byPath].map(([path, diffs]) => ({ path, diff: diffs.join("\n") }));
+}

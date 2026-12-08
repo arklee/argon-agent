@@ -1,57 +1,45 @@
 import type { ToolCallState, ToolDisplay } from "@argon/shared";
-import { ChevronRight, Code2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat } from "@/components/DiffView";
 import { OpenFileButton } from "@/components/FileLink";
-import { CallIcon, type CallState, useCountLabels, useToolVerb } from "@/components/ToolSummary";
+import { CallIcon, type CallState, useToolVerb } from "@/components/ToolSummary";
 import { basename, dirname, formatDuration } from "@/lib/format";
-import { flattenCalls, summarize } from "@/lib/turns";
+import type { CallRef } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
-import { childToolsOf, displayFor, rendererFor, type ToolView } from "@/tools";
+import { rendererFor, type ToolView } from "@/tools";
 
 export interface ToolCallProps {
-	toolCallId: string;
-	name: string;
-	args: unknown;
-	argsText?: string;
-	display?: ToolDisplay;
-	source?: string;
+	call: CallRef;
 	tool: ToolCallState | undefined;
-	/** The row's tool states, including nested calls (looked up by parent id). */
-	tools?: Record<string, ToolCallState>;
+	/** Stands as a framed card with its inline view (decisions D45: pinned calls). */
+	pinned?: boolean;
 	awaitingApproval?: boolean;
-	/** Rendered inside another call or a group. */
-	nested?: boolean;
 }
 
-function buildView(props: ToolCallProps, renderChildren: () => React.ReactNode, children: ToolCallState[]): ToolView {
-	const args = props.tool?.args ?? props.args;
+function buildView({ call, tool }: ToolCallProps): ToolView {
 	return {
-		toolCallId: props.toolCallId,
-		name: props.name,
-		source: props.source,
-		display: displayFor(props.name, args, props.display ?? props.tool?.display, props.argsText),
-		args,
-		tool: props.tool,
-		children,
-		renderChildren,
+		toolCallId: call.toolCallId,
+		name: call.name,
+		source: call.source,
+		display: call.display,
+		args: tool?.args ?? call.args,
+		tool,
+		// Calls a script made are listed as steps of their own (decisions D45), never nested here.
+		children: [],
+		renderChildren: () => null,
 	};
 }
 
 /**
- * Whether a call stands as its own framed card: calls waiting for approval and tools with inline views
- * (images, search, subagents). Everything else is a one-line row; full detail lives in the session tree.
+ * Whether a call must stay in view as its own card: tools with an inline view (images, search sources,
+ * subagents). Shell's inline view is only a live tail while it runs, so it stays a row.
  */
-export function isCardCall(
-	props: Pick<ToolCallProps, "name" | "args" | "argsText" | "source" | "display" | "awaitingApproval">,
-): boolean {
-	const resolved = displayFor(props.name, props.args, props.display, props.argsText);
-	if (props.awaitingApproval) return true;
-	// Shell's inline view is only a live tail while it runs; the row shows it without becoming a card.
-	if (resolved.kind === "shell") return false;
-	const view = { name: props.name, source: props.source, display: resolved } as ToolView;
+export function isPinnedCall(call: CallRef): boolean {
+	if (call.display.kind === "shell") return false;
+	const view = { name: call.name, source: call.source, display: call.display } as ToolView;
 	return Boolean(rendererFor(view).Inline);
 }
 
@@ -60,14 +48,8 @@ export function callState(tool: ToolCallState | undefined, awaitingApproval?: bo
 }
 
 function hasExpandableBody(view: ToolView): boolean {
-	const { tool, display, children, args } = view;
-	if (
-		tool?.output ||
-		tool?.imageCount ||
-		children.length > 0 ||
-		tool?.extensionView?.call?.length ||
-		tool?.extensionView?.result?.length
-	) {
+	const { tool, display, args } = view;
+	if (tool?.output || tool?.imageCount || tool?.extensionView?.call?.length || tool?.extensionView?.result?.length) {
 		return true;
 	}
 	switch (display.kind) {
@@ -104,7 +86,7 @@ function HeaderTarget({
 }) {
 	const { t } = useTranslation();
 	const verb = useToolVerb();
-	const { display, name, children } = view;
+	const { display, name } = view;
 	const actionLabel = verb(display, name, active);
 
 	switch (display.kind) {
@@ -222,7 +204,6 @@ function HeaderTarget({
 		}
 		default: {
 			const proseSummary =
-				(display.kind === "script" && children.length > 0) ||
 				display.kind === "subagent" ||
 				name === "web_run" ||
 				name === "web_search" ||
@@ -242,33 +223,12 @@ function HeaderTarget({
 
 export function ToolCallCard(props: ToolCallProps) {
 	const { t } = useTranslation();
-	const countLabels = useCountLabels();
-	const { toolCallId, tool, tools, awaitingApproval, nested = false } = props;
+	const { tool, awaitingApproval, pinned: card = false } = props;
 	const [openState, setOpen] = useState<boolean>();
 	const status = tool?.status ?? "pending";
 	const diffs = tool?.diffs?.length ? tool.diffs : undefined;
-	const children = tools ? childToolsOf(tools, toolCallId) : [];
-	const renderChildren = () =>
-		children.length > 0 ? (
-			<div className="space-y-1">
-				{children.map((child) => (
-					<ToolCallCard
-						key={child.toolCallId}
-						toolCallId={child.toolCallId}
-						name={child.name}
-						args={child.args}
-						display={child.display}
-						source={child.source}
-						tool={child}
-						tools={tools}
-						nested
-					/>
-				))}
-			</div>
-		) : null;
-	const view = buildView(props, renderChildren, children);
+	const view = buildView(props);
 	const renderer = rendererFor(view);
-	const card = isCardCall({ ...props, display: view.display });
 	// Only small diffs start expanded, like a code review; everything else stays one line until asked.
 	const diffLines = diffs?.reduce((sum, file) => sum + file.diff.split("\n").length, 0);
 	const defaultExpanded =
@@ -277,60 +237,10 @@ export function ToolCallCard(props: ToolCallProps) {
 		diffLines <= SMALL_DIFF_LINES &&
 		status !== "blocked";
 	const open = openState ?? defaultExpanded;
-	const summary =
-		children.length > 0 && view.display.kind === "script"
-			? countLabels(summarize(flattenCalls(children, tools ?? {}))).join(" · ")
-			: (renderer.summary?.(view) ?? view.display.summary ?? "");
+	const summary = renderer.summary?.(view) ?? view.display.summary ?? "";
 	const hasDetails = hasExpandableBody(view);
 	const state = callState(tool, awaitingApproval);
 	const active = state === "pending" || state === "running";
-
-	if (children.length > 0 && !awaitingApproval) {
-		return (
-			<div className={cn(!nested && "my-0.5")}>
-				{children.map((child) => (
-					<ToolCallCard
-						key={child.toolCallId}
-						toolCallId={child.toolCallId}
-						name={child.name}
-						args={child.args}
-						display={child.display}
-						source={child.source}
-						tool={child}
-						tools={tools}
-						nested={nested}
-					/>
-				))}
-				<div className="flex items-center">
-					<button
-						type="button"
-						onClick={() => setOpen(!open)}
-						aria-expanded={open}
-						className="argon-process group/via -mx-1.5 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[0.82em] text-muted-foreground/65 transition-colors hover:bg-muted/45 hover:text-foreground"
-					>
-						<Code2 className="size-3 shrink-0" />
-						<span className="truncate">{t("tools.viaAbove", { count: children.length, name: props.name })}</span>
-						{tool?.durationMs !== undefined && status !== "running" && (
-							<span className="tabular-nums opacity-75">· {formatDuration(tool.durationMs)}</span>
-						)}
-						{status === "error" && <span className="text-destructive">· {t("tools.commandFailed")}</span>}
-						<ChevronRight
-							className={cn(
-								"size-3 shrink-0 transition-transform",
-								open ? "rotate-90" : "opacity-0 group-hover/via:opacity-100",
-							)}
-						/>
-					</button>
-				</div>
-				<Collapse open={open}>
-					<div className="mt-1 mb-1.5 space-y-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
-						{/* The children are already listed above; the panel shows only the script and its output. */}
-						<renderer.Body view={{ ...view, renderChildren: () => null }} />
-					</div>
-				</Collapse>
-			</div>
-		);
-	}
 
 	const fileTarget = primaryFile(view.display);
 	const toggle = (
@@ -349,7 +259,7 @@ export function ToolCallCard(props: ToolCallProps) {
 						),
 			)}
 		>
-			<CallIcon state={state} display={view.display} name={props.name} />
+			<CallIcon state={state} display={view.display} name={view.name} />
 			<HeaderTarget view={view} active={active} card={card} summary={summary} />
 			{diffs && <DiffStat diffs={diffs} />}
 			{view.display.kind === "shell" && status === "error" && (
@@ -398,7 +308,6 @@ export function ToolCallCard(props: ToolCallProps) {
 				)}
 			>
 				<renderer.Body view={view} />
-				{!renderer.placesChildren && renderChildren()}
 			</div>
 		</Collapse>
 	);
@@ -406,7 +315,7 @@ export function ToolCallCard(props: ToolCallProps) {
 	const errorLine = !open && !card && status === "error" ? lastLine(tool?.output) : undefined;
 	if (!card)
 		return (
-			<div className={cn(!nested && "my-0.5")}>
+			<div>
 				{header}
 				{renderer.Inline && (
 					<div className="mt-1 overflow-hidden rounded-lg border border-border/60 empty:hidden [&>pre]:border-t-0">
@@ -421,9 +330,7 @@ export function ToolCallCard(props: ToolCallProps) {
 		<div
 			className={cn(
 				"overflow-hidden text-[0.9em]",
-				nested
-					? "my-1 rounded-lg border border-border/60 bg-background/60"
-					: "my-1.5 rounded-xl border border-border/70 bg-card/85",
+				"rounded-xl border border-border/70 bg-card/85",
 				status === "error" && "border-destructive/35",
 			)}
 		>

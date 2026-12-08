@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { Markdown } from "@/components/Markdown";
-import { thoughtTitle } from "@/lib/activity";
+import { thoughtTitle } from "@/lib/transcript/build";
 import { cn } from "@/lib/utils";
 
 function firstLine(text: string): string | undefined {
