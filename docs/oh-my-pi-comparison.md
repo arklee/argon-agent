@@ -104,6 +104,8 @@ OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则�
 - **轻量运行时纠偏（`builtin:turn-recovery`）**（已落地）：检测连续重复失败的 `tool_call` 循环并注入换策略提示。
 - **读文件上下文去重（`builtin:read-supersede`）**（已落地）：通过 `context` 事件裁掉已被完整读取或同范围读取覆盖的旧分段 `read` 结果。
 - **`edit` 未读先改防护（`builtin:edit-guard`）**（已落地）：记录已读/已写文件，拦截未读先改。
+- **`edit` 缩进模糊对齐（`builtin:edit-fuzzy`）**（已落地）：当 `oldText` 因缩进/空格差异未精确命中时，基于去首尾空白的唯一行匹配自动重对齐并同步调整 `newText` 缩进。
+- **`read` 行号增强（`builtin:read-enhance`）**（已落地）：为 `read` 输出自动加上 `行号| ` 前缀，保留末尾截断提示，提升后续 `edit` 定位准确度。
 - **按模型强约束提示词与推荐预设**：待后续预设重构时一并接入（利用 `PresetStore.matchForModel` 提供 DeepSeek 等推荐预设）。
 
 ### 第二层：`pi-ai` / 服务商协议层（暂缓，按需维护）

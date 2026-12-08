@@ -27,9 +27,11 @@ import { createBrowserExtension } from "./browser/index.ts";
 import { createCompactExtension } from "./codex-compact.ts";
 import { createImagegenExtension } from "./codex-imagegen.ts";
 import { createWebSearchExtension } from "./codex-web-run.ts";
+import { createEditFuzzyExtension } from "./edit-fuzzy.ts";
 import { createEditGuardExtension } from "./edit-guard.ts";
 import { log } from "./log.ts";
 import { piMcp } from "./mcp-config.ts";
+import { createReadEnhanceExtension } from "./read-enhance.ts";
 import { createReadSupersedeExtension } from "./read-supersede.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
@@ -64,7 +66,9 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"extension-adapting",
 	"apply-patch",
 	"bash-interceptor",
+	"edit-fuzzy",
 	"edit-guard",
+	"read-enhance",
 	"read-supersede",
 	"turn-recovery",
 	"codex-compact",
@@ -139,7 +143,9 @@ export function createBuiltinExtensions(
 		},
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
 		{ name: "bash-interceptor", factory: createBashInterceptorExtension(), builtin: true, replaceable: true },
+		{ name: "edit-fuzzy", factory: createEditFuzzyExtension(), builtin: true, replaceable: true },
 		{ name: "edit-guard", factory: createEditGuardExtension(), builtin: true, replaceable: true },
+		{ name: "read-enhance", factory: createReadEnhanceExtension(), builtin: true, replaceable: true },
 		{ name: "read-supersede", factory: createReadSupersedeExtension(), builtin: true, replaceable: true },
 		{ name: "turn-recovery", factory: createTurnRecoveryExtension(), builtin: true, replaceable: true },
 		{
