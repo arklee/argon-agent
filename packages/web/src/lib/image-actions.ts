@@ -128,8 +128,10 @@ export async function blobToPngBlob(blob: Blob): Promise<Blob> {
 		throw new Error("Could not acquire 2D canvas context");
 	}
 
-	if (typeof createImageBitmap === "function") {
-		const bitmap = await createImageBitmap(blob);
+	// createImageBitmap rejects some formats the <img> decoder handles (Chromium: SVG), so fall back on failure too.
+	const bitmap =
+		typeof createImageBitmap === "function" ? await createImageBitmap(blob).catch(() => undefined) : undefined;
+	if (bitmap) {
 		try {
 			canvas.width = bitmap.width;
 			canvas.height = bitmap.height;
@@ -157,11 +159,10 @@ export async function copyImageToClipboard(src: string): Promise<void> {
 	await navigator.clipboard.write([item]);
 }
 
-function triggerAnchorDownload(href: string, download: string, rel?: string): void {
+function triggerAnchorDownload(href: string, download: string): void {
 	const anchor = document.createElement("a");
 	anchor.href = href;
 	anchor.download = download;
-	if (rel) anchor.rel = rel;
 	document.body.appendChild(anchor);
 	anchor.click();
 	anchor.remove();
@@ -176,7 +177,9 @@ export async function saveImage(src: string, filename?: string): Promise<void> {
 		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	} catch (error) {
 		if (src.startsWith("http://") || src.startsWith("https://")) {
-			triggerAnchorDownload(src, resolveImageFilename(src, filename), "noopener");
+			// The fetch failed (usually CORS). Browsers ignore `download` on cross-origin links and would
+			// navigate the app away, so open the image in a new window instead (desktop hands it to the OS).
+			window.open(src, "_blank", "noopener,noreferrer");
 			return;
 		}
 		throw error;

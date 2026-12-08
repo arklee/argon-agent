@@ -53,6 +53,20 @@ function isInsideContextMenu(target: EventTarget | null): boolean {
 	return target instanceof Element && target.closest('[data-slot="context-menu-content"]') !== null;
 }
 
+function useImageActions(src: string, filename: string | undefined) {
+	const { t } = useTranslation();
+	const copy = useCallback(() => {
+		void copyImageToClipboard(src).then(
+			() => toast(t("images.copied")),
+			() => toast.error(t("images.copyFailed")),
+		);
+	}, [src, t]);
+	const save = useCallback(() => {
+		void saveImage(src, filename).catch(() => toast.error(t("images.saveFailed")));
+	}, [src, filename, t]);
+	return { copy, save };
+}
+
 export function ImageContextMenu({
 	src,
 	filename,
@@ -63,17 +77,7 @@ export function ImageContextMenu({
 	children: ReactElement;
 }) {
 	const { t } = useTranslation();
-
-	const handleCopy = useCallback(() => {
-		void copyImageToClipboard(src).then(
-			() => toast(t("images.copied")),
-			() => toast.error(t("images.copyFailed")),
-		);
-	}, [src, t]);
-
-	const handleSave = useCallback(() => {
-		void saveImage(src, filename).catch(() => toast.error(t("images.saveFailed")));
-	}, [src, filename, t]);
+	const { copy: handleCopy, save: handleSave } = useImageActions(src, filename);
 
 	return (
 		<ContextMenu>
@@ -105,17 +109,7 @@ export function Thumbnail({
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-
-	const handleCopy = useCallback(() => {
-		void copyImageToClipboard(src).then(
-			() => toast(t("images.copied")),
-			() => toast.error(t("images.copyFailed")),
-		);
-	}, [src, t]);
-
-	const handleSave = useCallback(() => {
-		void saveImage(src, filename).catch(() => toast.error(t("images.saveFailed")));
-	}, [src, filename, t]);
+	const { copy: handleCopy, save: handleSave } = useImageActions(src, filename);
 
 	return (
 		<>

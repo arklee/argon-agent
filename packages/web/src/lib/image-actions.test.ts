@@ -105,6 +105,46 @@ describe("copyImageToClipboard", () => {
 		expect(close).toHaveBeenCalledTimes(1);
 	});
 
+	it("falls back to <img> decoding when createImageBitmap rejects (e.g. SVG)", async () => {
+		class MockClipboardItem {
+			constructor(public readonly items: Record<string, Blob | Promise<Blob>>) {}
+		}
+		const write = vi.fn().mockResolvedValue(undefined);
+		const pngBlob = new Blob([new Uint8Array([1])], { type: "image/png" });
+		const drawImage = vi.fn();
+		const fakeCanvas = {
+			width: 0,
+			height: 0,
+			getContext: vi.fn(() => ({ drawImage })),
+			toBlob: vi.fn((cb: (b: Blob | null) => void) => cb(pngBlob)),
+		};
+		class FakeImage {
+			naturalWidth = 40;
+			naturalHeight = 30;
+			width = 0;
+			height = 0;
+			onload: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			set src(_value: string) {
+				queueMicrotask(() => this.onload?.());
+			}
+		}
+		vi.stubGlobal("navigator", { clipboard: { write } });
+		vi.stubGlobal("ClipboardItem", MockClipboardItem);
+		vi.stubGlobal("document", { createElement: vi.fn(() => fakeCanvas) });
+		vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("unsupported")));
+		vi.stubGlobal("Image", FakeImage);
+		vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:svg"), revokeObjectURL: vi.fn() }));
+
+		await copyImageToClipboard("data:image/svg+xml;base64,PHN2Zy8+");
+
+		const item = write.mock.calls[0]?.[0]?.[0] as MockClipboardItem;
+		expect(await item.items["image/png"]).toBe(pngBlob);
+		expect(fakeCanvas.width).toBe(40);
+		expect(fakeCanvas.height).toBe(30);
+		expect(drawImage).toHaveBeenCalledTimes(1);
+	});
+
 	it("throws when clipboard.write is unavailable", async () => {
 		vi.stubGlobal("navigator", {});
 		await expect(copyImageToClipboard(PNG_DATA_URL)).rejects.toThrow("not supported");
@@ -139,5 +179,18 @@ describe("saveImage", () => {
 
 		vi.advanceTimersByTime(1000);
 		expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-url");
+	});
+
+	it("opens a cross-origin image in a new window when fetching fails instead of navigating the app", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+		const open = vi.fn();
+		vi.stubGlobal("window", { open });
+		const createElement = vi.fn();
+		vi.stubGlobal("document", { createElement, body: { appendChild: vi.fn() } });
+
+		await saveImage("https://example.com/a/cat.png");
+
+		expect(open).toHaveBeenCalledWith("https://example.com/a/cat.png", "_blank", "noopener,noreferrer");
+		expect(createElement).not.toHaveBeenCalled();
 	});
 });

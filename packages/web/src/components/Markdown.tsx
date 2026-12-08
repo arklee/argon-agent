@@ -89,7 +89,8 @@ function markdownComponents(cwd: string | undefined, remoteName: string | undefi
 		},
 		img: (props) => {
 			const element = DefaultImg ? <DefaultImg {...props} /> : <img {...props} alt={props.alt ?? ""} />;
-			if (typeof props.src !== "string" || props.src.length === 0) return element;
+			// Only real image sources: while streaming, streamdown passes a placeholder src for incomplete images.
+			if (typeof props.src !== "string" || !/^(data:image\/|https?:|blob:)/i.test(props.src)) return element;
 			return (
 				<ImageContextMenu src={props.src}>
 					<span className="inline-block max-w-full">{element}</span>
