@@ -27,7 +27,7 @@ import {
 	rectangularSelection,
 } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
-import { editorComments } from "@/lib/editor-comments";
+import { commentLineNumberHandlers, editorComments } from "@/lib/editor-comments";
 import { languageFor } from "@/lib/file-links";
 
 /**
@@ -86,11 +86,14 @@ const argonTheme = EditorView.theme({
 		color: "color-mix(in oklab, var(--muted-foreground) 60%, transparent)",
 		border: "none",
 	},
-	".cm-lineNumbers .cm-gutterElement": { padding: "0 0.5rem 0 0.75rem" },
+	".cm-lineNumbers .cm-gutterElement": { padding: "0 0.25rem 0 0.5rem", minWidth: "1.5rem" },
 	".cm-activeLine": { backgroundColor: "color-mix(in oklab, var(--muted) 45%, transparent)" },
 	".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--foreground)" },
 	".cm-argon-target": { backgroundColor: "color-mix(in oklab, var(--color-amber-500) 15%, transparent)" },
-	".cm-foldGutter .cm-gutterElement": { padding: "0 0.25rem", cursor: "pointer" },
+	".cm-foldGutter .cm-gutterElement": { padding: "0 0.125rem", cursor: "pointer" },
+	".cm-argon-fold-open": { opacity: 0, transition: "opacity 120ms" },
+	".cm-gutters:hover .cm-argon-fold-open": { opacity: 1 },
+	".cm-line": { paddingLeft: "0.25rem" },
 	".cm-foldPlaceholder": {
 		backgroundColor: "var(--muted)",
 		border: "none",
@@ -200,12 +203,19 @@ export function createEditorState(
 	return EditorState.create({
 		doc,
 		extensions: [
-			lineNumbers(),
+			lineNumbers({ domEventHandlers: commentLineNumberHandlers }),
 			editorComments,
 			highlightActiveLineGutter(),
 			highlightSpecialChars(),
 			history(),
-			foldGutter({ openText: "⌄", closedText: "›" }),
+			foldGutter({
+				markerDOM(open) {
+					const span = document.createElement("span");
+					span.className = open ? "cm-argon-fold-open" : "cm-argon-fold-closed";
+					span.textContent = open ? "⌄" : "›";
+					return span;
+				},
+			}),
 			drawSelection(),
 			dropCursor(),
 			EditorState.allowMultipleSelections.of(true),

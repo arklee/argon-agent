@@ -4,7 +4,7 @@ import {
 	type DecorationSet,
 	EditorView,
 	GutterMarker,
-	gutter,
+	gutterLineClass,
 	ViewPlugin,
 	type ViewUpdate,
 	WidgetType,
@@ -175,49 +175,44 @@ const decorations = EditorView.decorations.compute([anchors, commentsVisible], (
 	return builder.finish();
 });
 
-class CommentedMarker extends GutterMarker {
-	override toDOM() {
-		const dot = document.createElement("span");
-		dot.className = "cm-argon-comment-dot";
-		return dot;
+class CommentedLineGutterMarker extends GutterMarker {
+	override elementClass = "cm-argon-commented-gutter";
+}
+const commentedLineGutterMarker = new CommentedLineGutterMarker();
+
+const commentedGutterClass = gutterLineClass.compute([anchors], (state) => {
+	const builder = new RangeSetBuilder<GutterMarker>();
+	const positions = new Set<number>();
+	for (const a of state.field(anchors)) {
+		positions.add(state.doc.lineAt(a.from).from);
 	}
-}
-const commentedMarker = new CommentedMarker();
-
-/** The id of the comment starting on the line at `pos`, if any. */
-function commentStartingAt(state: EditorState, pos: number): string | undefined {
-	const line = state.doc.lineAt(pos).number;
-	return state.field(anchors).find((a) => state.doc.lineAt(a.from).number === line)?.id;
-}
-
-const commentGutter = gutter({
-	class: "cm-argon-comment-gutter",
-	renderEmptyElements: true,
-	lineMarker: (view, line) => (commentStartingAt(view.state, line.from) ? commentedMarker : null),
-	lineMarkerChange: (update) =>
-		update.docChanged || update.startState.field(anchors, false) !== update.state.field(anchors, false),
-	domEventHandlers: {
-		mousedown(view, line, event) {
-			const actions = view.state.facet(commentActions);
-			if (!actions || (event as MouseEvent).button !== 0) return false;
-			const clicked = view.state.doc.lineAt(line.from).number;
-			const selection = selectedLines(view.state);
-			const head = view.state.doc.lineAt(view.state.selection.main.head).number;
-			if ((event as MouseEvent).shiftKey) {
-				actions.add(Math.min(head, clicked), Math.max(head, clicked));
-			} else if (
-				selection.endLine > selection.startLine &&
-				clicked >= selection.startLine &&
-				clicked <= selection.endLine
-			) {
-				actions.add(selection.startLine, selection.endLine);
-			} else {
-				actions.add(clicked, clicked);
-			}
-			return true;
-		},
-	},
+	for (const pos of Array.from(positions).sort((x, y) => x - y)) {
+		builder.add(pos, pos, commentedLineGutterMarker);
+	}
+	return builder.finish();
 });
+
+export const commentLineNumberHandlers = {
+	mousedown(view: EditorView, line: { from: number }, event: Event) {
+		const actions = view.state.facet(commentActions);
+		if (!actions || (event as MouseEvent).button !== 0) return false;
+		const clicked = view.state.doc.lineAt(line.from).number;
+		const selection = selectedLines(view.state);
+		const head = view.state.doc.lineAt(view.state.selection.main.head).number;
+		if ((event as MouseEvent).shiftKey) {
+			actions.add(Math.min(head, clicked), Math.max(head, clicked));
+		} else if (
+			selection.endLine > selection.startLine &&
+			clicked >= selection.startLine &&
+			clicked <= selection.endLine
+		) {
+			actions.add(selection.startLine, selection.endLine);
+		} else {
+			actions.add(clicked, clicked);
+		}
+		return true;
+	},
+};
 
 const commentViewport = ViewPlugin.fromClass(
 	class {
@@ -245,20 +240,38 @@ const commentViewport = ViewPlugin.fromClass(
 );
 
 const commentsTheme = EditorView.theme({
-	".cm-argon-comment-gutter .cm-gutterElement": {
-		width: "1rem",
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "center",
+	".cm-lineNumbers .cm-gutterElement": {
+		position: "relative",
 		cursor: "pointer",
 	},
-	".cm-argon-comment-gutter .cm-gutterElement:hover::before": {
+	".cm-lineNumbers .cm-gutterElement.cm-argon-commented-gutter::before": {
+		content: '""',
+		position: "absolute",
+		left: "2px",
+		top: "50%",
+		transform: "translateY(-50%)",
+		width: "0.3rem",
+		height: "0.3rem",
+		borderRadius: "9999px",
+		backgroundColor: "var(--primary)",
+	},
+	".cm-lineNumbers .cm-gutterElement:hover": {
+		color: "transparent",
+	},
+	".cm-lineNumbers .cm-gutterElement.cm-argon-commented-gutter:hover::before": {
+		display: "none",
+	},
+	".cm-lineNumbers .cm-gutterElement:hover::after": {
 		content: '"+"',
+		position: "absolute",
+		left: "50%",
+		top: "50%",
+		transform: "translate(-50%, -50%)",
 		display: "flex",
 		alignItems: "center",
 		justifyContent: "center",
-		width: "0.875rem",
-		height: "0.875rem",
+		width: "0.95rem",
+		height: "0.95rem",
 		borderRadius: "0.25rem",
 		border: "1px solid var(--border)",
 		backgroundColor: "var(--muted)",
@@ -266,13 +279,6 @@ const commentsTheme = EditorView.theme({
 		fontSize: "0.75rem",
 		fontWeight: "500",
 		lineHeight: "1",
-	},
-	".cm-argon-comment-gutter .cm-gutterElement:hover .cm-argon-comment-dot": { display: "none" },
-	".cm-argon-comment-dot": {
-		width: "0.4rem",
-		height: "0.4rem",
-		borderRadius: "9999px",
-		backgroundColor: "var(--primary)",
 	},
 	".cm-argon-commented": { backgroundColor: "color-mix(in oklab, var(--primary) 8%, transparent)" },
 	".cm-argon-comment": {
@@ -295,7 +301,7 @@ export const editorComments = [
 	anchors,
 	commentsVisible,
 	decorations,
-	commentGutter,
+	commentedGutterClass,
 	commentViewport,
 	commentsTheme,
 ];
