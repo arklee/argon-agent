@@ -400,3 +400,17 @@ export function turnTiming(turn: Turn): TurnTiming {
 		tokensPerSecond: ms > 0 && tokens > 0 ? (tokens / ms) * 1000 : undefined,
 	};
 }
+
+/** Whether the last transcript row already renders a live indicator (streaming thought or active tool). */
+export function hasActiveTail(rows: readonly TranscriptRow[], tools: Record<string, ToolCallState>): boolean {
+	const last = rows.at(-1);
+	if (last?.kind !== "segment") return false;
+	if (last.segment.type === "thinking") return last.segment.streaming;
+	if (last.segment.type === "tools") {
+		return last.segment.calls.some((call) => {
+			const status = tools[call.toolCallId]?.status;
+			return status === undefined || status === "pending" || status === "running";
+		});
+	}
+	return false;
+}

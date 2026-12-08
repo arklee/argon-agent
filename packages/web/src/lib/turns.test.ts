@@ -5,7 +5,9 @@ import {
 	defaultFold,
 	defaultOpen,
 	flattenCalls,
+	hasActiveTail,
 	summarize,
+	type TranscriptRow,
 	transcriptRows,
 	turnChanges,
 	turnTiming,
@@ -241,6 +243,104 @@ describe("summaries", () => {
 		};
 		expect(turnChanges(turn, tools)).toEqual([{ path: "a.ts", diff: "+1 x" }]);
 		expect(turnTiming(turn)).toEqual({ startedAt: 1000, endedAt: 9000, tokensPerSecond: 50 });
+	});
+});
+
+describe("hasActiveTail", () => {
+	const turn = buildTurn([assistant("a1", [{ type: "thinking", text: "hmm" }], { streaming: true })], undefined, true);
+
+	it("returns true for a streaming thinking segment", () => {
+		expect(
+			hasActiveTail(
+				[
+					{
+						kind: "segment",
+						key: "seg-1",
+						turn,
+						segment: { type: "thinking", key: "k", text: "hmm", streaming: true },
+					},
+				],
+				{},
+			),
+		).toBe(true);
+	});
+
+	it("returns false for a finished thinking segment", () => {
+		expect(
+			hasActiveTail(
+				[
+					{
+						kind: "segment",
+						key: "seg-1",
+						turn,
+						segment: { type: "thinking", key: "k", text: "hmm", streaming: false },
+					},
+				],
+				{},
+			),
+		).toBe(false);
+	});
+
+	it("returns true for a tools segment with running, pending, or preparing calls", () => {
+		const c1 = call("1");
+		const c2 = call("2");
+		if (c1.type !== "toolCall" || c2.type !== "toolCall") throw new Error();
+		const row: TranscriptRow = {
+			kind: "segment",
+			key: "seg-t",
+			turn,
+			segment: { type: "tools", key: "k", calls: [c1, c2] },
+		};
+
+		expect(hasActiveTail([row], {})).toBe(true);
+		expect(
+			hasActiveTail([row], {
+				"1": { toolCallId: "1", name: "read", args: {}, status: "done" },
+				"2": { toolCallId: "2", name: "read", args: {}, status: "pending" },
+			}),
+		).toBe(true);
+		expect(
+			hasActiveTail([row], {
+				"1": { toolCallId: "1", name: "read", args: {}, status: "done" },
+				"2": { toolCallId: "2", name: "read", args: {}, status: "running" },
+			}),
+		).toBe(true);
+	});
+
+	it("returns false when all calls in the last tools segment are done or error", () => {
+		const c1 = call("1");
+		const c2 = call("2");
+		if (c1.type !== "toolCall" || c2.type !== "toolCall") throw new Error();
+		const row: TranscriptRow = {
+			kind: "segment",
+			key: "seg-t",
+			turn,
+			segment: { type: "tools", key: "k", calls: [c1, c2] },
+		};
+
+		expect(
+			hasActiveTail([row], {
+				"1": { toolCallId: "1", name: "read", args: {}, status: "done" },
+				"2": { toolCallId: "2", name: "read", args: {}, status: "error" },
+			}),
+		).toBe(false);
+	});
+
+	it("returns false for non-segment rows or empty rows", () => {
+		expect(hasActiveTail([], {})).toBe(false);
+		expect(hasActiveTail([{ kind: "answer", key: "ans-1", turn }], {})).toBe(false);
+		expect(
+			hasActiveTail(
+				[{ kind: "item", key: "item-u", item: { kind: "user", id: "u", text: "hi", imageCount: 0, timestamp: 1 } }],
+				{},
+			),
+		).toBe(false);
+		expect(
+			hasActiveTail(
+				[{ kind: "turnHeader", key: "h", turn, groupId: "g", group: [], first: true, live: true, open: true }],
+				{},
+			),
+		).toBe(false);
 	});
 });
 

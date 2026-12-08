@@ -56,6 +56,7 @@ import {
 	defaultFold,
 	type FoldState,
 	flattenCalls,
+	hasActiveTail,
 	type ProcessSegment,
 	summarize,
 	type ToolCallBlock,
@@ -366,6 +367,8 @@ function TurnHeader({
 	const timing = turnTiming(turn);
 	const calls = groupCalls(group);
 	const labels = countLabels(summarize(flattenCalls(calls, tools)));
+	const now = useTicker(live && open && startedAt !== undefined);
+	const elapsed = live && open && startedAt !== undefined ? Math.max(0, now - startedAt) : undefined;
 	const chevron = <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />;
 
 	if (live && !open && activity) {
@@ -406,6 +409,9 @@ function TurnHeader({
 		>
 			{chevron}
 			{title && <span className="shrink-0 font-medium">{title}</span>}
+			{elapsed !== undefined && elapsed >= 2000 && (
+				<span className="shrink-0 tabular-nums text-muted-foreground/75">· {formatElapsed(elapsed)}</span>
+			)}
 			{counts}
 			{open && (
 				<span className="shrink-0 text-muted-foreground/75 group-hover/head:text-foreground">
@@ -953,9 +959,14 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const activity = liveActivity(session, sendingItem !== undefined);
 	const startedAt = sendingItem ? sendingItem.timestamp : running ? turnStartedAt(session) : undefined;
 	const foldedLiveHeader = rows.some((row) => row.kind === "turnHeader" && row.live && !row.open);
-	// The status line stays at the bottom for the whole run (liveActivity already yields nothing once the
-	// answer's text streams or a card asks the user); a folded live header carries it instead.
-	const bottomActivity = !foldedLiveHeader && activity !== undefined ? activity : undefined;
+	const openLiveHeader = rows.some((row) => row.kind === "turnHeader" && row.live && row.open);
+	const activeTail = hasActiveTail(rows, session.tools);
+	// The status line stays at the bottom for gaps (waiting, compacting), but yields when the last
+	// segment (streaming thought or active tool) already carries its own live indicator.
+	const bottomActivity =
+		!foldedLiveHeader && activity !== undefined && (activity.kind === "compacting" || !activeTail)
+			? activity
+			: undefined;
 	const showStatus = !!session.retry || bottomActivity !== undefined;
 	const count = rows.length + Number(showStatus);
 	const list = useRef<VirtualizerHandle>(null);
@@ -1190,7 +1201,11 @@ export function Transcript({ session, compact = false }: { session: SessionState
 								</div>
 							) : bottomActivity ? (
 								<div className={STATUS_LINE}>
-									<LiveStatus activity={bottomActivity} startedAt={startedAt} tools={session.tools} />
+									<LiveStatus
+										activity={bottomActivity}
+										startedAt={openLiveHeader ? undefined : startedAt}
+										tools={session.tools}
+									/>
 								</div>
 							) : null}
 						</div>
