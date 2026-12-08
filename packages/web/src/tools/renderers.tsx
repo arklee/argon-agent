@@ -227,7 +227,7 @@ function ImagegenPrompt({ view }: { view: ToolView }) {
 	);
 }
 
-/** Progress stays in the process card; successful images render as standalone artifacts. */
+/** Pinned cards stay visible outside process folds, including their generated image preview. */
 function ImagegenInline({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
 	const tool = view.tool;
@@ -239,15 +239,22 @@ function ImagegenInline({ view }: { view: ToolView }) {
 			</div>
 		);
 	}
-	return null;
+	return <ImagegenArtifact view={view} />;
 }
 
 function ImagegenArtifact({ view }: { view: ToolView }) {
 	const sessionId = useApp((s) => s.activeSessionId);
 	const tool = view.tool;
 	if (tool?.status !== "done" || !tool.imageCount || !sessionId) return null;
-	// A standalone row, like an image in a chat reply: no card frame around it.
-	return <SessionImages sessionId={sessionId} toolCallId={tool.toolCallId} count={tool.imageCount} large />;
+	return (
+		<SessionImages
+			sessionId={sessionId}
+			toolCallId={tool.toolCallId}
+			count={tool.imageCount}
+			className="px-3 py-2"
+			large
+		/>
+	);
 }
 
 registerToolRenderer("codex_imagegen", {
