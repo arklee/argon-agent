@@ -64,7 +64,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 		shellTool: "none",
 		editTool: "none",
 		presetId: "codex",
-		presetVersion: 3,
+		presetVersion: 4,
 		prompt: { slots: { preamble: "Custom" } },
 	});
 	await expect(store.applyPreset({ presetId: "codex", overrides: { mode: "classic" } })).rejects.toMatchObject({
@@ -81,7 +81,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 	expect(reloaded.get()).toMatchObject({
 		mode: "classic",
 		presetId: "codex",
-		presetVersion: 3,
+		presetVersion: 4,
 	});
 	expect(reloaded.get().shellTool).toBeUndefined();
 	await reloaded.save({ mode: "classic", shellTool: "bash", editTool: "auto" });
@@ -134,7 +134,7 @@ it("migrates a legacy built-in default even when user profiles exist", async () 
 	expect(store.get().editTool).toBeUndefined();
 });
 
-it("keeps traditional equivalent to standard except for mode, and defaults Codex to codemode only", () => {
+it("keeps traditional equivalent to standard except for mode, and defaults Codex and DeepSeek to their dialects", () => {
 	expect(BUILTIN_PRESETS.map((preset) => preset.id)).toEqual([
 		"standard",
 		"traditional",
@@ -146,7 +146,8 @@ it("keeps traditional equivalent to standard except for mode, and defaults Codex
 	const traditional = BUILTIN_PRESETS.find((preset) => preset.id === "traditional")!;
 	expect(standard.defaults.mode).toBe("codemode");
 	expect(traditional.defaults).toEqual({ ...standard.defaults, mode: "classic" });
-	expect(BUILTIN_PRESETS.find((preset) => preset.id === "codex")?.defaults.mode).toBe("codemode_only");
+	expect(BUILTIN_PRESETS.find((preset) => preset.id === "codex")?.defaults.mode).toBe("codex_vm");
+	expect(BUILTIN_PRESETS.find((preset) => preset.id === "deepseek")?.defaults.mode).toBe("ptc");
 });
 
 it("folds core tool include/exclude, with explicit feature choices winning", () => {
