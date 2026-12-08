@@ -2,7 +2,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { buildCodexExecDescription } from "./dialects/codex-vm.ts";
+import { buildCodexBindings, buildCodexExecDescription } from "./dialects/codex-vm.ts";
 import { buildPtcDescription } from "./dialects/ptc.ts";
 
 function fakeTool(name: string, description: string): AgentTool {
@@ -37,6 +37,13 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(desc).toContain("read(args:");
 		expect(desc).toContain("mcp__github(req?:");
 		expect(desc).not.toContain("mcp__github__list_issues(");
+	});
+
+	it("counts distinct MCP tools including namespace-only names", () => {
+		const namespace = { name: "mcp__github" };
+		const grouped = [{ ...fakeTool("search", "Search"), namespace }, tools[1]!];
+		const { bindings } = buildCodexBindings(grouped);
+		expect(bindings[0]?.description).toContain("(2 tools)");
 	});
 
 	it("ptc generates full deterministic TypeScript SDK declarations", () => {

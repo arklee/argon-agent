@@ -17,6 +17,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 64_000;
 const DEFAULT_MAX_PARALLEL_CALLS = 10;
 const WORKER_HEAP_MB = 256;
+const DEFAULT_RESET_TIMEOUT_MS = 3_000;
 
 type WorkerOutbound =
 	| { runId: number; kind: "output"; item: VmOutputItem }
@@ -62,7 +63,10 @@ export class VmEngine {
 	private active: ActiveRun | undefined;
 	private knownBindings: string[] = [];
 	private pendingResetWaiter: (() => void) | undefined;
+	private resetPromise: Promise<void> | undefined;
 	private disposed = false;
+
+	constructor(private readonly resetTimeoutMs = DEFAULT_RESET_TIMEOUT_MS) {}
 
 	get bindings(): readonly string[] {
 		return this.knownBindings;
@@ -76,7 +80,7 @@ export class VmEngine {
 		});
 		worker.on("message", (msg: WorkerOutbound) => this.handleWorkerMessage(msg));
 		worker.on("error", (err) => {
-			this.handleWorkerExit(`VM worker error: ${err.message}`);
+			if (this.worker === worker) this.handleWorkerExit(`VM worker error: ${err.message}`);
 		});
 		worker.on("exit", (code) => {
 			if (this.worker === worker) {
@@ -268,6 +272,7 @@ export class VmEngine {
 	}
 
 	async reset(): Promise<void> {
+		if (this.resetPromise) return this.resetPromise;
 		if (this.active && !this.active.settled) {
 			this.abortAndTerminate(this.active, "abort", "VM reset");
 			return;
@@ -275,10 +280,22 @@ export class VmEngine {
 		this.active = undefined;
 		this.knownBindings = [];
 		if (!this.worker) return;
-		await new Promise<void>((resolve) => {
-			this.pendingResetWaiter = resolve;
-			this.worker?.postMessage({ kind: "reset" });
+		const worker = this.worker;
+		this.resetPromise = new Promise<void>((resolve) => {
+			const timer = setTimeout(() => {
+				if (this.worker === worker) this.terminateWorker();
+			}, this.resetTimeoutMs);
+			this.pendingResetWaiter = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			worker.postMessage({ kind: "reset" });
 		});
+		try {
+			await this.resetPromise;
+		} finally {
+			this.resetPromise = undefined;
+		}
 	}
 
 	async dispose(): Promise<void> {

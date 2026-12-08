@@ -202,3 +202,52 @@ describe("VmEngine", () => {
 		expect(order.slice(0, 2)).toEqual(["start:write", "end:write"]);
 	});
 });
+
+describe("scoped binding and reset regressions", () => {
+	const options = {
+		stateMode: "scoped-repl" as const,
+		stripTypes: false,
+		allowTopLevelReturn: true,
+		discardReturn: true,
+		errorClass: "Error" as const,
+		tools: [],
+		callTool: async () => ({ value: null }),
+	};
+
+	it.each([
+		["let x = 1; x = 9;", "9"],
+		["let x = 0; for (const n of [1, 2, 3]) x += n;", "6"],
+		["let x = 1; x = 7; throw Error('boom');", "7"],
+		["let { x } = { x: 1 }; x = 8; return;", "8"],
+	])("persists the final value from %s", async (code, expected) => {
+		const engine = new VmEngine();
+		try {
+			await engine.run({ ...options, code });
+			const result = await engine.run({ ...options, code: "text(x)" });
+			expect(result.output).toEqual([{ type: "text", text: expected }]);
+		} finally {
+			await engine.dispose();
+		}
+	});
+
+	it("times out a reset when a completed cell leaves a microtask loop", async () => {
+		const engine = new VmEngine(100);
+		try {
+			const result = await engine.run({ ...options, code: "(async () => { while (true) await null })();" });
+			expect(result.status).toBe("completed");
+			await engine.reset();
+			const next = await engine.run({ ...options, code: "text('fresh')" });
+			expect(next.output).toEqual([{ type: "text", text: "fresh" }]);
+		} finally {
+			await engine.dispose();
+		}
+	});
+
+	it("resolves a pending reset when disposed", async () => {
+		const engine = new VmEngine(5_000);
+		await engine.run({ ...options, code: "(async () => { while (true) await null })();" });
+		const reset = engine.reset();
+		await engine.dispose();
+		await reset;
+	});
+});

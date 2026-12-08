@@ -27,7 +27,7 @@ interface McpServerGroup {
 	tools: Map<string, AgentTool>;
 }
 
-function buildCodexBindings(callableTools: readonly AgentTool[]): {
+export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 	bindings: VmToolBinding[];
 	mcpServers: Map<string, McpServerGroup>;
 	directTools: Map<string, AgentTool>;
@@ -72,7 +72,7 @@ function buildCodexBindings(callableTools: readonly AgentTool[]): {
 		bindings.push({
 			name: serverName,
 			exposed: group.exposed,
-			description: `MCP server ${serverName} (${group.tools.size / 2} tools). Call () to list, ({ tool }) for schema, ({ tool, args }) to call.`,
+			description: `MCP server ${serverName} (${new Set([...group.tools.values()].map((tool) => tool.name)).size} tools). Call () to list, ({ tool }) for schema, ({ tool, args }) to call.`,
 		});
 	}
 

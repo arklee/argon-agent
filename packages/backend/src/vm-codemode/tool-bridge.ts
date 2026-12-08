@@ -69,9 +69,24 @@ export function formatOutcomeToAgentToolResult(
 	outcome: VmRunOutcome,
 	options: { includeBindings?: boolean; emptyText?: string } = {},
 ): AgentToolResult<Record<string, unknown>> {
-	const content: Array<TextContent | ImageContent> = [];
+	const header =
+		outcome.status === "completed"
+			? `Script completed (${outcome.durationMs}ms)`
+			: outcome.status === "yielded"
+				? `Script running (${outcome.durationMs}ms). cell_id: ${outcome.cellId}`
+				: `Script failed (${outcome.durationMs}ms)`;
+	const content: Array<TextContent | ImageContent> = [{ type: "text", text: header }];
 	const textLines: string[] = [];
 	const consoleLines: string[] = [];
+
+	const flushText = () => {
+		if (textLines.length === 0) return;
+		const text = textLines.join("\n");
+		const last = content.at(-1);
+		if (last?.type === "text") last.text += `\n${text}`;
+		else content.push({ type: "text", text });
+		textLines.length = 0;
+	};
 
 	for (const item of outcome.output) {
 		if (item.type === "text") {
@@ -79,10 +94,7 @@ export function formatOutcomeToAgentToolResult(
 		} else if (item.type === "console") {
 			consoleLines.push(item.text);
 		} else if (item.type === "image") {
-			if (textLines.length > 0) {
-				content.push({ type: "text", text: textLines.join("\n") });
-				textLines.length = 0;
-			}
+			flushText();
 			content.push({ type: "image", data: item.data, mimeType: item.mimeType });
 		}
 	}
@@ -102,12 +114,8 @@ export function formatOutcomeToAgentToolResult(
 			const summary = outcome.bindings.map((b) => `${b.name}: ${b.summary}`).join(", ");
 			textLines.push(`[bindings: ${summary}]`);
 		}
-		const header = `Script completed (${outcome.durationMs}ms)`;
-		const body = textLines.join("\n");
-		content.unshift({
-			type: "text",
-			text: body ? `${header}\n${body}` : options.emptyText ? `${header}\n${options.emptyText}` : header,
-		});
+		if (textLines.length === 0 && options.emptyText && content.length === 1) textLines.push(options.emptyText);
+		flushText();
 		return {
 			content,
 			details: {
@@ -126,9 +134,7 @@ export function formatOutcomeToAgentToolResult(
 		if (outcome.outputTruncated) {
 			textLines.push("[output truncated due to output budget]");
 		}
-		const header = `Script running (${outcome.durationMs}ms). cell_id: ${outcome.cellId}`;
-		const body = textLines.join("\n");
-		content.unshift({ type: "text", text: body ? `${header}\n${body}` : header });
+		flushText();
 		return {
 			content,
 			details: {
@@ -149,10 +155,7 @@ export function formatOutcomeToAgentToolResult(
 	}
 	const resetNote = outcome.stateReset ? " (VM state was reset)" : "";
 	textLines.push(`Script error (${outcome.kind})${resetNote}: ${outcome.error}`);
-	content.unshift({
-		type: "text",
-		text: `Script failed (${outcome.durationMs}ms)\n${textLines.join("\n")}`,
-	});
+	flushText();
 	return {
 		content,
 		details: {

@@ -48,6 +48,8 @@ const IDENTIFIER = /^[$_\p{ID_Start}](?:[$_\p{ID_Continue}]|\u200C|\u200D)*$/u;
 const RESERVED_IDENTIFIERS = new Set([
 	"__state",
 	"__publish",
+	"__track",
+	"__tracked",
 	"arguments",
 	"await",
 	"break",
@@ -242,7 +244,11 @@ export function transformCell(source: string, options: TransformOptions): Transf
 			for (const n of validNames) addDeclared(n, kind);
 			if (validNames.length > 0) {
 				const calls = validNames
-					.map((n) => `__publish(${JSON.stringify(n)}, ${JSON.stringify(kind)}, ${n});`)
+					.map((n) =>
+						kind === "let"
+							? `__track(${JSON.stringify(n)}, "let", () => ${n});`
+							: `__publish(${JSON.stringify(n)}, ${JSON.stringify(kind)}, ${n});`,
+					)
 					.join(" ");
 				splices.push({ pos: stmt.end, text: `; ${calls}` });
 			}
@@ -288,7 +294,7 @@ export function transformCell(source: string, options: TransformOptions): Transf
 		finallyLines.push(`__publish(${JSON.stringify(name)}, "mutated", ${name});`);
 	}
 	for (const { name, kind } of mutableDeclared) {
-		finallyLines.push(`try { __publish(${JSON.stringify(name)}, ${JSON.stringify(kind)}, ${name}); } catch {}`);
+		if (kind === "var") finallyLines.push(`try { __publish(${JSON.stringify(name)}, "var", ${name}); } catch {}`);
 	}
 	for (const name of nestedVars) {
 		if (!mutableDeclared.some((d) => d.name === name)) {
@@ -298,11 +304,13 @@ export function transformCell(source: string, options: TransformOptions): Transf
 
 	const code = [
 		"(async function(__state, __publish) {",
+		"const __tracked = []; const __track = (name, kind, get) => { __tracked.push(() => __publish(name, kind, get())); };",
 		importDecls,
 		"try {",
 		hoistedLines,
 		splicedJs,
 		"} finally {",
+		"for (const publish of __tracked) { try { publish(); } catch {} }",
 		finallyLines.join("\n"),
 		"}",
 		"})",
