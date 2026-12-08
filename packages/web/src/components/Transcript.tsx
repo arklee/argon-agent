@@ -1,6 +1,5 @@
 import type { AssistantBlock, BranchPoint, FileDiff, SessionState, ToolCallState, TranscriptItem } from "@argon/shared";
 import {
-	Brain,
 	ChevronLeft,
 	ChevronRight,
 	CircleAlert,
@@ -38,6 +37,7 @@ import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import { assistantText, CopyButton, IconAction, MessageEditor, Pencil, RotateCcw } from "@/components/MessageActions";
 import { RenderBoundary } from "@/components/RenderBoundary";
+import { ThinkingBlock } from "@/components/ThinkingBlock";
 import { ToolRun } from "@/components/ToolRun";
 import { useCountLabels, useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
@@ -50,9 +50,11 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { type Activity, callKind, liveActivity, thoughtTitle, turnStartedAt } from "@/lib/activity";
+import { type Activity, callKind, liveActivity, turnStartedAt } from "@/lib/activity";
 import { extractLeadingFileRefs } from "@/lib/file-attachments";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
+import { useProcessFoldMode } from "@/lib/process-fold";
+import { useScrollAnchor } from "@/lib/scroll-anchor";
 import {
 	defaultFold,
 	type FoldState,
@@ -85,49 +87,6 @@ function useTicker(active: boolean, ms = 1000): number {
 		return () => window.clearInterval(id);
 	}, [active, ms]);
 	return now;
-}
-
-function firstLine(text: string): string | undefined {
-	const line = text
-		.trimStart()
-		.split(/\r?\n/, 1)[0]
-		?.replace(/^[#>*\-\s]+/, "")
-		.trim();
-	return line ? (line.length > 80 ? `${line.slice(0, 80)}…` : line) : undefined;
-}
-
-function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
-	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	// The latest bold heading the model wrote, or its first line: one glance at what it was thinking about.
-	const heading = thoughtTitle(text) ?? (streaming ? undefined : firstLine(text));
-	return (
-		<div className="my-0.5">
-			<button
-				type="button"
-				onClick={() => setOpen((o) => !o)}
-				className="-mx-1.5 group/think inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.88em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
-			>
-				<Brain className="size-3.5 shrink-0" />
-				<span className={cn("shrink-0", streaming && "argon-shimmer")}>
-					{streaming ? t("chat.thinkingInProgress") : t("chat.thought")}
-				</span>
-				{heading && <span className="min-w-0 truncate text-muted-foreground/75">· {heading}</span>}
-				<ChevronRight
-					className={cn(
-						"size-3.5 shrink-0 transition-transform",
-						open ? "rotate-90" : "opacity-60 group-hover/think:opacity-100",
-					)}
-				/>
-			</button>
-			<Collapse
-				open={open}
-				className="mt-1.5 mb-1 ml-1.5 select-text border-l-2 border-border/75 pl-3.5 text-[0.94em] text-muted-foreground"
-			>
-				<Markdown text={text} streaming={streaming} />
-			</Collapse>
-		</div>
-	);
 }
 
 const NOTICE_ICON = {
@@ -546,7 +505,7 @@ function Segment({
 		case "thinking":
 			return <ThinkingBlock text={segment.text} streaming={segment.streaming} />;
 		case "tools":
-			return <ToolRun calls={segment.calls} tools={tools} pendingApprovals={pendingApprovals} />;
+			return <ToolRun steps={segment.steps} tools={tools} pendingApprovals={pendingApprovals} />;
 	}
 }
 
@@ -560,9 +519,46 @@ const SegmentRow = memo(
 
 function sameSegment(a: ProcessSegment, b: ProcessSegment): boolean {
 	if (a.type === "tools" && b.type === "tools")
-		return a.calls.length === b.calls.length && a.calls.every((call, i) => call === b.calls[i]);
+		return (
+			a.steps.length === b.steps.length &&
+			a.steps.every((step, i) => {
+				const other = b.steps[i];
+				if (step.type === "call") return other?.type === "call" && other.call === step.call;
+				return other?.type === "thinking" && other.text === step.text && other.streaming === step.streaming;
+			})
+		);
 	if (a.type === "tools" || b.type === "tools") return false;
 	return a.type === b.type && a.text === b.text && a.streaming === b.streaming;
+}
+
+/** Space above a process segment, by what it follows ("header": the fold's own line). */
+function segmentSpacing(segment: ProcessSegment, previous: ProcessSegment | "header" | undefined): string {
+	if (previous === undefined) return "";
+	if (previous === "header") return "pt-2";
+	if (segment.type === "text" || previous.type === "text") return "pt-3";
+	if (segment.type === "thinking" || previous.type === "thinking") return "pt-1.5";
+	return "pt-1";
+}
+
+/** The segments under an open fold, in one row with its header. */
+function ProcessBody({
+	segments,
+	rowTools,
+	pendingApprovals,
+}: {
+	segments: ProcessSegment[];
+	rowTools: (calls: readonly ToolCallBlock[]) => Tools;
+	pendingApprovals: ReadonlySet<string>;
+}) {
+	return segments.map((segment, i) => (
+		<div key={segment.key} className={segmentSpacing(segment, i === 0 ? "header" : segments[i - 1])}>
+			<SegmentRow
+				segment={segment}
+				tools={segment.type === "tools" ? rowTools(segment.calls) : {}}
+				pendingApprovals={pendingApprovals}
+			/>
+		</div>
+	));
 }
 
 /** The row's tools (its calls and their nested calls) are unchanged. */
@@ -724,11 +720,7 @@ function TurnAnswer({
 				) : null,
 			)}
 			{failed && (
-				<RequestFailure
-					message={last.errorMessage}
-					retry={retry}
-					continueTurn={settled ? continueTurn : undefined}
-				/>
+				<RequestFailure message={last.errorMessage} retry={retry} continueTurn={settled ? continueTurn : undefined} />
 			)}
 			{last.stopReason === "aborted" && (
 				<div className="mt-1 flex items-center gap-1.5">
@@ -833,7 +825,7 @@ function rowSpacingClass(row: TranscriptRow | undefined, previous: TranscriptRow
 	// Both `previous` and `row` belong to the same assistant turn.
 	if (row.kind === "turnHeader") return previous.kind === "segment" ? "pt-2.5" : "pt-1.5";
 	if (row.kind === "answer") {
-		if (previous.kind === "turnHeader") return "pt-2";
+		if (previous.kind === "turnHeader") return previous.open ? "pt-3" : "pt-2";
 		if (previous.kind === "segment" && previous.segment.type === "thinking") return "pt-2";
 		return "pt-3";
 	}
@@ -900,6 +892,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const running = session.status === "running";
 
 	const [openVersion, bumpOpen] = useReducer((n: number) => n + 1, 0);
+	const foldMode = useProcessFoldMode();
 	const openChoices = useMemo(() => {
 		let map = turnOpenState.get(session.sessionId);
 		if (!map) {
@@ -946,26 +939,23 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				const choice = openChoices.get(group.id);
 				if (choice !== undefined) return choice ? "open" : "closed";
 				// Split folds: only the last one may open by default (a turn that ended without an answer).
-				return last ? defaultFold(turn) : "closed";
+				return last ? defaultFold(turn, foldMode) : "closed";
 			},
 			false,
 			(segments) => groupCalls(segments).some((call) => artifactRoots.has(call.toolCallId)),
 		);
-	}, [items, running, pendingApprovals, openChoices, openVersion, artifactRoots]);
-	// The fold the user just opened: its rows ease in (rows mounting as the list scrolls do not).
-	const [justOpened, setJustOpened] = useState<string>();
-	useEffect(() => {
-		if (justOpened === undefined) return;
-		const id = window.setTimeout(() => setJustOpened(undefined), 300);
-		return () => window.clearTimeout(id);
-	}, [justOpened]);
+	}, [items, running, pendingApprovals, openChoices, openVersion, artifactRoots, foldMode]);
+	const scroller = useRef<HTMLElement>(null);
+	const anchor = useScrollAnchor(scroller);
 	const toggleGroup = useCallback(
-		(groupId: string, open: boolean) => {
+		(groupId: string, rowKey: string, open: boolean) => {
+			// The header stays under the pointer while its fold opens or shuts; the user is reading history now.
+			pinned.current = false;
+			anchor(rowKey);
 			openChoices.set(groupId, !open);
-			setJustOpened(open ? undefined : groupId);
 			bumpOpen();
 		},
-		[openChoices],
+		[openChoices, anchor],
 	);
 
 	// The last reply can be regenerated by resending the user message before it.
@@ -1045,6 +1035,23 @@ export function Transcript({ session, compact = false }: { session: SessionState
 			}
 		};
 	}, [session.sessionId]);
+	// When a running turn ends and its process folds by itself, the answer below stays where it is on screen
+	// (a view pinned to the bottom already keeps it: the list follows the end).
+	const liveFolds = useRef(new Map<string, boolean>());
+	useLayoutEffect(() => {
+		const seen = new Map<string, boolean>();
+		rows.forEach((row, i) => {
+			if (row.kind !== "turnHeader") return;
+			if (row.live) {
+				seen.set(row.key, row.open);
+				return;
+			}
+			const wasOpen = liveFolds.current.get(row.key);
+			const next = rows[i + 1];
+			if (wasOpen && !row.open && next && !pinned.current) anchor(next.key);
+		});
+		liveFolds.current = seen;
+	}, [rows, anchor]);
 	const follow = useCallback(() => {
 		if (pinned.current && count) list.current?.scrollToIndex(count - 1, { align: "end" });
 	}, [count]);
@@ -1103,17 +1110,22 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				return <ItemRow item={row.item} idle={idle && row.item !== sendingItem} branch={branches.get(row.item.id)} />;
 			case "turnHeader":
 				return (
-					<TurnHeader
-						turn={row.turn}
-						group={row.group}
-						first={row.first}
-						live={row.live}
-						open={row.open}
-						tools={rowTools(groupCalls(row.group))}
-						activity={row.live && !row.open ? activity : undefined}
-						startedAt={startedAt}
-						onToggle={() => toggleGroup(row.groupId, row.open)}
-					/>
+					<>
+						<TurnHeader
+							turn={row.turn}
+							group={row.group}
+							first={row.first}
+							live={row.live}
+							open={row.open}
+							tools={rowTools(groupCalls(row.group))}
+							activity={row.live && !row.open ? activity : undefined}
+							startedAt={startedAt}
+							onToggle={() => toggleGroup(row.groupId, row.key, row.open)}
+						/>
+						<Collapse open={row.open}>
+							<ProcessBody segments={row.group} rowTools={rowTools} pendingApprovals={pendingApprovals} />
+						</Collapse>
+					</>
 				);
 			case "segment":
 				return (
@@ -1165,6 +1177,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				if (y !== undefined && touchY.current !== undefined && y > touchY.current) unpin();
 				touchY.current = y;
 			}}
+			ref={scroller}
 			className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
 		>
 			<Virtualizer
@@ -1213,6 +1226,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					return (
 						<div
 							key={row ? row.key : "status"}
+							data-row-key={row?.key}
 							className={cn(
 								"mx-auto flow-root w-full max-w-3xl",
 								compact ? "px-3" : "px-6",
@@ -1220,17 +1234,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 								index === count - 1 && (compact ? "pb-6" : notice ? "pb-9" : "pb-10"),
 							)}
 						>
-							{row?.kind === "segment" ? (
-								<div
-									className={cn(
-										row.groupId !== undefined &&
-											row.groupId === justOpened &&
-											"animate-in duration-200 ease-out fade-in slide-in-from-top-1 motion-reduce:animate-none",
-									)}
-								>
-									{renderRow(row)}
-								</div>
-							) : row ? (
+							{row ? (
 								renderRow(row)
 							) : session.retry ? (
 								<div

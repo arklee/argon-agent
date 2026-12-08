@@ -39,6 +39,43 @@ const assistant = (id: string, blocks: AssistantBlock[], extra: Partial<Assistan
 const user: TranscriptItem = { kind: "user", id: "u", text: "hi", imageCount: 0, timestamp: 0 };
 
 describe("buildTurn", () => {
+	it("folds every thought and call between two texts into one run", () => {
+		const think = (value: string): AssistantBlock => ({ type: "thinking", text: value });
+		const turn = buildTurn(
+			[assistant("a1", [call("1"), think("next"), call("2"), think("done?"), text("Answer")])],
+			undefined,
+			false,
+		);
+		expect(turn.process.map((s) => s.type)).toEqual(["tools"]);
+		const tools = turn.process[0];
+		if (tools?.type !== "tools") throw new Error();
+		expect(tools.calls.map((c) => c.toolCallId)).toEqual(["1", "2"]);
+		expect(tools.steps.map((s) => s.type)).toEqual(["call", "thinking", "call", "thinking"]);
+		expect(turn.answer?.blocks).toHaveLength(1);
+	});
+
+	it("keeps a thought alone when no call joins it, and a thought before a call in its run", () => {
+		const think = (value: string): AssistantBlock => ({ type: "thinking", text: value });
+		const turn = buildTurn(
+			[assistant("a1", [think("plan"), text("Let me look"), think("which file"), call("1"), text("Answer")])],
+			undefined,
+			false,
+		);
+		expect(turn.process.map((s) => s.type)).toEqual(["thinking", "text", "tools"]);
+		const tools = turn.process[2];
+		if (tools?.type !== "tools") throw new Error();
+		expect(tools.steps.map((s) => s.type)).toEqual(["thinking", "call"]);
+	});
+
+	it("keeps a trailing thought in the run while the turn runs", () => {
+		const think = (value: string): AssistantBlock => ({ type: "thinking", text: value });
+		const turn = buildTurn([assistant("a1", [call("1"), call("2"), think("next")])], undefined, true);
+		expect(turn.process.map((s) => s.type)).toEqual(["tools"]);
+		const tools = turn.process[0];
+		if (tools?.type !== "tools") throw new Error();
+		expect(tools.steps.map((s) => s.type)).toEqual(["call", "call", "thinking"]);
+	});
+
 	it("splits the trailing text into the answer and groups consecutive calls", () => {
 		const turn = buildTurn(
 			[assistant("a1", [text("Looking"), call("1"), call("2")]), assistant("a2", [call("3"), text("Done")])],
@@ -89,12 +126,11 @@ describe("buildTurn", () => {
 		expect(closed.map((r) => r.kind)).toEqual(["item", "turnHeader", "answer"]);
 
 		const opened = transcriptRows(items, false, () => "open");
-		expect(opened.map((r) => (r.kind === "segment" ? `seg:${r.segment.type}` : r.kind))).toEqual([
-			"item",
-			"turnHeader",
-			"seg:text",
-			"seg:tools",
-			"answer",
+		expect(opened.map((r) => r.kind)).toEqual(["item", "turnHeader", "answer"]);
+		const header = opened[1];
+		expect(header?.kind === "turnHeader" && [header.open, header.group.map((s) => s.type)]).toEqual([
+			true,
+			["text", "tools"],
 		]);
 
 		const inline = transcriptRows(items, true, () => "inline");
@@ -289,7 +325,15 @@ describe("hasActiveTail", () => {
 			kind: "segment",
 			key: "seg-t",
 			turn,
-			segment: { type: "tools", key: "k", calls: [c1, c2] },
+			segment: {
+				type: "tools",
+				key: "k",
+				calls: [c1, c2],
+				steps: [
+					{ type: "call", call: c1 },
+					{ type: "call", call: c2 },
+				],
+			},
 		};
 
 		expect(hasActiveTail([row], {})).toBe(true);
@@ -315,7 +359,15 @@ describe("hasActiveTail", () => {
 			kind: "segment",
 			key: "seg-t",
 			turn,
-			segment: { type: "tools", key: "k", calls: [c1, c2] },
+			segment: {
+				type: "tools",
+				key: "k",
+				calls: [c1, c2],
+				steps: [
+					{ type: "call", call: c1 },
+					{ type: "call", call: c2 },
+				],
+			},
 		};
 
 		expect(

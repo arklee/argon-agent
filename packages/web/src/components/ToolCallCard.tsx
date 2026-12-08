@@ -306,7 +306,7 @@ export function ToolCallCard(props: ToolCallProps) {
 						type="button"
 						onClick={() => setOpen(!open)}
 						aria-expanded={open}
-						className="group/via -mx-1.5 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[0.82em] text-muted-foreground/65 transition-colors hover:bg-muted/45 hover:text-foreground"
+						className="argon-process group/via -mx-1.5 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[0.82em] text-muted-foreground/65 transition-colors hover:bg-muted/45 hover:text-foreground"
 					>
 						<Code2 className="size-3 shrink-0" />
 						<span className="truncate">{t("tools.viaAbove", { count: children.length, name: props.name })}</span>
@@ -344,7 +344,7 @@ export function ToolCallCard(props: ToolCallProps) {
 				card
 					? cn("px-3 py-1.5", hasDetails && "hover:bg-muted/45")
 					: cn(
-							"-mx-1.5 rounded-md px-1.5 py-0.5 text-[0.9em] text-muted-foreground",
+							"argon-process -mx-1.5 rounded-md px-1.5 py-0.5 text-[0.9em] text-muted-foreground",
 							hasDetails && "hover:bg-muted/45 hover:text-foreground",
 						),
 			)}

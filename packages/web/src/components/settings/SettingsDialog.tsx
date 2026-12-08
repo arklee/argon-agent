@@ -62,6 +62,7 @@ import {
 	setFont,
 } from "@/lib/fonts";
 import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
+import { type ProcessFoldMode, setProcessFoldMode, useProcessFoldMode } from "@/lib/process-fold";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
@@ -525,6 +526,7 @@ function AppearanceSection() {
 	const { t } = useTranslation();
 	const [preference, setPreference] = useState(getLanguagePreference);
 	const theme = useThemePreference();
+	const foldMode = useProcessFoldMode();
 	return (
 		<>
 			<Group title={t("settings.general.appearance")}>
@@ -553,6 +555,18 @@ function AppearanceSection() {
 							{ value: "dark", label: t("settings.general.themeDark") },
 						]}
 						onChange={setThemePreference}
+					/>
+				</Row>
+				<Row label={t("settings.general.processFold")} description={t("settings.general.processFoldDescription")}>
+					<Choice<ProcessFoldMode>
+						ariaLabel={t("settings.general.processFold")}
+						value={foldMode}
+						options={[
+							{ value: "expanded", label: t("settings.general.processFoldExpanded") },
+							{ value: "auto", label: t("settings.general.processFoldAuto") },
+							{ value: "collapsed", label: t("settings.general.processFoldCollapsed") },
+						]}
+						onChange={setProcessFoldMode}
 					/>
 				</Row>
 				{(["ui", "content", "code"] as const).map((role) => (

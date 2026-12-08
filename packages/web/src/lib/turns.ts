@@ -7,6 +7,7 @@
  */
 
 import type { AssistantBlock, FileDiff, ToolCallState, ToolDisplay, TranscriptItem } from "@argon/shared";
+import type { ProcessFoldMode } from "@/lib/process-fold";
 
 export type AssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
 export type UserItem = Extract<TranscriptItem, { kind: "user" }>;
@@ -16,8 +17,14 @@ export type ToolCallBlock = Extract<AssistantBlock, { type: "toolCall" }>;
 export type ProcessSegment =
 	| { type: "text"; key: string; text: string; streaming: boolean }
 	| { type: "thinking"; key: string; text: string; streaming: boolean }
-	/** Consecutive tool calls (no text between them). */
-	| { type: "tools"; key: string; calls: ToolCallBlock[] };
+	/**
+	 * Consecutive tool calls (no text between them). Thoughts between two of its calls are steps of the
+	 * same work and stay with it; `calls` is just the calls, in order.
+	 */
+	| { type: "tools"; key: string; calls: ToolCallBlock[]; steps: ToolStep[] };
+
+export type ThinkingStep = { type: "thinking"; key: string; text: string; streaming: boolean };
+export type ToolStep = { type: "call"; call: ToolCallBlock } | ThinkingStep;
 
 export interface Turn {
 	/** The first assistant item's id. */
@@ -36,8 +43,10 @@ export type TranscriptRow =
 	| { kind: "artifacts"; key: string; turn: Turn; group: ProcessSegment[] }
 	| { kind: "item"; key: string; item: TranscriptItem }
 	/**
-	 * The fold line over a group of process segments: the whole process, or with `splitAtText` the
-	 * thinking and tool calls between two texts. `first` is the turn's first group.
+	 * A fold over a group of process segments: the whole process, or with `splitAtText` the thinking and
+	 * tool calls between two texts. One row holds the header line and, when `open`, the segments under
+	 * it, so folding is one height change (animated, and kept in place by the transcript's scroll anchor).
+	 * `first` is the turn's first group.
 	 */
 	| {
 			kind: "turnHeader";
@@ -49,8 +58,8 @@ export type TranscriptRow =
 			live: boolean;
 			open: boolean;
 	  }
-	/** `groupId`: the fold it opens under, if any. */
-	| { kind: "segment"; key: string; turn: Turn; segment: ProcessSegment; groupId?: string }
+	/** A process segment shown without a fold. */
+	| { kind: "segment"; key: string; turn: Turn; segment: ProcessSegment }
 	| { kind: "answer"; key: string; turn: Turn };
 
 function isToolCall(block: AssistantBlock): block is ToolCallBlock {
@@ -72,6 +81,17 @@ export function buildTurn(items: AssistantItem[], user: UserItem | undefined, ru
 	const answerStart = last.blocks.findIndex((block, i) => i > lastTool && block.type === "text" && visible(block));
 	const answerBlocks = answerStart === -1 ? [] : last.blocks.slice(answerStart).filter((b) => b.type === "text");
 	const process: ProcessSegment[] = [];
+	// Everything between two texts (thoughts and tool calls) is one piece of work. A run with a call is
+	// one tools segment; a run of thoughts alone stays as thoughts. The run's key is its first step's, so
+	// a thought that a call later joins keeps its row.
+	let run: ToolStep[] = [];
+	let runKey = "";
+	const flush = () => {
+		const calls = run.flatMap((step) => (step.type === "call" ? [step.call] : []));
+		if (calls.length) process.push({ type: "tools", key: runKey, calls, steps: run });
+		else process.push(...(run as ThinkingStep[]));
+		run = [];
+	};
 	for (const item of items) {
 		const end = item === last && answerStart !== -1 ? answerStart : item.blocks.length;
 		for (let i = 0; i < end; i++) {
@@ -79,13 +99,20 @@ export function buildTurn(items: AssistantItem[], user: UserItem | undefined, ru
 			if (!block || !visible(block)) continue;
 			const key = `${item.id}:${i}`;
 			const streaming = item.streaming && i === item.blocks.length - 1;
-			if (block.type === "toolCall") {
-				const previous = process.at(-1);
-				if (previous?.type === "tools") previous.calls.push(block);
-				else process.push({ type: "tools", key, calls: [block] });
-			} else process.push({ type: block.type, key, text: block.text, streaming });
+			if (block.type === "text") {
+				flush();
+				process.push({ type: "text", key, text: block.text, streaming });
+				continue;
+			}
+			if (!run.length) runKey = key;
+			run.push(
+				block.type === "toolCall"
+					? { type: "call", call: block }
+					: { type: "thinking", key, text: block.text, streaming },
+			);
 		}
 	}
+	flush();
 	return {
 		id: items[0]?.id ?? last.id,
 		user,
@@ -216,9 +243,6 @@ function pushFold(
 		live: group.live,
 		open,
 	});
-	if (open)
-		for (const segment of group.segments)
-			rows.push({ kind: "segment", key: `seg-${segment.key}`, turn, segment, groupId: group.id });
 	return true;
 }
 
@@ -266,13 +290,16 @@ export function defaultOpen(turn: Turn): boolean {
 }
 
 /**
- * Default fold state before user overrides. A running turn is open under its header from the start, so
- * when it ends the same line turns into the summary and folds, instead of a header appearing out of
- * nowhere. A finished turn without an answer flows inline (there is nothing to fold it under).
+ * Default fold state before user overrides, by the user's fold mode. A running turn always has its header
+ * (open under it in "auto"), so when it ends the same line turns into the summary instead of a header
+ * appearing out of nowhere. A finished turn without an answer flows inline in every mode (there is
+ * nothing to fold it under).
  */
-export function defaultFold(turn: Turn): FoldState {
-	if (turn.live) return "open";
-	return defaultOpen(turn) ? "inline" : "closed";
+export function defaultFold(turn: Turn, mode: ProcessFoldMode = "auto"): FoldState {
+	if (!turn.live && turn.answer === undefined) return "inline";
+	if (mode === "expanded") return "open";
+	if (mode === "collapsed") return "closed";
+	return turn.live ? "open" : "closed";
 }
 
 // ---------------------------------------------------------------------------
@@ -404,10 +431,14 @@ export function turnTiming(turn: Turn): TurnTiming {
 /** Whether the last transcript row already renders a live indicator (streaming thought or active tool). */
 export function hasActiveTail(rows: readonly TranscriptRow[], tools: Record<string, ToolCallState>): boolean {
 	const last = rows.at(-1);
-	if (last?.kind !== "segment") return false;
-	if (last.segment.type === "thinking") return last.segment.streaming;
-	if (last.segment.type === "tools") {
-		return last.segment.calls.some((call) => {
+	const segment =
+		last?.kind === "segment" ? last.segment : last?.kind === "turnHeader" && last.open ? last.group.at(-1) : undefined;
+	if (!segment) return false;
+	if (segment.type === "thinking") return segment.streaming;
+	if (segment.type === "tools") {
+		const tail = segment.steps.at(-1);
+		if (tail?.type === "thinking" && tail.streaming) return true;
+		return segment.calls.some((call) => {
 			const status = tools[call.toolCallId]?.status;
 			return status === undefined || status === "pending" || status === "running";
 		});

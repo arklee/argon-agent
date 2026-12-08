@@ -623,3 +623,17 @@ body {
 .cm-editor .tok-invalid {
 	color: var(--destructive);
 }
+
+/* Process rows (tool summaries, tool calls, thoughts) recede behind the reply's text; hover brings one back. */
+.argon-process {
+	opacity: 0.78;
+	transition: opacity 150ms;
+}
+.dark .argon-process {
+	opacity: 0.55;
+}
+.argon-process:hover,
+.argon-process:focus-visible,
+.argon-process[aria-expanded="true"] {
+	opacity: 1;
+}
