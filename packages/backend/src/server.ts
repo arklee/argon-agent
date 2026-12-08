@@ -131,6 +131,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"terminal.close": "free",
 	"fs.readFile": "free",
 	"sessions.editMessage": "exclusive",
+	"sessions.continue": "exclusive",
 	"sessions.clearQueue": "exclusive",
 	"sessions.abort": "free",
 	"sessions.setModel": "exclusive",
@@ -581,6 +582,9 @@ export function createHandlers(
 		"sessions.editMessage": async (params) => ({
 			disposition: await requireWritable(params.sessionId).editMessage(params),
 		}),
+		"sessions.continue": async (params) => ({
+			disposition: await requireWritable(params.sessionId).continueTurn(params),
+		}),
 		"sessions.clearQueue": async (params) => requireWritable(params.sessionId).clearQueue(),
 		"sessions.compact": async (params) => {
 			requireWritable(params.sessionId).compact(params.customInstructions);
@@ -950,6 +954,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.multiAccount",
 						"providers.accountPool",
 						"providers.autoCheckin",
+						"sessions.continue",
 						"sessions.tree",
 						"sessions.trace",
 						"resources.manage",

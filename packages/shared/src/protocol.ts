@@ -114,6 +114,7 @@ export type Capability =
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
 	| "providers.accountPool"
+	| "sessions.continue"
 	| "sessions.tree"
 	| "sessions.trace"
 	| "resources.manage"
@@ -2472,6 +2473,16 @@ export interface Methods {
 	 */
 	"sessions.editMessage": {
 		params: { sessionId: string; itemId: string; text: string; clientMessageId: string };
+		result: { disposition: "started" | "queued" | "handled" };
+	};
+	/**
+	 * Capability "sessions.continue". Resume the current branch after its last turn ended with a failed or
+	 * aborted model request, keeping that turn's tool calls and results in context (unlike sessions.editMessage,
+	 * which branches before the user message). Fails unless the session is idle and the last assistant message on
+	 * the branch has stopReason "error" or "aborted". Idempotent per clientMessageId.
+	 */
+	"sessions.continue": {
+		params: { sessionId: string; clientMessageId: string };
 		result: { disposition: "started" | "queued" | "handled" };
 	};
 	/** Remove every queued steering/follow-up message (pi has no per-message removal) and return them. */

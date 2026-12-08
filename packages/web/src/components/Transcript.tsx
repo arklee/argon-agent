@@ -13,6 +13,7 @@ import {
 	Loader2,
 	LocateFixed,
 	Sparkles,
+	StepForward,
 	TerminalSquare,
 } from "lucide-react";
 import {
@@ -272,7 +273,15 @@ function UserMessage({
 	);
 }
 
-function RequestFailure({ message, retry }: { message?: string; retry?: () => void }) {
+function RequestFailure({
+	message,
+	retry,
+	continueTurn,
+}: {
+	message?: string;
+	retry?: () => void;
+	continueTurn?: () => void;
+}) {
 	const { t } = useTranslation();
 	const detail = <pre className="mt-1 font-mono fs-code whitespace-pre-wrap break-all">{message}</pre>;
 	return (
@@ -290,11 +299,21 @@ function RequestFailure({ message, retry }: { message?: string; retry?: () => vo
 				) : (
 					detail
 				))}
-			{retry && (
-				<Button variant="outline" size="sm" onClick={retry}>
-					<RotateCcw />
-					{t("chat.retry")}
-				</Button>
+			{(continueTurn || retry) && (
+				<div className="flex flex-wrap gap-2">
+					{continueTurn && (
+						<Button variant="outline" size="sm" title={t("chat.continueHint")} onClick={continueTurn}>
+							<StepForward />
+							{t("chat.continue")}
+						</Button>
+					)}
+					{retry && (
+						<Button variant={continueTurn ? "ghost" : "outline"} size="sm" onClick={retry}>
+							<RotateCcw />
+							{t("chat.regenerate")}
+						</Button>
+					)}
+				</div>
 			)}
 		</div>
 	);
@@ -670,12 +689,15 @@ function TurnAnswer({
 	tools,
 	regenerate,
 	retry,
+	continueTurn,
 	isLast,
 }: {
 	turn: Turn;
 	tools: Tools;
 	regenerate?: () => void;
 	retry?: () => void;
+	/** Resume this turn after a failed or stopped request; set only on the last answer while idle. */
+	continueTurn?: () => void;
 	isLast: boolean;
 }) {
 	const { t } = useTranslation();
@@ -701,12 +723,26 @@ function TurnAnswer({
 					/>
 				) : null,
 			)}
-			{failed && <RequestFailure message={last.errorMessage} retry={retry} />}
+			{failed && (
+				<RequestFailure
+					message={last.errorMessage}
+					retry={retry}
+					continueTurn={settled ? continueTurn : undefined}
+				/>
+			)}
 			{last.stopReason === "aborted" && (
-				<span className="mt-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
-					<CircleStop className="size-3" />
-					{t("chat.stopped")}
-				</span>
+				<div className="mt-1 flex items-center gap-1.5">
+					<span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">
+						<CircleStop className="size-3" />
+						{t("chat.stopped")}
+					</span>
+					{settled && continueTurn && (
+						<Button variant="ghost" size="xs" title={t("chat.continueHint")} onClick={continueTurn}>
+							<StepForward />
+							{t("chat.continue")}
+						</Button>
+					)}
+				</div>
 			)}
 			{settled && (
 				<div className="mt-1 flex min-h-7 items-center gap-0.5">
@@ -747,6 +783,7 @@ const AnswerRow = memo(
 		prev.isLast === next.isLast &&
 		prev.regenerate === next.regenerate &&
 		prev.retry === next.retry &&
+		prev.continueTurn === next.continueTurn &&
 		sameAnswer(prev.turn, next.turn) &&
 		sameTools(prev.tools, next.tools),
 );
@@ -940,6 +977,19 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		if (lastAssistant < lastUser || user?.kind !== "user") return undefined;
 		return () => void editMessage(user.id, user.text).catch(() => undefined);
 	}, [idle, session.items, editMessage]);
+	// A failed or stopped last turn can instead be resumed in place, keeping its tool calls and file changes.
+	const continueTurnAction = useApp((s) => s.continueTurn);
+	const canContinue =
+		useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.continue");
+	const continueTurn = useMemo(() => {
+		if (!idle || !canContinue) return undefined;
+		const lastAssistant = session.items.findLast((i) => i.kind === "assistant");
+		const lastUser = session.items.findLastIndex((i) => i.kind === "user");
+		if (lastAssistant?.kind !== "assistant" || session.items.lastIndexOf(lastAssistant) < lastUser) return undefined;
+		if (lastAssistant.stopReason !== "error" && lastAssistant.stopReason !== "aborted" && !lastAssistant.errorMessage)
+			return undefined;
+		return () => void continueTurnAction();
+	}, [idle, canContinue, session.items, continueTurnAction]);
 	const [confirmRegenerate, setConfirmRegenerate] = useState(false);
 	const requestRegenerate = useMemo(() => (regenerate ? () => setConfirmRegenerate(true) : undefined), [regenerate]);
 	const lastAnswerKey = rows.findLast((row) => row.kind === "answer")?.key;
@@ -1080,7 +1130,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 						tools={rowTools(turnCalls(row.turn))}
 						isLast={row.key === lastAnswerKey}
 						regenerate={row.key === lastAnswerKey ? requestRegenerate : undefined}
-						retry={row.key === lastAnswerKey ? regenerate : undefined}
+						retry={row.key === lastAnswerKey ? requestRegenerate : undefined}
+						continueTurn={row.key === lastAnswerKey ? continueTurn : undefined}
 					/>
 				);
 		}

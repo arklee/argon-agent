@@ -417,6 +417,93 @@ describe("ManagedSession editMessage", () => {
 	});
 });
 
+describe("ManagedSession continueTurn", () => {
+	const assistant = (stopReason: "error" | "aborted" | "stop", errorMessage = "API error\nmore details") => ({
+		role: "assistant" as const,
+		api: "openai-responses" as const,
+		provider: "openai",
+		model: "test-model",
+		content: [],
+		stopReason,
+		errorMessage,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		timestamp: 1,
+	});
+
+	it("continues once with a hidden message and preserves the branch and tool results", async () => {
+		const { managed, session, sessionManager } = await loadSession();
+		sessionManager.appendMessage({ role: "user", content: "work", timestamp: 1 });
+		sessionManager.appendMessage({
+			...assistant("stop"),
+			stopReason: "toolUse",
+			content: [{ type: "toolCall", id: "tool", name: "bash", arguments: {} }],
+		});
+		sessionManager.appendMessage({
+			role: "toolResult",
+			toolCallId: "tool",
+			toolName: "bash",
+			content: [{ type: "text", text: "changed file" }],
+			isError: false,
+			timestamp: 2,
+		});
+		sessionManager.appendMessage(assistant("error"));
+		const branch = sessionManager.getBranch();
+		const sendCustomMessage = vi.fn(async (_message: unknown, _options: unknown) => {});
+		const navigateTree = vi.fn();
+		Object.assign(session, { sendCustomMessage, navigateTree, isStreaming: false });
+		const params = { clientMessageId: "continue-1" };
+		await expect(Promise.all([managed.continueTurn(params), managed.continueTurn(params)])).resolves.toEqual([
+			"started",
+			"started",
+		]);
+		expect(sendCustomMessage).toHaveBeenCalledOnce();
+		expect(sendCustomMessage).toHaveBeenCalledWith(
+			{
+				customType: "argon.continue",
+				content:
+					"<system-reminder>The previous model request was interrupted (API error). Continue the task from where you left off. Changes already made by earlier tool calls in this turn are still in place; check the current state before redoing anything.</system-reminder>",
+				display: false,
+			},
+			{ triggerTurn: true },
+		);
+		expect(navigateTree).not.toHaveBeenCalled();
+		expect(sessionManager.getBranch()).toEqual(branch);
+	});
+
+	it("rejects when the last user or assistant message is not a failure", async () => {
+		const { managed, sessionManager } = await loadSession();
+		sessionManager.appendMessage(assistant("stop"));
+		await expect(managed.continueTurn({ clientMessageId: "one" })).rejects.toThrow("Nothing to continue");
+		sessionManager.appendMessage(assistant("error"));
+		sessionManager.appendMessage({ role: "user", content: "new", timestamp: 2 });
+		await expect(managed.continueTurn({ clientMessageId: "two" })).rejects.toThrow("Nothing to continue");
+	});
+
+	it("rejects while running and supports aborted messages", async () => {
+		const { managed, session, sessionManager } = await loadSession();
+		sessionManager.appendMessage(assistant("aborted"));
+		const sendCustomMessage = vi.fn(async (_message: unknown, _options: unknown) => {});
+		Object.assign(session, { sendCustomMessage, isStreaming: true });
+		await expect(managed.continueTurn({ clientMessageId: "one" })).rejects.toThrow(
+			"Wait for the current turn to finish",
+		);
+		Object.assign(session, { isStreaming: false });
+		await expect(managed.continueTurn({ clientMessageId: "one" })).resolves.toBe("started");
+		expect(sendCustomMessage.mock.calls[0]?.[0]).toEqual(
+			expect.objectContaining({
+				content: expect.stringContaining("(stopped by the user)"),
+			}),
+		);
+	});
+});
+
 describe("ManagedSession event translation", () => {
 	it("subscribes before binding and keeps the run active until agent_settled", async () => {
 		const { managed, emit, events } = await loadSession();

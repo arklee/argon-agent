@@ -141,6 +141,8 @@ interface AppState {
 	/** Promotes all queued messages to steering messages. */
 	steerQueue(): Promise<void>;
 	editMessage(itemId: string, text: string): Promise<void>;
+	/** Resume the last turn after a failed or stopped model request, keeping its tool calls (`sessions.continue`). */
+	continueTurn(): Promise<void>;
 	renameSession(name: string, summary?: SessionSummary): Promise<void>;
 	sendPrompt(text: string, streamingBehavior?: "steer" | "followUp", images?: ImageData[]): Promise<void>;
 	/**
@@ -915,6 +917,16 @@ export const useApp = create<AppState>((set, get) => ({
 		} catch (error) {
 			toast.error(errorMessage(error));
 			throw error;
+		}
+	},
+
+	async continueTurn() {
+		try {
+			const sessionId = await activeLoadedSessionId(true);
+			if (client?.connection.status !== "connected" || !sessionId) throw new Error(t("notifications.connectToSend"));
+			await client.request("sessions.continue", { sessionId, clientMessageId: crypto.randomUUID() });
+		} catch (error) {
+			toast.error(errorMessage(error));
 		}
 	},
 

@@ -1085,6 +1085,24 @@ export class ManagedSession {
 			return queued;
 		}
 
+		return this.startPromptRun(params.clientMessageId, (preflightResult) =>
+			this.session.prompt(params.text, {
+				source: "rpc",
+				images: params.images?.map((image) => ({
+					type: "image" as const,
+					data: image.data,
+					mimeType: image.mimeType,
+				})),
+				streamingBehavior: this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined,
+				preflightResult,
+			}),
+		);
+	}
+
+	private startPromptRun(
+		clientMessageId: string,
+		start: (preflightResult: (disposition: PromptDisposition) => void) => Promise<void>,
+	): Promise<PromptDisposition> {
 		const result = this.applyPendingProjectTrust().then(
 			() =>
 				new Promise<PromptDisposition>((resolve, reject) => {
@@ -1096,21 +1114,10 @@ export class ManagedSession {
 						this.promptPreflights--;
 						this.resumePendingChanges();
 					};
-					const streamingBehavior = this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined;
-					this.session
-						.prompt(params.text, {
-							source: "rpc",
-							images: params.images?.map((image) => ({
-								type: "image" as const,
-								data: image.data,
-								mimeType: image.mimeType,
-							})),
-							streamingBehavior,
-							preflightResult: (disposition) => {
-								finishPreflight();
-								resolve(disposition);
-							},
-						})
+					start((disposition) => {
+						finishPreflight();
+						resolve(disposition);
+					})
 						.then(() => {
 							if (answered) return;
 							finishPreflight();
@@ -1126,9 +1133,8 @@ export class ManagedSession {
 						});
 				}),
 		);
-		this.cachePromptResult(params.clientMessageId, result);
-		// A rejected prompt may be retried with the same id.
-		result.catch(() => this.promptResults.delete(params.clientMessageId));
+		this.cachePromptResult(clientMessageId, result);
+		result.catch(() => this.promptResults.delete(clientMessageId));
 		return result;
 	}
 
@@ -1285,6 +1291,39 @@ export class ManagedSession {
 		this.cachePromptResult(clientMessageId, result);
 		void result.catch(() => this.promptResults.delete(clientMessageId));
 		return result;
+	}
+
+	async continueTurn(params: { clientMessageId: string }): Promise<PromptDisposition> {
+		const existing = this.promptResults.get(params.clientMessageId);
+		if (existing) return existing;
+		if (this.isRunning || this.session.isStreaming) throw new Error("Wait for the current turn to finish");
+		const last = this.session.sessionManager
+			.getBranch()
+			.findLast(
+				(entry) => entry.type === "message" && (entry.message.role === "user" || entry.message.role === "assistant"),
+			);
+		if (
+			last?.type !== "message" ||
+			last.message.role !== "assistant" ||
+			(last.message.stopReason !== "error" && last.message.stopReason !== "aborted")
+		)
+			throw new Error("Nothing to continue");
+		const reason =
+			last.message.stopReason === "aborted"
+				? "stopped by the user"
+				: (last.message.errorMessage ?? "").split(/\r?\n/)[0]!.slice(0, 200);
+		return this.startPromptRun(params.clientMessageId, (started) => {
+			const run = this.session.sendCustomMessage(
+				{
+					customType: "argon.continue",
+					content: `<system-reminder>The previous model request was interrupted (${reason}). Continue the task from where you left off. Changes already made by earlier tool calls in this turn are still in place; check the current state before redoing anything.</system-reminder>`,
+					display: false,
+				},
+				{ triggerTurn: true },
+			);
+			started("started");
+			return run;
+		});
 	}
 
 	async editMessage(params: { itemId: string; text: string; clientMessageId: string }): Promise<PromptDisposition> {
