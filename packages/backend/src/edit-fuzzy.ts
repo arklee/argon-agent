@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { resolveToolPath } from "./tool-path.ts";
 
 function leadingIndent(line: string): string {
 	const match = /^[ \t]*/.exec(line);
@@ -59,32 +59,72 @@ export function fuzzyRealignEdit(
 	const sliceEnd = fileLines[matchedStart + count - 1]!.endWithoutNewline;
 	const matchedOldText = content.slice(sliceStart, sliceEnd);
 
-	const firstNonEmptyIdx = needleLines.findIndex((l) => l.trim().length > 0);
-	const origIndent = leadingIndent(needleLines[firstNonEmptyIdx]!);
 	const matchedLines = matchedOldText.split(/\r?\n/);
-	const fileIndent = leadingIndent(matchedLines[firstNonEmptyIdx] ?? "");
-
-	if (origIndent === fileIndent) {
-		return { oldText: matchedOldText, newText };
+	const mapping = new Map<string, string>();
+	for (let i = 0; i < needleLines.length; i++) {
+		if (!needleLines[i]!.trim()) continue;
+		const from = leadingIndent(needleLines[i]!);
+		const to = leadingIndent(matchedLines[i]!);
+		if (mapping.has(from) && mapping.get(from) !== to) return undefined;
+		mapping.set(from, to);
 	}
-
-	const adjustedNewText = newText
+	const pairs = [...mapping.entries()].sort((a, b) => a[0].length - b[0].length);
+	const valid = (indents: string[]) => {
+		const joined = indents.join("");
+		return !(joined.includes(" ") && joined.includes("\t"));
+	};
+	if (!valid(pairs.map(([a]) => a)) || !valid(pairs.map(([, b]) => b))) return undefined;
+	for (let i = 1; i < pairs.length; i++) {
+		if (pairs[i]![1].length <= pairs[i - 1]![1].length) return undefined;
+	}
+	const base = pairs[0]!;
+	const delta = (values: number[]) => {
+		const sorted = [...new Set(values)].sort((a, b) => a - b);
+		return Math.min(...sorted.slice(1).map((v, i) => v - sorted[i]!));
+	};
+	const newLines = newText.split(/\r?\n/);
+	const newIndents = newLines.filter((line) => line.trim()).map(leadingIndent);
+	if (!valid([...pairs.map(([a]) => a), ...newIndents])) return undefined;
+	const needleUnit = delta(
+		pairs.length > 1 ? pairs.map(([a]) => a.length) : [base[0].length, ...newIndents.map((i) => i.length)],
+	);
+	let fileUnit = delta(pairs.map(([, b]) => b.length));
+	const fileIndents = content
 		.split(/\r?\n/)
-		.map((line) => {
-			if (line.trim().length === 0) return line;
-			let rest = line;
-			if (origIndent && rest.startsWith(origIndent)) {
-				rest = rest.slice(origIndent.length);
-			}
-			// Convert any remaining leading space pairs to tabs when the file uses tab indentation.
-			if (fileIndent.includes("\t") && !origIndent.includes("\t")) {
-				rest = rest.replace(/^(?: {2})+/, (spaces) => "\t".repeat(spaces.length / 2));
-			}
-			return fileIndent + rest;
-		})
-		.join("\n");
-
-	return { oldText: matchedOldText, newText: adjustedNewText };
+		.filter((line) => line.trim())
+		.map(leadingIndent);
+	if (!Number.isFinite(fileUnit)) {
+		if (!valid(fileIndents)) return undefined;
+		if (fileIndents.some((indent) => indent.includes("\t"))) fileUnit = 1;
+		else {
+			const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+			fileUnit = fileIndents.reduce((n, indent) => gcd(n, indent.length), 0) || 4;
+		}
+	}
+	const mappedIndents = pairs.map(([, indent]) => indent).join("");
+	const fileChar = mappedIndents
+		? mappedIndents.includes("\t")
+			? "\t"
+			: " "
+		: fileIndents.some((indent) => indent.includes("\t"))
+			? "\t"
+			: " ";
+	const adjusted: string[] = [];
+	for (const line of newLines) {
+		if (!line.trim()) {
+			adjusted.push(line);
+			continue;
+		}
+		const indent = leadingIndent(line);
+		let target = mapping.get(indent);
+		if (target === undefined) {
+			const level = (indent.length - base[0].length) / needleUnit;
+			if (!Number.isInteger(level) || level < 0) return undefined;
+			target = base[1] + fileChar.repeat(level * fileUnit);
+		}
+		adjusted.push(target + line.slice(indent.length));
+	}
+	return { oldText: matchedOldText, newText: adjusted.join("\n") };
 }
 
 export function createEditFuzzyExtension(): ExtensionFactory {
@@ -98,7 +138,7 @@ export function createEditFuzzyExtension(): ExtensionFactory {
 
 			let content: string;
 			try {
-				content = await readFile(resolve(ctx.cwd, rawPath), "utf8");
+				content = await readFile(resolveToolPath(rawPath, ctx.cwd), "utf8");
 			} catch {
 				return;
 			}
@@ -113,12 +153,6 @@ export function createEditFuzzyExtension(): ExtensionFactory {
 						edit.oldText = realigned.oldText;
 						edit.newText = realigned.newText;
 					}
-				}
-			} else if (typeof input.oldText === "string" && typeof input.newText === "string") {
-				const realigned = fuzzyRealignEdit(content, input.oldText, input.newText);
-				if (realigned) {
-					input.oldText = realigned.oldText;
-					input.newText = realigned.newText;
 				}
 			}
 		});

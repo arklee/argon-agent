@@ -83,3 +83,15 @@ describe("pruneSupersededReadResults", () => {
 		expect(pruneSupersededReadResults(messages)).toBeUndefined();
 	});
 });
+
+it("compares absolute and relative paths using the session cwd", () => {
+	const messages = [
+		assistantRead("first", "/repo/a"),
+		readResult("first", "old"),
+		assistantRead("second", "@a"),
+		readResult("second", "new"),
+	];
+	expect(
+		(pruneSupersededReadResults(messages, "/repo")![1] as { content: { text: string }[] }).content[0]?.text,
+	).toContain("Superseded");
+});

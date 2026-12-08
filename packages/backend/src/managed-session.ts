@@ -66,7 +66,12 @@ import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
 import { isReadOnlyBrowserCall } from "./browser/index.ts";
-import { createBuiltinExtensions, sessionMcpOptions } from "./builtin-extensions.ts";
+import {
+	createBuiltinExtensions,
+	createPreApprovalExtensions,
+	defaultEnabled,
+	sessionMcpOptions,
+} from "./builtin-extensions.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
 import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
 import { displayHints, ExtensionRenderer } from "./extension-render.ts";
@@ -462,7 +467,9 @@ export class ManagedSession {
 							);
 							if (!matched) return false;
 						}
-						return deps.extensionConfig ? deps.extensionConfig.filter(resource as never) : resource.enabled;
+						return deps.extensionConfig
+							? deps.extensionConfig.filter(resource as never)
+							: defaultEnabled(extensionId(resource as never), resource.enabled);
 					}
 				: deps.extensionConfig?.filter;
 
@@ -549,10 +556,12 @@ export class ManagedSession {
 						: {}),
 					extensionFilter: (resource) => {
 						extensionIds.set(resource.path, extensionId(resource));
-						return subagentExtensionFilter?.(resource) ?? resource.enabled;
+						return subagentExtensionFilter?.(resource) ?? defaultEnabled(extensionId(resource), resource.enabled);
 					},
 					extensionFactories: [
 						extensionUi.extension,
+						// Guards that block or normalize arguments run before the gate so approval reflects what executes.
+						...createPreApprovalExtensions(),
 						permissionExtension,
 						createPresetExtension({
 							isEnabled: () => !subagentConfig && deps.settings.get().presetsEnabled !== false,

@@ -32,3 +32,18 @@ describe("fuzzyRealignEdit", () => {
 		expect(fuzzyRealignEdit("const x = 1;\n", "const y = 2;", "const y = 3;")).toBeUndefined();
 	});
 });
+
+it("maps nested indentation safely", () => {
+	expect(fuzzyRealignEdit("    if a:\n        y()", "  if a:\n    y()", "  if a:\n    z()")?.newText).toBe(
+		"    if a:\n        z()",
+	);
+	expect(fuzzyRealignEdit("\tif a:\n\t\ty()", "    if a:\n        y()", "    if a:\n        z()")?.newText).toBe(
+		"\tif a:\n\t\tz()",
+	);
+	expect(
+		fuzzyRealignEdit("    a\n        b\n            c", "  a\n    b\n      c", "  a\n    b\n      d\n        e")
+			?.newText,
+	).toBe("    a\n        b\n            d\n                e");
+	expect(fuzzyRealignEdit("    a\n        b", "  a\n  b", "  c")).toBeUndefined();
+	expect(fuzzyRealignEdit("    a\n        b", "  a\n    b", "   c")).toBeUndefined();
+});

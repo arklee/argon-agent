@@ -1,4 +1,5 @@
 import type { ContextEvent, ExtensionFactory, ReadToolDetails } from "@earendil-works/pi-coding-agent";
+import { resolveToolPath } from "./tool-path.ts";
 
 type AgentMessage = ContextEvent["messages"][number];
 
@@ -9,11 +10,7 @@ interface ReadCallInfo {
 	limit?: number;
 }
 
-function normalizePath(path: string): string {
-	return path.trim().replace(/^\.\//, "");
-}
-
-function extractReadCalls(messages: readonly AgentMessage[]): Map<string, ReadCallInfo> {
+function extractReadCalls(messages: readonly AgentMessage[], cwd: string): Map<string, ReadCallInfo> {
 	const calls = new Map<string, ReadCallInfo>();
 	for (const msg of messages) {
 		if (!msg || typeof msg !== "object" || (msg as { role?: unknown }).role !== "assistant") continue;
@@ -27,7 +24,7 @@ function extractReadCalls(messages: readonly AgentMessage[]): Map<string, ReadCa
 			if (typeof args?.path !== "string" || !args.path.trim()) continue;
 			calls.set(b.id, {
 				rawPath: args.path,
-				normPath: normalizePath(args.path),
+				normPath: resolveToolPath(args.path, cwd),
 				offset: typeof args.offset === "number" ? args.offset : undefined,
 				limit: typeof args.limit === "number" ? args.limit : undefined,
 			});
@@ -41,8 +38,11 @@ function extractReadCalls(messages: readonly AgentMessage[]): Map<string, ReadCa
  * or a later read of the exact same `(path, offset, limit)` range.
  * Returns `undefined` when nothing was superseded.
  */
-export function pruneSupersededReadResults(messages: readonly AgentMessage[]): AgentMessage[] | undefined {
-	const calls = extractReadCalls(messages);
+export function pruneSupersededReadResults(
+	messages: readonly AgentMessage[],
+	cwd = process.cwd(),
+): AgentMessage[] | undefined {
+	const calls = extractReadCalls(messages, cwd);
 	if (calls.size === 0) return undefined;
 
 	const completePaths = new Set<string>();
@@ -91,8 +91,8 @@ export function pruneSupersededReadResults(messages: readonly AgentMessage[]): A
 
 export function createReadSupersedeExtension(): ExtensionFactory {
 	return (pi) => {
-		pi.on("context", (event) => {
-			const messages = pruneSupersededReadResults(event.messages);
+		pi.on("context", (event, ctx) => {
+			const messages = pruneSupersededReadResults(event.messages, ctx.cwd);
 			return messages ? { messages } : undefined;
 		});
 	};

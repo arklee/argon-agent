@@ -172,3 +172,38 @@ it("resolves real unpacked desktop and remote paths from entries and chunks; war
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it("defaults optional builtins off and enables plan mode through policy", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "argon-builtin-defaults-"));
+	try {
+		const config = new ExtensionConfigStore(agentDir);
+		for (const name of [
+			"plan-mode",
+			"bash-interceptor",
+			"edit-fuzzy",
+			"edit-guard",
+			"read-enhance",
+			"read-supersede",
+			"turn-recovery",
+		]) {
+			const id = `builtin:${name}`;
+			expect((await config.list()).items.find((item) => item.id === id)?.enabled).toBe(false);
+			expect(config.allowsLoaded(id)).toBe(false);
+		}
+		await config.change("builtin:plan-mode", { enabled: true });
+		expect((await config.list()).items.find((item) => item.id === "builtin:plan-mode")?.enabled).toBe(true);
+		expect(config.allowsLoaded("builtin:plan-mode")).toBe(true);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});
+
+it("registers pre-approval extensions once and in guard order", async () => {
+	const { createPreApprovalExtensions } = await import("./builtin-extensions.ts");
+	expect(createPreApprovalExtensions().map((entry) => entry.name)).toEqual([
+		"bash-interceptor",
+		"edit-guard",
+		"read-enhance",
+		"edit-fuzzy",
+	]);
+});

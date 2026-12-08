@@ -10,7 +10,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import type { ExtensionInfo } from "@argon/shared";
 import { DefaultPackageManager, type DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
-import { BUILTIN_EXTENSION_NAMES } from "./builtin-extensions.ts";
+import { BUILTIN_EXTENSION_NAMES, defaultEnabled } from "./builtin-extensions.ts";
 import { packageKind } from "./package-source.ts";
 import { RequestError } from "./request-error.ts";
 
@@ -72,14 +72,14 @@ export class ExtensionConfigStore {
 		const id = extensionId(resource);
 		this.idsByPath.set(resource.path, id);
 		const entry = this.policy[id] ?? this.policy[`path:${resolve(resource.path)}`];
-		return entry?.removed ? false : (entry?.enabled ?? resource.enabled);
+		return entry?.removed ? false : (entry?.enabled ?? defaultEnabled(id, resource.enabled));
 	};
 
 	/** Do not invoke a disabled extension's old project_trust handler while preparing its reload. */
 	allowsLoaded(path: string): boolean {
 		const id = this.idsByPath.get(path) ?? (path.startsWith("builtin:") ? path : `path:${resolve(path)}`);
 		const entry = this.policy[id] ?? this.policy[`path:${resolve(path)}`];
-		return !entry?.removed && entry?.enabled !== false;
+		return !entry?.removed && (entry?.enabled ?? defaultEnabled(id, true));
 	}
 
 	async list(includeHidden = false): Promise<{ items: ExtensionInfo[]; warnings: string[] }> {

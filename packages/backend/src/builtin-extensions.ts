@@ -80,6 +80,29 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"mcp",
 ];
 
+export const DEFAULT_DISABLED_BUILTINS: readonly string[] = [
+	"plan-mode",
+	"bash-interceptor",
+	"edit-fuzzy",
+	"edit-guard",
+	"read-enhance",
+	"read-supersede",
+	"turn-recovery",
+];
+
+export function defaultEnabled(id: string, resourceEnabled: boolean): boolean {
+	return id.startsWith("builtin:") && DEFAULT_DISABLED_BUILTINS.includes(id.slice(8)) ? false : resourceEnabled;
+}
+
+export function createPreApprovalExtensions(): InlineExtension[] {
+	return [
+		{ name: "bash-interceptor", factory: createBashInterceptorExtension(), builtin: true, replaceable: true },
+		{ name: "edit-guard", factory: createEditGuardExtension(), builtin: true, replaceable: true },
+		{ name: "read-enhance", factory: createReadEnhanceExtension(), builtin: true, replaceable: true },
+		{ name: "edit-fuzzy", factory: createEditFuzzyExtension(), builtin: true, replaceable: true },
+	];
+}
+
 const MCP_ENTRY = "argon.mcp_servers";
 function sessionServers(manager: Pick<SessionManager, "getEntries">): Record<string, boolean> {
 	const entry = manager.getEntries().findLast((e) => e.type === "custom" && e.customType === MCP_ENTRY);
@@ -142,10 +165,6 @@ export function createBuiltinExtensions(
 			replaceable: true,
 		},
 		{ name: "apply-patch", factory: applyPatchExtension, builtin: true, replaceable: true },
-		{ name: "bash-interceptor", factory: createBashInterceptorExtension(), builtin: true, replaceable: true },
-		{ name: "edit-fuzzy", factory: createEditFuzzyExtension(), builtin: true, replaceable: true },
-		{ name: "edit-guard", factory: createEditGuardExtension(), builtin: true, replaceable: true },
-		{ name: "read-enhance", factory: createReadEnhanceExtension(), builtin: true, replaceable: true },
 		{ name: "read-supersede", factory: createReadSupersedeExtension(), builtin: true, replaceable: true },
 		{ name: "turn-recovery", factory: createTurnRecoveryExtension(), builtin: true, replaceable: true },
 		{

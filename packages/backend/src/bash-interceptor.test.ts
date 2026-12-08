@@ -72,3 +72,22 @@ describe("checkBashInterception", () => {
 		expect(res).toMatchObject({ block: true, suggestedTool: "apply_patch" });
 	});
 });
+
+it("allows processing pipelines, heredocs, advanced searches and explicit escape comments", () => {
+	for (const cmd of [
+		"ssh host <<EOF\ncat /etc/hosts\nEOF",
+		"cat package.json | jq .scripts",
+		"tail -n 50 build.log | grep error",
+		"grep -r foo . | wc -l",
+		"find . -name x | xargs rm",
+		"find . -name x -delete",
+		"find . -name x -exec echo {} \\;",
+		"fd --exec echo",
+		"fd --changed-within 2d",
+		"cat x # argon:allow-bash",
+	])
+		expect(checkBashInterception(cmd, ALL_TOOLS).block, cmd).toBe(false);
+	expect(checkBashInterception("cat x '# argon:allow-bash'", ALL_TOOLS).block).toBe(true);
+	expect(checkBashInterception("cat <<'EOF' > out\na\nEOF", ALL_TOOLS).suggestedTool).toBe("write");
+	expect(checkBashInterception("cat x", ALL_TOOLS).message).toContain("# argon:allow-bash");
+});

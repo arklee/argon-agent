@@ -1,16 +1,22 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { resolveToolPath } from "./tool-path.ts";
 
 export function createFailureLoopTracker(threshold = 3) {
 	const counts = new Map<string, number>();
 
-	const keyOf = (toolName: string, input: Record<string, unknown>) => {
-		const path = typeof input.path === "string" ? input.path.trim() : "";
-		return path ? `${toolName}\0${path}` : toolName;
+	const keyOf = (toolName: string, input: Record<string, unknown>, cwd: string) => {
+		const path = typeof input.path === "string" ? resolveToolPath(input.path, cwd) : "";
+		return `${toolName}\0${path || (typeof input.command === "string" ? input.command.trim().replace(/\s+/g, " ") : JSON.stringify(input))}`;
 	};
 
 	return {
-		record(toolName: string, input: Record<string, unknown>, isError: boolean): string | undefined {
-			const key = keyOf(toolName, input);
+		record(
+			toolName: string,
+			input: Record<string, unknown>,
+			isError: boolean,
+			cwd = process.cwd(),
+		): string | undefined {
+			const key = keyOf(toolName, input, cwd);
 			if (!isError) {
 				counts.delete(key);
 				return undefined;
@@ -18,7 +24,7 @@ export function createFailureLoopTracker(threshold = 3) {
 			const next = (counts.get(key) ?? 0) + 1;
 			counts.set(key, next);
 			if (next < threshold) return undefined;
-			return `<system-interrupt>The \`${toolName}\` tool has failed ${next} times in a row. Stop repeating the same call; re-read the file or inspect the error and try a different approach.</system-interrupt>`;
+			return `<system-interrupt>The same \`${toolName}\` call has failed ${next} times in a row. Stop repeating it; inspect the error and try a different approach.${typeof input.path === "string" && ["edit", "write", "apply_patch"].includes(toolName) ? " Re-read the file before editing it again." : ""}</system-interrupt>`;
 		},
 		reset() {
 			counts.clear();
@@ -34,8 +40,8 @@ export function createTurnRecoveryExtension(threshold = 3): ExtensionFactory {
 		pi.on("agent_start", reset);
 		pi.on("session_start", reset);
 
-		pi.on("tool_result", (event) => {
-			const hint = tracker.record(event.toolName, event.input, event.isError);
+		pi.on("tool_result", (event, ctx) => {
+			const hint = tracker.record(event.toolName, event.input, event.isError, ctx.cwd);
 			if (!hint) return;
 			return {
 				content: [...event.content, { type: "text" as const, text: `\n\n${hint}` }],

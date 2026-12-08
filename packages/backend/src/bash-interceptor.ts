@@ -13,18 +13,19 @@ const ENV_ASSIGNMENT_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)
  * skipping segments that receive piped stdin (immediately preceded by a single `|`).
  * Leading environment assignments are stripped from each kept segment.
  */
-export function extractNonPipedSegments(command: string): string[] {
-	const segments: string[] = [];
+function extractSegments(command: string): { command: string; pipesStdout: boolean; pipedStdin: boolean }[] {
+	const segments: { command: string; pipesStdout: boolean; pipedStdin: boolean }[] = [];
+	const heredocs: { delimiter: string; stripTabs: boolean }[] = [];
 	let current = "";
 	let quote: "'" | '"' | null = null;
 	let escaped = false;
 	let pipedStdin = false;
 
-	const flush = () => {
+	const flush = (pipesStdout = false) => {
 		const trimmed = current.trim();
-		if (trimmed && !pipedStdin) {
+		if (trimmed) {
 			const stripped = trimmed.replace(ENV_ASSIGNMENT_RE, "").trim();
-			if (stripped) segments.push(stripped);
+			if (stripped) segments.push({ command: stripped, pipesStdout, pipedStdin });
 		}
 		current = "";
 	};
@@ -56,9 +57,28 @@ export function extractNonPipedSegments(command: string): string[] {
 			current += ch;
 			continue;
 		}
+		if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
+			const match = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|([^\s;|&<>]+))/.exec(command.slice(i));
+			if (match) {
+				heredocs.push({ delimiter: match[2] ?? match[3] ?? match[4]!, stripTabs: !!match[1] });
+				current += match[0];
+				i += match[0].length - 1;
+				continue;
+			}
+		}
 		if (ch === ";" || ch === "\n") {
 			flush();
 			pipedStdin = false;
+			if (ch === "\n") {
+				for (const doc of heredocs.splice(0)) {
+					while (i + 1 < command.length) {
+						const end = command.indexOf("\n", i + 1);
+						const line = command.slice(i + 1, end < 0 ? command.length : end).replace(/\r$/, "");
+						i = end < 0 ? command.length : end;
+						if ((doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter) break;
+					}
+				}
+			}
 			continue;
 		}
 		if (ch === "&" && command[i + 1] === "&") {
@@ -73,7 +93,7 @@ export function extractNonPipedSegments(command: string): string[] {
 				pipedStdin = false;
 				i++;
 			} else {
-				flush();
+				flush(true);
 				pipedStdin = true;
 			}
 			continue;
@@ -82,6 +102,42 @@ export function extractNonPipedSegments(command: string): string[] {
 	}
 	flush();
 	return segments;
+}
+
+export function extractNonPipedSegments(command: string): string[] {
+	return extractSegments(command)
+		.filter((segment) => !segment.pipedStdin)
+		.map((segment) => segment.command);
+}
+
+function hasEscapeComment(command: string): boolean {
+	let quote: "'" | '"' | null = null;
+	let escaped = false;
+	for (let i = 0; i < command.length; i++) {
+		const ch = command[i]!;
+		if (escaped) {
+			escaped = false;
+			continue;
+		}
+		if (ch === "\\" && quote !== "'") {
+			escaped = true;
+			continue;
+		}
+		if (quote) {
+			if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (ch === "#" && (i === 0 || /[\s;|&]/.test(command[i - 1]!))) {
+			const end = command.indexOf("\n", i);
+			if (/^#\s*argon:allow-bash(?:\s|$)/.test(command.slice(i, end < 0 ? undefined : end))) return true;
+			i = end < 0 ? command.length : end;
+		}
+	}
+	return false;
 }
 
 interface Rule {
@@ -112,9 +168,20 @@ const RULES: readonly Rule[] = [
 	},
 	{
 		target: "find",
-		match: (seg) =>
-			/^fd(?:\s|$)/.test(seg) ||
-			/^find\s+.*(?:^|\s)-(?:name|iname|type|maxdepth|mindepth|path|regex)(?:\s|$)/.test(seg),
+		match: (seg) => {
+			if (/^fd(?:\s|$)/.test(seg))
+				return !/(?:^|\s)(?:-x|-X|--exec(?:-batch)?|--changed-within|--changed-before|-S|--size|-o|--owner)(?:[=\s]|$)/.test(
+					seg,
+				);
+			if (!/^find(?:\s|$)/.test(seg)) return false;
+			if (
+				/(?:^|\s)-(?:delete|exec(?:dir)?|ok(?:dir)?|print0|printf|fprint\w*|ls|fls|newer\w*|[amc]time|[amc]min|size|perm|user|group|empty|links|inum|samefile)(?:\s|$)/.test(
+					seg,
+				)
+			)
+				return false;
+			return /(?:^|\s)-(?:name|iname|type|maxdepth|mindepth|path|regex)(?:\s|$)/.test(seg);
+		},
 		reason: (tool) => `Blocked: use the \`${tool}\` tool instead of \`find\`/\`fd\` to locate files.`,
 	},
 	{
@@ -142,10 +209,12 @@ const RULES: readonly Rule[] = [
 ];
 
 export function checkBashInterception(command: string, availableTools: readonly string[]): BashInterceptionResult {
+	const segments = extractSegments(command);
+	if (hasEscapeComment(segments.map((segment) => segment.command).join("\n"))) return { block: false };
 	const tools = new Set(availableTools);
-	const segments = extractNonPipedSegments(command);
-	for (const seg of segments) {
+	for (const { command: seg, pipesStdout, pipedStdin } of segments) {
 		for (const rule of RULES) {
+			if ((pipesStdout || pipedStdin) && ["read", "grep", "find"].includes(rule.target)) continue;
 			const effectiveTool = tools.has(rule.target)
 				? rule.target
 				: rule.fallbackTarget && tools.has(rule.fallbackTarget)
@@ -156,7 +225,9 @@ export function checkBashInterception(command: string, availableTools: readonly 
 				return {
 					block: true,
 					suggestedTool: effectiveTool,
-					message: rule.reason(effectiveTool),
+					message:
+						`${rule.reason(effectiveTool)} If the dedicated tool cannot do this (or the user explicitly asked for this exact command), append ` +
+						"`# argon:allow-bash`.",
 				};
 			}
 		}

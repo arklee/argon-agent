@@ -23,3 +23,14 @@ describe("createFailureLoopTracker", () => {
 		expect(tracker.record("edit", { path: "b.ts" }, true)).toBeUndefined();
 	});
 });
+
+it("distinguishes shell commands and gives file advice only for file edits", () => {
+	const tracker = createFailureLoopTracker(2);
+	tracker.record("bash", { command: "npm test" }, true, "/repo");
+	expect(tracker.record("bash", { command: "npm run lint" }, true, "/repo")).toBeUndefined();
+	const hint = tracker.record("bash", { command: "npm   test" }, true, "/repo");
+	expect(hint).toContain("same `bash` call");
+	expect(hint).not.toContain("Re-read");
+	tracker.record("edit", { path: "/repo/a" }, true, "/repo");
+	expect(tracker.record("edit", { path: "a" }, true, "/repo")).toContain("Re-read");
+});
