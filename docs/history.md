@@ -210,6 +210,7 @@
 - [x] 独立联网搜索服务（D39）：Brave、Tavily、博查共用 `web_search` / `url_context`，独立安全密钥存储与环境变量、服务能力发现及运行中会话可用性刷新；Tavily 支持网页提取。
 - [x] 联网搜索：vendor `@howaboua/pi-codex-web-run` 0.0.14 的请求、认证和 HTTP 核心（D18），工具 `web_run`；复用 Argon ModelRegistry 的 Codex 登录，支持其他聊天模型调用。由系统设置 → 常规 → 工具的“OpenAI 专属功能”统一控制；来源卡片提供可点击链接和完整检索内容，沿用工具输出保存历史。离线测试覆盖认证路由、开关、取消、失败和历史投影；真实账号搜索及服务端 ref_id 跨重启有效期尚未实测。
 - [x] OpenAI 专属功能统一配置：生图、联网搜索、服务端压缩共用“强制关闭 / 强制开启 / 仅 OpenAI”三态，默认仅 OpenAI（精确匹配 `openai` / `openai-codex`）。模型切换和设置修改即时生效，各会话独立判断；移除原来的三个布尔开关，旧配置缺少新字段时采用新默认值。
+- [x] VM codemode（2026-12-09）：内置 inline extension `vm-codemode`，用 `worker_threads` + `node:vm` 跑持久的 JS/TS 上下文（顶层绑定跨调用保留，堆上限 256 MiB，超时 / 中止时终止 worker 并清空状态）。两种模式：`codex_vm`（Codex 风格的 `exec` / `wait`，可 yield 后续跑，MCP 服务器折叠成一个 `tools.mcp__<server>` 入口）和 `ptc`（单一 `run_code` 入口，生成 SDK 声明，只读调用可并发、写调用串行）。`codex` 预设可选 `codex_vm`。VM 不是隔离边界；审批暂沿用"嵌套调用随父调用"，改法见 roadmap 沙箱一节
 
 - [x] 通用设置的生图模型固定列表补充 Image 2.5 / 2.6（flare、sunburst 及反代的 `gpt-image-2.6` 别名），供 OpenAI API Key 通道选择；默认仍为 `gpt-image-2`，Codex OAuth 通道仍固定使用 `gpt-image-2`。
 
@@ -244,6 +245,7 @@
 - [x] 对话只留概要（D21 2026-12-07 修订）：去掉“工作过程”设置；编辑和命令改为单行，codemode 子调用平铺、外壳缩成“以上 N 项经由…”一行；探索调用连续 2 次即合并；细节在会话树里看
 - [x] 流式正文平滑延迟降到 0.5s，流结束后 0.2s 内补完；Markdown 和每一行转录加 error boundary（懒加载 chunk 失败不再整页白屏）
 - [x] 重写对话记录的排版（D45，取代 D21 第 1–3 条）：文本是分组边界，思考和工具调用按段成组；三层展开（整轮 → 组 → 单条），只有正常结束的轮整轮折叠；运行状态只在组标题和末尾计时两处；codemode 在最上游展开。规则集中在 `web/src/lib/transcript/`（`build.ts`、`rows.ts` 和表驱动测试），删除 `turns.ts`、`activity.ts`、`process-fold.ts`、`ToolRun.tsx` 和“工作过程”设置
+- [x] 图片复制和保存（2026-12-09）：缩略图、大图预览、文件面板和 Markdown 图片都有右键菜单"复制图片 / 保存图片…"，大图预览另有按钮和 Cmd/Ctrl+C；复制统一转成 PNG（`createImageBitmap` 失败时退回 `<img>` 解码，SVG 也能复制），跨域图片取不到时在新窗口打开，不让页面跳走
 - [x] 字体设置合并为“界面与正文”和“代码”两项（2026-12-08，取代“界面、内容、代码分开设置”）：界面字号跟随正文字号减 1px，字号改为整数 px（10–24），默认正文 14 / 代码 13；旧的 ui / content / code 存储自动迁移，等于旧默认值的字号视为未设置，改用新默认
 - [x] 深色配色推导调整（2026-12-08）：底色明度收到 0.14–0.26（Nord、Dracula 等中灰方案变深但仍可区分），边框和输入框改为半透明 oklch；深色 primary 保留较明显的强调色（按钮、选区、链接都带方案的强调色，浅色方案仍是近中性墨色）；侧栏明暗方向与默认方案一致。新增 Obsidian Warm；Catppuccin Mocha / Tokyo Night / Gruvbox Dark 换了更亮的强调色
 - [x] 去掉桌面版窗口材质（macOS vibrancy / Windows Mica，2026-12-08）：侧栏一律不透明，此前“默认方案的侧栏保留半透明”不再成立。材质会染上壁纸的色相，与有色方案冲突，只为默认方案保留又让两类方案表现不一致
