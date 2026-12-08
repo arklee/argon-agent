@@ -763,6 +763,12 @@ export const en = {
 				description: "OpenAI features, apply_patch instead of edit/write, and codemode-only mode by default.",
 				label: "Codex style",
 			},
+			deepseek: {
+				bestFor: "DeepSeek / dedicated search tools",
+				description:
+					"Codemode by default with grep and find enabled, paired with concise DeepSeek-style tool guidance instead of shell fallbacks.",
+				label: "DeepSeek style",
+			},
 			minimal: {
 				bestFor: "Bare pi / custom extensions",
 				description: "No Argon presets or built-in extensions. Leaves tools and prompts to pi and your own extensions.",

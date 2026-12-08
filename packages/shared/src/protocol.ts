@@ -1570,7 +1570,7 @@ export interface PresetInfo {
 	description: string;
 	/** Defaults copied into `AgentConfig` (`presetId`, `presetVersion` are filled by the backend). */
 	defaults: Omit<AgentConfig, "presetId" | "presetVersion">;
-	/** Modes the user may choose when applying this preset; the first is the default. Absent = `defaults.mode` only. */
+	/** Restricts the modes the user may choose when applying this preset. Absent = any mode; `defaults.mode` is preselected. */
 	modeChoices?: string[];
 	/** Shown under "Advanced" (e.g. managed by extensions). */
 	advanced?: boolean;

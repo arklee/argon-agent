@@ -275,7 +275,11 @@ export class AgentConfigStore {
 		const preset = BUILTIN_PRESETS.find((item) => item.id === params.presetId);
 		if (!preset) throw new RequestError("not_found", `Unknown preset: ${params.presetId}`);
 		const input = { ...structuredClone(preset.defaults), ...params.overrides };
-		if (!(preset.modeChoices ?? [preset.defaults.mode]).includes(input.mode)) {
+		// `defaults.mode` is only the preset's default; `modeChoices`, when given, is the one restriction.
+		if (!modes.some((mode) => mode.id === input.mode)) {
+			throw new RequestError("bad_request", `Unknown mode: ${input.mode}`);
+		}
+		if (preset.modeChoices && !preset.modeChoices.includes(input.mode)) {
 			throw new RequestError("bad_request", `Mode ${input.mode} is not allowed for preset ${preset.id}`);
 		}
 		const config = sanitizeAgentConfig({

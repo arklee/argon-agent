@@ -10,7 +10,7 @@ import type {
 import type { t as translate } from "@/i18n";
 
 /** Built-in preset ids Argon ships with (D44); unknown ids fall back to the backend's English text. */
-const KNOWN_PRESETS = ["standard", "traditional", "codex", "minimal"] as const;
+const KNOWN_PRESETS = ["standard", "traditional", "codex", "deepseek", "minimal"] as const;
 type KnownPreset = (typeof KNOWN_PRESETS)[number];
 const isKnownPreset = (id: string): id is KnownPreset => (KNOWN_PRESETS as readonly string[]).includes(id);
 

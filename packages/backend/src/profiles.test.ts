@@ -30,7 +30,7 @@ afterEach(async () => {
 	await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-it("applies all four built-in presets, validates modes, and preserves preset provenance", async () => {
+it("applies the built-in presets, validates modes, and preserves preset provenance", async () => {
 	const path = await home();
 	const store = new AgentConfigStore(path);
 	await store.load();
@@ -64,10 +64,13 @@ it("applies all four built-in presets, validates modes, and preserves preset pro
 		shellTool: "none",
 		editTool: "none",
 		presetId: "codex",
-		presetVersion: 2,
+		presetVersion: 3,
 		prompt: { slots: { preamble: "Custom" } },
 	});
-	await expect(store.applyPreset({ presetId: "standard", overrides: { mode: "passthrough" } })).rejects.toMatchObject({
+	await expect(store.applyPreset({ presetId: "codex", overrides: { mode: "classic" } })).rejects.toMatchObject({
+		code: "bad_request",
+	});
+	await expect(store.applyPreset({ presetId: "standard", overrides: { mode: "nope" } })).rejects.toMatchObject({
 		code: "bad_request",
 	});
 	await expect(store.applyPreset({ presetId: "missing" })).rejects.toMatchObject({ code: "not_found" });
@@ -78,7 +81,7 @@ it("applies all four built-in presets, validates modes, and preserves preset pro
 	expect(reloaded.get()).toMatchObject({
 		mode: "classic",
 		presetId: "codex",
-		presetVersion: 2,
+		presetVersion: 3,
 	});
 	expect(reloaded.get().shellTool).toBeUndefined();
 	await reloaded.save({ mode: "classic", shellTool: "bash", editTool: "auto" });
@@ -132,7 +135,13 @@ it("migrates a legacy built-in default even when user profiles exist", async () 
 });
 
 it("keeps traditional equivalent to standard except for mode, and defaults Codex to codemode only", () => {
-	expect(BUILTIN_PRESETS.map((preset) => preset.id)).toEqual(["standard", "traditional", "codex", "minimal"]);
+	expect(BUILTIN_PRESETS.map((preset) => preset.id)).toEqual([
+		"standard",
+		"traditional",
+		"codex",
+		"deepseek",
+		"minimal",
+	]);
 	const standard = BUILTIN_PRESETS.find((preset) => preset.id === "standard")!;
 	const traditional = BUILTIN_PRESETS.find((preset) => preset.id === "traditional")!;
 	expect(standard.defaults.mode).toBe("codemode");
@@ -163,7 +172,7 @@ it("applies preset and config controls to a real session and reloads on change",
 		presetId: "standard",
 		overrides: { shellTool: "none", editTool: "none", features: { subagents: false, todo: false, "plan-mode": false } },
 	});
-	expect(registry.getPresets().presets).toHaveLength(4);
+	expect(registry.getPresets().presets).toHaveLength(5);
 	expect(registry.getPresets().features.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;
