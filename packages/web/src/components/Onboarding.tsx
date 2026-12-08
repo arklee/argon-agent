@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from "@/i18n";
 import { desktopWindowBridge, useDesktopWindow } from "@/lib/desktop-window";
+import { FONT_ROLES } from "@/lib/fonts";
 import { resumeAppearance, setResumeAppearance } from "@/lib/onboarding-resume";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -335,7 +336,7 @@ function AppearanceStep({ onBusyChange }: { onBusyChange: (busy: boolean) => voi
 					/>
 				</div>
 				<div className="divide-y rounded-lg border px-4">
-					{(["ui", "content", "code"] as const).map((role) => (
+					{FONT_ROLES.map((role) => (
 						<div key={role} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
 							<span className="whitespace-nowrap text-sm">{t(`settings.general.font.${role}`)}</span>
 							<FontInput role={role} />

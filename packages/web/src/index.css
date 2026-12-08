@@ -137,8 +137,8 @@
 		"Helvetica Neue", Helvetica, Arial, sans-serif;
 	--content-font: var(--ui-font);
 	--code-font:
-		"SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei",
-		ui-monospace, monospace;
+		ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, "Liberation Mono", "PingFang SC",
+		"Microsoft YaHei", monospace;
 	--ui-font-size: 13px;
 	--content-font-size: 14px;
 	--code-font-size: 13px;

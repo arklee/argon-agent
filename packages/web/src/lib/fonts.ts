@@ -1,51 +1,55 @@
 /**
- * Font preferences: interface, conversation content and code each have a family and a size. Per-browser
+ * Font preferences: interface/conversation text and code each have a family and a size. Per-browser
  * like the UI language (decisions D12): saved in localStorage and applied as CSS variables
  * (--ui-font, --content-font, --code-font and their -size twins, see index.css).
  */
 
-export type FontRole = "ui" | "content" | "code";
+export type FontRole = "text" | "code";
 
 export interface FontPref {
 	/** CSS font-family list; empty means the default stack. */
 	family: string;
-	/** px, in steps of 0.5. */
+	/** px, integer. */
 	size: number;
 }
 
 export type FontPrefs = Record<FontRole, FontPref>;
 
-export const FONT_ROLES: readonly FontRole[] = ["ui", "content", "code"];
-export const MIN_FONT_SIZE = 9;
-export const MAX_FONT_SIZE = 32;
+export const FONT_ROLES: readonly FontRole[] = ["text", "code"];
+export const MIN_FONT_SIZE = 10;
+export const MAX_FONT_SIZE = 24;
 
 const SANS =
-	'-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-const MONO = 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", monospace';
+	'-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif';
+const MONO =
+	'ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei", monospace';
 
-export const DEFAULT_FAMILY: Record<FontRole, string> = { ui: SANS, content: SANS, code: MONO };
-export const DEFAULT_SIZE: Record<FontRole, number> = { ui: 13, content: 13, code: 12.5 };
+export const DEFAULT_FAMILY: Record<FontRole, string> = { text: SANS, code: MONO };
+export const DEFAULT_SIZE: Record<FontRole, number> = { text: 14, code: 13 };
 
 /** Families offered in the settings list (any installed font can still be typed). */
 export const FONT_SUGGESTIONS: Record<FontRole, string[]> = {
-	ui: ["Geist Variable", "Inter", "PingFang SC", "Microsoft YaHei"],
-	content: ["Geist Variable", "Inter", "PingFang SC", "Source Han Serif SC", "Georgia", "Microsoft YaHei"],
-	code: ["JetBrains Mono", "SF Mono", "Fira Code", "Cascadia Code", "Menlo", "Consolas"],
+	text: ["Geist Variable", "Inter", "PingFang SC", "Source Han Serif SC", "Georgia", "Microsoft YaHei"],
+	code: ["SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", "Menlo", "Consolas"],
 };
 
 const storageKey = "argon.fonts";
 const legacyKey = "argon.textSize";
+/**
+ * Default sizes of the earlier ui / content / code layout. That layout saved every role once any
+ * one changed, so a stored size equal to its old default was never chosen: use the new default.
+ */
+const LEGACY_DEFAULT_SIZE = { ui: 13, content: 13, code: 12.5 } as const;
 
-/** Round to 0.5 px and clamp into the supported range. */
+/** Round to integer px and clamp into the supported range. */
 export function clampFontSize(value: number, fallback: number): number {
 	if (!Number.isFinite(value)) return fallback;
-	return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value * 2) / 2));
+	return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(value)));
 }
 
 export function defaultFonts(): FontPrefs {
 	return {
-		ui: { family: "", size: DEFAULT_SIZE.ui },
-		content: { family: "", size: DEFAULT_SIZE.content },
+		text: { family: "", size: DEFAULT_SIZE.text },
 		code: { family: "", size: DEFAULT_SIZE.code },
 	};
 }
@@ -54,11 +58,15 @@ export function getFonts(): FontPrefs {
 	const prefs = defaultFonts();
 	try {
 		const raw = localStorage.getItem(storageKey);
-		const stored = raw ? (JSON.parse(raw) as Partial<Record<FontRole, Partial<FontPref>>>) : {};
+		const stored = raw ? (JSON.parse(raw) as Partial<Record<FontRole | "ui" | "content", Partial<FontPref>>>) : {};
+		const legacy = !stored.text && (stored.ui !== undefined || stored.content !== undefined);
 		for (const role of FONT_ROLES) {
-			const value = stored[role];
+			const source = role === "code" ? "code" : legacy ? (stored.content ? "content" : "ui") : "text";
+			const value = stored[source];
 			if (typeof value?.family === "string") prefs[role].family = value.family.trim();
-			if (typeof value?.size === "number") prefs[role].size = clampFontSize(value.size, DEFAULT_SIZE[role]);
+			const keepsOldDefault = legacy && value?.size === LEGACY_DEFAULT_SIZE[source as keyof typeof LEGACY_DEFAULT_SIZE];
+			if (typeof value?.size === "number" && !keepsOldDefault)
+				prefs[role].size = clampFontSize(value.size, DEFAULT_SIZE[role]);
 		}
 	} catch {
 		// Unavailable storage or bad JSON: defaults.
@@ -80,10 +88,13 @@ export function familyStack(role: FontRole, family: string): string {
 
 export function applyFonts(prefs: FontPrefs = getFonts()): void {
 	const style = document.documentElement.style;
-	for (const role of FONT_ROLES) {
-		style.setProperty(`--${role}-font`, familyStack(role, prefs[role].family));
-		style.setProperty(`--${role}-font-size`, `${prefs[role].size}px`);
-	}
+	const textFont = familyStack("text", prefs.text.family);
+	style.setProperty("--ui-font", textFont);
+	style.setProperty("--content-font", textFont);
+	style.setProperty("--content-font-size", `${prefs.text.size}px`);
+	style.setProperty("--ui-font-size", `${Math.max(MIN_FONT_SIZE, prefs.text.size - 1)}px`);
+	style.setProperty("--code-font", familyStack("code", prefs.code.family));
+	style.setProperty("--code-font-size", `${prefs.code.size}px`);
 }
 
 export function setFont(role: FontRole, pref: FontPref): FontPrefs {

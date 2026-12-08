@@ -54,6 +54,7 @@ import { desktopWindowBridge, useDesktopWindow } from "@/lib/desktop-window";
 import {
 	clampFontSize,
 	DEFAULT_SIZE,
+	FONT_ROLES,
 	type FontRole,
 	getFonts,
 	MAX_FONT_SIZE,
@@ -419,10 +420,10 @@ export function FontInput({ role }: { role: FontRole }) {
 			/>
 			<Input
 				type="number"
-				inputMode="decimal"
+				inputMode="numeric"
 				min={MIN_FONT_SIZE}
 				max={MAX_FONT_SIZE}
-				step={0.5}
+				step={1}
 				value={sizeDraft}
 				aria-label={t("settings.general.fontSize", { role: t(`settings.general.font.${role}`) })}
 				onChange={(e) => {
@@ -554,7 +555,7 @@ function AppearanceSection() {
 						onChange={setThemePreference}
 					/>
 				</Row>
-				{(["ui", "content", "code"] as const).map((role) => (
+				{FONT_ROLES.map((role) => (
 					<Row
 						key={role}
 						label={t(`settings.general.font.${role}`)}
