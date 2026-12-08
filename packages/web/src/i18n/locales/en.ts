@@ -765,13 +765,13 @@ export const en = {
 		templates: {
 			codex: {
 				bestFor: "OpenAI / patch-based workflow",
-				description: "OpenAI features, apply_patch instead of edit/write, and codemode-only mode by default.",
+				description: "OpenAI features, apply_patch instead of edit/write, and Codex VM mode by default.",
 				label: "Codex style",
 			},
 			deepseek: {
 				bestFor: "DeepSeek / dedicated search tools",
 				description:
-					"Codemode by default with grep and find enabled, paired with concise DeepSeek-style tool guidance instead of shell fallbacks.",
+					"PTC by default with grep and find enabled, paired with concise DeepSeek-style tool guidance instead of shell fallbacks.",
 				label: "DeepSeek style",
 			},
 			minimal: {

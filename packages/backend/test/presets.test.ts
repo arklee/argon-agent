@@ -46,6 +46,18 @@ describe("AgentConfigStore", () => {
 		expect(reloaded.get().editTool).toBe("apply_patch");
 	});
 
+	it("defaults the codex preset to Codex VM", async () => {
+		const store = new AgentConfigStore(await makeDir());
+		expect(await store.applyPreset({ presetId: "codex" })).toMatchObject({ mode: "codex_vm" });
+	});
+
+	it("allows unrestricted presets to override their default mode", async () => {
+		const store = new AgentConfigStore(await makeDir());
+		expect(await store.applyPreset({ presetId: "standard", overrides: { mode: "classic" } })).toMatchObject({
+			mode: "classic",
+		});
+	});
+
 	it("applies and persists the deepseek preset with grep and find", async () => {
 		const home = await makeDir();
 		const store = new AgentConfigStore(home);
@@ -53,7 +65,7 @@ describe("AgentConfigStore", () => {
 
 		const applied = await store.applyPreset({ presetId: "deepseek" });
 		expect(applied.presetId).toBe("deepseek");
-		expect(applied.mode).toBe("codemode");
+		expect(applied.mode).toBe("ptc");
 		expect(applied.editTool).toBe("edit");
 		expect(applied.shellTool).toBe("bash");
 		expect(applied.tools?.include).toEqual(["grep", "find"]);
@@ -62,12 +74,16 @@ describe("AgentConfigStore", () => {
 		const reloaded = new AgentConfigStore(home);
 		await reloaded.load();
 		expect(reloaded.get().presetId).toBe("deepseek");
+		expect(reloaded.get().mode).toBe("ptc");
 		expect(reloaded.get().tools?.include).toEqual(["grep", "find"]);
 		expect(reloaded.get().prompt?.slots?.preamble).toBe(DEEPSEEK_PREAMBLE_TEXT);
 
-		// Without `modeChoices` the preset's mode is only the default, not the one allowed choice.
+		// Other supported modes remain selectable.
 		const classic = await store.applyPreset({ presetId: "deepseek", overrides: { mode: "classic" } });
 		expect(classic).toMatchObject({ presetId: "deepseek", mode: "classic" });
+		await expect(store.applyPreset({ presetId: "deepseek", overrides: { mode: "passthrough" } })).rejects.toThrow(
+			"Mode passthrough is not allowed for preset deepseek",
+		);
 	});
 });
 

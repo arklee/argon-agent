@@ -754,13 +754,12 @@ export const zhCN = {
 		templates: {
 			codex: {
 				bestFor: "OpenAI / 补丁编辑风格",
-				description: "启用 OpenAI 专属功能，用 apply_patch 替换 edit 和 write，默认使用仅 Codemode 模式。",
+				description: "启用 OpenAI 专属功能，用 apply_patch 替换 edit 和 write，默认使用 Codex VM 模式。",
 				label: "Codex 风格",
 			},
 			deepseek: {
 				bestFor: "DeepSeek / 专用搜索工具",
-				description:
-					"默认使用 Codemode，并开启 grep 和 find，配合简洁的 DeepSeek 风格工具分工提示词，减少回退到 shell。",
+				description: "默认使用 PTC，并开启 grep 和 find，配合简洁的 DeepSeek 风格工具分工提示词，减少回退到 shell。",
 				label: "DeepSeek 风格",
 			},
 			minimal: {

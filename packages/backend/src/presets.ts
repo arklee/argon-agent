@@ -79,12 +79,12 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	},
 	{
 		id: "codex",
-		version: 3,
+		version: 4,
 		label: "Codex style",
-		description: "OpenAI features with apply_patch and codemode-only mode by default.",
+		description: "OpenAI features with apply_patch and Codex VM mode by default.",
 		modeChoices: ["codemode", "codemode_only", "codex_vm"],
 		defaults: {
-			mode: "codemode_only",
+			mode: "codex_vm",
 			editTool: "apply_patch",
 			shellTool: "bash",
 			features: {
@@ -102,11 +102,12 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	},
 	{
 		id: "deepseek",
-		version: 1,
+		version: 2,
 		label: "DeepSeek style",
-		description: "Codemode with grep and find enabled, paired with concise DeepSeek-style tool guidance.",
+		description: "PTC with grep and find enabled, paired with concise DeepSeek-style tool guidance.",
+		modeChoices: ["classic", "codemode", "codemode_only", "codex_vm", "ptc"],
 		defaults: {
-			mode: "codemode",
+			mode: "ptc",
 			editTool: "edit",
 			shellTool: "bash",
 			tools: { include: ["grep", "find"] },
