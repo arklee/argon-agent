@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { buildRulesSection, buildToolsSection, createPresetExtension, ModeRegistry } from "./preset-extension.ts";
-import type { ToolPreset } from "./tool-presets.ts";
+import type { ResolvedAgentConfig } from "./tool-presets.ts";
 
-function setup(preset: ToolPreset) {
+function setup(config: Omit<ResolvedAgentConfig, "owner">) {
+	const resolved: ResolvedAgentConfig = { owner: "argon", ...config };
 	const handlers = new Map<string, (...args: unknown[]) => unknown>();
 	const pi = {
 		events: { on() {} },
@@ -13,7 +14,7 @@ function setup(preset: ToolPreset) {
 	const modes = new ModeRegistry();
 	const ext = createPresetExtension({
 		isEnabled: () => true,
-		getPreset: () => preset,
+		getPreset: () => resolved,
 		modes,
 	});
 	if (typeof ext === "function") ext(pi as never);
@@ -54,9 +55,6 @@ function makeEvent(overrides?: Partial<Record<string, unknown>>) {
 describe("createPresetExtension", () => {
 	it("preserves tools and rules sections when preamble sets customPrompt", () => {
 		const handler = setup({
-			id: "test-classic",
-			label: "Test Classic",
-			description: "test",
 			mode: "classic",
 			prompt: { slots: { preamble: "Custom Argon preamble." } },
 		});
@@ -77,9 +75,6 @@ describe("createPresetExtension", () => {
 
 	it("does not overwrite existing tools or rules sections", () => {
 		const handler = setup({
-			id: "test-classic",
-			label: "Test Classic",
-			description: "test",
 			mode: "classic",
 			prompt: { slots: { preamble: "Custom Argon preamble." } },
 		});
@@ -98,9 +93,6 @@ describe("createPresetExtension", () => {
 
 	it("returns rendered force prompt when prompt.force is set", () => {
 		const handler = setup({
-			id: "test-force",
-			label: "Test Force",
-			description: "test",
 			mode: "classic",
 			prompt: { force: "CWD={{cwd}} MODEL={{model}}" },
 		});

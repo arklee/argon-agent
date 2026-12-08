@@ -45,7 +45,6 @@ import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/
 import { ResourcesSection } from "@/components/settings/ResourcesSection";
 import { SearchToolsSection } from "@/components/settings/SearchToolsSection";
 import { WebSearchSettingsGroup } from "@/components/settings/WebSearchSettingsGroup";
-import { presetLabel } from "@/components/ToolPresetPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -630,17 +629,11 @@ function LinuxWindowGroup() {
 
 function GeneralDefaults() {
 	const { t } = useTranslation();
-	const scope = useSettings((s) => s.scope);
 	const { project, values: pi, update } = useScopedPi();
 	const updatePi = useSettings((s) => s.updatePi);
 	const argon = useSettings((s) => s.settings?.argon);
-	const argonProject = useSettings((s) => s.settings?.argonProject);
-	const updateArgon = useSettings((s) => s.updateArgon);
-	const updateArgonProject = useSettings((s) => s.updateArgonProject);
-	const presets = useApp((s) => s.toolPresets);
 	if (!pi || !argon) return <Loading />;
 	const global = project === undefined;
-	const isProject = scope === "project";
 	const queueModes = [
 		{ value: "one-at-a-time", label: t("settings.general.oneAtATime") },
 		{ value: "all", label: t("settings.general.allAtOnce") },
@@ -676,32 +669,6 @@ function GeneralDefaults() {
 				</ScopedRow>
 			</Group>
 			<Group title={t("settings.general.conversation")}>
-				{argon.presetsEnabled !== false && (
-					<OverrideRow
-						label={t("settings.general.toolPreset")}
-						description={t("settings.general.toolPresetDescription")}
-						isSet={isProject && argonProject?.toolPreset !== undefined}
-						onReset={() => void updateArgonProject({}, ["toolPreset"])}
-					>
-						<Choice
-							ariaLabel={t("settings.general.toolPreset")}
-							value={(isProject ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset}
-							options={presets
-								.filter(
-									(preset) =>
-										!preset.builtin ||
-										preset.id === ((isProject ? argonProject?.toolPreset : undefined) ?? argon.defaultToolPreset),
-								)
-								.map((preset) => ({
-									value: preset.id,
-									label: preset.builtin ? presetLabel(preset.id, presets, t) : preset.label,
-								}))}
-							onChange={(toolPreset) =>
-								void (isProject ? updateArgonProject({ toolPreset }) : updateArgon({ defaultToolPreset: toolPreset }))
-							}
-						/>
-					</OverrideRow>
-				)}
 				<ScopedRow
 					settingKey="steeringMode"
 					label={t("settings.general.steering")}

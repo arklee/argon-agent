@@ -15,7 +15,7 @@ import { InteractionBroker } from "../src/interactions.ts";
 import { type ExtensionSessionHost, ManagedSession, type SubagentRuntimeOptions } from "../src/managed-session.ts";
 import { ModeRegistry } from "../src/preset-extension.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
-import { resolveToolPreset } from "../src/tool-presets.ts";
+import { AgentConfigStore, resolveAgentConfig } from "../src/tool-presets.ts";
 
 vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 	...(await importOriginal()),
@@ -36,8 +36,8 @@ async function loadSession(
 		setup?: (sessionManager: SessionManager) => void;
 		activeTools?: string[];
 		model?: { id: string; provider: string };
-		defaultPreset?: string;
 		presetsEnabled?: boolean;
+		configMode?: string;
 		sandboxSupported?: boolean;
 		toolSources?: Record<string, string>;
 		toolPaths?: Record<string, string>;
@@ -115,8 +115,10 @@ async function loadSession(
 	});
 	if (options.presetsEnabled === false)
 		vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), presetsEnabled: false });
-	if (options.defaultPreset)
-		vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), defaultToolPreset: options.defaultPreset });
+	const agentConfigStore = new AgentConfigStore("/argon");
+	vi.spyOn(agentConfigStore, "get").mockImplementation((modes) =>
+		resolveAgentConfig({ mode: options.configMode ?? "classic" }, modes),
+	);
 	const managed = await ManagedSession.load(
 		options.subagent ? { kind: "subagent", config: options.subagent } : { kind: "new", cwd },
 		{
@@ -124,6 +126,7 @@ async function loadSession(
 			sessionHost: options.sessionHost,
 			modelRuntime: {} as ModelRuntime,
 			settings,
+			agentConfigStore,
 			resolveProjectTrust: async () => ({ trusted: trustStatus === "trusted", info: { status: trustStatus } }),
 		},
 	);
@@ -142,6 +145,7 @@ async function loadSession(
 		bindings,
 		session: runtime.session as Record<string, unknown>,
 		sessionManager,
+		agentConfigStore,
 		setTrustStatus: (status: ProjectTrustStatus) => {
 			trustStatus = status;
 		},
@@ -743,49 +747,52 @@ describe("ManagedSession event translation", () => {
 	});
 });
 
-describe("session tool presets", () => {
-	it("enforces classic on load and reload while preserving other active tools", async () => {
-		const { managed, session, bindings, setActiveToolsByName } = await loadSession({
+describe("session agent config", () => {
+	it("enforces mode on load and reload while preserving other active tools", async () => {
+		const { managed, session, agentConfigStore, bindings, setActiveToolsByName } = await loadSession({
 			activeTools: ["read", "codemode", "custom"],
+			configMode: "classic",
 		});
 		expect(setActiveToolsByName).toHaveBeenCalledWith(["read", "custom"]);
-		managed.setToolPreset(resolveToolPreset("codemode_only"));
+		vi.mocked(agentConfigStore.get).mockImplementation((modes) => resolveAgentConfig({ mode: "codemode_only" }, modes));
+		managed.reloadAgentConfig();
 		expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "custom", "codemode"]);
 		session.reload = async () => setActiveToolsByName(["extension"]);
 		await bindings.commandContextActions?.reload();
 		expect(setActiveToolsByName).toHaveBeenLastCalledWith(["extension", "codemode"]);
 	});
 
-	it("persists the choice immediately and applies it once the run settles", async () => {
-		const { managed, emit, events, sessionManager, setActiveToolsByName } = await loadSession();
+	it("defers config reload until the run settles", async () => {
+		const { managed, agentConfigStore, emit, setActiveToolsByName } = await loadSession({ configMode: "classic" });
 		emit({ type: "agent_start" });
-		managed.setToolPreset(resolveToolPreset("codemode"));
-		managed.setToolPreset(resolveToolPreset("codemode"));
-		expect(sessionManager.getEntries()).toMatchObject([
-			{ customType: "argon.tool_preset", data: { preset: "codemode" } },
-		]);
+		vi.mocked(agentConfigStore.get).mockImplementation((modes) => resolveAgentConfig({ mode: "codemode" }, modes));
+		managed.reloadAgentConfig();
 		expect(setActiveToolsByName).not.toHaveBeenCalled();
-		expect(managed.snapshot().state.toolPresetPending).toBe(true);
 		emit({ type: "agent_settled", aborted: false });
 		expect(setActiveToolsByName).toHaveBeenCalledWith(["read", "custom", "codemode"]);
-		expect(events.map((e) => e.event).filter((e) => e.type === "tool_preset_changed")).toEqual([
-			{ type: "tool_preset_changed", preset: "codemode", pending: true },
-			{ type: "tool_preset_changed", preset: "codemode", pending: false },
-		]);
 	});
 
-	it.each([
-		["codemode", "codemode"],
-		["retired", "codemode_only"],
-	])("restores stored preset %s", async (stored, expected) => {
-		const { managed, setActiveToolsByName } = await loadSession({
-			defaultPreset: "codemode_only",
-			setup: (manager) => {
-				manager.appendCustomEntry("argon.tool_preset", { preset: stored });
-			},
+	it("keeps the running turn's config and runs mode hooks when a new config applies", async () => {
+		const activate = vi.fn();
+		const deactivate = vi.fn();
+		const original = ModeRegistry.prototype.get;
+		vi.spyOn(ModeRegistry.prototype, "get").mockImplementation(function (this: ModeRegistry, id) {
+			const mode = original.call(this, id);
+			return mode
+				? { ...mode, activate: (ctx) => activate(mode.id, ctx), deactivate: () => deactivate(mode.id) }
+				: undefined;
 		});
-		expect(managed.snapshot().state.toolPreset).toBe(expected);
-		expect(setActiveToolsByName).toHaveBeenCalledWith(["read", "custom", "codemode"]);
+		const { managed, agentConfigStore, emit } = await loadSession({ configMode: "classic" });
+		activate.mockClear();
+		emit({ type: "agent_start" });
+		vi.mocked(agentConfigStore.get).mockImplementation((modes) => resolveAgentConfig({ mode: "codemode" }, modes));
+		managed.reloadAgentConfig();
+		expect((managed as unknown as { appliedConfig: { mode: string } }).appliedConfig.mode).toBe("classic");
+		expect(activate).not.toHaveBeenCalled();
+		emit({ type: "agent_settled", aborted: false });
+		expect(deactivate).toHaveBeenCalledWith("classic");
+		expect(activate).toHaveBeenCalledWith("codemode", expect.anything());
+		expect((managed as unknown as { appliedConfig: { mode: string } }).appliedConfig.mode).toBe("codemode");
 	});
 });
 

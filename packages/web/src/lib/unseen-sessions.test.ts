@@ -15,7 +15,6 @@ function makeState(sessionId: string, overrides: Partial<SessionState> = {}): Se
 		thinkingLevel: "off",
 		availableThinkingLevels: ["off"],
 		permissionMode: "ask",
-		toolPreset: "full",
 		diagnostics: [],
 		items: [],
 		tools: {},

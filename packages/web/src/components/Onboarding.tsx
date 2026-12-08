@@ -1,16 +1,22 @@
-import type { PermissionMode, ProfileTemplateInfo } from "@argon/shared";
+import type { PermissionMode, PresetInfo } from "@argon/shared";
 import { FolderPlus, Sparkles } from "lucide-react";
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { draftFields, draftFromDefaults, type ProfileDraft, templateLabel } from "@/components/profiles/meta";
+import {
+	type AgentConfigDraft,
+	draftFields,
+	draftFromConfig,
+	draftFromDefaults,
+	draftToConfig,
+	presetLabel,
+} from "@/components/profiles/meta";
 import { PromptTab } from "@/components/profiles/ProfileEditor";
-import { KeyFeatureSwitches, Segmented, StepList, TemplateCards, WorkModeFields } from "@/components/profiles/parts";
+import { KeyFeatureSwitches, PresetCards, Segmented, StepList, WorkModeFields } from "@/components/profiles/parts";
 import { AccountsSection } from "@/components/settings/AccountsSection";
 import { ColorSchemeGroup } from "@/components/settings/ColorSchemePicker";
 import { PluginsSection } from "@/components/settings/PluginsSection";
 import { FontInput } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { getLanguagePreference, type LanguagePreference, setLanguagePreference } from "@/i18n";
 import { desktopWindowBridge, useDesktopWindow } from "@/lib/desktop-window";
@@ -46,9 +52,9 @@ export function resetAppearanceOnboarding(): void {
 	window.dispatchEvent(new Event(RERUN_EVENT));
 }
 
-type StepId = "welcome" | "appearance" | "profiles" | "permissions" | "extensions" | "models" | "project" | "done";
+type StepId = "welcome" | "appearance" | "presets" | "permissions" | "extensions" | "models" | "project" | "done";
 const CLIENT_STEPS: StepId[] = ["welcome", "appearance"];
-const BACKEND_STEPS: StepId[] = ["profiles", "permissions", "extensions", "models", "project"];
+const BACKEND_STEPS: StepId[] = ["presets", "permissions", "extensions", "models", "project"];
 
 /**
  * First-run onboarding (D35 item 5). Client steps run once per device; backend steps run while the backend's
@@ -140,7 +146,7 @@ function OnboardingFlow({
 
 	const advance = async (skip = false) => {
 		const commit = profileCommit.current;
-		if (step === "profiles" && !skip && commit) {
+		if (step === "presets" && !skip && commit) {
 			setBusy(true);
 			const ok = await commit().finally(() => setBusy(false));
 			if (!ok) return;
@@ -247,7 +253,7 @@ function OnboardingFlow({
 								</h1>
 								<p className="mt-1 mb-5 text-sm text-muted-foreground">{t(`onboarding.${step}.subtitle`)}</p>
 								{step === "appearance" && <AppearanceStep onBusyChange={setBusy} />}
-								{step === "profiles" && <ProfilesStep commitRef={profileCommit} />}
+								{step === "presets" && <PresetsStep commitRef={profileCommit} />}
 								{step === "permissions" && <PermissionsStep />}
 								{step === "extensions" && <ExtensionsStep />}
 								{step === "models" && <ModelsStep onPlugins={() => goToStep("extensions")} />}
@@ -441,80 +447,84 @@ function ModelsStep({ onPlugins }: { onPlugins: () => void }) {
 	);
 }
 
-/** Pick exactly one template; it becomes the default profile (more can be created in Settings → Profiles). */
-function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promise<boolean>) | undefined> }) {
+/** Pick one preset to initialize the single global agent configuration. */
+function PresetsStep({ commitRef }: { commitRef: MutableRefObject<(() => Promise<boolean>) | undefined> }) {
 	const { t } = useTranslation();
-	const templates = useApp((s) => s.profileTemplates);
+	const presets = useApp((s) => s.presets);
 	const modes = useApp((s) => s.agentModes);
-	const presets = useApp((s) => s.toolPresets);
-	const existing = useMemo(() => presets.filter((p) => !p.builtin), [presets]);
-	const create = useApp((s) => s.createProfileFromTemplate);
+	const agentConfig = useApp((s) => s.agentConfig);
+	const applyPreset = useApp((s) => s.applyPreset);
+	const saveAgentConfig = useApp((s) => s.saveAgentConfig);
 	const presetsEnabled = useSettings((s) => s.settings?.argon.presetsEnabled !== false);
 	const updateArgon = useSettings((s) => s.updateArgon);
-	// "Don't use profiles" turns the whole preset system off (pi's own tools and prompt, extensions untouched).
+	// "Don't use presets" turns the whole preset system off (pi's own tools and prompt, extensions untouched).
 	const [disable, setDisable] = useState(!presetsEnabled);
 
-	const build = (tpl: ProfileTemplateInfo): ProfileDraft =>
-		draftFromDefaults(tpl.defaults, {
-			name: templateLabel(tpl, t),
-		});
-	const [templateId, setTemplateId] = useState<string | undefined>(() =>
-		existing.length > 0 || !presetsEnabled
-			? undefined
-			: (templates.find((tpl) => tpl.id === "standard")?.id ?? templates[0]?.id),
+	// The card of the preset the current config came from shows that config (with the user's edits), and "Next"
+	// saves it as is, so rerunning onboarding never resets a customized config. Other cards start from the preset's
+	// defaults and replace the config. A config not based on any preset (migrated) preselects nothing.
+	const isCurrent = (preset: PresetInfo) => agentConfig !== undefined && preset.id === agentConfig.presetId;
+	const build = (preset: PresetInfo): AgentConfigDraft =>
+		agentConfig && isCurrent(preset) ? draftFromConfig(agentConfig) : draftFromDefaults(preset.defaults);
+	const [presetId, setPresetId] = useState<string | undefined>(() =>
+		!presetsEnabled || !agentConfig?.presetId ? undefined : presets.find((p) => p.id === agentConfig.presetId)?.id,
 	);
-	const template = templates.find((tpl) => tpl.id === templateId);
-	const [draft, setDraft] = useState<ProfileDraft | undefined>(() => (template ? build(template) : undefined));
+	const selectedPreset = presets.find((p) => p.id === presetId);
+	const keepsCurrent = selectedPreset !== undefined && isCurrent(selectedPreset);
+	const [draft, setDraft] = useState<AgentConfigDraft | undefined>(() =>
+		selectedPreset ? build(selectedPreset) : undefined,
+	);
 	const mode = modes.find((m) => m.id === draft?.mode);
 
 	const pick = (id: string) => {
-		const tpl = templates.find((x) => x.id === id);
-		if (!tpl) return;
+		const preset = presets.find((x) => x.id === id);
+		if (!preset) return;
 		setDisable(false);
-		// Clicking the selected card again clears the choice (only allowed when profiles already exist).
-		if (id === templateId && existing.length > 0) {
-			setTemplateId(undefined);
-			setDraft(undefined);
-			return;
-		}
-		setTemplateId(id);
-		setDraft(build(tpl));
+		setPresetId(id);
+		setDraft(build(preset));
 	};
-	const patch = (change: Partial<ProfileDraft>) => setDraft((d) => (d ? { ...d, ...change } : d));
+	const patch = (change: Partial<AgentConfigDraft>) => setDraft((d) => (d ? { ...d, ...change } : d));
 
-	// The parent calls this on "Next": create the chosen profile and make it the default.
+	// The parent calls this on "Next": apply the chosen preset to the global config.
 	useEffect(() => {
 		commitRef.current = async () => {
 			if (disable) {
 				if (presetsEnabled) await updateArgon({ presetsEnabled: false });
 				return true;
 			}
-			if (!template || !draft) return true;
+			if (!selectedPreset || !draft) return true;
 			if (!presetsEnabled) await updateArgon({ presetsEnabled: true });
-			const { name, ...overrides } = draftFields(draft, mode);
-			return Boolean(await create({ templateId: template.id, name, overrides, setDefault: true }));
+			if (keepsCurrent) return saveAgentConfig(draftToConfig(draft, mode));
+			const overrides = draftFields(draft, mode);
+			return Boolean(await applyPreset({ presetId: selectedPreset.id, overrides }));
 		};
 		return () => {
 			commitRef.current = undefined;
 		};
-	}, [template, draft, mode, create, commitRef, disable, presetsEnabled, updateArgon]);
+	}, [
+		selectedPreset,
+		keepsCurrent,
+		draft,
+		mode,
+		applyPreset,
+		saveAgentConfig,
+		commitRef,
+		disable,
+		presetsEnabled,
+		updateArgon,
+	]);
 
-	if (templates.length === 0) return <p className="text-sm text-muted-foreground">{t("profiles.list.oldBackend")}</p>;
+	if (presets.length === 0) return <p className="text-sm text-muted-foreground">{t("profiles.list.oldBackend")}</p>;
 
 	return (
 		<div className="space-y-5">
-			{existing.length > 0 && (
-				<p className="rounded-lg bg-muted/50 px-4 py-3 text-sm">
-					{t("onboarding.profiles.existing", { count: existing.length })}
-				</p>
-			)}
-			<TemplateCards templates={templates} selected={templateId ? [templateId] : []} onToggle={pick} />
+			<PresetCards presets={presets} selected={presetId} onSelect={pick} />
 			<button
 				type="button"
 				aria-pressed={disable}
 				onClick={() => {
 					setDisable(true);
-					setTemplateId(undefined);
+					setPresetId(undefined);
 					setDraft(undefined);
 				}}
 				className={cn(
@@ -525,12 +535,13 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 				<span className="text-sm font-medium">{t("onboarding.profiles.none")}</span>
 				<span className="text-xs text-muted-foreground">{t("onboarding.profiles.noneDescription")}</span>
 			</button>
-			{template && draft && !disable && (
-				<TemplateContent
-					templateLabelText={templateLabel(template, t)}
+			{selectedPreset && draft && !disable && (
+				<PresetContent
+					presetLabelText={presetLabel(selectedPreset, t)}
 					draft={draft}
 					onChange={patch}
-					allowedModes={template.modeChoices}
+					// The current config may already use a mode outside the preset's choices.
+					allowedModes={keepsCurrent ? undefined : selectedPreset.modeChoices}
 				/>
 			)}
 			<p className="text-xs text-muted-foreground">{t("onboarding.profiles.moreLater")}</p>
@@ -541,16 +552,16 @@ function ProfilesStep({ commitRef }: { commitRef: MutableRefObject<(() => Promis
 const CONTENT_TABS = ["workMode", "extensions", "prompt"] as const;
 type ContentTab = (typeof CONTENT_TABS)[number];
 
-/** Everything the chosen template sets, shown in full and editable before the profile is created. */
-function TemplateContent({
-	templateLabelText,
+/** Everything the chosen preset sets, shown in full and editable before applying. */
+function PresetContent({
+	presetLabelText,
 	draft,
 	onChange,
 	allowedModes,
 }: {
-	templateLabelText: string;
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	presetLabelText: string;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 	allowedModes?: string[];
 }) {
 	const { t } = useTranslation();
@@ -561,19 +572,11 @@ function TemplateContent({
 	const mode = modes.find((m) => m.id === draft.mode);
 	return (
 		<section className="rounded-xl border">
-			<div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-				<div className="min-w-0 flex-1">
-					<div className="text-sm font-medium">
-						{t("onboarding.profiles.contentTitle", { template: templateLabelText })}
-					</div>
-					<div className="text-xs text-muted-foreground">{t("onboarding.profiles.contentHint")}</div>
+			<div className="border-b px-4 py-3">
+				<div className="text-sm font-medium">
+					{t("onboarding.profiles.contentTitle", { template: presetLabelText })}
 				</div>
-				<Input
-					aria-label={t("profiles.fields.name")}
-					value={draft.name}
-					onChange={(e) => onChange({ name: e.target.value })}
-					className="h-8 w-48 text-sm"
-				/>
+				<div className="text-xs text-muted-foreground">{t("onboarding.profiles.contentHint")}</div>
 			</div>
 			<div className="flex gap-4 border-b px-4 text-sm" role="tablist">
 				{CONTENT_TABS.map((key) => (

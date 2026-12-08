@@ -143,7 +143,7 @@ async function modelSmoke(client: WebSocketAgentClient, sessionId: string, ref: 
 		sessionId,
 		model: { provider: ref.slice(0, slash), id: ref.slice(slash + 1) },
 	});
-	await client.request("sessions.setToolPreset", { sessionId, preset: "classic" });
+	await client.request("presets.apply", { presetId: "traditional" });
 	const finished = Promise.withResolvers<void>();
 	const environment = await client.request("environment.info", {});
 	await client.request("sessions.setPermissionMode", {

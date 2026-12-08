@@ -1,4 +1,4 @@
-import type { ProfileTemplateInfo } from "@argon/shared";
+import type { AgentConfig, PresetInfo } from "@argon/shared";
 
 export const DEFAULT_PREAMBLE_TEXT =
 	"You are Argon, a coding agent working with the user in their project. Inspect relevant code before making changes, follow project instructions, and carry the requested work through verification. Use the available tools carefully, preserve unrelated changes, and explain results and remaining limitations clearly and concisely.";
@@ -6,7 +6,7 @@ export const DEFAULT_PREAMBLE_TEXT =
 export const CODEX_PREAMBLE_TEXT =
 	"You are Argon, a practical coding agent. Turn the user's request into working, verified changes. Read project instructions and inspect the owning code, then use focused patches and appropriate tools to finish the task. Preserve unrelated work and avoid unnecessary changes. Check the resulting behavior with relevant tests, investigate failures, and keep going while useful work remains. Give concise progress updates and a final account of the changes, verification results, and any unresolved blockers.";
 
-export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
+export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	{
 		id: "standard",
 		version: 2,
@@ -14,7 +14,6 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		description:
 			"Codemode scripts alongside the built-in tools, with subagents, web search, task list, browser, and ask.",
 		defaults: {
-			name: "Standard",
 			mode: "codemode",
 			editTool: "edit",
 			shellTool: "bash",
@@ -35,7 +34,6 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		label: "Traditional",
 		description: "Traditional tools without codemode, with subagents, web search, task list, browser, and ask.",
 		defaults: {
-			name: "Traditional",
 			mode: "classic",
 			editTool: "edit",
 			shellTool: "bash",
@@ -57,7 +55,6 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		description: "OpenAI features with apply_patch and codemode-only mode by default.",
 		modeChoices: ["codemode", "codemode_only"],
 		defaults: {
-			name: "Codex style",
 			mode: "codemode_only",
 			editTool: "apply_patch",
 			shellTool: "bash",
@@ -80,7 +77,6 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		label: "Minimal",
 		description: "Pi's built-in tools without Argon presets or extensions; let your own extensions manage everything.",
 		defaults: {
-			name: "Minimal",
 			mode: "passthrough",
 			features: {
 				subagents: false,
@@ -96,3 +92,12 @@ export const PROFILE_TEMPLATES: readonly ProfileTemplateInfo[] = [
 		},
 	},
 ];
+
+export function defaultAgentConfig(): AgentConfig {
+	const standard = BUILTIN_PRESETS[0]!;
+	return {
+		...structuredClone(standard.defaults),
+		presetId: standard.id,
+		presetVersion: standard.version,
+	};
+}

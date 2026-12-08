@@ -75,11 +75,11 @@ it("negotiates ranges after authentication and answers application pings", async
 		return new Promise((resolve) => socket.once("message", (data) => resolve(JSON.parse(data.toString()))));
 	}
 	try {
-		const hello = { kind: "hello", token: "secret", clientName: "test", protocolVersion: 2 };
-		const first = await exchange({ ...hello, protocolVersion: 3, minProtocolVersion: 2 });
+		const hello = { kind: "hello", token: "secret", clientName: "test", protocolVersion: 3 };
+		const first = await exchange({ ...hello, protocolVersion: 4, minProtocolVersion: 3 });
 		expect(first.frame).toMatchObject({
 			kind: "welcome",
-			minProtocolVersion: 2,
+			minProtocolVersion: 3,
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
 			capabilities: expect.arrayContaining([
 				"heartbeat",
@@ -99,15 +99,15 @@ it("negotiates ranges after authentication and answers application pings", async
 		first.socket.send(JSON.stringify({ kind: "ping", nonce: "probe" }));
 		expect(await pong).toEqual({ kind: "pong", nonce: "probe" });
 		for (const [version, upgrade] of [
-			[1, "client"],
-			[3, "backend"],
+			[2, "client"],
+			[4, "backend"],
 		] as const) {
 			expect((await exchange({ ...hello, protocolVersion: version })).frame).toMatchObject({
 				kind: "fatal",
 				error: {
 					code: "protocol_mismatch",
 					mismatch: {
-						backend: { version: 2, min: 2 },
+						backend: { version: 3, min: 3 },
 						client: { version, min: version },
 						upgrade,
 					},

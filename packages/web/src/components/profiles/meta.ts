@@ -1,32 +1,29 @@
 import type {
+	AgentConfig,
+	AgentConfigInfo,
 	AgentModeInfo,
-	AgentPreset,
 	ModelFeatureInfo,
 	PresetEditTool,
+	PresetInfo,
 	PresetShellTool,
-	ProfileTemplateInfo,
-	ToolPresetInfo,
 } from "@argon/shared";
 import type { t as translate } from "@/i18n";
 
-/** Template ids Argon ships with (D35); unknown ids fall back to the backend's English text. */
-const KNOWN_TEMPLATES = ["standard", "traditional", "codex", "minimal"] as const;
-type KnownTemplate = (typeof KNOWN_TEMPLATES)[number];
-const isKnownTemplate = (id: string): id is KnownTemplate => (KNOWN_TEMPLATES as readonly string[]).includes(id);
+/** Built-in preset ids Argon ships with (D44); unknown ids fall back to the backend's English text. */
+const KNOWN_PRESETS = ["standard", "traditional", "codex", "minimal"] as const;
+type KnownPreset = (typeof KNOWN_PRESETS)[number];
+const isKnownPreset = (id: string): id is KnownPreset => (KNOWN_PRESETS as readonly string[]).includes(id);
 
-export function templateLabel(template: Pick<ProfileTemplateInfo, "id" | "label">, t: typeof translate): string {
-	return isKnownTemplate(template.id) ? t(`profiles.templates.${template.id}.label`) : template.label;
+export function presetLabel(preset: Pick<PresetInfo, "id" | "label">, t: typeof translate): string {
+	return isKnownPreset(preset.id) ? t(`profiles.templates.${preset.id}.label`) : preset.label;
 }
 
-export function templateDescription(
-	template: Pick<ProfileTemplateInfo, "id" | "description">,
-	t: typeof translate,
-): string {
-	return isKnownTemplate(template.id) ? t(`profiles.templates.${template.id}.description`) : template.description;
+export function presetDescription(preset: Pick<PresetInfo, "id" | "description">, t: typeof translate): string {
+	return isKnownPreset(preset.id) ? t(`profiles.templates.${preset.id}.description`) : preset.description;
 }
 
-export function templateBestFor(template: Pick<ProfileTemplateInfo, "id">, t: typeof translate): string | undefined {
-	return isKnownTemplate(template.id) ? t(`profiles.templates.${template.id}.bestFor`) : undefined;
+export function presetBestFor(preset: Pick<PresetInfo, "id">, t: typeof translate): string | undefined {
+	return isKnownPreset(preset.id) ? t(`profiles.templates.${preset.id}.bestFor`) : undefined;
 }
 
 const KNOWN_FEATURES = [
@@ -54,7 +51,7 @@ export function featureDescription(
 	return isKnownFeature(feature.id) ? t(`profiles.features.descriptions.${feature.id}`) : feature.description;
 }
 
-/** The core features shown in onboarding and the wizard, in display order. */
+/** The core features shown in onboarding and the switch-preset dialog, in display order. */
 export const HEADLINE_FEATURES = ["subagents", "plan-mode", "todo", "browser"] as const;
 
 export function modeLabel(mode: Pick<AgentModeInfo, "id" | "label">, t: typeof translate): string {
@@ -79,24 +76,6 @@ export function modeDescription(mode: Pick<AgentModeInfo, "id" | "description">,
 		default:
 			return mode.description;
 	}
-}
-
-/**
- * Text under a profile's name. The backend falls back to the (English) mode description when a profile has
- * none, so that fallback is replaced with the localized template or mode description.
- */
-export function profileDescription(
-	profile: ToolPresetInfo,
-	templates: readonly ProfileTemplateInfo[],
-	modes: readonly AgentModeInfo[],
-	t: typeof translate,
-): string {
-	const mode = modes.find((m) => m.id === profile.mode);
-	const template = templates.find((tpl) => tpl.id === profile.templateId);
-	const fallback = !profile.description || profile.description === mode?.description;
-	if (!fallback) return profile.description;
-	if (template) return templateDescription(template, t);
-	return mode ? modeDescription(mode, t) : profile.description;
 }
 
 export type FeatureState = "auto" | "on" | "off";
@@ -125,11 +104,8 @@ export function featureEffective(feature: ModelFeatureInfo, overrides: Record<st
 	return feature.inScope ?? false;
 }
 
-/** Editable profile draft: everything `presets.save` / `createFromTemplate` accepts. */
-export interface ProfileDraft {
-	id: string;
-	name: string;
-	description: string;
+/** Editable agent configuration draft: everything `presets.save` / `presets.apply` accepts. */
+export interface AgentConfigDraft {
 	mode: string;
 	shellTool: PresetShellTool;
 	editTool: PresetEditTool;
@@ -138,20 +114,15 @@ export interface ProfileDraft {
 	exclude: string[];
 	slots: Record<string, string>;
 	force: string;
-	providers: string[];
-	models: string[];
-	templateId?: string;
-	templateVersion?: number;
+	presetId?: string;
+	presetVersion?: number;
 }
 
 export function draftFromDefaults(
-	defaults: Omit<AgentPreset, "id" | "templateId" | "templateVersion">,
-	extra: Partial<ProfileDraft> = {},
-): ProfileDraft {
+	defaults: Omit<AgentConfig, "presetId" | "presetVersion">,
+	extra: Partial<AgentConfigDraft> = {},
+): AgentConfigDraft {
 	return {
-		id: "",
-		name: defaults.name,
-		description: defaults.description ?? "",
 		mode: defaults.mode,
 		shellTool: defaults.shellTool ?? "bash",
 		editTool: defaults.editTool ?? "auto",
@@ -160,40 +131,32 @@ export function draftFromDefaults(
 		exclude: [...(defaults.tools?.exclude ?? [])],
 		slots: { ...defaults.prompt?.slots },
 		force: defaults.prompt?.force ?? "",
-		providers: [...(defaults.match?.providers ?? [])],
-		models: [...(defaults.match?.models ?? [])],
 		...extra,
 	};
 }
 
-/** `modes` lets the backend's mode-description fallback be dropped, so saving does not store it. */
-export function draftFromProfile(profile: ToolPresetInfo, modes: readonly AgentModeInfo[] = []): ProfileDraft {
-	const fallback = modes.find((m) => m.id === profile.mode)?.description;
+export function draftFromConfig(config: AgentConfigInfo): AgentConfigDraft {
 	return draftFromDefaults(
 		{
-			name: profile.label,
-			description: profile.description === fallback ? "" : profile.description,
-			mode: profile.mode ?? "classic",
-			...(profile.shellTool ? { shellTool: profile.shellTool } : {}),
-			...(profile.editTool ? { editTool: profile.editTool } : {}),
-			...(profile.features ? { features: profile.features } : {}),
-			...(profile.tools ? { tools: profile.tools } : {}),
-			...(profile.prompt ? { prompt: profile.prompt } : {}),
-			...(profile.match ? { match: profile.match } : {}),
+			mode: config.mode ?? "classic",
+			...(config.shellTool ? { shellTool: config.shellTool } : {}),
+			...(config.editTool ? { editTool: config.editTool } : {}),
+			...(config.features ? { features: config.features } : {}),
+			...(config.tools ? { tools: config.tools } : {}),
+			...(config.prompt ? { prompt: config.prompt } : {}),
 		},
 		{
-			id: profile.id,
-			...(profile.templateId ? { templateId: profile.templateId } : {}),
-			...(profile.templateVersion !== undefined ? { templateVersion: profile.templateVersion } : {}),
+			...(config.presetId ? { presetId: config.presetId } : {}),
+			...(config.presetVersion !== undefined ? { presetVersion: config.presetVersion } : {}),
 		},
 	);
 }
 
-/** Fields shared by save and createFromTemplate. Every choice is sent explicitly (missing keys keep stored values). */
+/** Fields shared by save and applyPreset. Every choice is sent explicitly: `presets.save` replaces the whole config. */
 export function draftFields(
-	draft: ProfileDraft,
+	draft: AgentConfigDraft,
 	mode: AgentModeInfo | undefined,
-): Omit<AgentPreset, "id" | "templateId" | "templateVersion"> {
+): Omit<AgentConfig, "presetId" | "presetVersion"> {
 	const defaultBySlot = new Map(mode?.promptSlots.map((s) => [s.id, (s.defaultText ?? "").trim()]) ?? []);
 	const slots: Record<string, string> = {};
 	for (const [key, value] of Object.entries(draft.slots)) {
@@ -204,8 +167,6 @@ export function draftFields(
 	const hasSlots = Object.keys(slots).length > 0;
 	const force = draft.force.trim();
 	return {
-		name: draft.name.trim(),
-		...(draft.description.trim() ? { description: draft.description.trim() } : {}),
 		mode: draft.mode,
 		shellTool: draft.shellTool,
 		editTool: draft.editTool,
@@ -221,24 +182,13 @@ export function draftFields(
 					},
 				}
 			: {}),
-		...(draft.providers.length || draft.models.length
-			? {
-					match: {
-						...(draft.providers.length ? { providers: draft.providers } : {}),
-						...(draft.models.length ? { models: draft.models } : {}),
-					},
-				}
-			: {}),
 	};
 }
 
-export function draftToPreset(draft: ProfileDraft, mode: AgentModeInfo | undefined): AgentPreset {
-	return { id: draft.id, ...draftFields(draft, mode) };
-}
-
-export function splitList(raw: string): string[] {
-	return raw
-		.split(",")
-		.map((s) => s.trim())
-		.filter(Boolean);
+export function draftToConfig(draft: AgentConfigDraft, mode: AgentModeInfo | undefined): AgentConfig {
+	return {
+		...draftFields(draft, mode),
+		...(draft.presetId ? { presetId: draft.presetId } : {}),
+		...(draft.presetVersion !== undefined ? { presetVersion: draft.presetVersion } : {}),
+	};
 }

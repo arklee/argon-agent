@@ -35,7 +35,7 @@ import { createReadEnhanceExtension } from "./read-enhance.ts";
 import { createReadSupersedeExtension } from "./read-supersede.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
-import type { ToolPreset } from "./tool-presets.ts";
+import type { ResolvedAgentConfig } from "./tool-presets.ts";
 import { createTurnRecoveryExtension } from "./turn-recovery.ts";
 import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
@@ -150,7 +150,7 @@ export function sessionMcpOptions(agentDir: string, manager: SessionManager, set
 }
 export function createBuiltinExtensions(
 	settings: ArgonSettingsStore,
-	codemodeMode: () => ToolPreset["codemodeMode"],
+	codemodeMode: () => ResolvedAgentConfig["codemodeMode"],
 	mcpOptions: Parameters<typeof createMcpExtension>[0] = {},
 	featureEnabled: (id: string) => boolean = () => false,
 ): InlineExtension[] {

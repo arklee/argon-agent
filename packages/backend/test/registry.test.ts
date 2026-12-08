@@ -234,12 +234,12 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 
 it("lists feature metadata and marks fallback edit tools without a session", async () => {
 	await setup();
-	const result = registry!.listPresets();
+	const result = registry!.getPresets();
 	expect(result.features).toHaveLength(9);
-	expect(result.features?.filter((feature) => feature.category === "core")).toHaveLength(5);
-	expect(result.features?.every((feature) => feature.inScope === undefined)).toBe(true);
+	expect(result.features.filter((feature) => feature.category === "core")).toHaveLength(5);
+	expect(result.features.every((feature) => feature.inScope === undefined)).toBe(true);
 	for (const name of ["edit", "write", "apply_patch"])
-		expect(result.tools?.find((tool) => tool.name === name)?.feature).toBe("edit");
+		expect(result.tools.find((tool) => tool.name === name)?.feature).toBe("edit");
 });
 it("refreshes tool sets for search and preset changes but ignores the migrated legacy flag", async () => {
 	await setup();
@@ -257,82 +257,62 @@ it("refreshes tool sets for search and preset changes but ignores the migrated l
 	}
 });
 
-it.each([
-	"trusted",
-	"untrusted",
-	"unchanged",
-	"modelOnly",
-	"thinkingOnly",
-	"invalid",
-	"disabled",
-	"noPreset",
-	"readOnly",
-	"writeError",
-	"presetError",
-])("saves first-message choices through project settings: %s", async (scenario) => {
-	await setup();
-	const r = registry!;
-	const settings = (r as unknown as { options: { settings: ArgonSettingsStore } }).options.settings;
-	const state = {
-		cwd: home,
-		model: { provider: "base@account", id: "chosen" },
-		thinkingLevel: "high",
-		toolPreset: scenario === "noPreset" ? undefined : "classic",
-	};
-	const path = join(home, ".argon", "settings.json");
-	if (["unchanged", "modelOnly", "thinkingOnly", "invalid"].includes(scenario)) {
-		mkdirSync(join(home, ".argon"));
-		writeFileSync(
-			path,
-			scenario === "invalid"
-				? "{broken"
-				: JSON.stringify({
-						defaultProvider: state.model.provider,
-						defaultModel: scenario === "modelOnly" ? "old" : state.model.id,
-						defaultThinkingLevel: scenario === "thinkingOnly" ? "low" : "high",
-						customKey: "preserved",
-					}),
+it.each(["trusted", "untrusted", "unchanged", "modelOnly", "thinkingOnly", "invalid", "readOnly", "writeError"])(
+	"saves first-message choices through project settings: %s",
+	async (scenario) => {
+		await setup();
+		const r = registry!;
+		const state = {
+			cwd: home,
+			model: { provider: "base@account", id: "chosen" },
+			thinkingLevel: "high",
+		};
+		const path = join(home, ".argon", "settings.json");
+		if (["unchanged", "modelOnly", "thinkingOnly", "invalid"].includes(scenario)) {
+			mkdirSync(join(home, ".argon"));
+			writeFileSync(
+				path,
+				scenario === "invalid"
+					? "{broken"
+					: JSON.stringify({
+							defaultProvider: state.model.provider,
+							defaultModel: scenario === "modelOnly" ? "old" : state.model.id,
+							defaultThinkingLevel: scenario === "thinkingOnly" ? "low" : "high",
+							customKey: "preserved",
+						}),
+			);
+		}
+		vi.spyOn(r as unknown as { isProjectTrusted(cwd: string): boolean }, "isProjectTrusted").mockReturnValue(
+			scenario !== "untrusted",
 		);
-	}
-	if (scenario === "unchanged") await settings.updateProject(home, { toolPreset: "classic" });
-	vi.spyOn(r as unknown as { isProjectTrusted(cwd: string): boolean }, "isProjectTrusted").mockReturnValue(
-		scenario !== "untrusted",
-	);
-	if (scenario === "disabled") vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), presetsEnabled: false });
-	const write = vi.spyOn(settingsFiles, "writeProjectSettings");
-	const update = vi.spyOn(settings, "updateProject");
-	if (scenario === "writeError")
-		write.mockImplementation(() => {
-			throw new Error("denied");
-		});
-	if (scenario === "presetError") update.mockRejectedValue(new Error("denied"));
-	const snapshot = vi.fn(() => ({ state }));
-	await expect(
-		r.saveProjectDefaults({ isReadOnly: scenario === "readOnly", snapshot } as unknown as ManagedSession),
-	).resolves.toBeUndefined();
-	if (scenario === "readOnly") expect(snapshot).not.toHaveBeenCalled();
-	if (["untrusted", "unchanged", "invalid", "readOnly"].includes(scenario)) expect(write).not.toHaveBeenCalled();
-	else {
-		expect(write).toHaveBeenCalledOnce();
-		expect(write).toHaveBeenCalledWith(
-			home,
-			scenario === "modelOnly"
-				? { defaultModel: state.model }
-				: scenario === "thinkingOnly"
-					? { defaultThinkingLevel: "high" }
-					: { defaultModel: state.model, defaultThinkingLevel: "high" },
-		);
-		if (scenario !== "writeError")
-			expect(settingsFiles.readProjectSettings(home, true).values).toMatchObject({
-				defaultModel: state.model,
-				defaultThinkingLevel: "high",
+		const write = vi.spyOn(settingsFiles, "writeProjectSettings");
+		if (scenario === "writeError")
+			write.mockImplementation(() => {
+				throw new Error("denied");
 			});
-	}
-	if (["disabled", "noPreset", "readOnly", "unchanged"].includes(scenario)) expect(update).not.toHaveBeenCalled();
-	else expect(update).toHaveBeenCalledWith(home, { toolPreset: "classic" });
-	if (scenario === "untrusted") {
-		expect(existsSync(path)).toBe(false);
-		expect(settings.getProject(home).toolPreset).toBe("classic");
-	}
-	if (scenario === "invalid") expect(readFileSync(path, "utf8")).toBe("{broken");
-});
+		const snapshot = vi.fn(() => ({ state }));
+		await expect(
+			r.saveProjectDefaults({ isReadOnly: scenario === "readOnly", snapshot } as unknown as ManagedSession),
+		).resolves.toBeUndefined();
+		if (scenario === "readOnly") expect(snapshot).not.toHaveBeenCalled();
+		if (["untrusted", "unchanged", "invalid", "readOnly"].includes(scenario)) expect(write).not.toHaveBeenCalled();
+		else {
+			expect(write).toHaveBeenCalledOnce();
+			expect(write).toHaveBeenCalledWith(
+				home,
+				scenario === "modelOnly"
+					? { defaultModel: state.model }
+					: scenario === "thinkingOnly"
+						? { defaultThinkingLevel: "high" }
+						: { defaultModel: state.model, defaultThinkingLevel: "high" },
+			);
+			if (scenario !== "writeError")
+				expect(settingsFiles.readProjectSettings(home, true).values).toMatchObject({
+					defaultModel: state.model,
+					defaultThinkingLevel: "high",
+				});
+		}
+		if (scenario === "untrusted") expect(existsSync(path)).toBe(false);
+		if (scenario === "invalid") expect(readFileSync(path, "utf8")).toBe("{broken");
+	},
+);

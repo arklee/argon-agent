@@ -98,6 +98,7 @@ import {
 } from "./permissions.ts";
 import { buildImplementationPrompt, createPlanModeExtension } from "./plan-mode.ts";
 import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
+import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
@@ -116,7 +117,7 @@ import {
 import { resolveMentionTarget } from "./subagent/mention.ts";
 import { runSubagent, type SingleSubagentResult } from "./subagent/runner.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
-import { type PresetStore, resolveToolPreset, type ToolPreset } from "./tool-presets.ts";
+import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
 import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
 import {
@@ -154,7 +155,6 @@ interface ToolViewRow {
 }
 
 const REPLAY_BUFFER_SIZE = 5000;
-const TOOL_PRESET_ENTRY = "argon.tool_preset";
 const PERMISSION_ENTRY = "argon.permission_mode";
 /** "Allow for this session" choices, so they survive unloading the session. */
 const SESSION_ALLOW_ENTRY = "argon.session_allow";
@@ -183,8 +183,8 @@ export interface ManagedSessionDeps {
 	modelRuntime: ModelRuntime;
 	/** Default permission mode and persisted "always allow" rules. */
 	settings: ArgonSettingsStore;
-	/** User-defined and built-in agent presets (decisions D29). */
-	presetStore?: PresetStore;
+	/** Global agent configuration store (decisions D44). */
+	agentConfigStore?: AgentConfigStore;
 	extensionConfig?: ExtensionConfigStore;
 	/** `extensions`: the user-level extensions pi loads before trust is known (for the `project_trust` event). */
 	resolveProjectTrust(
@@ -215,7 +215,6 @@ export interface ExtensionSessionHost {
 		options: SpawnChildSessionOptions & {
 			parentBroker: InteractionBroker;
 			parentAllowedDomains: Set<string>;
-			parentToolPreset?: string;
 		},
 	): Promise<ChildSessionHandle>;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
@@ -225,7 +224,6 @@ export interface ExtensionSessionHost {
 export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
 	parentBroker: InteractionBroker;
 	parentAllowedDomains: Set<string>;
-	parentToolPreset?: string;
 };
 
 /** What a new session should be created from (see ManagedSession.load). */
@@ -269,13 +267,15 @@ export class ManagedSession {
 	private readonly networkAllowedDomains = new Set<string>();
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
+	/** A newer global config waiting for the turn to finish; `appliedConfig` stays what this turn runs with. */
+	private pendingConfig: ResolvedAgentConfig | undefined;
 	private featureState: Record<string, boolean> = {};
 	private readonly editFallbackWarnings = new Set<string>();
 	private resolvedEditTools: string[] = [];
 	private readonly presetAddedTools = new Set<string>();
 	private readonly presetRemovedTools = new Set<string>();
 	private readonly modeRegistry: ModeRegistry;
-	private readonly presetStore?: PresetStore;
+	private readonly agentConfigStore?: AgentConfigStore;
 	private readonly writeDiffs = new Map<string, FileDiff[]>();
 	private readonly nestedImages = new Map<string, ImageData[]>();
 	private unsubscribe: (() => void) | undefined;
@@ -311,7 +311,7 @@ export class ManagedSession {
 		private readonly extensionUi: ExtensionUiBridge,
 		private readonly agentDir: string,
 		permissionMode: PermissionMode,
-		private appliedToolPreset: ToolPreset,
+		private appliedConfig: ResolvedAgentConfig,
 		private readonly resolveProjectTrust: ManagedSessionDeps["resolveProjectTrust"],
 		projectTrust: ResolvedProjectTrust | undefined,
 		private readonly sessionHost?: ExtensionSessionHost,
@@ -323,7 +323,7 @@ export class ManagedSession {
 			subagent?: SubagentRuntimeOptions;
 			extensionIds?: Map<string, string>;
 			modeRegistry?: ModeRegistry;
-			presetStore?: PresetStore;
+			agentConfigStore?: AgentConfigStore;
 			tracesDir?: string;
 		} = {},
 	) {
@@ -331,7 +331,7 @@ export class ManagedSession {
 		this.trust = trust;
 		this.extensionIds = options.extensionIds ?? new Map();
 		this.modeRegistry = options.modeRegistry ?? new ModeRegistry();
-		this.presetStore = options.presetStore;
+		this.agentConfigStore = options.agentConfigStore;
 		this.traceStore = new SessionTraceStore(
 			options.tracesDir ? join(options.tracesDir, `${session.sessionId}.jsonl`) : undefined,
 		);
@@ -359,7 +359,6 @@ export class ManagedSession {
 				...(options.subagent.batchIndex === undefined ? {} : { batchIndex: options.subagent.batchIndex }),
 			};
 		}
-		this.state.toolPreset = appliedToolPreset.id;
 		this.state.permissionMode = effectiveMode(permissionMode, settings?.support);
 		this.state.projectTrust = projectTrust?.info;
 		this.appliedProjectTrust = projectTrust?.trusted;
@@ -476,7 +475,7 @@ export class ManagedSession {
 			const builtinFactories = subagentConfig
 				? createBuiltinExtensions(
 						deps.settings,
-						() => (self?.appliedToolPreset ?? initialPreset).codemodeMode,
+						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
 						(id) => self?.featureState[id] ?? false,
 					).filter((ext) => {
@@ -486,7 +485,7 @@ export class ManagedSession {
 					})
 				: createBuiltinExtensions(
 						deps.settings,
-						() => (self?.appliedToolPreset ?? initialPreset).codemodeMode,
+						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
 						sessionMcpOptions(agentDir, sessionManager, deps.settings),
 						(id) => self?.featureState[id] ?? false,
 					);
@@ -505,7 +504,6 @@ export class ManagedSession {
 								...opts,
 								parentBroker: subagentConfig?.parentBroker ?? self.broker,
 								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
-								parentToolPreset: subagentConfig?.parentToolPreset ?? self.appliedToolPreset.id,
 							});
 						},
 						releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
@@ -565,7 +563,7 @@ export class ManagedSession {
 						permissionExtension,
 						createPresetExtension({
 							isEnabled: () => !subagentConfig && deps.settings.get().presetsEnabled !== false,
-							getPreset: () => self?.appliedToolPreset ?? initialPreset,
+							getPreset: () => self?.appliedConfig ?? initialConfig,
 							modes: modeRegistry,
 						}),
 						...(!subagentConfig
@@ -599,7 +597,6 @@ export class ManagedSession {
 													target.setThinkingLevel(snap.thinkingLevel);
 												}
 												target.setPermissionMode(snap.permissionMode);
-												target.setToolPreset(current.appliedToolPreset);
 												host.announce(current, target);
 												await target.prompt({
 													clientMessageId: randomUUID(),
@@ -675,37 +672,14 @@ export class ManagedSession {
 						: SessionManager.create(target.config.cwd, target.config.sessionDir)
 					: SessionManager.open(target.sessionPath, dirname(target.sessionPath));
 		if (target.kind === "new" && target.setup) await target.setup(sessionManager);
-		const entry = sessionManager
-			.getEntries()
-			.findLast((e) => e.type === "custom" && e.customType === TOOL_PRESET_ENTRY);
-		let initialPreset = resolveToolPreset(
-			subagentConfig?.parentToolPreset ??
-				(entry?.type === "custom" ? (entry.data as { preset?: unknown } | null)?.preset : undefined),
-			deps.settings.toolPresetFor(sessionManager.getCwd()),
-			deps.presetStore,
-			modeRegistry.list(),
-		);
 		const runtime = await createAgentSessionRuntime(createRuntime, {
 			cwd: sessionManager.getCwd(),
 			agentDir: deps.agentDir,
 			sessionManager,
 		});
-		// For a brand-new session with no explicit project override, check preset `match` rules against the initial model.
-		if (
-			target.kind === "new" &&
-			!subagentConfig &&
-			!entry &&
-			deps.settings.get().presetsEnabled !== false &&
-			!deps.settings.getProject(sessionManager.getCwd()).toolPreset &&
-			deps.presetStore
-		) {
-			const matched = deps.presetStore.matchForModel(
-				runtime.session.model?.provider,
-				runtime.session.model?.id,
-				modeRegistry.list(),
-			);
-			if (matched) initialPreset = matched;
-		}
+		const initialConfig = deps.agentConfigStore
+			? deps.agentConfigStore.get(modeRegistry.list())
+			: resolveAgentConfig(defaultAgentConfig(), modeRegistry.list());
 		const managed = new ManagedSession(
 			runtime,
 			mcp,
@@ -715,7 +689,7 @@ export class ManagedSession {
 				? subagentConfig.permissionMode
 				: (ManagedSession.storedPermissionMode(sessionManager) ??
 						deps.settings.permissionModeFor(sessionManager.getCwd())),
-			initialPreset,
+			initialConfig,
 			deps.resolveProjectTrust,
 			projectTrust,
 			deps.sessionHost,
@@ -727,7 +701,7 @@ export class ManagedSession {
 				subagent: subagentConfig,
 				extensionIds,
 				modeRegistry,
-				presetStore: deps.presetStore,
+				agentConfigStore: deps.agentConfigStore,
 				tracesDir: deps.tracesDir,
 			},
 		);
@@ -735,10 +709,10 @@ export class ManagedSession {
 		managed.subagentDeps = subagentDeps;
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
 		await managed.bind();
-		managed.applyToolSet(initialPreset);
+		managed.applyToolSet(initialConfig);
 		// With the preset system off Argon stays out of the way, so it does not activate modes either.
 		if (!subagentConfig && deps.settings.get().presetsEnabled !== false) {
-			const mode = modeRegistry.get(initialPreset.mode ?? "classic");
+			const mode = modeRegistry.get(initialConfig.mode ?? "classic");
 			const ctx = managed.session.extensionRunner?.createCommandContext?.();
 			if (mode?.activate && ctx) {
 				try {
@@ -758,7 +732,7 @@ export class ManagedSession {
 				}
 				// Preserve codemode when the session uses codemode / codemode_only so pi's
 				// prepareCodemodeLoadout exposes only the allowlisted tools to scripts.
-				if (initialPreset.codemodeMode !== undefined) allowed.add("codemode");
+				if (initialConfig.codemodeMode !== undefined) allowed.add("codemode");
 				managed.session.setActiveToolsByName(
 					managed.session
 						.getAllTools()
@@ -1033,16 +1007,6 @@ export class ManagedSession {
 		if (this.shutdownRequested && this.isIdleForChanges()) {
 			if (this.sessionHost?.shutdown?.(this)) this.shutdownRequested = false;
 			return;
-		}
-		if (this.state.toolPresetPending && this.isIdleForChanges()) {
-			const preset = resolveToolPreset(
-				this.state.toolPreset,
-				this.settings?.toolPresetFor(this.state.cwd),
-				this.presetStore,
-				this.modeRegistry.list(),
-			);
-			this.applyToolSet(preset);
-			this.emit({ type: "tool_preset_changed", preset: preset.id, pending: false });
 		}
 		if (this.toolSetPending && this.isIdleForChanges()) this.applyToolSet();
 		if (!this.trustRefreshPending || this.trustRefresh) return;
@@ -1635,13 +1599,14 @@ export class ManagedSession {
 		this.emitThinkingState();
 	}
 
-	private applyToolSet(preset = this.appliedToolPreset): void {
-		const previousMode = this.modeRegistry.get(this.appliedToolPreset.mode ?? "classic");
-		const nextMode = this.modeRegistry.get(preset.mode ?? "classic");
+	private applyToolSet(config = this.pendingConfig ?? this.appliedConfig): void {
+		const previousMode = this.modeRegistry.get(this.appliedConfig.mode ?? "classic");
+		const nextMode = this.modeRegistry.get(config.mode ?? "classic");
 		const settings = this.settings?.get();
 		const enabled = settings?.presetsEnabled !== false;
 
-		this.appliedToolPreset = preset;
+		this.appliedConfig = config;
+		this.pendingConfig = undefined;
 		this.toolSetPending = false;
 
 		if (previousMode && nextMode && previousMode.id !== nextMode.id && (previousMode.deactivate || nextMode.activate)) {
@@ -1677,15 +1642,15 @@ export class ManagedSession {
 			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled,
 			owned,
-			overrides: preset.features,
+			overrides: config.features,
 			registered,
 			compactRegistered: this.state.loadedExtensions?.includes("builtin:codex-compact") ?? false,
 		});
 		this.featureState = features.state;
 		const managed = enabled && !owned;
-		const include = preset.tools?.include ?? [];
-		const exclude = preset.tools?.exclude ?? [];
-		const editTool = preset.editTool && preset.editTool !== "auto" ? preset.editTool : openai ? "apply_patch" : "edit";
+		const include = config.tools?.include ?? [];
+		const exclude = config.tools?.exclude ?? [];
+		const editTool = config.editTool && config.editTool !== "auto" ? config.editTool : openai ? "apply_patch" : "edit";
 		if (managed && editTool !== "none") {
 			const chosenAvailable =
 				editTool === "apply_patch"
@@ -1705,8 +1670,8 @@ export class ManagedSession {
 			}
 		}
 
-		if (managed && preset.shellTool !== undefined && !["bash", "none"].includes(preset.shellTool))
-			log.warn(`Unknown shell tool "${preset.shellTool}"; using bash`);
+		if (managed && config.shellTool !== undefined && !["bash", "none"].includes(config.shellTool))
+			log.warn(`Unknown shell tool "${config.shellTool}"; using bash`);
 
 		const baselineActive = new Set(active);
 		for (const name of this.presetRemovedTools) if (registered.includes(name)) baselineActive.add(name);
@@ -1714,9 +1679,9 @@ export class ManagedSession {
 
 		const next = managed
 			? activeToolNames(active, {
-					codemode: preset.codemodeMode !== undefined,
+					codemode: config.codemodeMode !== undefined,
 					editTool,
-					shellTool: preset.shellTool,
+					shellTool: config.shellTool,
 					registered,
 					requiredTools: nextMode?.requiredTools,
 					include,
@@ -1744,7 +1709,7 @@ export class ManagedSession {
 			for (const name of include)
 				if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
 			for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
-			if (preset.shellTool === "none")
+			if (config.shellTool === "none")
 				for (const name of ["bash", "powershell"]) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
 		}
 		if (next.length !== active.length || next.some((name, index) => name !== active[index]))
@@ -1756,22 +1721,12 @@ export class ManagedSession {
 		if (this.isIdleForChanges()) this.applyToolSet();
 	}
 
-	reloadPresetDefinition(): void {
-		const next = resolveToolPreset(
-			this.state.toolPreset,
-			this.settings?.toolPresetFor(this.state.cwd),
-			this.presetStore,
-			this.modeRegistry.list(),
-		);
-		const idChanged = next.id !== this.state.toolPreset;
-		if (idChanged) {
-			const pending = !this.isIdleForChanges();
-			if (!pending) this.applyToolSet(next);
-			this.emit({ type: "tool_preset_changed", preset: next.id, pending });
-		} else {
-			this.appliedToolPreset = next;
-			this.refreshToolSet();
-		}
+	reloadAgentConfig(): void {
+		if (!this.agentConfigStore) return;
+		// Applied at the next idle point (applyToolSet), so mode hooks see the real previous mode and a running
+		// turn keeps a consistent prompt / codemode / tool set.
+		this.pendingConfig = this.agentConfigStore.get(this.modeRegistry.list());
+		this.refreshToolSet();
 	}
 
 	getAvailableTools(): AvailableToolInfo[] {
@@ -1816,8 +1771,8 @@ export class ManagedSession {
 			search: availability.search,
 			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled: settings?.presetsEnabled !== false,
-			owned: this.modeRegistry.get(this.appliedToolPreset.mode ?? "classic")?.ownsTools ?? false,
-			overrides: this.appliedToolPreset.features,
+			owned: this.modeRegistry.get(this.appliedConfig.mode ?? "classic")?.ownsTools ?? false,
+			overrides: this.appliedConfig.features,
 			registered: this.session.getAllTools().map((tool) => tool.name),
 			compactRegistered: true,
 		});
@@ -1826,14 +1781,6 @@ export class ManagedSession {
 
 	getRegisteredModes(): AgentModeInfo[] {
 		return this.modeRegistry.list();
-	}
-
-	setToolPreset(preset: ToolPreset): void {
-		if (this.state.toolPreset === preset.id) return;
-		this.session.sessionManager.appendCustomEntry(TOOL_PRESET_ENTRY, { preset: preset.id });
-		const pending = !this.isIdleForChanges();
-		if (!pending) this.applyToolSet(preset);
-		this.emit({ type: "tool_preset_changed", preset: preset.id, pending });
 	}
 
 	setPermissionMode(mode: PermissionMode): void {
@@ -2098,7 +2045,7 @@ export class ManagedSession {
 				this.appliedProjectTrust = this.trust.decision.trusted;
 				this.emit({ type: "project_trust_changed", trust: this.trust.decision.info });
 			}
-			this.applyToolSet(this.appliedToolPreset);
+			this.applyToolSet();
 			this.hasReloaded = true;
 			this.reportDiagnostics(true);
 		} finally {

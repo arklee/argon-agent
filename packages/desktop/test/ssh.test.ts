@@ -108,7 +108,7 @@ it("migrates activeId-only files and preserves private atomic writes", async () 
 
 const target = { hostname: "example.org", user: "me", port: 22 };
 function welcome(id: string) {
-	return { kind: "welcome", protocolVersion: 2, environment: { id } } as Extract<ServerFrame, { kind: "welcome" }>;
+	return { kind: "welcome", protocolVersion: 3, environment: { id } } as Extract<ServerFrame, { kind: "welcome" }>;
 }
 it("learns environment identity and requires active explicit confirmation to replace it", async () => {
 	const path = join(await directory(), "connections.json");
@@ -161,8 +161,8 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 	const report = {
 		ok: true,
 		token: "secret-test-token",
-		protocolVersion: 2,
-		minProtocolVersion: 2,
+		protocolVersion: 3,
+		minProtocolVersion: 3,
 		persistent: false,
 		warning: "kill-user-processes",
 	};
@@ -205,7 +205,7 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({
 		failure: "unsupported",
 		fatal: true,
-		message: "Remote protocol 8–9; desktop 2–2",
+		message: "Remote protocol 8–9; desktop 3–3",
 	});
 });
 
@@ -226,8 +226,8 @@ it("keeps restarting non-fatal while suspended, surfaces stop_unconfirmed on fai
 		token: "orb-token",
 		version: "0.1.10",
 		installedVersion: "0.1.12",
-		protocolVersion: 2,
-		minProtocolVersion: 2,
+		protocolVersion: 3,
+		minProtocolVersion: 3,
 		persistent: true,
 	};
 	await writeFile(control, JSON.stringify({ fail: false, report }));

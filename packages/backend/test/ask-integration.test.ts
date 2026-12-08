@@ -9,7 +9,6 @@ import { loadConfig } from "../src/config.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { startServer } from "../src/server.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
-import { resolveToolPreset } from "../src/tool-presets.ts";
 
 vi.mock("../src/magpie-host.ts", () => ({
 	MagpieHost: class {
@@ -65,8 +64,8 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 			path: "builtin:ask",
 		});
 		expect(session.getActiveToolNames()).toContain("ask");
-		for (const preset of ["codemode", "codemode_only", "classic"]) {
-			managed.setToolPreset(resolveToolPreset(preset));
+		for (const mode of ["codemode", "codemode_only", "classic"]) {
+			await registry.saveAgentConfig({ mode });
 			expect(session.getActiveToolNames()).toContain("ask");
 		}
 		const tool = session.extensionRunner.getToolDefinition("ask")!;

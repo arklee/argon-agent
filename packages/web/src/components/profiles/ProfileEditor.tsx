@@ -1,17 +1,17 @@
-import type { AvailableToolInfo, ToolPresetInfo } from "@argon/shared";
+import type { AgentConfigInfo, AvailableToolInfo } from "@argon/shared";
 import { ChevronDown, ChevronRight, Lock, RotateCcw, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	type AgentConfigDraft,
+	draftFields,
+	draftFromConfig,
 	draftFromDefaults,
-	draftFromProfile,
-	draftToPreset,
+	draftToConfig,
 	featureLabel,
-	type ProfileDraft,
-	splitList,
-	templateLabel,
+	presetLabel,
 } from "@/components/profiles/meta";
-import { FeatureToggles, KeyFeatureSwitches, WorkModeFields } from "@/components/profiles/parts";
+import { FeatureToggles, KeyFeatureSwitches, PresetCards, WorkModeFields } from "@/components/profiles/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -21,14 +21,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
-const TABS = ["overview", "workMode", "features", "tools", "prompt"] as const;
+const TABS = ["workMode", "features", "tools", "prompt"] as const;
 export type Tab = (typeof TABS)[number];
 
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
 
-/** Which draft fields each tab owns, for the "changed from template" dots and per-tab reset. */
-const TAB_FIELDS: Record<Tab, (keyof ProfileDraft)[]> = {
-	overview: ["providers", "models"],
+/** Which draft fields each tab owns, for the "changed from preset" dots and per-tab reset. */
+const TAB_FIELDS: Record<Tab, (keyof AgentConfigDraft)[]> = {
 	workMode: ["mode", "shellTool", "editTool"],
 	features: ["features"],
 	tools: ["include", "exclude"],
@@ -37,185 +36,221 @@ const TAB_FIELDS: Record<Tab, (keyof ProfileDraft)[]> = {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Deep profile editor (D35 §4): tabs, per-tool switches, diff-from-template markers. */
-export function ProfileEditor({
-	profile,
-	onOpenChange,
-}: {
-	profile: ToolPresetInfo;
-	onOpenChange: (open: boolean) => void;
-}) {
+/** Inline single-config editor (D44): tabs, per-tool switches, diff-from-preset markers. */
+export function AgentConfigEditor({ config }: { config: AgentConfigInfo }) {
 	const { t } = useTranslation();
-	const templates = useApp((s) => s.profileTemplates);
+	const presets = useApp((s) => s.presets);
 	const modes = useApp((s) => s.agentModes);
 	const tools = useApp((s) => s.availableTools);
 	const features = useApp((s) => s.presetFeatures);
-	const savePreset = useApp((s) => s.savePreset);
+	const saveAgentConfig = useApp((s) => s.saveAgentConfig);
 
-	const initial = useMemo(() => draftFromProfile(profile, modes), [profile, modes]);
-	const [draft, setDraft] = useState<ProfileDraft>(initial);
-	const [tab, setTab] = useState<Tab>("overview");
+	const initial = useMemo(() => draftFromConfig(config), [config]);
+	// `base` is the stored config the draft is compared with. Every `presets.get` refresh brings a new `config` object;
+	// only a change in content moves `base`, and unsaved edits are kept.
+	const [base, setBase] = useState<AgentConfigDraft>(initial);
+	const [draft, setDraft] = useState<AgentConfigDraft>(initial);
+	const [tab, setTab] = useState<Tab>("workMode");
 	const [saving, setSaving] = useState(false);
-	const patch = (next: Partial<ProfileDraft>) => setDraft((d) => ({ ...d, ...next }));
 
-	const template = templates.find((tpl) => tpl.id === profile.templateId);
-	const baseline = useMemo(
-		() => (template ? draftFromDefaults(template.defaults, { name: draft.name, id: draft.id }) : undefined),
-		[template, draft.name, draft.id],
-	);
+	useEffect(() => {
+		if (same(initial, base)) return;
+		setDraft((d) => (same(d, base) ? initial : d));
+		setBase(initial);
+	}, [initial, base]);
+
+	const patch = (next: Partial<AgentConfigDraft>) => setDraft((d) => ({ ...d, ...next }));
+
+	const basePreset = presets.find((p) => p.id === config.presetId);
+	const baseline = useMemo(() => (basePreset ? draftFromDefaults(basePreset.defaults) : undefined), [basePreset]);
 	const mode = modes.find((m) => m.id === draft.mode);
-	const workModeChanged = TAB_FIELDS.workMode.some((key) => !same(draft[key], initial[key]));
+	const workModeChanged = TAB_FIELDS.workMode.some((key) => !same(draft[key], base[key]));
 	const tabChanged = (key: Tab) =>
 		baseline ? TAB_FIELDS[key].some((field) => !same(draft[field], baseline[field])) : false;
 	const resetTab = (key: Tab) => {
 		if (!baseline) return;
-		const next: Partial<ProfileDraft> = {};
+		const next: Partial<AgentConfigDraft> = {};
 		for (const field of TAB_FIELDS[key]) Object.assign(next, { [field]: structuredClone(baseline[field]) });
 		patch(next);
 	};
-	const dirty = !same(draft, initial);
+	const dirty = !same(draft, base);
 
 	const save = async () => {
-		if (!draft.name.trim()) return;
 		setSaving(true);
 		try {
-			if (await savePreset(draftToPreset(draft, mode))) onOpenChange(false);
+			await saveAgentConfig(draftToConfig(draft, mode));
 		} finally {
 			setSaving(false);
 		}
 	};
 
 	return (
-		<Dialog open onOpenChange={onOpenChange}>
-			<DialogContent className="flex h-[min(720px,88vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-				<header className="border-b px-6 pt-4">
-					<div className="flex items-start justify-between gap-4">
-						<div className="min-w-0">
-							<DialogTitle className="truncate text-base">{draft.name || t("profiles.untitled")}</DialogTitle>
-							<DialogDescription className="text-xs">
-								{template
-									? t("profiles.editor.basedOn", { template: templateLabel(template, t) })
-									: t("profiles.editor.noTemplate")}
-							</DialogDescription>
-						</div>
-						{template && profile.templateVersion !== undefined && template.version > profile.templateVersion && (
-							<Badge variant="outline" className="shrink-0 text-[10px]">
-								{t("profiles.templateUpdated")}
-							</Badge>
-						)}
-					</div>
-					<div className="mt-3 -mb-px flex gap-4 text-sm" role="tablist">
-						{TABS.map((key) => (
-							<button
-								key={key}
-								type="button"
-								role="tab"
-								aria-selected={tab === key}
-								onClick={() => setTab(key)}
-								className={cn(
-									"relative border-b-2 pb-2 transition-colors",
-									tab === key
-										? "border-foreground font-medium text-foreground"
-										: "border-transparent text-muted-foreground hover:text-foreground",
-								)}
-							>
-								{t(`profiles.editor.tabs.${key}`)}
-								{tabChanged(key) && (
-									<span
-										className="absolute -top-0.5 -right-2 size-1.5 rounded-full bg-primary"
-										title={t("profiles.editor.changedFromTemplate")}
-									/>
-								)}
-							</button>
-						))}
-					</div>
-				</header>
-
-				<div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-					{tabChanged(tab) && (
-						<div className="mb-3 flex justify-end">
-							<button
-								type="button"
-								onClick={() => resetTab(tab)}
-								className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-							>
-								<RotateCcw className="size-3" />
-								{t("profiles.editor.resetTab")}
-							</button>
-						</div>
-					)}
-					{tab === "overview" && (
-						<div className="space-y-4">
-							<div className="space-y-1">
-								<label htmlFor="pf-name" className="block text-xs font-medium">
-									{t("profiles.fields.name")}
-								</label>
-								<Input id="pf-name" value={draft.name} onChange={(e) => patch({ name: e.target.value })} />
-							</div>
-							<div className="space-y-1">
-								<label htmlFor="pf-description" className="block text-xs font-medium">
-									{t("profiles.fields.description")}
-								</label>
-								<Input
-									id="pf-description"
-									value={draft.description}
-									onChange={(e) => patch({ description: e.target.value })}
-									placeholder={t("settings.presets.descriptionPlaceholder")}
-								/>
-							</div>
-							<div className="space-y-2 border-t pt-4">
-								<div className="text-xs font-medium">{t("settings.presets.matchSection")}</div>
-								<p className="text-xs text-muted-foreground">{t("settings.presets.matchDescription")}</p>
-								<div className="grid grid-cols-2 gap-3">
-									<Input
-										aria-label={t("settings.presets.matchProviders")}
-										value={draft.providers.join(", ")}
-										onChange={(e) => patch({ providers: splitList(e.target.value) })}
-										placeholder={t("settings.presets.matchProviders")}
-										className="font-mono text-xs"
-									/>
-									<Input
-										aria-label={t("settings.presets.matchModels")}
-										value={draft.models.join(", ")}
-										onChange={(e) => patch({ models: splitList(e.target.value) })}
-										placeholder={t("settings.presets.matchModels")}
-										className="font-mono text-xs"
-									/>
-								</div>
-							</div>
-						</div>
-					)}
-					{tab === "workMode" && (
-						<div className="space-y-3">
-							{workModeChanged && (
-								<div className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-									{t("profiles.editor.workModeWarning")}
-								</div>
+		<div className="rounded-lg border">
+			<div className="flex items-center justify-between gap-4 border-b px-4 pt-2">
+				<div className="-mb-px flex gap-4 text-sm" role="tablist">
+					{TABS.map((key) => (
+						<button
+							key={key}
+							type="button"
+							role="tab"
+							aria-selected={tab === key}
+							onClick={() => setTab(key)}
+							className={cn(
+								"relative border-b-2 pb-2 transition-colors",
+								tab === key
+									? "border-foreground font-medium text-foreground"
+									: "border-transparent text-muted-foreground hover:text-foreground",
 							)}
-							<WorkModeFields draft={draft} onChange={patch} modes={modes} tools={tools} />
-						</div>
-					)}
-					{tab === "features" && (
-						<div className="space-y-4">
-							<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
-							<div className="border-t pt-3 text-xs font-medium text-muted-foreground">
-								{t("profiles.keyFeatures.all")}
-							</div>
-							<FeatureToggles draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
-						</div>
-					)}
-					{tab === "tools" && <ToolsTab draft={draft} onChange={patch} tools={tools} onGoTo={(key) => setTab(key)} />}
-					{tab === "prompt" && <PromptTab draft={draft} onChange={patch} />}
+						>
+							{t(`profiles.editor.tabs.${key}`)}
+							{tabChanged(key) && (
+								<span
+									className="absolute -top-0.5 -right-2 size-1.5 rounded-full bg-primary"
+									title={t("profiles.editor.changedFromTemplate")}
+								/>
+							)}
+						</button>
+					))}
 				</div>
+				{tabChanged(tab) && (
+					<button
+						type="button"
+						onClick={() => resetTab(tab)}
+						className="mb-1.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+					>
+						<RotateCcw className="size-3" />
+						{t("profiles.editor.resetTab")}
+					</button>
+				)}
+			</div>
 
-				<footer className="flex items-center justify-between gap-3 border-t px-6 py-3">
-					<span className="text-xs text-muted-foreground">{dirty ? t("profiles.editor.unsaved") : ""}</span>
+			<div className="px-4 py-4">
+				{tab === "workMode" && (
+					<div className="space-y-3">
+						{workModeChanged && (
+							<div className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+								{t("profiles.editor.workModeWarning")}
+							</div>
+						)}
+						<WorkModeFields draft={draft} onChange={patch} modes={modes} tools={tools} />
+					</div>
+				)}
+				{tab === "features" && (
+					<div className="space-y-4">
+						<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+						<div className="border-t pt-3 text-xs font-medium text-muted-foreground">
+							{t("profiles.keyFeatures.all")}
+						</div>
+						<FeatureToggles draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+					</div>
+				)}
+				{tab === "tools" && <ToolsTab draft={draft} onChange={patch} tools={tools} onGoTo={(key) => setTab(key)} />}
+				{tab === "prompt" && <PromptTab draft={draft} onChange={patch} />}
+			</div>
+
+			{dirty && (
+				<div className="flex items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2.5">
+					<span className="text-xs text-muted-foreground">{t("profiles.editor.unsaved")}</span>
 					<div className="flex gap-2">
-						<Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+						<Button variant="outline" size="sm" disabled={saving} onClick={() => setDraft(base)}>
 							{t("common.cancel")}
 						</Button>
-						<Button size="sm" disabled={saving || !dirty || !draft.name.trim()} onClick={() => void save()}>
+						<Button size="sm" disabled={saving} onClick={() => void save()}>
 							{t("common.save")}
+						</Button>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
+/** Dialog to switch/reset the single global config by applying a built-in preset (D44). */
+export function ApplyPresetDialog({
+	open,
+	currentPresetId,
+	onOpenChange,
+}: {
+	open: boolean;
+	currentPresetId?: string;
+	onOpenChange: (open: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const presets = useApp((s) => s.presets);
+	const modes = useApp((s) => s.agentModes);
+	const tools = useApp((s) => s.availableTools);
+	const features = useApp((s) => s.presetFeatures);
+	const applyPreset = useApp((s) => s.applyPreset);
+
+	const initialId = currentPresetId ?? presets.find((p) => !p.advanced)?.id ?? presets[0]?.id;
+	const [presetId, setPresetId] = useState<string | undefined>(initialId);
+	const selected = presets.find((p) => p.id === presetId);
+	const [draft, setDraft] = useState<AgentConfigDraft | undefined>(() =>
+		selected ? draftFromDefaults(selected.defaults) : undefined,
+	);
+	const [busy, setBusy] = useState(false);
+
+	useEffect(() => {
+		if (!open) return;
+		const id = currentPresetId ?? presets.find((p) => !p.advanced)?.id ?? presets[0]?.id;
+		const next = presets.find((p) => p.id === id);
+		setPresetId(id);
+		setDraft(next ? draftFromDefaults(next.defaults) : undefined);
+	}, [open, currentPresetId, presets]);
+
+	const pick = (id: string) => {
+		const preset = presets.find((p) => p.id === id);
+		if (!preset) return;
+		setPresetId(id);
+		setDraft(draftFromDefaults(preset.defaults));
+	};
+	const patch = (next: Partial<AgentConfigDraft>) => setDraft((d) => (d ? { ...d, ...next } : d));
+	const mode = modes.find((m) => m.id === draft?.mode);
+
+	const apply = async () => {
+		if (!selected || !draft) return;
+		setBusy(true);
+		try {
+			const overrides = draftFields(draft, mode);
+			if (await applyPreset({ presetId: selected.id, overrides })) onOpenChange(false);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+				<header className="border-b px-6 py-4">
+					<DialogTitle className="text-base">{t("presets.switch.title")}</DialogTitle>
+					<DialogDescription className="mt-1 text-xs">{t("presets.switch.description")}</DialogDescription>
+				</header>
+				<div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
+					<PresetCards presets={presets} selected={presetId} onSelect={pick} />
+					{selected && draft && (
+						<div className="space-y-4 rounded-lg border p-4">
+							<div className="text-xs font-medium text-muted-foreground">
+								{t("presets.switch.customize", { preset: presetLabel(selected, t) })}
+							</div>
+							<WorkModeFields
+								draft={draft}
+								onChange={patch}
+								modes={modes}
+								allowedModes={selected.modeChoices}
+								tools={tools}
+							/>
+							<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
+						</div>
+					)}
+				</div>
+				<footer className="flex items-center justify-between gap-3 border-t px-6 py-3">
+					<span className="text-xs text-muted-foreground">{t("presets.switch.warning")}</span>
+					<div className="flex gap-2">
+						<Button variant="outline" size="sm" disabled={busy} onClick={() => onOpenChange(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button size="sm" disabled={!selected || !draft || busy} onClick={() => void apply()}>
+							{t("presets.switch.apply")}
 						</Button>
 					</div>
 				</footer>
@@ -230,8 +265,8 @@ export function ToolsTab({
 	tools,
 	onGoTo,
 }: {
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 	tools: readonly AvailableToolInfo[];
 	onGoTo: (tab: Tab) => void;
 }) {
@@ -382,8 +417,8 @@ export function PromptTab({
 	draft,
 	onChange,
 }: {
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 }) {
 	const { t } = useTranslation();
 	const modes = useApp((s) => s.agentModes);

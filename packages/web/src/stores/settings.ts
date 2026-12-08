@@ -424,7 +424,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			toast.error(t("notifications.save", { error: errorMessage(e) }));
 		}
 		await get().refreshSettings();
-		if ("presetsEnabled" in patch) void useApp.getState().refreshToolPresets();
+		if ("presetsEnabled" in patch) void useApp.getState().refreshPresets();
 	},
 
 	async login(providerId, type) {

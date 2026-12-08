@@ -1,5 +1,7 @@
 # 首次启动引导与 Profile（设计草案）
 
+> **已过时**：多 Profile、模板与按会话 / 项目切换已由 [D44](decisions/D44-single-config-presets.md) 取消，改为内置预设 + 全局单一配置。本文的引导流程与功能开关部分仍可参考。
+
 状态：2026-12-05 草案，待确认后写入 decisions（会修订 D29）。
 
 ## 1. 概念：Profile 与模板

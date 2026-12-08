@@ -8,8 +8,9 @@ import { useSidePanel } from "@/stores/side-panel";
 import {
 	type AgentClient,
 	AgentClientError,
+	type AgentConfig,
+	type AgentConfigInfo,
 	type AgentModeInfo,
-	type AgentPreset,
 	type AvailableToolInfo,
 	type ConnectionState,
 	type EntryTrace,
@@ -24,7 +25,7 @@ import {
 	type ModelRef,
 	type OnboardingState,
 	type PermissionMode,
-	type ProfileTemplateInfo,
+	type PresetInfo,
 	type ProjectPrefs,
 	type ProjectTrustDecision,
 	SessionMirror,
@@ -32,8 +33,6 @@ import {
 	type SessionSummary,
 	type SessionTreeSnapshot,
 	type ThinkingLevel,
-	type ToolPresetId,
-	type ToolPresetInfo,
 	type TuiAction,
 	type TuiActionResult,
 	WebSocketAgentClient,
@@ -101,14 +100,13 @@ interface AppState {
 	cloneBranch(sessionId: string, leafId: string): Promise<void>;
 	getEntryTrace(sessionId: string, entryId: string): Promise<EntryTrace | null>;
 	models: ModelInfo[];
-	toolPresets: ToolPresetInfo[];
+	agentConfig: AgentConfigInfo | undefined;
+	presets: PresetInfo[];
 	agentModes: AgentModeInfo[];
 	availableTools: AvailableToolInfo[];
-	/** Model-specific features presets can override (D29 revision); empty on older backends. */
+	/** Model-specific features the preset editor can override (D29 revision). */
 	presetFeatures: ModelFeatureInfo[];
 	presetsEnabled: boolean;
-	/** Profile templates (D35); empty on backends without "profiles.templates". */
-	profileTemplates: ProfileTemplateInfo[];
 	/** Backend onboarding progress (D35); undefined until loaded or on backends without "onboarding". */
 	onboarding?: { state: OnboardingState; currentVersion: number };
 	openingSession: boolean;
@@ -119,12 +117,9 @@ interface AppState {
 	disconnect(): void;
 	refreshSessions(): Promise<void>;
 	refreshModels(): Promise<void>;
-	refreshToolPresets(): Promise<void>;
-	savePreset(preset: AgentPreset): Promise<boolean>;
-	deletePreset(id: ToolPresetId): Promise<boolean>;
-	createProfileFromTemplate(
-		params: Methods["presets.createFromTemplate"]["params"],
-	): Promise<ToolPresetInfo | undefined>;
+	refreshPresets(): Promise<void>;
+	saveAgentConfig(config: AgentConfig): Promise<boolean>;
+	applyPreset(params: Methods["presets.apply"]["params"]): Promise<AgentConfigInfo | undefined>;
 	refreshOnboarding(): Promise<void>;
 	updateOnboarding(params: Methods["onboarding.update"]["params"]): Promise<void>;
 	hasCapability(capability: string): boolean;
@@ -162,7 +157,6 @@ interface AppState {
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
-	setToolPreset(preset: ToolPresetId): Promise<void>;
 	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
 }
@@ -334,12 +328,12 @@ export const useApp = create<AppState>((set, get) => ({
 	activeSessionId: undefined,
 	subagentParents: {},
 	models: [],
-	toolPresets: [],
+	agentConfig: undefined,
+	presets: [],
 	agentModes: [],
 	availableTools: [],
 	presetFeatures: [],
 	presetsEnabled: true,
-	profileTemplates: [],
 	onboarding: undefined,
 	openingSession: false,
 	mcpPanelOpen: false,
@@ -466,7 +460,7 @@ export const useApp = create<AppState>((set, get) => ({
 					void get().refreshSessions();
 					void get().refreshModels();
 					refreshActiveModelScope();
-					void get().refreshToolPresets();
+					void get().refreshPresets();
 					void get().refreshOnboarding();
 					void get().refreshProjects();
 					void useSettings.getState().refreshTools(true);
@@ -558,34 +552,28 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 
-	async refreshToolPresets() {
+	async refreshPresets() {
 		if (!client) return;
 		try {
-			const res = await client.request("presets.list", { sessionId: get().activeSessionId });
+			const res = await client.request("presets.get", { sessionId: get().activeSessionId });
 			set({
-				toolPresets: res.presets,
+				agentConfig: res.config,
+				presets: res.presets,
 				agentModes: res.modes,
 				availableTools: res.tools,
-				presetFeatures: res.features ?? [],
+				presetFeatures: res.features,
 				presetsEnabled: res.enabled,
-				profileTemplates: res.templates ?? [],
 			});
-		} catch {
-			try {
-				const { presets } = await client.request("toolPresets.list", {});
-				set({ toolPresets: presets, presetsEnabled: true });
-			} catch (error) {
-				// An older backend has no presets; the picker stays hidden.
-				console.warn("toolPresets.list failed", error);
-			}
+		} catch (error) {
+			console.warn("presets.get failed", error);
 		}
 	},
 
-	async savePreset(preset) {
+	async saveAgentConfig(config) {
 		if (!client) return false;
 		try {
-			await client.request("presets.save", { preset });
-			await get().refreshToolPresets();
+			await client.request("presets.save", { config });
+			await get().refreshPresets();
 			return true;
 		} catch (error) {
 			toast.error(t("notifications.save", { error: errorMessage(error) }));
@@ -593,13 +581,12 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 
-	async createProfileFromTemplate(params) {
+	async applyPreset(params) {
 		if (!client) return undefined;
 		try {
-			const { preset } = await client.request("presets.createFromTemplate", params);
-			await get().refreshToolPresets();
-			if (params.setDefault) void useSettings.getState().refreshSettings();
-			return preset;
+			const { config } = await client.request("presets.apply", params);
+			await get().refreshPresets();
+			return config;
 		} catch (error) {
 			toast.error(t("notifications.save", { error: errorMessage(error) }));
 			return undefined;
@@ -639,31 +626,6 @@ export const useApp = create<AppState>((set, get) => ({
 
 	hasCapability(capability) {
 		return client?.hasCapability(capability as never) ?? false;
-	},
-
-	async deletePreset(id) {
-		if (!client) return false;
-		try {
-			const { replacement, switchedSessions } = await client.request("presets.delete", { id });
-			await get().refreshToolPresets();
-			if (replacement || switchedSessions) {
-				const name = replacement
-					? (get().toolPresets.find((p) => p.id === replacement)?.label ?? replacement)
-					: undefined;
-				toast(
-					[
-						name && t("presets.deletedDefaultMoved", { name }),
-						switchedSessions && t("presets.deletedSessionsSwitched", { count: switchedSessions }),
-					]
-						.filter(Boolean)
-						.join(" "),
-				);
-			}
-			return true;
-		} catch (error) {
-			toast.error(t("notifications.save", { error: errorMessage(error) }));
-			return false;
-		}
 	},
 
 	async refreshModelScope(cwd) {
@@ -1176,12 +1138,6 @@ export const useApp = create<AppState>((set, get) => ({
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
 		await client.request("sessions.setThinkingLevel", { sessionId, level }).catch((e) => toast.error(errorMessage(e)));
-	},
-
-	async setToolPreset(preset) {
-		const sessionId = await activeLoadedSessionId();
-		if (!client || !sessionId) return;
-		await client.request("sessions.setToolPreset", { sessionId, preset }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async setPermissionMode(mode) {

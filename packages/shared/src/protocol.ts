@@ -22,8 +22,8 @@ import type {
  * older peer would misread bumps PROTOCOL_VERSION, and MIN_PROTOCOL_VERSION moves only when this build
  * drops support for the older protocol. Peers connect when their [min, version] ranges overlap.
  */
-export const PROTOCOL_VERSION = 2;
-export const MIN_PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+export const MIN_PROTOCOL_VERSION = 3;
 
 /**
  * Optional features a backend announces in `welcome`. Clients enable a feature only when the backend
@@ -118,7 +118,6 @@ export type Capability =
 	| "sessions.tree"
 	| "sessions.trace"
 	| "resources.manage"
-	| "profiles.templates"
 	| "editor.text"
 	| "audio.transcribe"
 	| "audio.transcribe.services"
@@ -533,7 +532,6 @@ export type SettingsConfigTarget = { scope: "global" } | { scope: "project"; cwd
  */
 export interface ArgonProjectSettings {
 	permissionMode?: PermissionMode;
-	toolPreset?: ToolPresetId;
 	/** New sessions: server name → on/off, over the mcp.json `enabled` default. */
 	mcpServers?: Record<string, boolean>;
 	/**
@@ -1407,8 +1405,6 @@ export interface ArgonSettings {
 	permissions: { defaultMode: PermissionMode; rules: PermissionRule[] };
 	/** OS sandbox policy (decisions D15); used in "ask" mode where the sandbox is supported. */
 	sandbox: { allowedDomains: string[] };
-	/** Tool preset for new sessions (decisions D13, D29). */
-	defaultToolPreset: ToolPresetId;
 	/** Whether Argon's built-in preset system is enabled. Default true; when false, Argon leaves tools and prompt to pi / extensions (decisions D29). */
 	presetsEnabled?: boolean;
 	/**
@@ -1475,13 +1471,6 @@ export interface CustomTranscriptionSettings {
 	model?: string;
 }
 
-/**
- * A tool/agent preset (decisions D13, D29): mode + prompt + tool selection. Ids are open
- * strings so the backend and users can add presets; frontends label known built-in ids and fall back to `label`.
- * Built-in ids: "classic", "codemode", "codemode_only", "passthrough".
- */
-export type ToolPresetId = string;
-
 /** A customizable prompt slot declared by a mode (decisions D29). */
 export interface ModePromptSlot {
 	id: string;
@@ -1518,13 +1507,6 @@ export interface AgentPresetTools {
 	exclude?: string[];
 }
 
-export interface AgentPresetMatch {
-	/** Provider ids (e.g. "openai", "openai-codex"). */
-	providers?: string[];
-	/** Model patterns (supports `*` wildcards, matched against `provider/id` or `id`). */
-	models?: string[];
-}
-
 /**
  * File editing tool choice (D29 revision, item 1). `apply_patch` and `edit` + `write` are never active together.
  * "auto" uses `apply_patch` when the session model is in the OpenAI scope (`openaiFeatures`), otherwise `edit`.
@@ -1532,15 +1514,15 @@ export interface AgentPresetMatch {
 export type PresetEditTool = "auto" | "edit" | "apply_patch" | "none";
 
 /**
- * Shell tool choice (onboarding-profiles.md). Only "bash" today; open string so a later backend can offer
- * more (D34). "none" removes the shell tool. Older backends ignore the field.
+ * Shell tool choice (D35 / D44). Only "bash" today; open string so a later backend can offer
+ * more (D34). "none" removes the shell tool.
  */
 export type PresetShellTool = "bash" | "none" | (string & {});
 
 /** Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more. */
 export type ModelFeatureId = "codex-compact" | "codex-web-run" | "codex-imagegen" | "web-search" | (string & {});
 
-/** A feature the preset reconciler controls (D29 revision, items 3–6; core features: onboarding-profiles.md). */
+/** A feature the preset reconciler controls (D29 revision, items 3–6; core features: D35). */
 export interface ModelFeatureInfo {
 	id: ModelFeatureId;
 	/** "model": model-specific, "auto" follows a model scope. "core": Argon built-in capability, "auto" means on. Absent = "model". */
@@ -1551,48 +1533,45 @@ export interface ModelFeatureInfo {
 	kind: "replacement" | "capability";
 	/** Tool names that belong to this feature (empty for non-tool features such as compaction). */
 	tools: string[];
-	/** Whether "auto" would turn it on for the session named in `presets.list` (absent without a session). */
+	/** Whether "auto" would turn it on for the session named in `presets.get` (absent without a session). */
 	inScope?: boolean;
 }
 
-/** Stored / editable user preset definition (decisions D29). */
-export interface AgentPreset {
-	id: ToolPresetId;
-	name: string;
-	description?: string;
+/** Single global agent configuration stored on the backend (decisions D44). */
+export interface AgentConfig {
 	mode: string;
-	prompt?: AgentPresetPrompt;
+	shellTool?: PresetShellTool;
+	editTool?: PresetEditTool;
+	/** Per-feature override; a missing id means "auto" (follow its scope). */
+	features?: Record<string, boolean>;
 	/** Tool include/exclude. Names owned by `editTool` or a feature are folded into those fields by the backend. */
 	tools?: AgentPresetTools;
-	match?: AgentPresetMatch;
-	/** Default "auto". On save, a missing key keeps the stored value; send "auto" to reset. */
-	editTool?: PresetEditTool;
-	/** Per-feature override; a missing id means "auto" (follow its scope). On save, a missing key keeps the stored value; send `{}` to reset. */
-	features?: Record<string, boolean>;
-	/** Default "bash". On save, a missing key keeps the stored value. */
-	shellTool?: PresetShellTool;
-	/** Template this profile was created from, and that template's version at the time (or at the last merge). */
-	templateId?: string;
-	templateVersion?: number;
+	prompt?: AgentPresetPrompt;
+	/** Built-in preset this configuration was initialized from, and its version at the time. */
+	presetId?: string;
+	presetVersion?: number;
+}
+
+export interface AgentConfigInfo extends AgentConfig {
+	owner: "argon" | "extension";
+	unsandboxed?: boolean;
 }
 
 /**
- * A read-only starting point for creating a profile (onboarding-profiles.md). Templates are never selected by
- * sessions directly; `presets.createFromTemplate` copies one into a user profile.
+ * A read-only built-in preset (decisions D44). Presets are starting points applied to the single global
+ * `AgentConfig` via `presets.apply`, not switched per session.
  */
-export interface ProfileTemplateInfo {
+export interface PresetInfo {
 	id: string;
-	/** Bumped when the template's defaults change; profiles compare it with their `templateVersion`. */
+	/** Bumped when the preset's defaults change; the config compares it with `presetVersion`. */
 	version: number;
 	/** English fallback; the client localizes known ids. */
 	label: string;
 	description: string;
-	/** Defaults copied into the new profile (`id`, `templateId`, `templateVersion` are filled by the backend). */
-	defaults: Omit<AgentPreset, "id" | "templateId" | "templateVersion">;
-	/** Modes the user may choose when creating from this template; the first is the default. Absent = `defaults.mode` only. */
+	/** Defaults copied into `AgentConfig` (`presetId`, `presetVersion` are filled by the backend). */
+	defaults: Omit<AgentConfig, "presetId" | "presetVersion">;
+	/** Modes the user may choose when applying this preset; the first is the default. Absent = `defaults.mode` only. */
 	modeChoices?: string[];
-	/** Providers / models this template suits; onboarding pre-selects it when one of them is signed in. */
-	recommendedFor?: AgentPresetMatch;
 	/** Shown under "Advanced" (e.g. managed by extensions). */
 	advanced?: boolean;
 }
@@ -1601,7 +1580,7 @@ export interface ProfileTemplateInfo {
 export interface OnboardingState {
 	/** Onboarding content version the user last completed or dismissed; 0 = never. */
 	version: number;
-	/** Step ids completed or skipped at the current version, e.g. "models", "profiles", "permissions", "extensions", "project". */
+	/** Step ids completed or skipped at the current version, e.g. "models", "presets", "permissions", "extensions", "project". */
 	completedSteps: string[];
 	/** True once the user finished or dismissed onboarding at `version`. */
 	done: boolean;
@@ -1622,25 +1601,6 @@ export interface AvailableToolInfo {
 	sourcePath?: string;
 	/** Model-specific feature this tool belongs to (`ModelFeatureInfo.id`), or "edit" for edit / write / apply_patch. */
 	feature?: string;
-}
-
-export interface ToolPresetInfo {
-	id: ToolPresetId;
-	/** Display label (English fallback for built-ins, user-chosen name for custom presets). */
-	label: string;
-	description: string;
-	builtin?: boolean;
-	mode?: string;
-	owner?: "argon" | "extension";
-	unsandboxed?: boolean;
-	prompt?: AgentPresetPrompt;
-	tools?: AgentPresetTools;
-	match?: AgentPresetMatch;
-	editTool?: PresetEditTool;
-	features?: Record<string, boolean>;
-	shellTool?: PresetShellTool;
-	templateId?: string;
-	templateVersion?: number;
 }
 
 export interface StatusEntry {
@@ -1706,10 +1666,6 @@ export interface SessionState {
 	thinkingLevel: ThinkingLevel;
 	availableThinkingLevels: ThinkingLevel[];
 	permissionMode: PermissionMode;
-	/** The session's tool preset. */
-	toolPreset: ToolPresetId;
-	/** True while a newly chosen preset waits for the current turn to finish. */
-	toolPresetPending?: boolean;
 	projectTrust?: ProjectTrustInfo;
 	diagnostics: SessionDiagnostic[];
 	items: TranscriptItem[];
@@ -1820,7 +1776,6 @@ export type SessionEvent =
 			availableLevels?: ThinkingLevel[];
 	  }
 	| { type: "permission_mode_changed"; mode: PermissionMode }
-	| { type: "tool_preset_changed"; preset: ToolPresetId; pending: boolean }
 	| { type: "project_trust_changed"; trust: ProjectTrustInfo }
 	| { type: "diagnostics_changed"; diagnostics: SessionDiagnostic[] }
 	| { type: "interaction_requested"; interaction: Interaction }
@@ -2503,37 +2458,30 @@ export interface Methods {
 		params: { sessionId: string; mode: PermissionMode };
 		result: Record<string, never>;
 	};
-	/** Takes effect at the next turn boundary; changing tools resets the prompt cache once. */
-	"sessions.setToolPreset": { params: { sessionId: string; preset: ToolPresetId }; result: Record<string, never> };
-	"toolPresets.list": { params: Record<string, never>; result: { presets: ToolPresetInfo[] } };
-	/** Full preset catalog: built-in + user presets, registered modes, available tools, and global switch (D29). */
-	"presets.list": {
+	/** Global agent configuration, built-in presets, registered modes, available tools, and global switch (D44). */
+	"presets.get": {
 		params: { sessionId?: string };
 		result: {
-			presets: ToolPresetInfo[];
+			config: AgentConfigInfo;
+			presets: PresetInfo[];
 			modes: AgentModeInfo[];
 			tools: AvailableToolInfo[];
+			features: ModelFeatureInfo[];
 			enabled: boolean;
-			/** Model-specific features presets can override (D29 revision). Absent on older backends. */
-			features?: ModelFeatureInfo[];
-			/** Profile templates (capability "profiles.templates"). */
-			templates?: ProfileTemplateInfo[];
 		};
 	};
 	/**
-	 * Create a user profile from a template (capability "profiles.templates"). `overrides` are applied on top of the
-	 * template defaults (same merge rules as `presets.save`). The id is generated unless given and unused.
-	 * `setDefault` also makes it the global default profile (`defaultToolPreset`).
+	 * Replace the global agent configuration (D44). The whole config is replaced: omitted fields fall back to their
+	 * defaults, except `presetId` / `presetVersion`, which keep the stored values when omitted.
 	 */
-	"presets.createFromTemplate": {
+	"presets.save": { params: { config: AgentConfig }; result: { config: AgentConfigInfo } };
+	/** Apply a built-in preset to the global agent configuration (D44). */
+	"presets.apply": {
 		params: {
-			templateId: string;
-			id?: ToolPresetId;
-			name?: string;
-			overrides?: Partial<Omit<AgentPreset, "id" | "templateId" | "templateVersion">>;
-			setDefault?: boolean;
+			presetId: string;
+			overrides?: Partial<Omit<AgentConfig, "presetId" | "presetVersion">>;
 		};
-		result: { preset: ToolPresetInfo };
+		result: { config: AgentConfigInfo };
 	};
 	/** Capability "onboarding". `currentVersion` is the backend's onboarding content version. */
 	"onboarding.get": { params: Record<string, never>; result: { state: OnboardingState; currentVersion: number } };
@@ -2541,16 +2489,6 @@ export interface Methods {
 	"onboarding.update": {
 		params: { completeSteps?: string[]; done?: boolean; reset?: boolean };
 		result: { state: OnboardingState };
-	};
-	"presets.save": { params: { preset: AgentPreset }; result: { preset: ToolPresetInfo } };
-	/**
-	 * Deletes a user profile. Refused (bad_request) for built-ins and for the last remaining user profile.
-	 * References to it are repaired: when it was the global default, `replacement` becomes the new default; project
-	 * overrides pointing at it are cleared; open sessions using it move to their new effective profile.
-	 */
-	"presets.delete": {
-		params: { id: ToolPresetId };
-		result: { replacement?: ToolPresetId; switchedSessions?: number };
 	};
 	"sessions.rename": { params: { sessionId: string; name: string }; result: Record<string, never> };
 	/** `exposure` is required for the "exposure" action. Resolves when the action finished or started in the background. */

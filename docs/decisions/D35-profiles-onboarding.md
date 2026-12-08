@@ -1,5 +1,7 @@
 # D35. Profile、模板与首次启动引导
 
+> **2026-12-08 修订**：多 Profile、模板与每会话/项目切换已由 [D44](D44-single-config-presets.md) 取消，改为内置预设 + 全局单一配置；首次启动引导与功能开关继续生效。
+
 **状态**：2026-12-05 决定，实现中。设计细节见 [onboarding-profiles.md](../onboarding-profiles.md)。修订 D29：用户可见的概念从"预设"改为 **Profile**。
 
 1. **Profile 与模板分开。** 会话 / 项目 / 全局选用的是用户的 Profile；内置的配置组合是只读的**模板**，只能"从模板新建"。Profile 记录 `templateId` / `templateVersion`，模板升级只提示，不覆盖。线上协议沿用 `presets.*` 和 `ToolPresetId`，新增 `presets.createFromTemplate`、`presets.list` 的 `templates`。旧的四个内置预设 id（classic / codemode / codemode_only / passthrough）继续可解析，保证已有会话和设置不失效，但界面上不再作为 Profile 列出（正在被使用时除外）。

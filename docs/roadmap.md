@@ -22,9 +22,9 @@
 - [ ] Codex 额度显示（`/wham/usage`），参考 `@narumitw/pi-usage`
 - [ ] GPT 的 Fast / verbosity：在 `before_provider_request` 改写 `service_tier`、`text.verbosity`，参考 `@narumitw/pi-usage`
 
-## 工具、预设与 Profile
+## 工具与预设
 
-设计见 D13、D29、D35，细节见 [onboarding-profiles.md](onboarding-profiles.md)。
+设计见 D13、D29、D44（取代 D35 的多 Profile）。
 
 - [ ] 预设控制显示偏好（D13 第 4 条）：例如"仅 Codemode"下脚本卡片的子调用默认展开；现在所有预设一样，默认折叠
 - [ ] shell 显示退出码：`ToolDisplay` 的 shell 类型加退出码（以及是否后台运行），卡片标题和输出区显示
@@ -36,8 +36,8 @@
 - [ ] 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）；agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；接管模式下的行为（D29 修订末尾"待定"）
 - [ ] 子代理后续（D33 暂不做）：后台运行与 `get_subagent_result`、嵌套子代理、worktree 隔离、`@` 提及的 model 模式与自动补全、`prompt_mode: append`、pi 包自带 agent
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
-- [ ] Profile：实测老用户升级后不弹引导；实测模型登录后的模板推荐
-- [ ] Profile：模板升级的"查看差异并合并"界面（目前只显示"模板有更新"）
+- [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
+- [ ] 预设升级的"查看差异并合并"界面（目前只显示"预设有更新"）
 - [ ] `exec_command` 作为 `shellTool` 新取值恢复（先满足 D34 的条件）
 
 已知限制：重新打开会话后看不到子调用的输出（pi 不记录结果，diff 已由 `argon-nested-diffs` 保存）；Codex 远程压缩已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（上游设计）。

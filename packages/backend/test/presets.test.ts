@@ -5,9 +5,9 @@ import type { BeforeAgentStartEvent, ExtensionContext } from "@earendil-works/pi
 import { afterEach, describe, expect, it } from "vitest";
 import { activeToolNames } from "../src/model-family.ts";
 import { createPresetExtension, ModeRegistry, renderForcePromptTemplate } from "../src/preset-extension.ts";
-import { PresetStore } from "../src/tool-presets.ts";
+import { AgentConfigStore } from "../src/tool-presets.ts";
 
-describe("PresetStore", () => {
+describe("AgentConfigStore", () => {
 	const dirs: string[] = [];
 	const makeDir = async () => {
 		const dir = await mkdtemp(join(tmpdir(), "argon-presets-"));
@@ -19,38 +19,25 @@ describe("PresetStore", () => {
 		while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
 	});
 
-	it("lists built-in presets, persists user presets, and protects built-ins", async () => {
+	it("starts with standard preset defaults and persists saved config", async () => {
 		const home = await makeDir();
-		const store = new PresetStore(home);
+		const store = new AgentConfigStore(home);
 		await store.load();
-		expect(store.list().map((p) => p.id)).toEqual(["classic", "codemode", "codemode_only", "passthrough"]);
+		expect(store.get().presetId).toBe("standard");
+		expect(store.get().mode).toBe("codemode");
 
 		const saved = await store.save({
-			id: "gpt-patch",
-			name: "GPT Patch",
-			description: "Uses apply_patch",
 			mode: "classic",
 			prompt: { slots: { preamble: "You are a concise coder." } },
 			tools: { include: ["apply_patch"], exclude: ["edit", "write"] },
-			match: { providers: ["openai"], models: ["gpt-5*"] },
 		});
-		expect(saved.id).toBe("gpt-patch");
-		expect(saved.builtin).toBe(false);
+		expect(saved.mode).toBe("classic");
+		expect(saved.owner).toBe("argon");
 
-		const reloaded = new PresetStore(home);
+		const reloaded = new AgentConfigStore(home);
 		await reloaded.load();
-		expect(reloaded.find("gpt-patch")?.tools).toBeUndefined();
-		expect(reloaded.find("gpt-patch")?.editTool).toBe("apply_patch");
-		expect(reloaded.matchForModel("openai", "gpt-5.2")?.id).toBe("gpt-patch");
-		expect(reloaded.matchForModel("anthropic", "claude-sonnet")?.id).toBeUndefined();
-
-		await expect(reloaded.save({ id: "classic", name: "Hack", mode: "classic" })).rejects.toThrow(/Built-in preset/);
-		await expect(reloaded.delete("classic")).rejects.toThrow(/Built-in preset/);
-
-		await expect(reloaded.delete("gpt-patch")).rejects.toThrow(/last profile/);
-		await reloaded.save({ id: "other", name: "Other", mode: "classic" });
-		await reloaded.delete("gpt-patch");
-		expect(reloaded.find("gpt-patch")).toBeUndefined();
+		expect(reloaded.get().tools).toBeUndefined();
+		expect(reloaded.get().editTool).toBe("apply_patch");
 	});
 });
 
@@ -77,9 +64,7 @@ describe("ModeRegistry & preset extension", () => {
 		const ext = createPresetExtension({
 			isEnabled: () => true,
 			getPreset: () => ({
-				id: "nb",
-				label: "NB",
-				description: "",
+				owner: "argon",
 				mode: "notebook",
 				prompt: { slots: { persona: "Custom persona", extra: "Extra section body" } },
 			}),

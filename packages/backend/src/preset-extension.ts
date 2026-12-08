@@ -1,7 +1,7 @@
 import type { AgentModeInfo, ModePromptSlot } from "@argon/shared";
 import type { BeforeAgentStartEvent, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { log } from "./log.ts";
-import { BUILTIN_MODES, type ToolPreset } from "./tool-presets.ts";
+import { BUILTIN_MODES, type ResolvedAgentConfig } from "./tool-presets.ts";
 
 /** Event payload extensions emit on `pi.events` ("argon:mode:register") to register a mode (D29). */
 export interface ModeRegistrationPayload {
@@ -181,7 +181,7 @@ export function buildRulesSection(opts: BeforeAgentStartEvent["systemPromptOptio
 
 export function createPresetExtension(options: {
 	isEnabled: () => boolean;
-	getPreset: () => ToolPreset;
+	getPreset: () => ResolvedAgentConfig;
 	modes: ModeRegistry;
 }): InlineExtension {
 	return {

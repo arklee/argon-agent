@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
-	AgentPreset,
+	AgentConfig,
 	ArgonSettings,
 	AvailableToolInfo,
 	GlobalEvent,
@@ -21,7 +21,6 @@ import type {
 	SettingsConfigTarget,
 	SubagentInfo,
 	SubagentPresetInput,
-	ToolPresetInfo,
 } from "@argon/shared";
 import {
 	type DefaultProjectTrust,
@@ -42,7 +41,7 @@ import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
 import { createLogger } from "./log.ts";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
 import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
-import { PROFILE_TEMPLATES } from "./profile-templates.ts";
+import { BUILTIN_PRESETS } from "./presets.ts";
 import { supportsNativeWebSearch } from "./web-search/index.ts";
 
 const log = createLogger("registry");
@@ -89,7 +88,7 @@ import {
 	saveUserAgent,
 	toSubagentInfo,
 } from "./subagent/index.ts";
-import { BUILTIN_MODES, PresetStore } from "./tool-presets.ts";
+import { AgentConfigStore, BUILTIN_MODES } from "./tool-presets.ts";
 import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 
 /** Fallback tool list used when editing presets before any session is open (D29). */
@@ -197,7 +196,7 @@ export class SessionRegistry {
 	readonly mcpConfig: McpConfigStore;
 	readonly resources: ResourcesStore;
 	readonly modelsConfig: ModelsConfigStore;
-	readonly presetStore: PresetStore;
+	readonly agentConfig: AgentConfigStore;
 	readonly onboarding: OnboardingStore;
 	readonly auth: AuthFlows;
 	readonly accounts: AccountRegistry;
@@ -219,9 +218,8 @@ export class SessionRegistry {
 		void this.globalExtensions.start();
 		this.projectTrustStore = new ProjectTrustStore(options.agentDir);
 		this.extensionConfig = new ExtensionConfigStore(options.agentDir);
-		this.presetStore = new PresetStore(options.argonHome);
+		this.agentConfig = new AgentConfigStore(options.argonHome);
 		this.onboarding = new OnboardingStore(options.argonHome);
-		options.settings.setPresetResolver((id, fallback) => this.presetStore.resolve(id, fallback).id);
 		this.packages = new PackageManagement(
 			options.agentDir,
 			{
@@ -475,7 +473,7 @@ export class SessionRegistry {
 		for (const session of this.sessions.values()) session.refreshToolSet();
 	}
 
-	listPresets(sessionId?: string): MethodResult<"presets.list"> {
+	getPresets(sessionId?: string): MethodResult<"presets.get"> {
 		const session =
 			(sessionId ? this.sessions.get(sessionId) : undefined) ??
 			[...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
@@ -506,44 +504,29 @@ export class SessionRegistry {
 			? session.getAvailableTools()
 			: FALLBACK_TOOLS.map((tool) => ({ ...tool, feature: toolFeature(tool.name) }));
 		return {
-			presets: this.presetStore.list(modes),
+			config: this.agentConfig.getInfo(modes),
+			presets: structuredClone([...BUILTIN_PRESETS]),
 			features: session ? session.getModelFeatures() : [...MODEL_FEATURES],
-			templates: structuredClone([...PROFILE_TEMPLATES]),
 			modes,
 			tools,
 			enabled: this.options.settings.get().presetsEnabled !== false,
 		};
 	}
 
-	async savePreset(preset: AgentPreset): Promise<{ preset: ToolPresetInfo }> {
+	async saveAgentConfig(config: AgentConfig): Promise<MethodResult<"presets.save">> {
 		const session = [...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
 		const modes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
-		const saved = await this.presetStore.save(preset, modes);
-		for (const open of this.sessions.values()) open.reloadPresetDefinition();
-		return { preset: saved };
+		const saved = await this.agentConfig.save(config, modes);
+		for (const open of this.sessions.values()) open.reloadAgentConfig();
+		return { config: saved };
 	}
 
-	async createPresetFromTemplate(
-		params: MethodParams<"presets.createFromTemplate">,
-	): Promise<MethodResult<"presets.createFromTemplate">> {
+	async applyPreset(params: MethodParams<"presets.apply">): Promise<MethodResult<"presets.apply">> {
 		const session = [...this.sessions.values()].find((s) => !s.snapshot().state.subagent);
-		const preset = await this.presetStore.createFromTemplate(params, session?.getRegisteredModes());
-		if (params.setDefault) await this.options.settings.update({ defaultToolPreset: preset.id });
-		return { preset };
-	}
-
-	async deletePreset(id: string): Promise<MethodResult<"presets.delete">> {
-		await this.presetStore.delete(id);
-		const replacement =
-			this.options.settings.storedDefaultToolPreset() === id
-				? this.presetStore.list().find((preset) => !preset.builtin)?.id
-				: undefined;
-		await this.options.settings.removePresetReferences(id, replacement);
-		const switchedSessions = [...this.sessions.values()].filter(
-			(open) => open.snapshot().state.toolPreset === id,
-		).length;
-		for (const open of this.sessions.values()) open.reloadPresetDefinition();
-		return { ...(replacement ? { replacement } : {}), ...(switchedSessions ? { switchedSessions } : {}) };
+		const modes = session ? session.getRegisteredModes() : [...BUILTIN_MODES];
+		const config = await this.agentConfig.applyPreset(params, modes);
+		for (const open of this.sessions.values()) open.reloadAgentConfig();
+		return { config };
 	}
 
 	async updateArgonProject({ cwd, set, unset }: MethodParams<"settings.updateArgonProject">) {
@@ -603,9 +586,9 @@ export class SessionRegistry {
 			modelsPath: join(options.agentDir, "models.json"),
 		});
 		const registry = new SessionRegistry(options, modelRuntime);
-		await registry.presetStore.load();
+		await registry.agentConfig.load(options.settings.legacyDefaultToolPreset());
 		await registry.onboarding.load(async () => {
-			if (registry.presetStore.list().some((preset) => !preset.builtin)) return true;
+			if (registry.agentConfig.hasStoredConfig()) return true;
 			if (await hasProviderCredentials(options.agentDir)) return true;
 			const roots = new Set([
 				join(options.agentDir, "sessions"),
@@ -665,7 +648,7 @@ export class SessionRegistry {
 	/** Save the first submitted message's choices through the existing project settings. */
 	async saveProjectDefaults(session: ManagedSession): Promise<void> {
 		if (session.isReadOnly) return;
-		const { cwd, model, thinkingLevel, toolPreset } = session.snapshot().state;
+		const { cwd, model, thinkingLevel } = session.snapshot().state;
 		try {
 			if (this.isProjectTrusted(cwd)) {
 				const project = readProjectSettings(cwd, true);
@@ -685,13 +668,6 @@ export class SessionRegistry {
 			}
 		} catch (error) {
 			log.warn("could not save project model defaults", error);
-		}
-		try {
-			const settings = this.options.settings;
-			if (settings.get().presetsEnabled !== false && toolPreset && settings.getProject(cwd).toolPreset !== toolPreset)
-				await settings.updateProject(cwd, { toolPreset });
-		} catch (error) {
-			log.warn("could not save project preset default", error);
 		}
 	}
 
@@ -1087,7 +1063,7 @@ export class SessionRegistry {
 			tracesDir: join(this.options.argonHome, "traces"),
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,
-			presetStore: this.presetStore,
+			agentConfigStore: this.agentConfig,
 			extensionConfig: this.extensionConfig,
 			sessionHost: this.sessionHost,
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>

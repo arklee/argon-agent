@@ -1,8 +1,9 @@
-import type { AgentModeInfo, AvailableToolInfo, ModelFeatureInfo, ProfileTemplateInfo } from "@argon/shared";
+import type { AgentModeInfo, AvailableToolInfo, ModelFeatureInfo, PresetInfo } from "@argon/shared";
 import { Check, ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	type AgentConfigDraft,
 	type FeatureState,
 	featureDescription,
 	featureEffective,
@@ -10,10 +11,9 @@ import {
 	featureState,
 	modeDescription,
 	modeLabel,
-	type ProfileDraft,
-	templateBestFor,
-	templateDescription,
-	templateLabel,
+	presetBestFor,
+	presetDescription,
+	presetLabel,
 	withFeatureState,
 } from "@/components/profiles/meta";
 import { Switch } from "@/components/ui/switch";
@@ -65,30 +65,30 @@ export function Segmented<T extends string>({
 	);
 }
 
-/** Template cards. `selected` drives checkmarks; multi-select in onboarding, single in the wizard. */
-export function TemplateCards({
-	templates,
+/** Preset cards (single-select in onboarding and switch-preset dialog). */
+export function PresetCards({
+	presets,
 	selected,
-	onToggle,
+	onSelect,
 	showAdvanced = true,
 }: {
-	templates: readonly ProfileTemplateInfo[];
-	selected: readonly string[];
-	onToggle: (id: string) => void;
+	presets: readonly PresetInfo[];
+	selected: string | undefined;
+	onSelect: (id: string) => void;
 	showAdvanced?: boolean;
 }) {
 	const { t } = useTranslation();
-	const main = templates.filter((tpl) => !tpl.advanced);
-	const advanced = templates.filter((tpl) => tpl.advanced);
-	const card = (tpl: ProfileTemplateInfo) => {
-		const on = selected.includes(tpl.id);
-		const bestFor = templateBestFor(tpl, t);
+	const main = presets.filter((preset) => !preset.advanced);
+	const advanced = presets.filter((preset) => preset.advanced);
+	const card = (preset: PresetInfo) => {
+		const on = selected === preset.id;
+		const bestFor = presetBestFor(preset, t);
 		return (
 			<button
-				key={tpl.id}
+				key={preset.id}
 				type="button"
 				aria-pressed={on}
-				onClick={() => onToggle(tpl.id)}
+				onClick={() => onSelect(preset.id)}
 				className={cn(
 					"group relative flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors",
 					on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-foreground/30 hover:bg-muted/40",
@@ -102,8 +102,8 @@ export function TemplateCards({
 				>
 					{on && <Check className="size-3" />}
 				</span>
-				<span className="pr-6 text-sm font-medium">{templateLabel(tpl, t)}</span>
-				<span className="text-xs text-muted-foreground">{templateDescription(tpl, t)}</span>
+				<span className="pr-6 text-sm font-medium">{presetLabel(preset, t)}</span>
+				<span className="text-xs text-muted-foreground">{presetDescription(preset, t)}</span>
 				{bestFor && <span className="mt-1 text-[11px] text-muted-foreground/80">{bestFor}</span>}
 			</button>
 		);
@@ -145,8 +145,8 @@ export function WorkModeFields({
 	allowedModes,
 	tools,
 }: {
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 	modes: readonly AgentModeInfo[];
 	/** Restricts the mode choice (a template's `modeChoices`); absent = all modes. */
 	allowedModes?: readonly string[];
@@ -231,8 +231,8 @@ export function FeatureToggles({
 	ownsTools,
 	compact,
 }: {
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 	features: readonly ModelFeatureInfo[];
 	only?: readonly string[];
 	ownsTools?: boolean;
@@ -355,8 +355,8 @@ export function KeyFeatureSwitches({
 	ownsTools,
 	withAsk,
 }: {
-	draft: ProfileDraft;
-	onChange: (patch: Partial<ProfileDraft>) => void;
+	draft: AgentConfigDraft;
+	onChange: (patch: Partial<AgentConfigDraft>) => void;
 	features: readonly ModelFeatureInfo[];
 	ownsTools?: boolean;
 	/** Also list "ask" (onboarding shows every built-in extension). */

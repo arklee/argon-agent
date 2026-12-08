@@ -1,24 +1,23 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
+	AgentConfig,
+	AgentConfigInfo,
 	AgentModeInfo,
-	AgentPreset,
-	AgentPresetMatch,
 	AgentPresetPrompt,
 	AgentPresetTools,
 	MethodParams,
 	ModePromptSlot,
-	ToolPresetInfo,
 } from "@argon/shared";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
-import { DEFAULT_PREAMBLE_TEXT, PROFILE_TEMPLATES } from "./profile-templates.ts";
+import { BUILTIN_PRESETS, DEFAULT_PREAMBLE_TEXT, defaultAgentConfig } from "./presets.ts";
 import { RequestError } from "./request-error.ts";
 
-export interface ToolPreset extends ToolPresetInfo {
+export interface ResolvedAgentConfig extends AgentConfigInfo {
 	codemodeMode?: "on" | "only";
 }
 
-export { DEFAULT_PREAMBLE_TEXT } from "./profile-templates.ts";
+export { DEFAULT_PREAMBLE_TEXT } from "./presets.ts";
 
 export const STANDARD_PROMPT_SLOTS: readonly ModePromptSlot[] = [
 	{
@@ -75,71 +74,10 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 	},
 ];
 
-const classic: ToolPreset = {
-	id: "classic",
-	label: "Classic",
-	description: "Separate tools (read, bash, edit, write, …)",
-	builtin: true,
-	mode: "classic",
-	owner: "argon",
-};
+const LEGACY_BUILTIN_MODES = new Set(["classic", "codemode", "codemode_only", "passthrough"]);
 
-const BUILTIN_PRESETS: readonly ToolPreset[] = [
-	classic,
-	{
-		id: "codemode",
-		label: "Codemode",
-		description: "Codemode scripts alongside the separate tools",
-		builtin: true,
-		mode: "codemode",
-		owner: "argon",
-		codemodeMode: "on",
-	},
-	{
-		id: "codemode_only",
-		label: "Codemode only",
-		description: "Tools are reached through codemode scripts",
-		builtin: true,
-		mode: "codemode_only",
-		owner: "argon",
-		codemodeMode: "only",
-	},
-	{
-		id: "passthrough",
-		label: "Managed by extensions",
-		description: "Argon leaves tools and system prompt to pi and installed extensions.",
-		builtin: true,
-		mode: "passthrough",
-		owner: "extension",
-		unsandboxed: true,
-	},
-];
-
-const BUILTIN_IDS = new Set(BUILTIN_PRESETS.map((p) => p.id));
-const PRESET_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-
-export function isBuiltinPresetId(id: string): boolean {
-	return BUILTIN_IDS.has(id);
-}
-
-function toPresetInfo(preset: ToolPreset): ToolPresetInfo {
-	const info: ToolPresetInfo = {
-		id: preset.id,
-		label: preset.label,
-		description: preset.description,
-		...(preset.builtin !== undefined ? { builtin: preset.builtin } : {}),
-		...(preset.mode !== undefined ? { mode: preset.mode } : {}),
-		...(preset.owner !== undefined ? { owner: preset.owner } : {}),
-		...(preset.unsandboxed !== undefined ? { unsandboxed: preset.unsandboxed } : {}),
-		...(preset.prompt !== undefined ? { prompt: preset.prompt } : {}),
-		...(preset.tools !== undefined ? { tools: preset.tools } : {}),
-		...(preset.editTool ? { editTool: preset.editTool } : {}),
-		...(preset.features ? { features: preset.features } : {}),
-		...(preset.shellTool !== undefined ? { shellTool: preset.shellTool } : {}),
-		...(preset.templateId !== undefined ? { templateId: preset.templateId } : {}),
-		...(preset.templateVersion !== undefined ? { templateVersion: preset.templateVersion } : {}),
-		...(preset.match !== undefined ? { match: preset.match } : {}),
-	};
+function toConfigInfo(config: ResolvedAgentConfig): AgentConfigInfo {
+	const { codemodeMode: _ignored, ...info } = config;
 	return info;
 }
 
@@ -183,225 +121,177 @@ function sanitizeTools(raw: unknown): AgentPresetTools | undefined {
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function sanitizeMatch(raw: unknown): AgentPresetMatch | undefined {
+export function sanitizeAgentConfig(raw: unknown): AgentConfig | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const obj = raw as Record<string, unknown>;
-	const providers = sanitizeStringArray(obj.providers);
-	const models = sanitizeStringArray(obj.models);
-	const out: AgentPresetMatch = {};
-	if (providers) out.providers = providers;
-	if (models) out.models = models;
-	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-export function sanitizeAgentPreset(raw: unknown): AgentPreset | undefined {
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-	const obj = raw as Record<string, unknown>;
-	const id = typeof obj.id === "string" ? obj.id.trim() : "";
-	const name = typeof obj.name === "string" ? obj.name.trim() : "";
 	const mode = typeof obj.mode === "string" ? obj.mode.trim() : "";
-	if (!id || !PRESET_ID_RE.test(id) || BUILTIN_IDS.has(id) || !name || !mode) return undefined;
-	const preset: AgentPreset = { id, name, mode };
-	if (typeof obj.shellTool === "string") preset.shellTool = obj.shellTool;
-	if (typeof obj.templateId === "string") preset.templateId = obj.templateId;
-	if (typeof obj.templateVersion === "number" && Number.isInteger(obj.templateVersion) && obj.templateVersion > 0)
-		preset.templateVersion = obj.templateVersion;
-	if (typeof obj.description === "string" && obj.description.trim()) preset.description = obj.description.trim();
+	if (!mode) return undefined;
+	const config: AgentConfig = { mode };
+	if (typeof obj.shellTool === "string" && obj.shellTool.trim()) config.shellTool = obj.shellTool.trim();
+	const presetId =
+		typeof obj.presetId === "string" ? obj.presetId : typeof obj.templateId === "string" ? obj.templateId : undefined;
+	if (presetId?.trim()) config.presetId = presetId.trim();
+	const presetVersion =
+		typeof obj.presetVersion === "number"
+			? obj.presetVersion
+			: typeof obj.templateVersion === "number"
+				? obj.templateVersion
+				: undefined;
+	if (presetVersion !== undefined && Number.isInteger(presetVersion) && presetVersion > 0) {
+		config.presetVersion = presetVersion;
+	}
 	const prompt = sanitizePrompt(obj.prompt);
-	if (prompt) preset.prompt = prompt;
+	if (prompt) config.prompt = prompt;
 	const tools = sanitizeTools(obj.tools);
 	const include = tools?.include ?? [];
 	const exclude = tools?.exclude ?? [];
-	if (obj.editTool === "edit" || obj.editTool === "apply_patch" || obj.editTool === "none")
-		preset.editTool = obj.editTool;
-	else if (!("editTool" in obj)) {
-		if (include.includes("apply_patch")) preset.editTool = "apply_patch";
-		else if (exclude.includes("apply_patch") || include.some((name) => name === "edit" || name === "write"))
-			preset.editTool = "edit";
+	if (obj.editTool === "auto" || obj.editTool === "edit" || obj.editTool === "apply_patch" || obj.editTool === "none") {
+		config.editTool = obj.editTool;
+	} else if (!("editTool" in obj)) {
+		if (include.includes("apply_patch")) config.editTool = "apply_patch";
+		else if (exclude.includes("apply_patch") || include.some((name) => name === "edit" || name === "write")) {
+			config.editTool = "edit";
+		}
 	}
 	const features: Record<string, boolean> = {};
 	for (const feature of MODEL_FEATURES) {
 		if (feature.tools.some((name) => include.includes(name))) features[feature.id] = true;
 		if (feature.tools.some((name) => exclude.includes(name))) features[feature.id] = false;
 	}
-	if (obj.features && typeof obj.features === "object" && !Array.isArray(obj.features))
-		for (const [id, value] of Object.entries(obj.features)) if (typeof value === "boolean") features[id] = value;
-	if (Object.keys(features).length) preset.features = features;
+	if (obj.features && typeof obj.features === "object" && !Array.isArray(obj.features)) {
+		for (const [id, value] of Object.entries(obj.features)) {
+			if (typeof value === "boolean") features[id] = value;
+		}
+	}
+	if (Object.keys(features).length) config.features = features;
 	const filtered = sanitizeTools({
 		include: include.filter((name) => !toolFeature(name)),
 		exclude: exclude.filter((name) => !toolFeature(name)),
 	});
-	if (filtered) preset.tools = filtered;
-	const match = sanitizeMatch(obj.match);
-	if (match) preset.match = match;
-	return preset;
+	if (filtered) config.tools = filtered;
+	return config;
 }
 
-export function presetToToolPreset(preset: AgentPreset, modes: readonly AgentModeInfo[] = BUILTIN_MODES): ToolPreset {
-	const modeInfo = modes.find((m) => m.id === preset.mode);
-	const codemodeMode = preset.mode === "codemode" ? "on" : preset.mode === "codemode_only" ? "only" : undefined;
+export function resolveAgentConfig(
+	config: AgentConfig,
+	modes: readonly AgentModeInfo[] = BUILTIN_MODES,
+): ResolvedAgentConfig {
+	const modeInfo = modes.find((m) => m.id === config.mode);
+	const codemodeMode = config.mode === "codemode" ? "on" : config.mode === "codemode_only" ? "only" : undefined;
 	const owner: "argon" | "extension" = modeInfo?.ownsTools && modeInfo.promptSlots.length === 0 ? "extension" : "argon";
 	return {
-		id: preset.id,
-		label: preset.name,
-		description: preset.description ?? modeInfo?.description ?? "",
-		builtin: false,
-		mode: preset.mode,
+		...config,
 		owner,
 		...(modeInfo?.unsandboxed ? { unsandboxed: true } : {}),
 		...(codemodeMode ? { codemodeMode } : {}),
-		...(preset.prompt ? { prompt: preset.prompt } : {}),
-		...(preset.tools ? { tools: preset.tools } : {}),
-		...(preset.editTool ? { editTool: preset.editTool } : {}),
-		...(preset.features ? { features: preset.features } : {}),
-		...(preset.shellTool !== undefined ? { shellTool: preset.shellTool } : {}),
-		...(preset.templateId !== undefined ? { templateId: preset.templateId } : {}),
-		...(preset.templateVersion !== undefined ? { templateVersion: preset.templateVersion } : {}),
-		...(preset.match ? { match: preset.match } : {}),
 	};
 }
 
-function globMatch(pattern: string, value: string): boolean {
-	const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-	return new RegExp(`^${escaped}$`, "i").test(value);
-}
-
-export function matchesPresetModel(match: AgentPresetMatch | undefined, provider: string, modelId: string): boolean {
-	if (!match) return false;
-	const fullId = `${provider}/${modelId}`;
-	if (match.providers?.length) {
-		if (!match.providers.some((p) => p.toLowerCase() === provider.toLowerCase())) return false;
-	}
-	if (match.models?.length) {
-		if (!match.models.some((pattern) => globMatch(pattern, fullId) || globMatch(pattern, modelId))) return false;
-	}
-	return Boolean(match.providers?.length || match.models?.length);
-}
-
-export class PresetStore {
-	private readonly userPresets = new Map<string, AgentPreset>();
+export class AgentConfigStore {
+	private current: AgentConfig = defaultAgentConfig();
+	private stored = false;
 	private readonly path: string;
+	private readonly legacyPath: string;
 	private writes: Promise<void> = Promise.resolve();
 
 	constructor(argonHome: string) {
-		this.path = join(argonHome, "presets.json");
+		this.path = join(argonHome, "agent-config.json");
+		this.legacyPath = join(argonHome, "presets.json");
 	}
 
-	async load(): Promise<void> {
-		this.userPresets.clear();
+	hasStoredConfig(): boolean {
+		return this.stored;
+	}
+
+	async load(legacyDefaultId?: string): Promise<void> {
+		this.stored = false;
 		try {
-			const raw = JSON.parse(await readFile(this.path, "utf8")) as { presets?: unknown[] } | unknown[];
-			const items = Array.isArray(raw) ? raw : Array.isArray(raw?.presets) ? raw.presets : [];
-			for (const item of items) {
-				const preset = sanitizeAgentPreset(item);
-				if (preset) this.userPresets.set(preset.id, preset);
+			const raw = JSON.parse(await readFile(this.path, "utf8")) as { config?: unknown };
+			const parsed = sanitizeAgentConfig(raw?.config ?? raw);
+			if (parsed) {
+				this.current = parsed;
+				this.stored = true;
+				return;
 			}
 		} catch {
-			// Missing or unreadable file: start with built-in presets only.
+			// Fall through to legacy migration or default.
+		}
+
+		// Old default: a user profile id from presets.json, or a legacy built-in id that names a mode. Fall back to
+		// the first stored profile only when the old default resolves to neither.
+		let items: unknown[] = [];
+		try {
+			const raw = JSON.parse(await readFile(this.legacyPath, "utf8")) as { presets?: unknown[] } | unknown[];
+			items = Array.isArray(raw) ? raw : Array.isArray(raw?.presets) ? raw.presets : [];
+		} catch {
+			// No legacy presets.json.
+		}
+		const match =
+			legacyDefaultId !== undefined
+				? items.find((item) => item && typeof item === "object" && (item as { id?: unknown }).id === legacyDefaultId)
+				: undefined;
+		const migrated =
+			(match ? sanitizeAgentConfig(match) : undefined) ??
+			(legacyDefaultId && LEGACY_BUILTIN_MODES.has(legacyDefaultId) ? { mode: legacyDefaultId } : undefined) ??
+			(items[0] ? sanitizeAgentConfig(items[0]) : undefined);
+
+		if (migrated) {
+			this.current = migrated;
+			this.stored = true;
+			await this.persist().catch(() => {});
+		} else {
+			this.current = defaultAgentConfig();
 		}
 	}
 
-	list(modes: readonly AgentModeInfo[] = BUILTIN_MODES): ToolPresetInfo[] {
-		return [
-			...BUILTIN_PRESETS.map(toPresetInfo),
-			...[...this.userPresets.values()].map((p) => toPresetInfo(presetToToolPreset(p, modes))),
-		];
+	get(modes: readonly AgentModeInfo[] = BUILTIN_MODES): ResolvedAgentConfig {
+		return resolveAgentConfig(this.current, modes);
 	}
 
-	find(id: unknown, modes: readonly AgentModeInfo[] = BUILTIN_MODES): ToolPreset | undefined {
-		if (typeof id !== "string") return undefined;
-		const builtin = BUILTIN_PRESETS.find((p) => p.id === id);
-		if (builtin) return builtin;
-		const user = this.userPresets.get(id);
-		return user ? presetToToolPreset(user, modes) : undefined;
+	getInfo(modes: readonly AgentModeInfo[] = BUILTIN_MODES): AgentConfigInfo {
+		return toConfigInfo(this.get(modes));
 	}
 
-	resolve(id: unknown, defaultId?: string, modes: readonly AgentModeInfo[] = BUILTIN_MODES): ToolPreset {
-		return (
-			this.find(id, modes) ??
-			this.find(defaultId, modes) ??
-			this.find(this.userPresets.keys().next().value, modes) ??
-			classic
-		);
-	}
-
-	matchForModel(
-		provider: string | undefined,
-		modelId: string | undefined,
-		modes: readonly AgentModeInfo[] = BUILTIN_MODES,
-	): ToolPreset | undefined {
-		if (!provider || !modelId) return undefined;
-		for (const user of this.userPresets.values()) {
-			if (matchesPresetModel(user.match, provider, modelId)) return presetToToolPreset(user, modes);
-		}
-		for (const builtin of BUILTIN_PRESETS) {
-			if (matchesPresetModel(builtin.match, provider, modelId)) return builtin;
-		}
-		return undefined;
-	}
-
-	async save(input: AgentPreset, modes: readonly AgentModeInfo[] = BUILTIN_MODES): Promise<ToolPresetInfo> {
-		const id = typeof input?.id === "string" ? input.id.trim() : "";
-		if (!id || !PRESET_ID_RE.test(id)) {
-			throw new RequestError("bad_request", "Preset id must be 1-64 alphanumeric, dash, or underscore characters");
-		}
-		if (BUILTIN_IDS.has(id)) {
-			throw new RequestError("bad_request", `Built-in preset "${id}" cannot be modified`);
-		}
-		const stored = this.userPresets.get(id);
-		const preset = sanitizeAgentPreset({
+	async save(input: AgentConfig, modes: readonly AgentModeInfo[] = BUILTIN_MODES): Promise<AgentConfigInfo> {
+		const stored = this.current;
+		const config = sanitizeAgentConfig({
 			...input,
-			templateId: stored?.templateId,
-			templateVersion: stored?.templateVersion,
-			...(!Object.hasOwn(input, "shellTool") && stored?.shellTool !== undefined ? { shellTool: stored.shellTool } : {}),
-			...(!Object.hasOwn(input, "editTool") && stored?.editTool ? { editTool: stored.editTool } : {}),
-			...(!Object.hasOwn(input, "features") && stored?.features ? { features: stored.features } : {}),
+			...(!Object.hasOwn(input, "presetId") && stored.presetId !== undefined ? { presetId: stored.presetId } : {}),
+			...(!Object.hasOwn(input, "presetVersion") && stored.presetVersion !== undefined
+				? { presetVersion: stored.presetVersion }
+				: {}),
 		});
-		if (!preset) throw new RequestError("bad_request", "Preset requires a valid id, name, and mode");
-		this.userPresets.set(preset.id, preset);
+		if (!config) throw new RequestError("bad_request", "Agent configuration requires a valid mode");
+		this.current = config;
+		this.stored = true;
 		await this.persist();
-		return toPresetInfo(presetToToolPreset(preset, modes));
+		return this.getInfo(modes);
 	}
 
-	async createFromTemplate(
-		params: MethodParams<"presets.createFromTemplate">,
+	async applyPreset(
+		params: MethodParams<"presets.apply">,
 		modes: readonly AgentModeInfo[] = BUILTIN_MODES,
-	): Promise<ToolPresetInfo> {
-		const template = PROFILE_TEMPLATES.find((item) => item.id === params.templateId);
-		if (!template) throw new RequestError("not_found", `Unknown profile template: ${params.templateId}`);
-		const input = { ...structuredClone(template.defaults), ...params.overrides };
-		input.name = params.name ?? params.overrides?.name ?? template.label;
-		if (!(template.modeChoices ?? [template.defaults.mode]).includes(input.mode))
-			throw new RequestError("bad_request", `Mode ${input.mode} is not allowed for template ${template.id}`);
-		const stem =
-			input.name
-				.toLowerCase()
-				.replace(/[^a-z0-9_-]+/g, "-")
-				.replace(/^-+|-+$/g, "")
-				.slice(0, 56) || "profile";
-		let id = params.id && !this.find(params.id) ? params.id : stem;
-		for (let suffix = 2; this.find(id); suffix++) id = `${stem}-${suffix}`;
-		const preset = sanitizeAgentPreset({ ...input, id, templateId: template.id, templateVersion: template.version });
-		if (!preset) throw new RequestError("bad_request", "Profile requires a valid id, name, and mode");
-		this.userPresets.set(preset.id, preset);
-		await this.persist();
-		return toPresetInfo(presetToToolPreset(preset, modes));
-	}
-
-	async delete(id: string): Promise<void> {
-		if (BUILTIN_IDS.has(id)) {
-			throw new RequestError("bad_request", `Built-in preset "${id}" cannot be deleted`);
+	): Promise<AgentConfigInfo> {
+		const preset = BUILTIN_PRESETS.find((item) => item.id === params.presetId);
+		if (!preset) throw new RequestError("not_found", `Unknown preset: ${params.presetId}`);
+		const input = { ...structuredClone(preset.defaults), ...params.overrides };
+		if (!(preset.modeChoices ?? [preset.defaults.mode]).includes(input.mode)) {
+			throw new RequestError("bad_request", `Mode ${input.mode} is not allowed for preset ${preset.id}`);
 		}
-		if (this.userPresets.has(id) && this.userPresets.size === 1)
-			throw new RequestError("bad_request", "The last profile cannot be deleted");
-		if (!this.userPresets.delete(id)) {
-			throw new RequestError("not_found", `Unknown preset: ${id}`);
-		}
+		const config = sanitizeAgentConfig({
+			...input,
+			presetId: preset.id,
+			presetVersion: preset.version,
+		});
+		if (!config) throw new RequestError("bad_request", "Agent configuration requires a valid mode");
+		this.current = config;
+		this.stored = true;
 		await this.persist();
+		return this.getInfo(modes);
 	}
 
 	private async persist(): Promise<void> {
-		const payload = `${JSON.stringify({ presets: [...this.userPresets.values()] }, null, 2)}\n`;
+		const payload = `${JSON.stringify({ config: this.current }, null, 2)}\n`;
 		const write = this.writes.then(async () => {
 			await mkdir(dirname(this.path), { recursive: true });
 			await writeFile(`${this.path}.tmp`, payload, "utf8");
@@ -410,27 +300,4 @@ export class PresetStore {
 		this.writes = write.catch(() => {});
 		await write;
 	}
-}
-
-export function listToolPresets(store?: PresetStore, modes?: readonly AgentModeInfo[]): ToolPresetInfo[] {
-	return store ? store.list(modes) : BUILTIN_PRESETS.map(toPresetInfo);
-}
-
-export function findToolPreset(
-	id: unknown,
-	store?: PresetStore,
-	modes?: readonly AgentModeInfo[],
-): ToolPreset | undefined {
-	if (store) return store.find(id, modes);
-	return BUILTIN_PRESETS.find((preset) => preset.id === id);
-}
-
-export function resolveToolPreset(
-	id: unknown,
-	defaultId?: string,
-	store?: PresetStore,
-	modes?: readonly AgentModeInfo[],
-): ToolPreset {
-	if (store) return store.resolve(id, defaultId, modes);
-	return findToolPreset(id) ?? findToolPreset(defaultId) ?? classic;
 }

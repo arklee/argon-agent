@@ -39,7 +39,6 @@ import { RequestError } from "./request-error.ts";
 import { validateAllowedDomains } from "./sandbox.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
 import { parseShellEnvironmentSetting } from "./shell-environment-setting.ts";
-import { resolveToolPreset } from "./tool-presets.ts";
 import { isValidHttpUrl } from "./transcription-services.ts";
 
 type ThinkingArg = Parameters<SettingsManager["setDefaultThinkingLevel"]>[0];
@@ -402,7 +401,6 @@ export function writeAuthText(agentDir: string, text: string, version: string): 
 const DEFAULT_ARGON: ArgonSettings = {
 	shellEnvironment: { mode: "login" },
 	proxy: { ...DEFAULT_PROXY_SETTING },
-	defaultToolPreset: "classic",
 	presetsEnabled: true,
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
@@ -467,17 +465,9 @@ function validatePermissionRules(value: unknown): value is PermissionRule[] {
 	return Array.isArray(value) && value.every(isPermissionRule);
 }
 
-function sanitizePresetId(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed ? trimmed : undefined;
-}
-
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
 	if (value?.permissionMode === "auto" || value?.permissionMode === "ask") result.permissionMode = value.permissionMode;
-	const presetId = sanitizePresetId(value?.toolPreset);
-	if (presetId) result.toolPreset = presetId;
 	if (value?.mcpServers && typeof value.mcpServers === "object" && !Array.isArray(value.mcpServers)) {
 		const entries = Object.entries(value.mcpServers).filter(([, enabled]) => typeof enabled === "boolean");
 		if (entries.length) result.mcpServers = Object.fromEntries(entries);
@@ -539,11 +529,10 @@ export class ArgonSettingsStore {
 	private current: ArgonSettings = DEFAULT_ARGON;
 	private readonly path: string;
 	private writes: Promise<void> = Promise.resolve();
-	private resolvePresetId: (id: unknown, fallback?: string) => string = (id, fallback) =>
-		resolveToolPreset(id, fallback).id;
+	private legacyDefaultToolPresetValue?: string;
 
-	setPresetResolver(resolver: (id: unknown, fallback?: string) => string): void {
-		this.resolvePresetId = resolver;
+	legacyDefaultToolPreset(): string | undefined {
+		return this.legacyDefaultToolPresetValue;
 	}
 
 	constructor(
@@ -563,6 +552,7 @@ export class ArgonSettingsStore {
 		this.projects.clear();
 		try {
 			const data = JSON.parse(await readFile(this.path, "utf8")) as Partial<ArgonSettings> & {
+				defaultToolPreset?: unknown;
 				projects?: Record<string, ArgonProjectSettings>;
 			};
 
@@ -571,10 +561,13 @@ export class ArgonSettingsStore {
 				if (Object.keys(project).length) this.projects.set(canonicalProjectPath(cwd), project);
 			}
 			const permissions = (data.permissions ?? {}) as Partial<ArgonSettings["permissions"]>;
+			this.legacyDefaultToolPresetValue =
+				typeof data.defaultToolPreset === "string" && data.defaultToolPreset.trim()
+					? data.defaultToolPreset.trim()
+					: undefined;
 			this.current = {
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
-				defaultToolPreset: sanitizePresetId(data.defaultToolPreset) ?? resolveToolPreset(data.defaultToolPreset).id,
 				presetsEnabled: typeof data.presetsEnabled === "boolean" ? data.presetsEnabled : true,
 				gptApplyPatch: typeof data.gptApplyPatch === "boolean" ? data.gptApplyPatch : true,
 				openaiFeatures: isOpenaiFeaturesMode(data.openaiFeatures) ? data.openaiFeatures : "openai",
@@ -621,7 +614,7 @@ export class ArgonSettingsStore {
 	}
 
 	get(): ArgonSettings {
-		return { ...this.current, defaultToolPreset: this.resolvePresetId(this.current.defaultToolPreset) };
+		return { ...this.current };
 	}
 
 	get defaultPermissionMode(): PermissionMode {
@@ -686,7 +679,6 @@ export class ArgonSettingsStore {
 			...patch,
 			shellEnvironment,
 			proxy,
-			defaultToolPreset: this.resolvePresetId(patch.defaultToolPreset ?? this.current.defaultToolPreset),
 			presetsEnabled: patch.presetsEnabled ?? this.current.presetsEnabled ?? true,
 			permissions: { ...this.current.permissions, ...patch.permissions },
 			subagents:
@@ -724,25 +716,6 @@ export class ArgonSettingsStore {
 			this.envMode ?? this.getProject(cwd).permissionMode ?? this.current.permissions.defaultMode,
 			this.support,
 		);
-	}
-
-	toolPresetFor(cwd: string) {
-		return this.resolvePresetId(this.getProject(cwd).toolPreset, this.get().defaultToolPreset);
-	}
-
-	async removePresetReferences(id: string, replacement?: string): Promise<void> {
-		if (this.current.defaultToolPreset === id && replacement) this.current.defaultToolPreset = replacement;
-		for (const [cwd, project] of this.projects) {
-			if (project.toolPreset !== id) continue;
-			const { toolPreset: _removed, ...remaining } = project;
-			if (Object.keys(remaining).length) this.projects.set(cwd, remaining);
-			else this.projects.delete(cwd);
-		}
-		await this.save();
-	}
-
-	storedDefaultToolPreset(): string {
-		return this.current.defaultToolPreset;
 	}
 
 	allowedDomainsFor(cwd?: string): string[] {

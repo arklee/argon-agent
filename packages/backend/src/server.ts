@@ -51,7 +51,6 @@ import { NotFoundError, type SessionRegistry } from "./registry.ts";
 import { listenUnix, removeSocket } from "./remote/socket.ts";
 import { RequestError } from "./request-error.ts";
 import { loadTerminalSpawn, TerminalManager } from "./terminals.ts";
-import { findToolPreset, listToolPresets } from "./tool-presets.ts";
 import { TranscriptionStreams, transcriptionStatus } from "./transcription.ts";
 import { findTranscriptionService, type TranscriptionKeyStore, transcriptionKeys } from "./transcription-services.ts";
 
@@ -107,13 +106,11 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"files.uploadChunk": "free",
 	"files.uploadCommit": "free",
 	"files.uploadAbort": "free",
-	"toolPresets.list": "free",
-	"presets.list": "free",
+	"presets.get": "free",
 	"presets.save": "free",
-	"presets.createFromTemplate": "free",
+	"presets.apply": "free",
 	"onboarding.get": "free",
 	"onboarding.update": "free",
-	"presets.delete": "free",
 	"tools.status": "free",
 	"tools.install": "free",
 	"tools.upload": "free",
@@ -137,7 +134,6 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.setModel": "exclusive",
 	"sessions.setThinkingLevel": "exclusive",
 	"sessions.setPermissionMode": "exclusive",
-	"sessions.setToolPreset": "exclusive",
 	"sessions.rename": "exclusive",
 	"sessions.mcpAction": "exclusive",
 	"sessions.compact": "exclusive",
@@ -546,21 +542,11 @@ export function createHandlers(
 			requireWritable(params.sessionId).setThinkingLevel(params.level);
 			return empty;
 		},
-		"toolPresets.list": async () => ({
-			presets: typeof registry.listPresets === "function" ? registry.listPresets().presets : listToolPresets(),
-		}),
-		"presets.list": async (params) => registry.listPresets(params.sessionId),
-		"presets.save": async (params) => registry.savePreset(params.preset),
-		"presets.createFromTemplate": async (params) => registry.createPresetFromTemplate(params),
+		"presets.get": async (params) => registry.getPresets(params.sessionId),
+		"presets.save": async (params) => registry.saveAgentConfig(params.config),
+		"presets.apply": async (params) => registry.applyPreset(params),
 		"onboarding.get": async () => registry.onboarding.get(),
 		"onboarding.update": async (params) => registry.onboarding.update(params),
-		"presets.delete": async (params) => registry.deletePreset(params.id),
-		"sessions.setToolPreset": async (params) => {
-			const preset = findToolPreset(params.preset, registry.presetStore);
-			if (!preset) throw new RequestError("bad_request", "Unknown tool preset");
-			requireWritable(params.sessionId).setToolPreset(preset);
-			return empty;
-		},
 		"sessions.setPermissionMode": async (params) => {
 			if (params.mode === "ask" && !config.environment.sandbox.supported)
 				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
@@ -929,7 +915,6 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"audio.transcribe.services",
 						"webSearch.services",
 						"heartbeat",
-						"profiles.templates",
 						"onboarding",
 						"packages.manage",
 						"packages.search",

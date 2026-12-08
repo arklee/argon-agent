@@ -21,8 +21,8 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 	const home = await mkdtemp(join(tmpdir(), "argon-subagent-"));
 	const agentDir = join(home, "agent");
 	const settings = new ArgonSettingsStore(home, undefined, { supported: true, mechanism: "seatbelt" });
-	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), defaultToolPreset: "codemode_only" });
 	const registry = await SessionRegistry.create({ agentDir, argonHome: home, settings });
+	await registry.applyPreset({ presetId: "codex", overrides: { mode: "codemode_only" } });
 	await registry.searchTools.start();
 	const host = registry as unknown as {
 		load(target: SessionTarget): Promise<ManagedSession>;
@@ -59,7 +59,7 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 
 		const child = await host.load({
 			kind: "subagent",
-			config: { ...config, agent: findAgent(agents, "general-purpose"), parentToolPreset: "codemode_only" },
+			config: { ...config, agent: findAgent(agents, "general-purpose") },
 		});
 		const session = (child as unknown as { session: AgentSession }).session;
 		expect(session.getAllTools().map((t) => t.name)).toContain("subagent");
@@ -83,7 +83,6 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 				parentSessionId: child.sessionId,
 				parentBroker: rootBroker,
 				parentAllowedDomains: domains,
-				parentToolPreset: "codemode_only",
 				permissionMode: "ask",
 			}),
 		);

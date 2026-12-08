@@ -16,7 +16,6 @@ import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { SubagentSteer } from "@/components/SubagentSteer";
-import { ToolPresetPicker } from "@/components/ToolPresetPicker";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
@@ -110,7 +109,6 @@ export function ChatView({ session }: { session: SessionState }) {
 						{!session.readOnly && (
 							<>
 								<PermissionPicker session={session} />
-								<ToolPresetPicker session={session} />
 								<McpPanel mcp={session.mcp} />
 							</>
 						)}

@@ -6,11 +6,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { InteractionBroker } from "./interactions.ts";
 import type { ManagedSession, SessionTarget } from "./managed-session.ts";
 import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
-import { PROFILE_TEMPLATES } from "./profile-templates.ts";
+import { BUILTIN_PRESETS } from "./presets.ts";
 import { SessionRegistry } from "./registry.ts";
 import { ArgonSettingsStore } from "./settings.ts";
 import { BUILTIN_AGENTS } from "./subagent/agents.ts";
-import { PresetStore, sanitizeAgentPreset } from "./tool-presets.ts";
+import { AgentConfigStore, sanitizeAgentConfig } from "./tool-presets.ts";
 
 vi.mock("./magpie-host.ts", () => ({
 	MagpieHost: class {
@@ -30,23 +30,27 @@ afterEach(async () => {
 	await Promise.all(homes.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-it("copies all four templates, validates modes, generates unique ids, and preserves template provenance", async () => {
+it("applies all four built-in presets, validates modes, and preserves preset provenance", async () => {
 	const path = await home();
-	const store = new PresetStore(path);
+	const store = new AgentConfigStore(path);
 	await store.load();
-	for (const template of PROFILE_TEMPLATES) {
-		const created = await store.createFromTemplate({ templateId: template.id });
-		expect(created).toMatchObject({
-			mode: template.defaults.mode,
-			label: template.label,
-			templateId: template.id,
-			templateVersion: template.version,
+	expect(store.get()).toMatchObject({
+		mode: "codemode",
+		presetId: "standard",
+		presetVersion: 2,
+	});
+
+	for (const preset of BUILTIN_PRESETS) {
+		const applied = await store.applyPreset({ presetId: preset.id });
+		expect(applied).toMatchObject({
+			mode: preset.defaults.mode,
+			presetId: preset.id,
+			presetVersion: preset.version,
 		});
-		expect(created.id).not.toBe("classic");
 	}
-	const first = await store.createFromTemplate({
-		templateId: "codex",
-		name: "My Scripts",
+
+	const customized = await store.applyPreset({
+		presetId: "codex",
 		overrides: {
 			mode: "codemode_only",
 			shellTool: "none",
@@ -55,78 +59,112 @@ it("copies all four templates, validates modes, generates unique ids, and preser
 			prompt: { slots: { preamble: "Custom" } },
 		},
 	});
-	expect(first).toMatchObject({
-		id: "my-scripts",
+	expect(customized).toMatchObject({
 		mode: "codemode_only",
 		shellTool: "none",
 		editTool: "none",
+		presetId: "codex",
+		presetVersion: 2,
 		prompt: { slots: { preamble: "Custom" } },
 	});
-	const second = await store.createFromTemplate({ templateId: "standard", id: first.id, name: "My Scripts" });
-	expect(second.id).toBe("my-scripts-2");
-	expect((await store.createFromTemplate({ templateId: "standard", id: "explicit" })).id).toBe("explicit");
-	await expect(
-		store.createFromTemplate({ templateId: "standard", overrides: { mode: "passthrough" } }),
-	).rejects.toMatchObject({ code: "bad_request" });
-	await expect(store.createFromTemplate({ templateId: "missing" })).rejects.toMatchObject({ code: "not_found" });
-	await store.save({ id: first.id, name: "Renamed", mode: "classic", templateId: "forged", templateVersion: 99 });
-	const reloaded = new PresetStore(path);
-	await reloaded.load();
-	expect(reloaded.find(first.id)).toMatchObject({
-		shellTool: "none",
-		editTool: "none",
-		templateId: "codex",
-		templateVersion: 2,
+	await expect(store.applyPreset({ presetId: "standard", overrides: { mode: "passthrough" } })).rejects.toMatchObject({
+		code: "bad_request",
 	});
-	await reloaded.save({ id: first.id, name: "Reset", mode: "classic", shellTool: "bash", editTool: "auto" });
-	expect(reloaded.find(first.id)?.shellTool).toBe("bash");
-	for (const id of ["classic", "codemode", "codemode_only", "passthrough"])
-		expect(reloaded.find(id)?.builtin).toBe(true);
-	await reloaded.save({ id: "plain", name: "Plain", mode: "classic", templateId: "forged", templateVersion: 1 });
-	expect(reloaded.find("plain")?.templateId).toBeUndefined();
+	await expect(store.applyPreset({ presetId: "missing" })).rejects.toMatchObject({ code: "not_found" });
+
+	await store.save({ mode: "classic" });
+	const reloaded = new AgentConfigStore(path);
+	await reloaded.load();
+	expect(reloaded.get()).toMatchObject({
+		mode: "classic",
+		presetId: "codex",
+		presetVersion: 2,
+	});
+	expect(reloaded.get().shellTool).toBeUndefined();
+	await reloaded.save({ mode: "classic", shellTool: "bash", editTool: "auto" });
+	expect(reloaded.get().shellTool).toBe("bash");
+	expect(reloaded.get().editTool).toBe("auto");
 });
 
-it("keeps traditional equivalent to standard except for name and mode, and defaults Codex to codemode only", () => {
-	expect(PROFILE_TEMPLATES.map((template) => template.id)).toEqual(["standard", "traditional", "codex", "minimal"]);
-	const standard = PROFILE_TEMPLATES.find((template) => template.id === "standard")!;
-	const traditional = PROFILE_TEMPLATES.find((template) => template.id === "traditional")!;
+it("migrates legacy presets.json + defaultToolPreset into agent-config.json", async () => {
+	const path = await home();
+	await writeFile(
+		join(path, "presets.json"),
+		JSON.stringify({
+			presets: [
+				{ id: "first", name: "First", mode: "classic" },
+				{
+					id: "chosen",
+					name: "Chosen",
+					mode: "codemode_only",
+					templateId: "codex",
+					templateVersion: 2,
+					editTool: "apply_patch",
+				},
+			],
+		}),
+	);
+	const store = new AgentConfigStore(path);
+	await store.load("chosen");
+	expect(store.hasStoredConfig()).toBe(true);
+	expect(store.get()).toMatchObject({
+		mode: "codemode_only",
+		presetId: "codex",
+		presetVersion: 2,
+		editTool: "apply_patch",
+	});
+	expect(JSON.parse(await readFile(join(path, "agent-config.json"), "utf8")).config).toMatchObject({
+		mode: "codemode_only",
+		presetId: "codex",
+	});
+});
+
+it("migrates a legacy built-in default even when user profiles exist", async () => {
+	const path = await home();
+	await writeFile(
+		join(path, "presets.json"),
+		JSON.stringify({ presets: [{ id: "first", name: "First", mode: "classic", editTool: "apply_patch" }] }),
+	);
+	const store = new AgentConfigStore(path);
+	await store.load("codemode_only");
+	expect(store.get()).toMatchObject({ mode: "codemode_only" });
+	expect(store.get().editTool).toBeUndefined();
+});
+
+it("keeps traditional equivalent to standard except for mode, and defaults Codex to codemode only", () => {
+	expect(BUILTIN_PRESETS.map((preset) => preset.id)).toEqual(["standard", "traditional", "codex", "minimal"]);
+	const standard = BUILTIN_PRESETS.find((preset) => preset.id === "standard")!;
+	const traditional = BUILTIN_PRESETS.find((preset) => preset.id === "traditional")!;
 	expect(standard.defaults.mode).toBe("codemode");
-	expect(traditional.defaults).toEqual({ ...standard.defaults, name: "Traditional", mode: "classic" });
-	expect(PROFILE_TEMPLATES.find((template) => template.id === "codex")?.defaults.mode).toBe("codemode_only");
+	expect(traditional.defaults).toEqual({ ...standard.defaults, mode: "classic" });
+	expect(BUILTIN_PRESETS.find((preset) => preset.id === "codex")?.defaults.mode).toBe("codemode_only");
 });
 
 it("folds core tool include/exclude, with explicit feature choices winning", () => {
 	expect(
-		sanitizeAgentPreset({
-			id: "core",
-			name: "Core",
+		sanitizeAgentConfig({
 			mode: "classic",
 			tools: { include: ["subagent", "update_plan", "ask"], exclude: ["propose_plan", "browser"] },
 			features: { ask: false },
 		}),
 	).toEqual({
-		id: "core",
-		name: "Core",
 		mode: "classic",
 		features: { subagents: true, todo: true, ask: false, "plan-mode": false, browser: false },
 	});
 });
 
-it("sets the global default and applies minimal/core controls to a real session, then restores shells", async () => {
+it("applies preset and config controls to a real session and reloads on change", async () => {
 	const path = await home();
 	const settings = new ArgonSettingsStore(path);
 	await settings.load();
 	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
 	registries.push(registry);
-	const { preset } = await registry.createPresetFromTemplate({
-		templateId: "standard",
+	await registry.applyPreset({
+		presetId: "standard",
 		overrides: { shellTool: "none", editTool: "none", features: { subagents: false, todo: false, "plan-mode": false } },
-		setDefault: true,
 	});
-	expect(settings.get().defaultToolPreset).toBe(preset.id);
-	expect(JSON.parse(await readFile(join(path, "settings.json"), "utf8")).defaultToolPreset).toBe(preset.id);
-	expect(registry.listPresets().templates).toHaveLength(4);
-	expect(registry.listPresets().features?.find((feature) => feature.id === "subagents")?.category).toBe("core");
+	expect(registry.getPresets().presets).toHaveLength(4);
+	expect(registry.getPresets().features.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;
 	for (const name of ["bash", "powershell", "edit", "write", "apply_patch", "subagent", "update_plan", "propose_plan"])
@@ -138,7 +176,6 @@ it("sets the global default and applies minimal/core controls to a real session,
 			cwd: path,
 			sessionDir: join(path, "agent", "sessions-subagents"),
 			parentSessionId: managed.sessionId,
-			parentToolPreset: preset.id,
 			agent: {
 				...BUILTIN_AGENTS[0]!,
 				tools: ["read", "edit", "write", "apply_patch", "bash", "powershell", "subagent"],
@@ -160,13 +197,11 @@ it("sets the global default and applies minimal/core controls to a real session,
 		expect(childSession.getActiveToolNames()).not.toContain(name);
 	managed.refreshToolSet();
 	expect(session.getActiveToolNames()).not.toContain("bash");
-	const standard = await registry.createPresetFromTemplate({ templateId: "standard" });
-	managed.setToolPreset(registry.presetStore.find(standard.preset.id)!);
+	await registry.applyPreset({ presetId: "standard" });
 	expect(session.getActiveToolNames()).toContain("bash");
 	expect(session.getActiveToolNames()).toContain("subagent");
 	expect(session.getActiveToolNames()).toContain("edit");
-	const minimal = await registry.createPresetFromTemplate({ templateId: "minimal" });
-	managed.setToolPreset(registry.presetStore.find(minimal.preset.id)!);
+	await registry.applyPreset({ presetId: "minimal" });
 	for (const name of ["bash", "edit", "write", "read"]) expect(session.getActiveToolNames()).toContain(name);
 	for (const name of ["subagent", "update_plan", "propose_plan", "ask", "browser"])
 		expect(session.getActiveToolNames()).not.toContain(name);
@@ -180,11 +215,11 @@ it("persists first-run progress, deduplicates concurrent updates, finishes and r
 	expect(store.get()).toEqual({ state: { version: 0, completedSteps: [], done: false }, currentVersion: 2 });
 	await Promise.all([
 		store.update({ completeSteps: ["models", "models"] }),
-		store.update({ completeSteps: ["profiles", "models"] }),
+		store.update({ completeSteps: ["presets", "models"] }),
 	]);
 	expect((await store.update({ done: true })).state).toEqual({
 		version: 2,
-		completedSteps: ["models", "profiles"],
+		completedSteps: ["models", "presets"],
 		done: true,
 	});
 	const reloaded = new OnboardingStore(path);
@@ -221,11 +256,11 @@ it.each(["api_key", "oauth"])("recognizes %s credentials for onboarding migratio
 	});
 });
 
-it.each(["preset", "session"])("migrates existing installs with a saved %s", async (kind) => {
+it.each(["config", "session"])("migrates existing installs with a saved %s", async (kind) => {
 	const path = await home();
-	if (kind === "preset") {
-		const store = new PresetStore(path);
-		await store.save({ id: "existing", name: "Existing", mode: "classic" });
+	if (kind === "config") {
+		const store = new AgentConfigStore(path);
+		await store.save({ mode: "classic" });
 	} else {
 		await mkdir(join(path, "agent", "sessions", "project"), { recursive: true });
 		await writeFile(join(path, "agent", "sessions", "project", "old.jsonl"), '{"type":"session"}\n');
@@ -241,7 +276,7 @@ it.each(["preset", "session"])("migrates existing installs with a saved %s", asy
 	});
 });
 
-it("upgrades only completed old onboarding states and persists the result", async () => {
+it("upgrades only completed old onboarding states and maps legacy profiles step to presets", async () => {
 	const path = await home();
 	const file = join(path, "onboarding.json");
 	await writeFile(file, JSON.stringify({ version: 1, completedSteps: ["profiles", "custom"], done: true }));
@@ -256,42 +291,5 @@ it("upgrades only completed old onboarding states and persists the result", asyn
 	const current = { version: 2, completedSteps: ["profiles"], done: true };
 	await writeFile(file, JSON.stringify(current));
 	await store.load(async () => false);
-	expect(store.get().state).toEqual(current);
-});
-
-it("repairs deleted profile references and switches open sessions", async () => {
-	const path = await home();
-	// This tests reference repair, not the host platform's sandbox availability.
-	const settings = new ArgonSettingsStore(path, undefined, { supported: true, mechanism: "seatbelt" });
-	await settings.load();
-	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
-	registries.push(registry);
-	const first = (await registry.createPresetFromTemplate({ templateId: "standard", id: "first", setDefault: true }))
-		.preset;
-	await expect(registry.deletePreset("classic")).rejects.toMatchObject({ code: "bad_request" });
-	await expect(registry.deletePreset(first.id)).rejects.toMatchObject({ code: "bad_request" });
-	const second = (await registry.createPresetFromTemplate({ templateId: "minimal", id: "second" })).preset;
-	const third = (await registry.createPresetFromTemplate({ templateId: "traditional", id: "third" })).preset;
-	await settings.updateProject(path, { toolPreset: first.id });
-	await settings.updateProject(join(path, "other"), { toolPreset: first.id, permissionMode: "ask" });
-	const session = await registry.create(path);
-	expect(session.snapshot().state.toolPreset).toBe(first.id);
-	const busy = await registry.create(path);
-	const internals = busy as unknown as { isIdleForChanges(): boolean; resumePendingChanges(): void };
-	const idle = vi.spyOn(internals, "isIdleForChanges").mockReturnValue(false);
-	expect(await registry.deletePreset(first.id)).toEqual({ replacement: second.id, switchedSessions: 2 });
-	expect(busy.snapshot().state).toMatchObject({ toolPreset: second.id, toolPresetPending: true });
-	idle.mockReturnValue(true);
-	internals.resumePendingChanges();
-	expect(busy.snapshot().state).toMatchObject({ toolPreset: second.id, toolPresetPending: undefined });
-	expect(session.snapshot().state.toolPreset).toBe(second.id);
-	expect(settings.get().defaultToolPreset).toBe(second.id);
-	expect(settings.getProject(path).toolPreset).toBeUndefined();
-	expect(settings.getProject(join(path, "other"))).toEqual({ permissionMode: "ask" });
-	expect(JSON.parse(await readFile(join(path, "settings.json"), "utf8")).defaultToolPreset).toBe(second.id);
-	await settings.updateProject(path, { toolPreset: third.id });
-	expect(settings.toolPresetFor(path)).toBe(third.id);
-	await settings.updateProject(path, { toolPreset: "missing" });
-	expect(settings.toolPresetFor(path)).toBe(second.id);
-	expect(registry.presetStore.resolve("missing", "missing").id).toBe(second.id);
+	expect(store.get().state).toEqual({ version: 2, completedSteps: ["presets"], done: true });
 });

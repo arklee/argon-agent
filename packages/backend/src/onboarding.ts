@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import type { MethodParams, OnboardingState } from "@argon/shared";
 
 export const ONBOARDING_VERSION = 2;
-const BACKEND_STEPS = ["profiles", "permissions", "extensions", "models", "project"];
-const REQUIRED_SINCE: Record<number, string[]> = { 2: ["profiles"] };
+const BACKEND_STEPS = ["presets", "permissions", "extensions", "models", "project"];
+const REQUIRED_SINCE: Record<number, string[]> = { 2: ["presets"] };
 const emptyState = (): OnboardingState => ({ version: 0, completedSteps: [], done: false });
 
 /** Backend-owned progress. Initialize once at startup, before new configuration can affect migration. */
@@ -29,7 +29,13 @@ export class OnboardingStore {
 				Array.isArray(raw.completedSteps) &&
 				raw.completedSteps.every((step: unknown) => typeof step === "string")
 			)
-				this.state = { version: raw.version, completedSteps: [...new Set<string>(raw.completedSteps)], done: raw.done };
+				this.state = {
+					version: raw.version,
+					completedSteps: [
+						...new Set<string>(raw.completedSteps.map((step: string) => (step === "profiles" ? "presets" : step))),
+					],
+					done: raw.done,
+				};
 		} catch (error) {
 			// A corrupt file must not stop the backend: treat it like a missing one.
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;

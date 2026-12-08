@@ -248,7 +248,7 @@ try {
     encoding: "utf8",
   }).trim();
   if (answer === process.env.EXPECTED_PASSWORD) {
-    process.stdout.write(JSON.stringify({ ok: true, token: "t1", protocolVersion: 2, minProtocolVersion: 2, persistent: true, version: "1.0.0", installedVersion: "1.0.0" }));
+    process.stdout.write(JSON.stringify({ ok: true, token: "t1", protocolVersion: 3, minProtocolVersion: 3, persistent: true, version: "1.0.0", installedVersion: "1.0.0" }));
     process.exit(0);
   }
 } catch {}

@@ -316,6 +316,7 @@
 - [x] web：设置页 Profile 列表 / 新建向导 / 分标签编辑器（逐个工具开关、与模板差异标记）
 - [x] web：首次启动引导（欢迎、外观带预览、模型、Profile、权限、扩展、项目、完成），设置 → 关于 可重新运行
 - [x] 浏览器实测（2026-12-05，新 `ARGON_HOME`）：引导全流程、断点续走、创建两个 Profile 并设默认、编辑器工具开关保存、向导按模板限制模式
+- [x] 取消多 Profile（D44，2026-12-08）：全局单一 `AgentConfig`（`agent-config.json`）+ 四个只读内置预设（`presets.get` / `save` / `apply`），删掉顶栏切换器、项目级预设、`match` 自动匹配；协议升到 3；旧 `presets.json` / `defaultToolPreset` 启动时迁移；配置变更在空闲时生效并触发模式的 activate / deactivate；重新运行引导不再重置已改过的配置
 
 ## 技术债与已知问题
 

@@ -70,7 +70,7 @@ unix("remote paths and socket backend", () => {
 		for (const token of ["secret", "wrong"]) {
 			const ws = await open("ws://untrusted/", { createConnection: () => connect(path) });
 			const frame = message(ws);
-			ws.send(JSON.stringify({ kind: "hello", token, protocolVersion: 2, clientName: "test" }));
+			ws.send(JSON.stringify({ kind: "hello", token, protocolVersion: 3, clientName: "test" }));
 			expect(JSON.parse(await frame).kind).toBe(token === "secret" ? "welcome" : "fatal");
 			ws.terminate();
 		}
@@ -180,7 +180,7 @@ async function fixture(
 		ws.on("message", (data) => {
 			received.push(data.toString());
 			if (welcomeFirst && received.length === 1) {
-				ws.send(JSON.stringify({ kind: "welcome", protocolVersion: 2, environment: { id: "remote" } }));
+				ws.send(JSON.stringify({ kind: "welcome", protocolVersion: 3, environment: { id: "remote" } }));
 				ws.send("after-welcome");
 			} else ws.send(data.toString());
 		}),
@@ -215,7 +215,7 @@ async function fixture(
 	async function renderer() {
 		const ws = await open(gateway.url("test"), { origin: "argon://app" });
 		const reply = message(ws);
-		ws.send(JSON.stringify({ kind: "hello", token: gateway.token, protocolVersion: 2 }));
+		ws.send(JSON.stringify({ kind: "hello", token: gateway.token, protocolVersion: 3 }));
 		expect(JSON.parse(await reply).token).toBe("remote-secret");
 		return ws;
 	}
