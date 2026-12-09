@@ -235,8 +235,8 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 it("lists feature metadata and marks fallback edit tools without a session", async () => {
 	await setup();
 	const result = registry!.getPresets();
-	expect(result.features).toHaveLength(8);
-	expect(result.features.filter((feature) => feature.category === "core")).toHaveLength(5);
+	expect(result.features).toHaveLength(7);
+	expect(result.features.filter((feature) => feature.category === "core")).toHaveLength(4);
 	expect(result.features.every((feature) => feature.inScope === undefined)).toBe(true);
 	for (const name of ["edit", "write", "apply_patch"])
 		expect(result.tools.find((tool) => tool.name === name)?.feature).toBe("edit");

@@ -379,6 +379,7 @@ export function writeAuthText(agentDir: string, text: string, version: string): 
 // ---------------------------------------------------------------------------
 
 const DEFAULT_ARGON: ArgonSettings = {
+	planMode: { enabled: true },
 	shellEnvironment: { mode: "login" },
 	proxy: { ...DEFAULT_PROXY_SETTING },
 	presetsEnabled: true,
@@ -557,6 +558,7 @@ export class ArgonSettingsStore {
 					? data.defaultToolPreset.trim()
 					: undefined;
 			this.current = {
+				planMode: { enabled: typeof data.planMode?.enabled === "boolean" ? data.planMode.enabled : true },
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
 				presetsEnabled: typeof data.presetsEnabled === "boolean" ? data.presetsEnabled : true,
@@ -616,6 +618,8 @@ export class ArgonSettingsStore {
 	}
 
 	async update(patch: Partial<ArgonSettings>): Promise<void> {
+		if (patch.planMode !== undefined && (!patch.planMode || typeof patch.planMode.enabled !== "boolean"))
+			throw new RequestError("bad_request", "Invalid planMode setting");
 		if (
 			patch.subagents?.maxConcurrent !== undefined &&
 			(!Number.isInteger(patch.subagents.maxConcurrent) ||

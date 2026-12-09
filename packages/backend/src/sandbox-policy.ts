@@ -69,6 +69,8 @@ export function resolveToolPath(path: string, cwd: string, home = homedir()): st
 }
 
 export class SandboxPolicy {
+	private readonly plansRoot: string;
+	private readonly plansRootAlias: string;
 	readonly writableRoots: string[];
 	readonly readDeny: string[];
 	readonly writeDeny: string[];
@@ -80,6 +82,8 @@ export class SandboxPolicy {
 		temps = [tmpdir(), "/tmp", "/private/tmp"],
 		readonly extraWritableRoots: readonly string[] = [],
 	) {
+		this.plansRootAlias = resolve(argonHome, "plans");
+		this.plansRoot = canonicalPath(this.plansRootAlias);
 		this.writableRoots = [...new Set([cwd, ...temps, ...extraWritableRoots].map((p) => canonicalPath(resolve(p))))];
 		const aliases = (paths: string[]) => [...new Set(paths.flatMap((p) => [p, canonicalPath(p)]))];
 		this.readDeny = aliases([
@@ -130,6 +134,11 @@ export class SandboxPolicy {
 			];
 			return candidates.every((candidate) => {
 				const real = canonicalPath(candidate);
+				if (
+					(within(candidate, this.plansRootAlias) || within(candidate, this.plansRoot)) &&
+					within(real, this.plansRoot)
+				)
+					return true;
 				if (this.extraWritableRoots.some((root) => within(real, canonicalPath(root)))) return true;
 				return !this.readDeny.some(
 					(deny) => within(candidate, deny) || within(real, deny) || (recursive && within(deny, real)),

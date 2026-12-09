@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { ProjectTrustInfo, SessionDiagnostic, SessionEvent, SessionState } from "../src/protocol.ts";
 import { applySessionEvent, createEmptySessionState } from "../src/reducer.ts";
 
+it("replaces Plan Mode state without mutating the previous snapshot", () => {
+	const state = createEmptySessionState({ sessionId: "s", cwd: "/" });
+	const planMode = { active: true, planPath: "/plans/s.md" };
+	const next = applySessionEvent(state, { type: "plan_mode_changed", planMode });
+	expect(state.planMode).toBeUndefined();
+	expect(next.planMode).toEqual(planMode);
+	expect(next.planMode).not.toBe(planMode);
+});
+
 function run(events: SessionEvent[], state?: SessionState): SessionState {
 	return events.reduce(applySessionEvent, state ?? createEmptySessionState({ sessionId: "s1", cwd: "/p" }));
 }

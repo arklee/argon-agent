@@ -59,7 +59,6 @@ const llamaExtension = await loadLlamaExtension();
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
 	"todo",
-	"plan-mode",
 	"browser",
 	"web-search",
 	"subagent",
@@ -84,7 +83,6 @@ export const BUILTIN_EXTENSION_NAMES = [
 ];
 
 export const DEFAULT_DISABLED_BUILTINS: readonly string[] = [
-	"plan-mode",
 	"bash-interceptor",
 	"edit-fuzzy",
 	"edit-guard",

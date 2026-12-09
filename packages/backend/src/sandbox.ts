@@ -283,6 +283,7 @@ function denialHint(mode: SandboxMode): string {
 
 export function createSandboxExtension(host: {
 	mode(): PermissionMode;
+	promptMode?(): PermissionMode;
 	session(): SandboxSession;
 	settings: ArgonSettingsStore;
 	cwd: string;
@@ -309,7 +310,7 @@ export function createSandboxExtension(host: {
 				),
 			});
 			pi.on("before_agent_start", async (event) => {
-				const mode = host.mode();
+				const mode = host.promptMode?.() ?? host.mode();
 				if (mode === "full-access") return undefined;
 				const note =
 					mode === "read-only"

@@ -91,7 +91,7 @@ import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./mo
 import { createNestedDiffExtension } from "./nested-diffs.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
 import { createPermissionExtension, type ToolCallCheck, type ToolCallDecision } from "./permissions.ts";
-import { buildImplementationPrompt, createPlanModeExtension } from "./plan-mode.ts";
+import { createPlanModeExtension, PLAN_MODE_AVAILABLE_ENTRY, PLAN_MODE_ENTRY, planInstructions } from "./plan-mode.ts";
 import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
@@ -105,6 +105,7 @@ import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
 import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
 import { foldSubagentEntries, SubagentManager } from "./subagent/manager.ts";
 import { subagentPermissionMode } from "./subagent/policy.ts";
+import { isSubagentSessionPath } from "./subagent/runner.ts";
 import type { CreateSubagentExtensionDeps } from "./subagent/tools.ts";
 import { createAsyncSubagentExtension } from "./subagent/tools.ts";
 import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
@@ -217,6 +218,9 @@ export interface ExtensionSessionHost {
 			parentBroker: InteractionBroker;
 			parentAllowedDomains: Set<string>;
 			getParentPermissionMode?: () => PermissionMode;
+			getParentPromptPermissionMode?: () => PermissionMode;
+			getParentPlanMode?: () => { active: boolean; planPath: string } | undefined;
+			parentPlanAvailable?: boolean;
 		},
 	): Promise<ChildSessionHandle>;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
@@ -227,6 +231,9 @@ export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
 	parentBroker: InteractionBroker;
 	parentAllowedDomains: Set<string>;
 	getParentPermissionMode?: () => PermissionMode;
+	getParentPromptPermissionMode?: () => PermissionMode;
+	getParentPlanMode?: () => { active: boolean; planPath: string } | undefined;
+	parentPlanAvailable?: boolean;
 };
 
 /** What a new session should be created from (see ManagedSession.load). */
@@ -302,6 +309,7 @@ export class ManagedSession {
 	private readonly trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust };
 	private readonly subagentConfig?: SubagentRuntimeOptions;
 	private readonly readOnly: boolean;
+	private planSender?: (text: string) => void;
 	private subagentDeps?: CreateSubagentExtensionDeps;
 	subagentManager?: SubagentManager;
 	private readonly subagentSteerIds = new Map<string, Promise<import("@argon/shared").SubagentSteerDisposition>>();
@@ -547,7 +555,7 @@ export class ManagedSession {
 				subagentConfig && !fork
 					? (resource: { path: string; enabled: boolean }) => {
 							const lower = resource.path.toLowerCase();
-							if (lower === "builtin:ask" || lower === "builtin:todo" || lower === "builtin:plan-mode") {
+							if (lower === "builtin:ask" || lower === "builtin:todo") {
 								return false;
 							}
 							if (subagentConfig.enableExtensions === false) return false;
@@ -597,7 +605,7 @@ export class ManagedSession {
 						argonHome: deps.settings.argonHome,
 						modelRuntime: deps.modelRuntime,
 						getSubagentSettings: () => deps.settings.get().subagents ?? {},
-						getParentPermissionMode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
+						getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
 						getParentSessionId: () => self?.state.sessionId ?? "",
 						spawnChildSession: (opts) => {
 							if (!self || !deps.sessionHost?.spawnSubagent) throw new Error("Subagent host unavailable");
@@ -606,6 +614,10 @@ export class ManagedSession {
 								parentBroker: subagentConfig?.parentBroker ?? self.broker,
 								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
 								getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
+								getParentPromptPermissionMode: () =>
+									self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
+								getParentPlanMode: () => self?.currentPlanMode(),
+								parentPlanAvailable: Boolean(self?.state.planMode),
 							});
 						},
 						releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
@@ -731,6 +743,7 @@ export class ManagedSession {
 						: {}),
 					extensionFilter: (resource) => {
 						extensionIds.set(resource.path, extensionId(resource));
+						if (resource.path === "builtin:argon-plan-mode") return true;
 						return subagentExtensionFilter?.(resource) ?? defaultEnabled(extensionId(resource), resource.enabled);
 					},
 					extensionFactories: [
@@ -750,39 +763,43 @@ export class ManagedSession {
 										if (!self) throw new Error("Session not ready");
 										return self.subagentConfig?.parentBroker ?? self.broker;
 									}),
+								]
+							: []),
+						...(planAvailable || (fork && subagentConfig?.parentPlanAvailable)
+							? [
 									createPlanModeExtension(() => {
 										if (!self) throw new Error("Session not ready");
 										const current = self;
 										return {
-											async promptCurrent(text: string) {
-												await current.prompt({
-													clientMessageId: randomUUID(),
-													text,
-													streamingBehavior: "followUp",
-												});
+											state: () => current.state.planMode,
+											isStreaming: () => current.session.isStreaming,
+											setActive: (active) => current.setPlanMode(active),
+											sync: (inject) => current.syncPlanMode(inject),
+											installSender: (sender) => {
+												current.planSender = sender;
 											},
-											async startFreshWithPlan(plan, note) {
+											approve: (toolCallId, plan, planPath, title, signal) =>
+												current.broker.request(
+													{ kind: "plan_approval", toolCallId, plan, planPath, ...(title ? { title } : {}) },
+													{ signal, fallback: { cancelled: true } },
+												),
+											startFresh: async (plan, planPath, title) => {
 												const host = current.requireHost();
 												const target = await host.createSession(current.state.cwd, {
 													parentSession: current.sessionPath,
 												});
 												const snap = current.state;
-												if (snap.model) {
-													await target.setModel(snap.model, deps.modelRuntime).catch(() => {});
-												}
-												if (snap.thinkingLevel) {
-													target.setThinkingLevel(snap.thinkingLevel);
-												}
+												if (snap.model) await target.setModel(snap.model, deps.modelRuntime).catch(() => {});
+												if (snap.thinkingLevel) target.setThinkingLevel(snap.thinkingLevel);
 												target.setPermissionMode(snap.permissionMode);
 												host.announce(current, target);
 												await target.prompt({
 													clientMessageId: randomUUID(),
-													text: buildImplementationPrompt(plan, note),
+													text: `Implement the approved plan${title ? `: ${title}` : ""}.\nPlan file: ${planPath}\n\n${plan}`,
 												});
-												return { sessionId: target.snapshot().state.sessionId };
 											},
 										};
-									}),
+									}, Boolean(fork)),
 								]
 							: []),
 						...(parentSubagentExtension ? [parentSubagentExtension] : []),
@@ -792,6 +809,7 @@ export class ManagedSession {
 							shellPath: settingsManager.getShellPath(),
 							commandPrefix: settingsManager.getShellCommandPrefix(),
 							mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
+							promptMode: () => self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
 							session: () => {
 								if (!self) throw new Error("Session not ready");
 								return {
@@ -898,6 +916,23 @@ export class ManagedSession {
 						? SessionManager.open(target.config.resumeSessionPath, target.config.sessionDir)
 						: SessionManager.create(target.config.cwd, target.config.sessionDir)
 					: SessionManager.open(target.sessionPath, dirname(target.sessionPath));
+		if (target.kind === "new")
+			sessionManager.appendCustomEntry(PLAN_MODE_AVAILABLE_ENTRY, {
+				available: deps.settings.get().planMode?.enabled ?? true,
+			});
+		const availabilityEntry = sessionManager
+			.getEntries()
+			.findLast((entry) => entry.type === "custom" && entry.customType === PLAN_MODE_AVAILABLE_ENTRY);
+		const recordedAvailability =
+			availabilityEntry?.type === "custom"
+				? (availabilityEntry.data as { available?: unknown } | undefined)?.available
+				: undefined;
+		const planAvailable =
+			target.kind !== "subagent" &&
+			!(target.kind === "open" && isSubagentSessionPath(target.sessionPath, deps.agentDir)) &&
+			(typeof recordedAvailability === "boolean"
+				? recordedAvailability
+				: (deps.settings.get().planMode?.enabled ?? true));
 		if (fork && target.kind === "subagent" && !target.config.resumeSessionPath && fork.entries.length) {
 			const path = sessionManager.getSessionFile();
 			const header = sessionManager.getHeader();
@@ -950,6 +985,11 @@ export class ManagedSession {
 				tracesDir: deps.tracesDir,
 			},
 		);
+		if (planAvailable)
+			managed.state.planMode = {
+				active: false,
+				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
+			};
 		self = managed;
 		bindVmControls();
 		managed.subagentDeps = subagentDeps;
@@ -2057,6 +2097,40 @@ export class ManagedSession {
 		return this.modeRegistry.list();
 	}
 
+	private currentPlanMode(): { active: boolean; planPath: string } | undefined {
+		return this.subagentConfig?.getParentPlanMode?.() ?? this.state.planMode;
+	}
+
+	private syncPlanMode(inject = false): void {
+		if (!this.state.planMode) return;
+		const entry = this.session.sessionManager
+			.getBranch()
+			.findLast((item) => item.type === "custom" && item.customType === PLAN_MODE_ENTRY);
+		const active = entry?.type === "custom" && (entry.data as { active?: unknown } | undefined)?.active === true;
+		if (this.state.planMode.active !== active) {
+			this.emit({ type: "plan_mode_changed", planMode: { ...this.state.planMode, active } });
+			if (inject)
+				this.planSender?.(
+					active
+						? planInstructions(this.state.planMode!.planPath)
+						: "Plan Mode is off. The earlier read-only restrictions no longer apply.",
+				);
+		}
+	}
+
+	setPlanMode(active: boolean): void {
+		if (this.readOnly || !this.state.planMode) throw new Error("Plan Mode is unavailable in this session.");
+		if (typeof active !== "boolean") throw new Error("Invalid Plan Mode state.");
+		if (this.state.planMode.active === active) return;
+		this.session.sessionManager.appendCustomEntry(PLAN_MODE_ENTRY, { active });
+		this.emit({ type: "plan_mode_changed", planMode: { ...this.state.planMode, active } });
+		this.planSender?.(
+			active
+				? planInstructions(this.state.planMode!.planPath)
+				: "Plan Mode is off. The earlier read-only restrictions no longer apply.",
+		);
+	}
+
 	setPermissionMode(mode: PermissionMode): void {
 		const normalized = normalizePermissionMode(mode);
 		if (!normalized) throw new Error(`Invalid permissionMode: "${String(mode)}"`);
@@ -2783,6 +2857,7 @@ export class ManagedSession {
 	}
 
 	private effectivePermissionMode(): PermissionMode {
+		if (this.currentPlanMode()?.active) return "read-only";
 		if (this.subagentConfig?.getParentPermissionMode) {
 			const capped = subagentPermissionMode(
 				this.subagentConfig.getParentPermissionMode(),
@@ -2793,12 +2868,21 @@ export class ManagedSession {
 		return this.state.permissionMode;
 	}
 
+	private promptPermissionMode(): PermissionMode {
+		const parent = this.subagentConfig?.getParentPromptPermissionMode?.();
+		return parent && this.subagentConfig
+			? effectiveMode(subagentPermissionMode(parent, this.subagentConfig.agent.permissionMode), this.settings?.support)
+			: this.state.permissionMode;
+	}
+
 	private async decideToolCall(
 		check: ToolCallCheck,
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
+		const currentPlan = this.currentPlanMode();
 		const result = evaluateToolCall({
 			check,
+			planMode: currentPlan?.active ? { planPath: currentPlan.planPath } : undefined,
 			permissionMode: this.effectivePermissionMode(),
 			cwd: this.state.cwd,
 			argonHome: this.settings?.argonHome ?? this.agentDir,
@@ -2842,7 +2926,12 @@ export class ManagedSession {
 			{ signal: check.signal, fallback: { decision: "deny", reason: "Cancelled" } },
 		);
 		const decision = "decision" in response ? response.decision : "deny";
-		if (decision === "allow_session") {
+		// A pending approval may outlive a switch into Plan Mode. Recheck against the live overlay
+		// before allowing a call or persisting a grant obtained under the previous policy.
+		if (!currentPlan?.active && this.currentPlanMode()?.active && decision !== "deny") {
+			return this.decideToolCall(check, diff);
+		}
+		if (decision === "allow_session" && !this.currentPlanMode()?.active && !currentPlan?.active) {
 			const grant = result.sessionGrant;
 			if (grant?.kind === "writable_dir") {
 				this.sessionWritableRoots.add(grant.dir);
@@ -2856,7 +2945,12 @@ export class ManagedSession {
 				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { tool: toolName });
 			}
 		}
-		if (decision === "allow_always" && result.requestedMode !== "full-access") {
+		if (
+			decision === "allow_always" &&
+			!this.currentPlanMode()?.active &&
+			!currentPlan?.active &&
+			result.requestedMode !== "full-access"
+		) {
 			const rule = ("rule" in response && response.rule) || result.suggestedRule;
 			if (rule) await this.settings?.addRule(rule).catch((e) => log.warn(`could not save permission rule: ${e}`));
 		}
@@ -3166,6 +3260,7 @@ export class ManagedSession {
 			case "compaction_end":
 				this.emit({ type: "compaction_ended", errorMessage: event.errorMessage });
 				if (event.result) {
+					if (this.state.planMode?.active) this.planSender?.(planInstructions(this.state.planMode.planPath));
 					// pi (still in 1.7.0) appends compaction entries without an entry_appended event; item ids are entry
 					// ids, so a later entry_appended for the same entry only replaces this item.
 					const entry = this.session.sessionManager.getBranch().findLast((e) => e.type === "compaction");

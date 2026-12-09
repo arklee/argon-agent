@@ -178,7 +178,7 @@ export function sanitizeAgentConfig(raw: unknown): AgentConfig | undefined {
 	}
 	if (obj.features && typeof obj.features === "object" && !Array.isArray(obj.features)) {
 		for (const [id, value] of Object.entries(obj.features)) {
-			if (typeof value === "boolean") features[id] = value;
+			if (id !== "plan-mode" && typeof value === "boolean") features[id] = value;
 		}
 	}
 	if (Object.keys(features).length) config.features = features;

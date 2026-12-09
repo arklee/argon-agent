@@ -27,6 +27,65 @@ function check(toolName: string, input: unknown) {
 }
 
 describe("evaluateToolCall", () => {
+	it("applies the Plan overlay before existing permissions and grants", () => {
+		const { cwd, argonHome } = makeEnv();
+		const planPath = join(argonHome, "plans", "session.md");
+		const base = {
+			permissionMode: "full-access" as const,
+			cwd,
+			argonHome,
+			sandboxSupported: true,
+			planMode: { planPath },
+			sessionWritableRoots: new Set([cwd]),
+			sessionEscalationMode: "full-access" as const,
+			sessionAllowedTools: new Set(["write", "mcp_test"]),
+			settings: { allows: () => true } as never,
+		};
+		for (const tool of ["write", "edit", "codex_imagegen"]) {
+			expect(evaluateToolCall({ ...base, check: check(tool, { path: planPath }) }).kind).toBe("allow");
+			expect(evaluateToolCall({ ...base, check: check(tool, { path: "other" }) }).kind).toBe("deny");
+		}
+		for (const op of ["Add", "Update", "Delete"]) {
+			const input = `*** Begin Patch\n*** ${op} File: ${planPath}\n${op === "Add" ? "+hello\n" : op === "Update" ? "@@\n-old\n+new\n" : ""}*** End Patch`;
+			expect(evaluateToolCall({ ...base, check: check("apply_patch", { input }) }).kind).toBe(
+				op === "Delete" ? "deny" : "allow",
+			);
+		}
+		expect(evaluateToolCall({ ...base, check: check("bash", { sandboxPermissions: "full-access" }) }).kind).toBe(
+			"deny",
+		);
+		expect(evaluateToolCall({ ...base, sandboxSupported: false, check: check("bash", {}) })).toEqual({
+			kind: "ask",
+			unsandboxed: true,
+		});
+		expect(evaluateToolCall({ ...base, check: check("mcp_test", {}) })).toEqual({ kind: "ask" });
+		for (const name of [
+			"ask",
+			"Agent",
+			"get_subagent_result",
+			"steer_subagent",
+			"stop_subagent",
+			"exit_plan_mode",
+			"codemode",
+		]) {
+			expect(evaluateToolCall({ ...base, check: check(name, {}) })).toEqual({ kind: "ask" });
+			expect(evaluateToolCall({ ...base, isVerifiedBuiltin: () => true, check: check(name, {}) })).toEqual({
+				kind: "allow",
+			});
+		}
+		expect(
+			evaluateToolCall({
+				...base,
+				subagentPolicy: { deny: [] },
+				isVerifiedBuiltin: () => true,
+				check: check("exit_plan_mode", {}),
+			}).kind,
+		).toBe("deny");
+		const move = `*** Begin Patch\n*** Update File: ${planPath}\n*** Move to: ${planPath}.other\n@@\n-old\n+new\n*** End Patch`;
+		expect(evaluateToolCall({ ...base, check: check("apply_patch", { input: move }) }).kind).toBe("deny");
+		expect(evaluateToolCall({ ...base, check: check("update_plan", {}) }).kind).toBe("deny");
+		expect(new SandboxPolicy(cwd, argonHome).canRead(planPath)).toBe(true);
+	});
 	it("enforces read-only mode for writes and bash escalation while allowing safe reads", () => {
 		const { cwd, argonHome } = makeEnv();
 		const base = {

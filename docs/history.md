@@ -322,6 +322,7 @@
 
 - [x] 子代理（subagent）的可视化（内置 `builtin:subagent` 扩展、单任务/有界并行、`general-purpose`/`Explore`/`Plan` 预置角色、自定义 Markdown、上下文继承、`resume` 续聊、实时卡片与只读检视、设置页配置）
 - [x] 放宽子代理额外权限：Explore/Plan 支持只读 bash；移除子代理专属 Git/状态路径硬拦截；不再硬禁嵌套委派，改用提示词约束，保留角色工具范围、显式 deny 与正常审批/沙箱
+- [x] Plan Mode 重做（D50，2026-12-10）：从默认关闭的 `builtin:plan-mode` 扩展改为核心功能，全局开关 `planMode.enabled` 只在会话创建时读取；只读由 `evaluateToolCall` 在所有放行规则之前强制（压过 `full-access`、会话授权和已保存规则；bash 走只读沙箱；子代理继承父会话的限制）；计划写进 `$ARGON_HOME/plans/<sessionId>.md`；`exit_plan_mode` 经 `InteractionBroker` 的 `plan_approval` 审批（实施 / 新会话实施 / 继续规划附反馈）；进出 Plan 用隐藏消息注入，不改系统提示词。浏览器实测：完全访问下 bash 和 apply_patch 被拦，计划写入、反馈修改、打开文件、批准实施都正常
 
 ## Profile 与首次启动引导（设计见 decisions D35，细节见 onboarding-profiles.md）
 

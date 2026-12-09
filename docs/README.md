@@ -31,6 +31,8 @@
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                                   | D13、D17 |
 | [prompt-rules.md](prompt-rules.md)                   | 系统提示词 rules 的现状与可编辑设计（草案）        | D46      |
 | [oh-my-pi-comparison.md](oh-my-pi-comparison.md)     | Oh My Pi 模型智能性与防呆机制调研                  |          |
+| [plan-mode.md](plan-mode.md)                         | Plan Mode：可用性、权限层只读、计划文件与审批      | D50      |
+| [plan-mode-comparison.md](plan-mode-comparison.md)   | 各家 Plan Mode 做法调研                            | D50      |
 | [package-size.md](package-size.md)                   | 安装包与运行包体积优化（草案）                     |          |
 
 扩展作者文档随 backend 发布，在 [packages/backend/skills/argon-extension/references/](../packages/backend/skills/argon-extension/references/extension-ui.md)（D28、D36）。

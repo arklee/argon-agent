@@ -37,7 +37,7 @@ const BUILTIN_AUTO_ALLOW: Record<string, string> = {
 	steer_subagent: "builtin:subagent",
 	stop_subagent: "builtin:subagent",
 	update_plan: "builtin:todo",
-	propose_plan: "builtin:plan-mode",
+	exit_plan_mode: "builtin:argon-plan-mode",
 };
 
 const FILE_WRITE_TOOLS = new Set(["write", "edit", "codex_imagegen"]);
@@ -89,6 +89,7 @@ export interface EvaluateToolCallParams {
 	argonHome: string;
 	sandboxSupported: boolean;
 	subagentPolicy?: SubagentPolicy;
+	planMode?: { planPath: string };
 	extraWritableRoots?: readonly string[];
 	sessionWritableRoots: ReadonlySet<string>;
 	sessionEscalationMode?: EscalationMode;
@@ -111,6 +112,7 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 		sessionAllowedTools,
 		settings,
 		isVerifiedBuiltin,
+		planMode,
 	} = params;
 
 	// 1. Subagent explicit boundaries apply regardless of permissionMode.
@@ -122,6 +124,50 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 				reason: `Subagent boundary violation (${violation}). Do not rephrase and retry; report the blocker.`,
 			};
 		}
+	}
+
+	if (planMode) {
+		const name = check.toolName;
+		const policy = new SandboxPolicy(cwd, argonHome);
+		const rawPath = (check.input as { path?: unknown } | undefined)?.path;
+		const matchesPlan = (path: string) => {
+			try {
+				return canonicalPath(policy.resolve(path)) === canonicalPath(policy.resolve(planMode.planPath));
+			} catch {
+				return false;
+			}
+		};
+		if (FILE_WRITE_TOOLS.has(name) || name === "apply_patch") {
+			const patches =
+				name === "apply_patch" ? patchedPaths((check.input as { input?: string })?.input ?? "") : undefined;
+			const allowed =
+				name === "apply_patch"
+					? !!patches?.length &&
+						patches.every((p) => (p.op === "add" || p.op === "update") && !p.movePath && matchesPlan(p.path))
+					: typeof rawPath === "string" && matchesPlan(rawPath);
+			return allowed
+				? { kind: "allow" }
+				: {
+						kind: "deny",
+						reason: `Plan Mode: the working tree is read-only. Only the plan file ${planMode.planPath} can be written.`,
+					};
+		}
+		if (name === "bash") {
+			if (parseBashEscalation(check.input).requestedMode)
+				return { kind: "deny", reason: "Plan Mode: bash escalation is not allowed." };
+			return sandboxSupported ? { kind: "allow" } : { kind: "ask", unsandboxed: true };
+		}
+		if (name === "exit_plan_mode" && subagentPolicy)
+			return { kind: "deny", reason: "Subagents cannot exit Plan Mode." };
+		if (name === "update_plan") return { kind: "deny", reason: "Plan Mode: write the plan into the plan file." };
+		if (READ_ONLY_TOOLS.has(name))
+			return policy.canRead(typeof rawPath === "string" ? rawPath : ".", name === "grep" || name === "find")
+				? { kind: "allow" }
+				: { kind: "ask" };
+		const builtinPath = BUILTIN_AUTO_ALLOW[name];
+		if (isReadOnlyBrowserCall(name, check.input) || (builtinPath && isVerifiedBuiltin?.(name, builtinPath)))
+			return { kind: "allow" };
+		return { kind: "ask" };
 	}
 
 	// 2. Full-access mode allows everything.

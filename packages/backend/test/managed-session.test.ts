@@ -369,6 +369,7 @@ describe("ManagedSession diagnostics, notifications and approvals", () => {
 			.getEntries()
 			.flatMap((e) => (e.type === "custom" ? [{ type: e.customType, data: e.data }] : []));
 		expect(custom).toEqual([
+			{ type: "argon.plan_mode_available", data: { available: true } },
 			{ type: "argon.session_allow", data: { tool: "extension_tool" } },
 			{ type: "argon.tool_blocked", data: { toolCallId: "t3", reason: "Denied by user: not now" } },
 		]);

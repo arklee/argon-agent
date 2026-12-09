@@ -183,7 +183,7 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				: "";
 			return { kind: "generic", title, summary: summary.slice(0, 160) };
 		}
-		case "propose_plan": {
+		case "exit_plan_mode": {
 			const planTitle = stringArg(args.title);
 			return { kind: "generic", title, summary: planTitle ? planTitle.slice(0, 160) : "" };
 		}

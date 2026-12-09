@@ -1677,6 +1677,11 @@ export const zhCN = {
 				version: "应用版本",
 			},
 		},
+		planMode: {
+			title: "Plan Mode",
+			enable: "Plan Mode",
+			enableDescription: "可以把对话切换到只读规划，先批准计划再动手修改。只对新对话生效。",
+		},
 		presets: {
 			advancedPrompt: "高级：整段替换系统提示词",
 			builtin: "内置预设",
@@ -2218,9 +2223,12 @@ export const zhCN = {
 		enableTooltip: "切换到只读规划模式（Plan Mode）",
 		disableTooltip: "退出规划模式",
 		proposedPlan: "实施计划",
-		requestChanges: "继续修改",
-		approveCurrent: "批准并执行",
-		approveClear: "清空上下文并执行",
+		openFile: "打开文件",
+		keepPlanning: "继续规划",
+		feedbackPlaceholder: "需要改什么？（可不填）",
+		sendFeedback: "发送",
+		implement: "开始实施",
+		implementFresh: "在新对话中实施",
 	},
 	thinking: {
 		high: "高",

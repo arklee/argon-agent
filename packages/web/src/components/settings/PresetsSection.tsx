@@ -18,6 +18,9 @@ export function PresetsSection() {
 	const config = useApp((s) => s.agentConfig);
 	const presets = useApp((s) => s.presets);
 	const refreshPresets = useApp((s) => s.refreshPresets);
+	const planModeSupported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("planMode"),
+	);
 
 	const [switchOpen, setSwitchOpen] = useState(false);
 
@@ -79,6 +82,17 @@ export function PresetsSection() {
 					</p>
 				)}
 			</Group>
+
+			{planModeSupported && (
+				<Group title={t("settings.planMode.title")}>
+					<Row label={t("settings.planMode.enable")} description={t("settings.planMode.enableDescription")}>
+						<Switch
+							checked={argon.planMode?.enabled !== false}
+							onCheckedChange={(checked) => void updateArgon({ planMode: { enabled: checked } })}
+						/>
+					</Row>
+				</Group>
+			)}
 
 			<Group title={t("settings.presets.system")}>
 				<Row label={t("settings.presets.enable")} description={t("settings.presets.enableDescription")}>

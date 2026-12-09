@@ -154,12 +154,12 @@ it("folds core tool include/exclude, with explicit feature choices winning", () 
 	expect(
 		sanitizeAgentConfig({
 			mode: "classic",
-			tools: { include: ["Agent", "update_plan", "ask"], exclude: ["propose_plan", "browser"] },
+			tools: { include: ["Agent", "update_plan", "ask"], exclude: ["browser"] },
 			features: { ask: false },
 		}),
 	).toEqual({
 		mode: "classic",
-		features: { subagents: true, todo: true, ask: false, "plan-mode": false, browser: false },
+		features: { subagents: true, todo: true, ask: false, browser: false },
 	});
 });
 
@@ -171,13 +171,13 @@ it("applies preset and config controls to a real session and reloads on change",
 	registries.push(registry);
 	await registry.applyPreset({
 		presetId: "standard",
-		overrides: { shellTool: "none", editTool: "none", features: { subagents: false, todo: false, "plan-mode": false } },
+		overrides: { shellTool: "none", editTool: "none", features: { subagents: false, todo: false } },
 	});
 	expect(registry.getPresets().presets).toHaveLength(5);
 	expect(registry.getPresets().features.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;
-	for (const name of ["bash", "powershell", "edit", "write", "apply_patch", "Agent", "update_plan", "propose_plan"])
+	for (const name of ["bash", "powershell", "edit", "write", "apply_patch", "Agent", "update_plan"])
 		expect(session.getActiveToolNames()).not.toContain(name);
 	const host = registry as unknown as { load(target: SessionTarget): Promise<ManagedSession> };
 	const child = await host.load({
@@ -213,7 +213,7 @@ it("applies preset and config controls to a real session and reloads on change",
 	expect(session.getActiveToolNames()).toContain("edit");
 	await registry.applyPreset({ presetId: "minimal" });
 	for (const name of ["bash", "edit", "write", "read"]) expect(session.getActiveToolNames()).toContain(name);
-	for (const name of ["Agent", "update_plan", "propose_plan", "ask", "browser"])
+	for (const name of ["Agent", "update_plan", "ask", "browser"])
 		expect(session.getActiveToolNames()).not.toContain(name);
 	expect(managed.getAvailableTools().find((tool) => tool.name === "Agent")?.feature).toBe("subagents");
 });
@@ -302,4 +302,125 @@ it("upgrades only completed old onboarding states and maps legacy profiles step 
 	await writeFile(file, JSON.stringify(current));
 	await store.load(async () => false);
 	expect(store.get().state).toEqual({ version: 2, completedSteps: ["presets"], done: true });
+});
+
+it("freezes Plan Mode availability when a session is created", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	const first = await registry.create(path);
+	expect(first.snapshot().state.planMode).toMatchObject({ active: false });
+	const firstSession = (first as unknown as { session: AgentSession }).session;
+	expect(firstSession.getAllTools().find((tool) => tool.name === "exit_plan_mode")?.sourceInfo.path).toBe(
+		"builtin:argon-plan-mode",
+	);
+	await settings.update({ planMode: { enabled: false } });
+	expect(first.snapshot().state.planMode).toBeDefined();
+	const second = await registry.create(path);
+	expect(second.snapshot().state.planMode).toBeUndefined();
+	expect(
+		(second as unknown as { session: AgentSession }).session
+			.getAllTools()
+			.some((tool) => tool.name === "exit_plan_mode"),
+	).toBe(false);
+	first.setPlanMode(true);
+	expect(first.snapshot().state.planMode?.active).toBe(true);
+	expect(() => second.setPlanMode(true)).toThrow();
+	const firstFile = join(path, "persisted-plan.jsonl");
+	await writeFile(
+		firstFile,
+		`${[firstSession.sessionManager.getHeader(), ...firstSession.sessionManager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+	);
+	const reopened = await registry.open(firstFile);
+	expect(reopened.snapshot().state.planMode?.active).toBe(true);
+	const oldFile = join(path, "old-session.jsonl");
+	await writeFile(
+		oldFile,
+		`${[firstSession.sessionManager.getHeader(), ...firstSession.sessionManager.getEntries().filter((entry) => entry.type !== "custom" || entry.customType !== "argon.plan_mode_available")].map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+	);
+	const legacy = await registry.open(oldFile);
+	expect(legacy.snapshot().state.planMode).toBeUndefined();
+	expect(
+		(legacy as unknown as { session: AgentSession }).session.sessionManager
+			.getEntries()
+			.some((entry) => entry.type === "custom" && entry.customType === "argon.plan_mode_available"),
+	).toBe(false);
+});
+
+it("does not persist session or saved grants for Plan Mode approvals", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	const managed = await registry.create(path);
+	managed.setPlanMode(true);
+	const internal = managed as unknown as {
+		decideToolCall(check: unknown, diff: undefined): Promise<{ allow: boolean }>;
+		sessionAllowedTools: Set<string>;
+		broker: InteractionBroker;
+	};
+	for (const decision of ["allow_session", "allow_always"] as const) {
+		const pending = internal.decideToolCall({ toolCallId: decision, toolName: "third_party", input: {} }, undefined);
+		const interaction = internal.broker.list().find((item) => item.kind === "tool_approval");
+		expect(interaction).toBeDefined();
+		internal.broker.respond(interaction!.id, { decision, rule: { tool: "third_party", pattern: "*" } } as never);
+		expect(await pending).toMatchObject({ allow: true });
+	}
+	expect(internal.sessionAllowedTools.has("third_party")).toBe(false);
+	expect(settings.get().permissions.rules).toEqual([]);
+});
+
+it("enforces the parent's live Plan Mode in a subagent", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	const parent = await registry.create(path);
+	parent.setPermissionMode("full-access");
+	const parentInternal = parent as unknown as {
+		broker: InteractionBroker;
+		effectivePermissionMode(): "full-access" | "read-only";
+	};
+	const host = registry as unknown as { load(target: SessionTarget): Promise<ManagedSession> };
+	const child = await host.load({
+		kind: "subagent",
+		config: {
+			cwd: path,
+			sessionDir: join(path, "agent", "sessions-subagents"),
+			parentSessionId: parent.sessionId,
+			agent: BUILTIN_AGENTS[0]!,
+			task: "Inspect",
+			projectTrusted: false,
+			permissionMode: "full-access",
+			policy: { deny: [] },
+			systemPromptAppendices: [],
+			enableExtensions: true,
+			enableMcp: false,
+			enableSkills: false,
+			parentBroker: parentInternal.broker,
+			parentAllowedDomains: new Set(),
+			getParentPermissionMode: () => parentInternal.effectivePermissionMode(),
+			getParentPlanMode: () => parent.snapshot().state.planMode,
+		},
+	});
+	const internal = child as unknown as {
+		effectivePermissionMode(): string;
+		decideToolCall(check: unknown, diff: undefined): Promise<{ allow: boolean }>;
+	};
+	expect(child.snapshot().state.planMode).toBeUndefined();
+	expect(internal.effectivePermissionMode()).toBe("full-access");
+	parent.setPlanMode(true);
+	expect(internal.effectivePermissionMode()).toBe("read-only");
+	expect(
+		await internal.decideToolCall(
+			{ toolCallId: "child", toolName: "write", input: { path: join(path, "other") } },
+			undefined,
+		),
+	).toMatchObject({ allow: false });
+	parent.setPlanMode(false);
+	expect(internal.effectivePermissionMode()).toBe("full-access");
 });

@@ -142,6 +142,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.setModel": "exclusive",
 	"sessions.setThinkingLevel": "exclusive",
 	"sessions.setPermissionMode": "exclusive",
+	"sessions.setPlanMode": "exclusive",
 	"sessions.rename": "exclusive",
 	"sessions.mcpAction": "exclusive",
 	"sessions.compact": "exclusive",
@@ -558,6 +559,11 @@ export function createHandlers(
 		"presets.apply": async (params) => registry.applyPreset(params),
 		"onboarding.get": async () => registry.onboarding.get(),
 		"onboarding.update": async (params) => registry.onboarding.update(params),
+		"sessions.setPlanMode": async (params) => {
+			if (typeof params.active !== "boolean") throw new RequestError("bad_request", "Invalid Plan Mode state");
+			requireWritable(params.sessionId).setPlanMode(params.active);
+			return empty;
+		},
 		"sessions.setPermissionMode": async (params) => {
 			const mode = normalizePermissionMode(params.mode);
 			if (!mode) throw new RequestError("bad_request", `Invalid permissionMode: "${String(params.mode)}"`);
@@ -953,6 +959,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents.manage",
 						"subagents.customize",
 						"subagents.async",
+						"planMode",
 						"subagents.mention",
 						"providers.account",
 						"providers.multiAccount",

@@ -10,6 +10,7 @@ import { useApp } from "@/stores/app";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
 import { AskCard } from "./AskCard";
+import { PlanApprovalCard } from "./PlanApprovalCard";
 import { TuiCard } from "./TuiCard";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
@@ -33,6 +34,7 @@ export function InteractionCard({
 		return active?.subagents?.find((r) => r.id === id);
 	});
 	const badgeBg = agentColor(subagentRecord?.agentColor);
+	const sessionCwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
 
 	const secondsLeft = useCountdown(interaction);
 	const frame = (title: string, body: ReactNode, actions: ReactNode) => (
@@ -100,6 +102,8 @@ export function InteractionCard({
 			return <AskCard interaction={interaction} onRespond={onRespond} />;
 		case "tui":
 			return <TuiCard interaction={interaction} />;
+		case "plan_approval":
+			return <PlanApprovalCard interaction={interaction} cwd={sessionCwd} onRespond={onRespond} />;
 		case "tool_approval": {
 			const view: ToolView = {
 				toolCallId: interaction.toolCallId,

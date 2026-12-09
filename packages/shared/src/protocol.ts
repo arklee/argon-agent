@@ -61,6 +61,8 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   `subagent_changed` event, `subagents.steer` / `stop` / `background` / `deliver`, `Interaction.subagent`,
  *   `SubagentSettings.maxConcurrent` / `inheritContext`, and the extended `subagents.mention` dispositions.
  *   Backends with it no longer declare "subagents.steer" (a child session's composer uses `subagents.steer`).
+ * - "planMode": Plan Mode (decisions D50, docs/plan-mode.md): `SessionState.planMode`, the `plan_mode_changed`
+ *   event, `sessions.setPlanMode`, `plan_approval` interactions, and `ArgonSettings.planMode`.
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
@@ -120,6 +122,7 @@ export type Capability =
 	| "subagents.steer"
 	| "subagents.mention"
 	| "subagents.async"
+	| "planMode"
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
@@ -328,7 +331,8 @@ export type InteractionKind =
 	| "oauth"
 	| "network_access"
 	| "ask"
-	| "tui";
+	| "tui"
+	| "plan_approval";
 
 export interface InteractionBase {
 	id: string;
@@ -374,6 +378,20 @@ export type Interaction =
 	 * settings), deny.
 	 */
 	| (InteractionBase & { kind: "network_access"; host: string; port?: number; toolCallId?: string })
+	/**
+	 * `exit_plan_mode` asks the user to approve the plan ("planMode", decisions D50). Answered with a
+	 * `plan` response; cancelling counts as `revise` without feedback.
+	 */
+	| (InteractionBase & {
+			kind: "plan_approval";
+			toolCallId: string;
+			/** Optional title the model gave. */
+			title?: string;
+			/** The plan file's content when the tool was called. */
+			plan: string;
+			/** Backend path of the plan file (opaque to the client; open it through fs.* only). */
+			planPath: string;
+	  })
 	/**
 	 * A live extension TUI component (pi's ctx.ui.custom(), decisions D27). Unlike other kinds it is
 	 * updated in place (`interaction_updated`) and driven with interactions.tuiAction; it ends when the
@@ -473,7 +491,12 @@ export type InteractionResponse =
 	| { value: string }
 	| { confirmed: boolean }
 	/** allow_always: also save a rule (`rule`, or the suggestion in the request) to Argon settings. */
-	| { decision: "allow" | "allow_session" | "allow_always" | "deny"; reason?: string; rule?: PermissionRule };
+	| { decision: "allow" | "allow_session" | "allow_always" | "deny"; reason?: string; rule?: PermissionRule }
+	/**
+	 * Answer to `plan_approval`: implement here (leaves Plan Mode), implement in a fresh session (leaves
+	 * Plan Mode here and starts a new session seeded with the plan), or keep planning with `feedback`.
+	 */
+	| { plan: "implement" | "implement_fresh" | "revise"; feedback?: string };
 
 // --- MCP (per session: each session loads its own MCP servers, including the project's mcp.json) ---
 
@@ -1492,6 +1515,21 @@ export interface ArgonSettings {
 	transcriptionCustom?: CustomTranscriptionSettings;
 	/** Built-in image generation settings (`codex_imagegen` tool). */
 	imageGen?: ImageGenSettings;
+	/** Plan Mode ("planMode", decisions D50). Read when a session is created; existing sessions keep their value. */
+	planMode?: PlanModeSettings;
+}
+
+export interface PlanModeSettings {
+	/** Whether new sessions get Plan Mode. Default true. */
+	enabled: boolean;
+}
+
+/** Plan Mode state of a session ("planMode", decisions D50). Absent when the session has no Plan Mode. */
+export interface PlanModeState {
+	/** Whether Plan Mode is on: the session is read-only except for its plan file. */
+	active: boolean;
+	/** Backend path of the session's plan file (opaque to the client; open it through fs.* only). */
+	planPath: string;
 }
 
 export type ImageGenProvider = "auto" | "openai-codex" | "openai";
@@ -1770,6 +1808,8 @@ export interface SessionState {
 	};
 	/** Subagents owned by this session on its current branch, in creation order ("subagents.async"). */
 	subagents?: SubagentRecord[];
+	/** Absent when Plan Mode is not available in this session (feature off at creation, subagent, older backend). */
+	planMode?: PlanModeState;
 }
 
 export interface SessionSnapshot {
@@ -1843,6 +1883,8 @@ export type SessionEvent =
 			availableLevels?: ThinkingLevel[];
 	  }
 	| { type: "permission_mode_changed"; mode: PermissionMode }
+	/** Replaces `state.planMode` ("planMode"). */
+	| { type: "plan_mode_changed"; planMode: PlanModeState }
 	| { type: "project_trust_changed"; trust: ProjectTrustInfo }
 	| { type: "diagnostics_changed"; diagnostics: SessionDiagnostic[] }
 	| { type: "interaction_requested"; interaction: Interaction }
@@ -2553,6 +2595,11 @@ export interface Methods {
 	};
 	"sessions.setPermissionMode": {
 		params: { sessionId: string; mode: PermissionMode };
+		result: Record<string, never>;
+	};
+	/** Turn Plan Mode on or off ("planMode"). Fails when the session has no Plan Mode or is read-only. */
+	"sessions.setPlanMode": {
+		params: { sessionId: string; active: boolean };
 		result: Record<string, never>;
 	};
 	/** Global agent configuration, built-in presets, registered modes, available tools, and global switch (D44). */

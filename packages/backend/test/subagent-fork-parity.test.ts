@@ -47,6 +47,7 @@ it("keeps parent system, tools and completed messages in the fork request", asyn
 			undefined,
 		);
 		parent.setPermissionMode("full-access");
+		parent.setPlanMode(true);
 		await parent.setModel({ provider: "fork-test", id: faux.getModel().id }, registry.modelRuntime);
 		const session = (parent as unknown as { session: AgentSession }).session;
 		expect(session.getAllTools().map((tool) => tool.name)).toContain("fork_probe");

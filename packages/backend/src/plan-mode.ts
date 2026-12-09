@@ -1,336 +1,104 @@
-import { randomUUID } from "node:crypto";
-import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
+import { readFile } from "node:fs/promises";
+import type { InteractionResponse, PlanModeState } from "@argon/shared";
+import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-export interface ProposedPlan {
-	title: string;
-	content: string;
-	createdAt: number;
-}
+export const PLAN_MODE_ENTRY = "argon.plan_mode";
+export const PLAN_MODE_AVAILABLE_ENTRY = "argon.plan_mode_available";
 
-export interface PlanModeState {
-	active: boolean;
-	proposedPlan?: ProposedPlan;
+export function planInstructions(planPath: string): string {
+	return `<plan_mode>
+Plan Mode is on. The user wants a plan before any change is made.
+
+- The working tree and system are read-only for you. Edits, writes and mutating commands are blocked by the harness; do not try to work around this. The one writable file is the plan file: ${planPath}.
+- Explore first. Answer discoverable facts (where code lives, how it behaves, configs, signatures) yourself with read-only tools. For broad searches, run Explore or Plan subagents in parallel.
+- Ask only about preferences and tradeoffs that exploration cannot settle. Use the ask tool with 2-4 concrete options and a recommended default. If a question stays unanswered, take the default and record it as an assumption.
+- Write the plan into the plan file as you learn, and keep it current with edits rather than writing everything at the end.
+- The plan must be decision-complete: an engineer who has not seen this conversation can implement it without making design decisions. Keep it concise: summary, key changes (grouped by behavior, naming files only where needed), tests, assumptions.
+- When the plan is complete, call exit_plan_mode. Do not ask "should I proceed?" in prose; the approval happens through exit_plan_mode. If the user asks for changes, update the plan file and call exit_plan_mode again.
+- If the user asks you to implement while Plan Mode is on, treat it as a request to plan the implementation.
+</plan_mode>`;
 }
 
 export interface PlanModeHost {
-	promptCurrent(text: string): Promise<void>;
-	startFreshWithPlan(plan: ProposedPlan, note?: string): Promise<{ sessionId: string }>;
+	state(): PlanModeState | undefined;
+	isStreaming(): boolean;
+	setActive(active: boolean): void;
+	sync(inject?: boolean): void;
+	installSender(sender: (text: string) => void): void;
+	approve(
+		toolCallId: string,
+		plan: string,
+		planPath: string,
+		title: string | undefined,
+		signal?: AbortSignal,
+	): Promise<InteractionResponse>;
+	startFresh(plan: string, planPath: string, title?: string): Promise<void>;
 }
 
-export const PLAN_MODE_ENTRY = "argon.plan_mode";
-const NAMESPACE = "builtin:plan-mode";
-
-const MUTATING_TOOLS = new Set(["edit", "write", "apply_patch", "update_plan"]);
-
-const SIMPLE_READONLY_COMMANDS = new Set([
-	"ls",
-	"cat",
-	"head",
-	"tail",
-	"wc",
-	"pwd",
-	"rg",
-	"fd",
-	"which",
-	"tree",
-	"stat",
-	"file",
-	"basename",
-	"dirname",
-	"realpath",
-	"echo",
-	"grep",
-	"egrep",
-	"fgrep",
-	"sort",
-	"uniq",
-	"cut",
-	"nl",
-	"tr",
-	"diff",
-]);
-
-const SAFE_GIT_SUBCOMMANDS = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "grep", "describe"]);
-
-function hasUnquotedRedirectOrSubst(command: string): boolean {
-	let quote: "'" | '"' | null = null;
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i]!;
-		const prev = i > 0 ? command[i - 1] : "";
-		if (quote === "'") {
-			if (ch === "'") quote = null;
-			continue;
-		}
-		if (quote === '"') {
-			if (ch === '"' && prev !== "\\") quote = null;
-			else if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return true;
-			continue;
-		}
-		if (ch === "'" || ch === '"') {
-			quote = ch;
-			continue;
-		}
-		if (ch === "`" || ch === ">" || (ch === "$" && command[i + 1] === "(")) return true;
-	}
-	return false;
-}
-
-function splitShellSegments(command: string): string[] | null {
-	const segments: string[] = [];
-	let current = "";
-	let quote: "'" | '"' | null = null;
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i]!;
-		const prev = i > 0 ? command[i - 1] : "";
-		if (quote === "'") {
-			current += ch;
-			if (ch === "'") quote = null;
-			continue;
-		}
-		if (quote === '"') {
-			current += ch;
-			if (ch === '"' && prev !== "\\") quote = null;
-			continue;
-		}
-		if (ch === "'" || ch === '"') {
-			quote = ch;
-			current += ch;
-			continue;
-		}
-		if (ch === ";" || ch === "\n") {
-			if (current.trim()) segments.push(current.trim());
-			current = "";
-			continue;
-		}
-		if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
-			if (current.trim()) segments.push(current.trim());
-			current = "";
-			i++;
-			continue;
-		}
-		if (ch === "|") {
-			if (current.trim()) segments.push(current.trim());
-			current = "";
-			continue;
-		}
-		current += ch;
-	}
-	if (quote !== null) return null;
-	if (current.trim()) segments.push(current.trim());
-	return segments;
-}
-
-function isSegmentReadOnly(segment: string): boolean {
-	const tokens = segment.trim().split(/\s+/);
-	const cmd = tokens[0];
-	if (!cmd) return false;
-
-	if (SIMPLE_READONLY_COMMANDS.has(cmd)) return true;
-
-	if (cmd === "find") {
-		return !tokens.some((t) =>
-			["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"].includes(t),
-		);
-	}
-
-	if (cmd === "sed") {
-		return !tokens.some((t) => t === "-i" || t.startsWith("-i") || t === "--in-place");
-	}
-
-	if (cmd === "git") {
-		const sub = tokens.find((t, idx) => idx > 0 && !t.startsWith("-"));
-		if (!sub) return false;
-		if (SAFE_GIT_SUBCOMMANDS.has(sub)) return true;
-		if (sub === "branch") {
-			return !tokens.some((t) => ["-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"].includes(t));
-		}
-		if (sub === "tag") {
-			return !tokens.some((t) => ["-d", "-a", "-s", "-f", "--delete", "--annotate", "--sign", "--force"].includes(t));
-		}
-		return false;
-	}
-
-	return false;
-}
-
-export function isReadOnlyPlanCommand(command: string): boolean {
-	const trimmed = command.trim();
-	if (!trimmed) return false;
-	if (hasUnquotedRedirectOrSubst(trimmed)) return false;
-	const segments = splitShellSegments(trimmed);
-	if (!segments || segments.length === 0) return false;
-	return segments.every(isSegmentReadOnly);
-}
-
-function readPlanModeFromSession(ctx: Pick<ExtensionContext, "sessionManager">): boolean {
-	const entries = ctx.sessionManager.getBranch?.() ?? ctx.sessionManager.getEntries();
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const entry = entries[i];
-		if (entry?.type !== "custom" || entry.customType !== PLAN_MODE_ENTRY) continue;
-		const data = entry.data as { active?: unknown } | null | undefined;
-		if (typeof data?.active === "boolean") return data.active;
-	}
-	return false;
-}
-
-export function buildImplementationPrompt(plan: ProposedPlan, note?: string): string {
-	const parts = [
-		`Implement the following approved plan: "${plan.title}"`,
-		"",
-		plan.content,
-		"",
-		"Proceed with implementation. Keep changes focused and verify them with the relevant checks.",
-	];
-	if (note?.trim()) {
-		parts.push("", `Additional user instructions: ${note.trim()}`);
-	}
-	return parts.join("\n");
-}
-
-export function createPlanModeExtension(host: () => PlanModeHost): InlineExtension {
+export function createPlanModeExtension(host: () => PlanModeHost, fork: boolean): InlineExtension {
 	return {
-		name: "plan-mode",
+		name: "argon-plan-mode",
 		builtin: true,
-		replaceable: true,
+		replaceable: false,
 		factory(pi) {
-			let state: PlanModeState = { active: false };
-
-			const publish = (next: PlanModeState) => {
-				state = next;
-				pi.events.emit("argon:ui:state", {
-					namespace: NAMESPACE,
-					state: next.active || next.proposedPlan ? next : undefined,
+			if (!fork) {
+				pi.on("session_start", () => {
+					host().installSender((text) =>
+						pi.sendMessage(
+							{ customType: "argon.plan_mode.instructions", content: text, display: false },
+							{ deliverAs: host().isStreaming() ? "steer" : "nextTurn" },
+						),
+					);
+					host().sync();
 				});
-			};
-
-			const setActive = (active: boolean) => {
-				pi.appendEntry(PLAN_MODE_ENTRY, { active });
-				publish({ active, ...(active && state.proposedPlan ? { proposedPlan: state.proposedPlan } : {}) });
-			};
-
-			const syncFromSession = (ctx: ExtensionContext) => {
-				publish({ active: readPlanModeFromSession(ctx) });
-			};
-
-			pi.on("session_start", (_event, ctx) => syncFromSession(ctx));
-			pi.on("session_tree", (_event, ctx) => syncFromSession(ctx));
-
-			pi.events.on("argon:ui:hello", () => {
-				pi.events.emit("argon:ui:state", {
-					namespace: NAMESPACE,
-					state: state.active || state.proposedPlan ? state : undefined,
+				pi.on("session_tree", () => host().sync(true));
+				pi.registerCommand("plan", {
+					description: "Toggle read-only Plan Mode",
+					handler: async () => host().setActive(!host().state()?.active),
 				});
-			});
-
-			pi.registerCommand("plan", {
-				description: "Toggle read-only Plan Mode",
-				handler: async (_args, ctx) => {
-					const next = !state.active;
-					setActive(next);
-					ctx.ui.notify(next ? "Plan Mode enabled (read-only)" : "Plan Mode disabled", "info");
-				},
-			});
-
-			pi.events.emit("argon:ui:serve", {
-				namespace: NAMESPACE,
-				async handle(method: string, params: unknown) {
-					if (method === "setActive") {
-						const active = Boolean((params as { active?: unknown } | undefined)?.active);
-						setActive(active);
-						return { active };
-					}
-					if (method === "dismissPlan") {
-						publish({ active: state.active });
-						return { ok: true };
-					}
-					if (method === "approve") {
-						const p = (params ?? {}) as { mode?: unknown; note?: unknown };
-						const mode = p.mode === "clear" ? "clear" : "current";
-						const note = typeof p.note === "string" ? p.note : undefined;
-						const plan = state.proposedPlan;
-						if (!plan) throw new Error("No proposed plan to approve");
-						setActive(false);
-						const promptText = buildImplementationPrompt(plan, note);
-						if (mode === "clear") {
-							return await host().startFreshWithPlan(plan, note);
-						}
-						await host().promptCurrent(promptText);
-						return { ok: true };
-					}
-					throw new Error(`Unknown method: ${method}`);
-				},
-			});
-
-			pi.on("before_agent_start", (event) => {
-				if (!state.active) return;
-				const instructions = [
-					"## Plan Mode (Read-Only)",
-					"You are currently in **Plan Mode**. Do NOT modify files, run mutating shell commands, or call `update_plan`.",
-					"1. Explore the codebase using read-only tools (`read`, `grep`, `find`, `ls`, or read-only inspection commands).",
-					"2. Use `ask` to clarify ambiguous requirements or architectural tradeoffs with the user before finalizing.",
-					"3. Once your plan is decision-complete, call `propose_plan` with a clear title and detailed Markdown implementation plan, then wait for the user's approval.",
-				].join("\n");
-				if (event.systemPromptOptions.forceSystemPrompt !== undefined) {
-					return {
-						systemPrompt: `${event.systemPrompt}\n\n${instructions}`,
-					};
-				}
-				event.systemPromptOptions.sections.plan_mode = instructions;
-			});
-
-			pi.on("tool_call", (event) => {
-				if (!state.active) return;
-				if (MUTATING_TOOLS.has(event.toolName)) {
-					return {
-						block: true,
-						reason: `Blocked by Plan Mode: "${event.toolName}" is disabled in read-only Plan Mode. Use read-only tools and propose_plan instead.`,
-					};
-				}
-				if (event.toolName === "bash") {
-					const input = event.input as { command?: unknown } | undefined;
-					const command = typeof input?.command === "string" ? input.command : "";
-					if (!isReadOnlyPlanCommand(command)) {
+			}
+			pi.registerTool({
+				name: "exit_plan_mode",
+				label: "Exit Plan Mode",
+				description: "Submit the plan file for user approval before implementation.",
+				parameters: Type.Object({ title: Type.Optional(Type.String()) }, { additionalProperties: false }),
+				async execute(toolCallId, params, signal) {
+					if (fork) throw new Error("Subagents cannot exit Plan Mode.");
+					const state = host().state();
+					if (!state?.active) throw new Error("Not in Plan Mode.");
+					const plan = await readFile(state.planPath, "utf8").catch(() => "");
+					if (!plan.trim()) throw new Error(`Write a plan to ${state.planPath} before calling exit_plan_mode.`);
+					const response = await host().approve(toolCallId, plan, state.planPath, params.title, signal);
+					if ("plan" in response && response.plan === "implement") {
+						host().setActive(false);
 						return {
-							block: true,
-							reason:
-								"Blocked by Plan Mode: only strictly read-only inspection commands are allowed while in Plan Mode.",
+							content: [{ type: "text", text: "The user approved the plan. Plan Mode is off; implement it now." }],
+							details: {},
 						};
 					}
-				}
-			});
-
-			pi.registerTool({
-				name: "propose_plan",
-				label: "Propose Plan",
-				description:
-					"Submit a complete, decision-ready implementation plan for the user to review and approve before making any edits.",
-				promptSnippet: "Submit a structured implementation plan for user approval in Plan Mode",
-				parameters: Type.Object(
-					{
-						title: Type.String({ minLength: 1, maxLength: 200 }),
-						plan: Type.String({ minLength: 1, maxLength: 50_000 }),
-					},
-					{ additionalProperties: false },
-				),
-				async execute(_toolCallId, params) {
-					const proposedPlan: ProposedPlan = {
-						title: params.title.trim(),
-						content: params.plan.trim(),
-						createdAt: Date.now(),
-					};
-					if (!proposedPlan.title || !proposedPlan.content) {
-						throw new Error("Plan title and content must not be blank.");
+					if ("plan" in response && response.plan === "implement_fresh") {
+						host().setActive(false);
+						await host().startFresh(plan, state.planPath, params.title);
+						return {
+							content: [
+								{ type: "text", text: "Implementation will happen in a new session. Reply briefly here, then stop." },
+							],
+							details: {},
+						};
 					}
-					publish({ active: state.active, proposedPlan });
+					const feedback = "feedback" in response ? (response.feedback?.trim() ?? "") : "";
+					const request = feedback
+						? `The user wants changes: ${feedback}`
+						: "The user did not approve the plan yet and wants to keep planning.";
 					return {
 						content: [
 							{
 								type: "text",
-								text: `Plan "${proposedPlan.title}" has been presented to the user. Wait for the user to approve or request changes before making any edits.`,
+								text: `${request}\nStay in Plan Mode, update the plan file, then call exit_plan_mode again.`,
 							},
 						],
-						details: { id: randomUUID(), ...proposedPlan },
+						details: {},
 					};
 				},
 			});

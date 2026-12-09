@@ -157,6 +157,8 @@ interface AppState {
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
+	/** Plan Mode on/off for the active session ("planMode", decisions D50). */
+	setPlanMode(active: boolean): Promise<void>;
 	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
 }
@@ -1155,6 +1157,12 @@ export const useApp = create<AppState>((set, get) => ({
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
 		await client.request("sessions.setPermissionMode", { sessionId, mode }).catch((e) => toast.error(errorMessage(e)));
+	},
+
+	async setPlanMode(active) {
+		const sessionId = await activeLoadedSessionId();
+		if (!client || !sessionId) return;
+		await client.request("sessions.setPlanMode", { sessionId, active }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async mcpAction(server, action, exposure) {

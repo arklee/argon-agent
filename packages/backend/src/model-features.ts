@@ -29,7 +29,6 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		[
 			["subagents", "Subagents", "Agent"],
 			["todo", "Task tracking", "update_plan"],
-			["plan-mode", "Plan mode", "propose_plan"],
 			["ask", "Ask the user", "ask"],
 			["browser", "Browser", "browser"],
 		] as const

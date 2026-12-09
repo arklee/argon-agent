@@ -1716,6 +1716,12 @@ export const en = {
 				version: "App version",
 			},
 		},
+		planMode: {
+			title: "Plan Mode",
+			enable: "Plan Mode",
+			enableDescription:
+				"Lets you switch a conversation to read-only planning and approve the plan before changes are made. Applies to new conversations.",
+		},
 		presets: {
 			advancedPrompt: "Advanced: full system prompt replacement",
 			builtin: "Built-in presets",
@@ -2273,10 +2279,13 @@ export const en = {
 		label: "Plan",
 		enableTooltip: "Switch to read-only Plan Mode",
 		disableTooltip: "Exit Plan Mode",
-		proposedPlan: "Proposed Plan",
-		requestChanges: "Request changes",
-		approveCurrent: "Approve & Execute",
-		approveClear: "Clear Context & Execute",
+		proposedPlan: "Proposed plan",
+		openFile: "Open file",
+		keepPlanning: "Keep planning",
+		feedbackPlaceholder: "What should change? (optional)",
+		sendFeedback: "Send",
+		implement: "Implement",
+		implementFresh: "Implement in new conversation",
 	},
 	thinking: {
 		high: "High",

@@ -262,6 +262,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				: { ...state, thinkingLevel: event.level };
 		case "permission_mode_changed":
 			return { ...state, permissionMode: event.mode };
+		case "plan_mode_changed":
+			return { ...state, planMode: { ...event.planMode } };
 		case "project_trust_changed":
 			return { ...state, projectTrust: event.trust };
 		case "diagnostics_changed":
