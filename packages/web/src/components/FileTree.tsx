@@ -1,10 +1,26 @@
 import { type DirEntry, isValidFileName } from "@argon/shared";
-import { ChevronRight, FilePlus, Folder, FolderOpen, FolderPlus, Link2, ListCollapse, RotateCw } from "lucide-react";
+import {
+	ChevronRight,
+	Crosshair,
+	Eye,
+	EyeOff,
+	FilePlus,
+	Filter,
+	Folder,
+	FolderOpen,
+	FolderPlus,
+	Link2,
+	ListCollapse,
+	RotateCw,
+	Search,
+	X,
+} from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { VList } from "virtua";
+import { VList, type VListHandle } from "virtua";
 import { FileIcon } from "@/components/FileIcon";
+import { GlobalSearch, useCanGlobalSearch } from "@/components/GlobalSearch";
 import { Button } from "@/components/ui/button";
 import {
 	ContextMenu,
@@ -23,7 +39,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { addPathToComposer } from "@/lib/composer-insert";
-import { setDraggedPath } from "@/lib/file-drag";
+import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
 import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -57,6 +73,10 @@ export function FileTree({ cwd }: { cwd: string }) {
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.tree.includeIgnored"),
 	);
 	const expanded = useSidePanel((s) => cwdPanel(s, cwd).expanded);
+	const activeFileResolved = useSidePanel((s) => {
+		const panel = cwdPanel(s, cwd);
+		return panel.files.find((f) => f.key === panel.active)?.resolved;
+	});
 	const setExpanded = useSidePanel((s) => s.setExpanded);
 	const collapseAll = useSidePanel((s) => s.collapseAll);
 	const openFile = useSidePanel((s) => s.openFile);
@@ -76,14 +96,25 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const useTrash = useDesktop((s) => s.available && s.canTrash());
 	const [dirs, setDirs] = useState<Record<string, Dir>>({});
 	const [root, setRoot] = useState<string>();
-	const [clipboard, setClipboard] = useState<{ mode: "cut" | "copy"; path: string; name: string }>();
+	const [clipboard, setClipboard] = useState<{ mode: "cut" | "copy"; items: { path: string; name: string }[] }>();
 	const [modal, setModal] = useState<
 		| { kind: "newFile" | "newFolder"; dir: string }
 		| { kind: "rename"; entry: DirEntry }
-		| { kind: "delete"; entry: DirEntry }
+		| { kind: "delete"; entries: DirEntry[] }
 	>();
 	const [modalName, setModalName] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [focusedPath, setFocusedPath] = useState<string>();
+	const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+	const selectionAnchor = useRef<string | undefined>(undefined);
+	const [filterOpen, setFilterOpen] = useState(false);
+	const [filterQuery, setFilterQuery] = useState("");
+	const [hideIgnored, setHideIgnored] = useState(false);
+	const [dropTargetDir, setDropTargetDir] = useState<string>();
+	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+	const canGlobalSearch = useCanGlobalSearch();
+	const vlistRef = useRef<VListHandle>(null);
+	const modalInputRef = useRef<HTMLInputElement>(null);
 	const connected = useApp((s) => s.connection?.status === "connected");
 
 	const fetchDir = useCallback(
@@ -156,19 +187,84 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const rows = useMemo(() => {
 		const out: Row[] = [];
 		const open = new Set(expanded);
+		const needle = filterQuery.trim().toLowerCase();
 		const walk = (path: string, depth: number, prefix: string) => {
 			const dir = dirs[path];
 			const entries = dir && dir.status !== "error" ? (dir.entries ?? []) : [];
 			for (const entry of entries) {
+				if (hideIgnored && entry.ignored) continue;
 				const ref = prefix + entry.name;
 				const isOpen = entry.isDir && open.has(entry.path);
-				out.push({ entry, depth, ref, expanded: isOpen, dir: entry.isDir ? dirs[entry.path] : undefined });
+				const matches = !needle || entry.name.toLowerCase().includes(needle) || ref.toLowerCase().includes(needle);
+				if (matches || (isOpen && entry.isDir)) {
+					out.push({ entry, depth, ref, expanded: isOpen, dir: entry.isDir ? dirs[entry.path] : undefined });
+				}
 				if (isOpen) walk(entry.path, depth + 1, `${ref}/`);
 			}
 		};
 		if (root) walk(root, 0, "");
 		return out;
-	}, [dirs, expanded, root]);
+	}, [dirs, expanded, root, hideIgnored, filterQuery]);
+
+	const revealActiveFile = async () => {
+		if (!activeFileResolved || !root) return;
+		if (!under(activeFileResolved, root)) return;
+		const rel = activeFileResolved.slice(root.length).replace(/^[\\/]+/, "");
+		const parts = rel.split(/[\\/]/).filter(Boolean);
+		if (parts.length === 0) return;
+		let cur = root;
+		for (let i = 0; i < parts.length - 1; i++) {
+			cur = joinPath(cur, parts[i]!);
+			setExpanded(cwd, cur, true);
+			if (!dirs[cur]) await load(cur);
+		}
+		setFocusedPath(activeFileResolved);
+		requestAnimationFrame(() => {
+			const idx = rows.findIndex((r) => r.entry.path === activeFileResolved);
+			if (idx >= 0) vlistRef.current?.scrollToIndex(idx, { align: "center" });
+		});
+	};
+
+	const moveEntry = async (fromPath: string, toDir: string) => {
+		const name = basename(fromPath);
+		const to = joinPath(toDir, name);
+		if (fromPath === to || parentDir(fromPath) === toDir || under(toDir, fromPath)) return;
+		try {
+			const { path } = await getClient().request("fs.rename", {
+				from: fromPath,
+				to,
+				operationId: operationId(),
+			});
+			pathMoved(cwd, fromPath, path);
+			moveDrafts(cwd, fromPath, path);
+			setExpanded(cwd, toDir, true);
+			refresh();
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : String(error));
+		}
+	};
+
+	useEffect(() => {
+		if (modal?.kind !== "rename") return;
+		requestAnimationFrame(() => {
+			const input = modalInputRef.current;
+			if (!input) return;
+			input.focus();
+			if (!modal.entry.isDir) {
+				const dot = modal.entry.name.lastIndexOf(".");
+				if (dot > 0) input.setSelectionRange(0, dot);
+				else input.select();
+			} else {
+				input.select();
+			}
+		});
+	}, [modal]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset selection when cwd changes
+	useEffect(() => {
+		setSelectedPaths(new Set());
+		selectionAnchor.current = undefined;
+	}, [cwd]);
 
 	const rootDir = root ? dirs[root] : undefined;
 
@@ -212,30 +308,42 @@ export function FileTree({ cwd }: { cwd: string }) {
 		}
 	};
 
+	const actionTargets = (row?: Row): Row[] => {
+		if (row && selectedPaths.size > 1 && selectedPaths.has(row.entry.path)) {
+			const selected = rows.filter((r) => selectedPaths.has(r.entry.path));
+			return selected.filter((r) => !selected.some((other) => other !== r && under(r.entry.path, other.entry.path)));
+		}
+		if (!row && selectedPaths.size > 1) {
+			const selected = rows.filter((r) => selectedPaths.has(r.entry.path));
+			return selected.filter((r) => !selected.some((other) => other !== r && under(r.entry.path, other.entry.path)));
+		}
+		return row ? [row] : [];
+	};
+
 	const handlePaste = async (targetDir: string) => {
 		if (!clipboard) return;
 		try {
-			if (clipboard.mode === "cut") {
-				const dest = joinPath(targetDir, clipboard.name);
-				setClipboard(undefined);
-				if (dest === clipboard.path) return;
-				const { path } = await getClient().request("fs.rename", {
-					from: clipboard.path,
-					to: dest,
-					operationId: operationId(),
-				});
-				pathMoved(cwd, clipboard.path, path);
-				moveDrafts(cwd, clipboard.path, path);
-			} else {
-				// The backend picks the free name when it supports uniqueSuffix; the guess from the listing
-				// keeps older backends working.
-				await getClient().request("fs.copy", {
-					from: clipboard.path,
-					to: joinPath(targetDir, uniqueName(targetDir, clipboard.name)),
-					uniqueSuffix: ` ${t("files.copySuffix")}`,
-					operationId: operationId(),
-				});
+			for (const item of clipboard.items) {
+				if (clipboard.mode === "cut") {
+					const dest = joinPath(targetDir, item.name);
+					if (dest === item.path || under(targetDir, item.path)) continue;
+					const { path } = await getClient().request("fs.rename", {
+						from: item.path,
+						to: dest,
+						operationId: operationId(),
+					});
+					pathMoved(cwd, item.path, path);
+					moveDrafts(cwd, item.path, path);
+				} else {
+					await getClient().request("fs.copy", {
+						from: item.path,
+						to: joinPath(targetDir, uniqueName(targetDir, item.name)),
+						uniqueSuffix: ` ${t("files.copySuffix")}`,
+						operationId: operationId(),
+					});
+				}
 			}
+			if (clipboard.mode === "cut") setClipboard(undefined);
 			toast(t("files.pasted"));
 			refresh();
 		} catch (error) {
@@ -282,10 +390,17 @@ export function FileTree({ cwd }: { cwd: string }) {
 	};
 
 	const windowsPaths = cwd.includes("\\") && !cwd.includes("/");
+	const trimmedModalName = modalName.trim();
+	const isValidModalPath = (() => {
+		if (!trimmedModalName) return true;
+		if (modal?.kind === "newFile" || modal?.kind === "newFolder") {
+			const segments = trimmedModalName.split(/[\\/]/);
+			return segments.length > 0 && segments.every((seg) => isValidFileName(seg, windowsPaths));
+		}
+		return isValidFileName(trimmedModalName, windowsPaths);
+	})();
 	const nameError =
-		modal && modal.kind !== "delete" && modalName.trim() && !isValidFileName(modalName.trim(), windowsPaths)
-			? t("files.invalidName")
-			: undefined;
+		modal && modal.kind !== "delete" && trimmedModalName && !isValidModalPath ? t("files.invalidName") : undefined;
 
 	const submitModal = async () => {
 		if (!modal || busy || nameError) return;
@@ -319,10 +434,16 @@ export function FileTree({ cwd }: { cwd: string }) {
 				moveDrafts(cwd, modal.entry.path, path);
 				toast(t("files.renamed"));
 			} else if (modal.kind === "delete") {
-				if (useTrash) await trashLocalPath(modal.entry.path);
-				else await getClient().request("fs.delete", { path: modal.entry.path, operationId: operationId() });
-				pathRemoved(cwd, modal.entry.path);
-				if (clipboard && under(clipboard.path, modal.entry.path)) setClipboard(undefined);
+				for (const entry of modal.entries) {
+					if (useTrash) await trashLocalPath(entry.path);
+					else await getClient().request("fs.delete", { path: entry.path, operationId: operationId() });
+					pathRemoved(cwd, entry.path);
+					if (clipboard) {
+						const remaining = clipboard.items.filter((i) => !under(i.path, entry.path));
+						setClipboard(remaining.length ? { ...clipboard, items: remaining } : undefined);
+					}
+				}
+				setSelectedPaths(new Set());
 				toast(t(useTrash ? "files.trashed" : "files.deleted"));
 			}
 			setModal(undefined);
@@ -340,6 +461,61 @@ export function FileTree({ cwd }: { cwd: string }) {
 				<span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground" title={cwd}>
 					{basename(cwd)}
 				</span>
+				{selectedPaths.size > 1 && (
+					<button
+						type="button"
+						onClick={() => setSelectedPaths(new Set())}
+						className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/25"
+						title={t("common.cancel")}
+					>
+						{t("files.selectedCount", { count: selectedPaths.size })}
+					</button>
+				)}
+				{canGlobalSearch && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.searchInFiles")}
+						title={t("files.searchInFiles")}
+						onClick={() => setGlobalSearchOpen(true)}
+					>
+						<Search />
+					</Button>
+				)}
+				{activeFileResolved && root && under(activeFileResolved, root) && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						aria-label={t("files.revealActive")}
+						title={t("files.revealActive")}
+						onClick={() => void revealActiveFile()}
+					>
+						<Crosshair />
+					</Button>
+				)}
+				<Button
+					variant={filterOpen ? "secondary" : "ghost"}
+					size="icon-xs"
+					aria-label={t("files.toggleFilter")}
+					title={t("files.toggleFilter")}
+					onClick={() => {
+						setFilterOpen((v) => {
+							if (v) setFilterQuery("");
+							return !v;
+						});
+					}}
+				>
+					<Filter />
+				</Button>
+				<Button
+					variant={hideIgnored ? "secondary" : "ghost"}
+					size="icon-xs"
+					aria-label={t(hideIgnored ? "files.showIgnored" : "files.hideIgnored")}
+					title={t(hideIgnored ? "files.showIgnored" : "files.hideIgnored")}
+					onClick={() => setHideIgnored((v) => !v)}
+				>
+					{hideIgnored ? <EyeOff /> : <Eye />}
+				</Button>
 				<Button
 					variant="ghost"
 					size="icon-xs"
@@ -377,9 +553,139 @@ export function FileTree({ cwd }: { cwd: string }) {
 					<RotateCw />
 				</Button>
 			</div>
+			{filterOpen && (
+				<div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
+					<Input
+						autoFocus
+						value={filterQuery}
+						onChange={(e) => setFilterQuery(e.target.value)}
+						placeholder={t("files.filterPlaceholder")}
+						onKeyDown={(e) => {
+							if (e.key === "Escape") {
+								e.preventDefault();
+								setFilterQuery("");
+								setFilterOpen(false);
+							}
+						}}
+						className="h-6 min-w-0 flex-1 px-2 text-xs"
+					/>
+					{filterQuery && (
+						<Button variant="ghost" size="icon-xs" className="h-6 w-6" onClick={() => setFilterQuery("")}>
+							<X className="size-3.5" />
+						</Button>
+					)}
+				</div>
+			)}
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
-					<div className="flex min-h-0 flex-1 flex-col">
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: keyboard navigation and drop target for file tree */}
+					<div
+						className="flex min-h-0 flex-1 flex-col outline-none"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: tree container needs focus for keyboard navigation
+						tabIndex={0}
+						onKeyDown={(e) => {
+							if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+							const idx = focusedPath ? rows.findIndex((r) => r.entry.path === focusedPath) : -1;
+							const current = idx >= 0 ? rows[idx] : undefined;
+							const mod = e.metaKey || e.ctrlKey;
+							if (e.key === "ArrowDown") {
+								e.preventDefault();
+								const nextIdx = Math.min(rows.length - 1, idx + 1);
+								const next = rows[nextIdx];
+								if (next) {
+									setFocusedPath(next.entry.path);
+									vlistRef.current?.scrollToIndex(nextIdx, { align: "nearest" });
+								}
+							} else if (e.key === "ArrowUp") {
+								e.preventDefault();
+								const prevIdx = idx <= 0 ? 0 : idx - 1;
+								const prev = rows[prevIdx];
+								if (prev) {
+									setFocusedPath(prev.entry.path);
+									vlistRef.current?.scrollToIndex(prevIdx, { align: "nearest" });
+								}
+							} else if (e.key === "ArrowRight" && current?.entry.isDir) {
+								e.preventDefault();
+								if (!current.expanded) {
+									setExpanded(cwd, current.entry.path, true);
+									if (!current.dir) load(current.entry.path);
+								} else if (rows[idx + 1] && rows[idx + 1]!.depth > current.depth) {
+									setFocusedPath(rows[idx + 1]!.entry.path);
+								}
+							} else if (e.key === "ArrowLeft" && current) {
+								e.preventDefault();
+								if (current.entry.isDir && current.expanded) {
+									setExpanded(cwd, current.entry.path, false);
+								} else {
+									const p = parentDir(current.entry.path);
+									const pIdx = rows.findIndex((r) => r.entry.path === p);
+									if (pIdx >= 0) {
+										setFocusedPath(p);
+										vlistRef.current?.scrollToIndex(pIdx, { align: "nearest" });
+									}
+								}
+							} else if (e.key === "Enter" && current) {
+								e.preventDefault();
+								if (current.entry.isDir) {
+									setExpanded(cwd, current.entry.path, !current.expanded);
+									if (!current.expanded && !current.dir) load(current.entry.path);
+								} else {
+									openFile(cwd, { target: current.entry.path, cwd, literal: true });
+								}
+							} else if (e.key === "F2" && current) {
+								e.preventDefault();
+								setModalName(current.entry.name);
+								setModal({ kind: "rename", entry: current.entry });
+							} else if (e.key === "Escape" && selectedPaths.size > 0) {
+								e.preventDefault();
+								setSelectedPaths(new Set());
+							} else if ((e.key === "Delete" || e.key === "Backspace") && (selectedPaths.size > 1 || current)) {
+								e.preventDefault();
+								const targets = actionTargets(current);
+								if (targets.length > 0) setModal({ kind: "delete", entries: targets.map((r) => r.entry) });
+							} else if (mod && e.key.toLowerCase() === "c" && (selectedPaths.size > 1 || current)) {
+								e.preventDefault();
+								const targets = actionTargets(current);
+								if (targets.length > 0) {
+									setClipboard({
+										mode: "copy",
+										items: targets.map((r) => ({ path: r.entry.path, name: r.entry.name })),
+									});
+								}
+							} else if (mod && e.key.toLowerCase() === "x" && (selectedPaths.size > 1 || current)) {
+								e.preventDefault();
+								const targets = actionTargets(current);
+								if (targets.length > 0) {
+									setClipboard({
+										mode: "cut",
+										items: targets.map((r) => ({ path: r.entry.path, name: r.entry.name })),
+									});
+								}
+							} else if (mod && e.key.toLowerCase() === "v" && clipboard) {
+								e.preventDefault();
+								const targetDir = current?.entry.isDir
+									? current.entry.path
+									: current
+										? parentDir(current.entry.path)
+										: cwd;
+								void handlePaste(targetDir);
+							}
+						}}
+						onDragOver={(e) => {
+							if (hasDraggedPath(e.dataTransfer)) {
+								e.preventDefault();
+								e.dataTransfer.dropEffect = "move";
+							}
+						}}
+						onDrop={(e) => {
+							const dragged = readDraggedPath(e.dataTransfer);
+							setDropTargetDir(undefined);
+							if (dragged && root) {
+								e.preventDefault();
+								void moveEntry(dragged.path, root);
+							}
+						}}
+					>
 						{!rootDir || (rootDir.status === "loading" && !rootDir.entries) ? (
 							<p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("common.loading")}</p>
 						) : rootDir.status === "error" ? (
@@ -387,12 +693,75 @@ export function FileTree({ cwd }: { cwd: string }) {
 						) : rows.length === 0 ? (
 							<p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("files.emptyDir")}</p>
 						) : (
-							<VList className="flex-1 py-1 text-sm" role="tree" aria-label={t("files.tree")}>
+							<VList ref={vlistRef} className="flex-1 py-1 text-sm" role="tree" aria-label={t("files.tree")}>
 								{rows.map((row) => (
 									<TreeRow
 										key={row.entry.path}
 										row={row}
-										onActivate={() => {
+										active={row.entry.path === activeFileResolved}
+										selected={selectedPaths.has(row.entry.path)}
+										focused={row.entry.path === focusedPath}
+										dropTarget={dropTargetDir === row.entry.path}
+										onDragOverDir={(e) => {
+											if (!row.entry.isDir) return;
+											if (!hasDraggedPath(e.dataTransfer)) return;
+											e.preventDefault();
+											e.stopPropagation();
+											e.dataTransfer.dropEffect = "move";
+											setDropTargetDir(row.entry.path);
+										}}
+										onDragLeaveDir={() => {
+											if (dropTargetDir === row.entry.path) setDropTargetDir(undefined);
+										}}
+										onDropDir={(e) => {
+											if (!row.entry.isDir) return;
+											const dragged = readDraggedPath(e.dataTransfer);
+											setDropTargetDir(undefined);
+											if (!dragged || dragged.path === row.entry.path || under(row.entry.path, dragged.path)) return;
+											e.preventDefault();
+											e.stopPropagation();
+											if (selectedPaths.size > 1 && selectedPaths.has(dragged.path)) {
+												const targets = actionTargets();
+												void (async () => {
+													for (const tRow of targets) {
+														if (tRow.entry.path !== row.entry.path && !under(row.entry.path, tRow.entry.path)) {
+															await moveEntry(tRow.entry.path, row.entry.path);
+														}
+													}
+													setSelectedPaths(new Set());
+												})();
+											} else {
+												void moveEntry(dragged.path, row.entry.path);
+											}
+										}}
+										onActivate={(e) => {
+											setFocusedPath(row.entry.path);
+											if (e.metaKey || e.ctrlKey) {
+												e.preventDefault();
+												setSelectedPaths((prev) => {
+													const next = new Set(prev);
+													if (next.has(row.entry.path)) next.delete(row.entry.path);
+													else next.add(row.entry.path);
+													return next;
+												});
+												selectionAnchor.current = row.entry.path;
+												return;
+											}
+											if (e.shiftKey) {
+												e.preventDefault();
+												const anchor = selectionAnchor.current ?? focusedPath ?? row.entry.path;
+												const aIdx = rows.findIndex((r) => r.entry.path === anchor);
+												const bIdx = rows.findIndex((r) => r.entry.path === row.entry.path);
+												if (aIdx >= 0 && bIdx >= 0) {
+													const [start, end] = aIdx <= bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+													setSelectedPaths(new Set(rows.slice(start, end + 1).map((r) => r.entry.path)));
+												} else {
+													setSelectedPaths(new Set([row.entry.path]));
+												}
+												return;
+											}
+											setSelectedPaths(new Set());
+											selectionAnchor.current = row.entry.path;
 											if (row.entry.isDir) {
 												setExpanded(cwd, row.entry.path, !row.expanded);
 												if (!row.expanded && !row.dir) load(row.entry.path);
@@ -430,12 +799,24 @@ export function FileTree({ cwd }: { cwd: string }) {
 												)}
 												<ContextMenuSeparator />
 												<ContextMenuItem
-													onSelect={() => setClipboard({ mode: "cut", path: row.entry.path, name: row.entry.name })}
+													onSelect={() => {
+														const targets = actionTargets(row);
+														setClipboard({
+															mode: "cut",
+															items: targets.map((r) => ({ path: r.entry.path, name: r.entry.name })),
+														});
+													}}
 												>
 													{t("files.cut")}
 												</ContextMenuItem>
 												<ContextMenuItem
-													onSelect={() => setClipboard({ mode: "copy", path: row.entry.path, name: row.entry.name })}
+													onSelect={() => {
+														const targets = actionTargets(row);
+														setClipboard({
+															mode: "copy",
+															items: targets.map((r) => ({ path: r.entry.path, name: r.entry.name })),
+														});
+													}}
 												>
 													{t("files.copy")}
 												</ContextMenuItem>
@@ -444,7 +825,10 @@ export function FileTree({ cwd }: { cwd: string }) {
 												</ContextMenuItem>
 												<ContextMenuItem
 													variant="destructive"
-													onSelect={() => setModal({ kind: "delete", entry: row.entry })}
+													onSelect={() => {
+														const targets = actionTargets(row);
+														setModal({ kind: "delete", entries: targets.map((r) => r.entry) });
+													}}
 												>
 													{t("files.delete")}
 												</ContextMenuItem>
@@ -456,7 +840,13 @@ export function FileTree({ cwd }: { cwd: string }) {
 													{t("files.copyRelativePath")}
 												</ContextMenuItem>
 												<ContextMenuSeparator />
-												<ContextMenuItem onSelect={() => addToChat(row)}>{t("files.addToChat")}</ContextMenuItem>
+												<ContextMenuItem
+													onSelect={() => {
+														for (const r of actionTargets(row)) addToChat(r);
+													}}
+												>
+													{t("files.addToChat")}
+												</ContextMenuItem>
 												{terminalStartDir && (
 													<ContextMenuItem
 														onSelect={() =>
@@ -516,17 +906,30 @@ export function FileTree({ cwd }: { cwd: string }) {
 									: modal?.kind === "rename"
 										? t("files.rename")
 										: modal?.kind === "delete"
-											? t(useTrash ? "files.trashConfirmTitle" : "files.deleteConfirmTitle", { name: modal.entry.name })
+											? modal.entries.length > 1
+												? t(useTrash ? "files.trashMultiTitle" : "files.deleteMultiTitle", {
+														count: modal.entries.length,
+													})
+												: t(useTrash ? "files.trashConfirmTitle" : "files.deleteConfirmTitle", {
+														name: modal.entries[0]?.name ?? "",
+													})
 											: ""}
 						</DialogTitle>
 						{modal?.kind === "delete" && (
 							<DialogDescription>
-								{t(useTrash ? "files.trashConfirmDesc" : "files.deleteConfirmDesc", { name: modal.entry.name })}
+								{modal.entries.length > 1
+									? t(useTrash ? "files.trashMultiDesc" : "files.deleteMultiDesc", {
+											count: modal.entries.length,
+										})
+									: t(useTrash ? "files.trashConfirmDesc" : "files.deleteConfirmDesc", {
+											name: modal.entries[0]?.name ?? "",
+										})}
 							</DialogDescription>
 						)}
 					</DialogHeader>
 					{modal && modal.kind !== "delete" && (
 						<Input
+							ref={modalInputRef}
 							autoFocus
 							value={modalName}
 							onChange={(e) => setModalName(e.target.value)}
@@ -559,11 +962,34 @@ export function FileTree({ cwd }: { cwd: string }) {
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+			{canGlobalSearch && <GlobalSearch cwd={cwd} open={globalSearchOpen} onOpenChange={setGlobalSearchOpen} />}
 		</div>
 	);
 }
 
-function TreeRow({ row, onActivate, menu }: { row: Row; onActivate: () => void; menu: ReactNode }) {
+function TreeRow({
+	row,
+	active,
+	selected,
+	focused,
+	dropTarget,
+	onDragOverDir,
+	onDragLeaveDir,
+	onDropDir,
+	onActivate,
+	menu,
+}: {
+	row: Row;
+	active: boolean;
+	selected: boolean;
+	focused: boolean;
+	dropTarget: boolean;
+	onDragOverDir: (e: React.DragEvent) => void;
+	onDragLeaveDir: () => void;
+	onDropDir: (e: React.DragEvent) => void;
+	onActivate: (e: React.MouseEvent) => void;
+	menu: ReactNode;
+}) {
 	const { t } = useTranslation();
 	const { entry, depth, expanded, dir } = row;
 	const DirIcon = expanded ? FolderOpen : Folder;
@@ -575,13 +1001,23 @@ function TreeRow({ row, onActivate, menu }: { row: Row; onActivate: () => void; 
 						type="button"
 						role="treeitem"
 						aria-expanded={entry.isDir ? expanded : undefined}
+						aria-selected={active || selected || focused}
 						title={row.ref}
 						draggable
 						onDragStart={(e) =>
 							setDraggedPath(e.dataTransfer, { path: entry.path, ref: row.ref, name: entry.name, isDir: entry.isDir })
 						}
+						onDragOver={onDragOverDir}
+						onDragLeave={onDragLeaveDir}
+						onDrop={onDropDir}
 						onClick={onActivate}
-						className="flex h-6 w-full items-center gap-1 pr-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none data-[state=open]:bg-muted"
+						className={cn(
+							"flex h-6 w-full items-center gap-1 pr-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none data-[state=open]:bg-muted",
+							active && "bg-accent font-medium text-accent-foreground",
+							selected && !active && "bg-primary/15 text-foreground",
+							focused && !active && !selected && "bg-muted/80",
+							dropTarget && "ring-1 ring-primary ring-inset bg-primary/10",
+						)}
 						style={{ paddingLeft: `${0.5 + depth * 0.875}rem` }}
 					>
 						<ChevronRight

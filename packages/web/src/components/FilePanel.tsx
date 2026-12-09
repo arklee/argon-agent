@@ -273,12 +273,64 @@ function FileWorkspace({
 								</ContextMenuTrigger>
 								<ContextMenuContent>
 									<ContextMenuItem onSelect={() => requestClose(x)}>{t("files.close")}</ContextMenuItem>
+									<ContextMenuItem
+										disabled={files.length <= 1}
+										onSelect={() => {
+											for (const other of files) {
+												if (other.key !== x.key) requestClose(other);
+											}
+										}}
+									>
+										{t("files.closeOthers")}
+									</ContextMenuItem>
+									<ContextMenuItem
+										disabled={files.at(-1)?.key === x.key}
+										onSelect={() => {
+											const idx = files.findIndex((f) => f.key === x.key);
+											if (idx >= 0) {
+												for (const right of files.slice(idx + 1)) requestClose(right);
+											}
+										}}
+									>
+										{t("files.closeRight")}
+									</ContextMenuItem>
+									<ContextMenuItem
+										onSelect={() => {
+											for (const f of files) {
+												if (!f.resolved || !dirty.has(f.resolved)) closeFile(cwd, f.key);
+											}
+										}}
+									>
+										{t("files.closeSaved")}
+									</ContextMenuItem>
+									<ContextMenuItem
+										onSelect={() => {
+											for (const f of files) requestClose(f);
+										}}
+									>
+										{t("files.closeAll")}
+									</ContextMenuItem>
 									<FilePathMenuItems target={x.resolved ?? x.target} cwd={x.cwd ?? cwd} />
 								</ContextMenuContent>
 							</ContextMenu>
 						);
 					})}
 				</div>
+				{dirty.size > 1 && (
+					<div className="flex shrink-0 items-center border-l px-1.5">
+						<Button
+							variant="ghost"
+							size="xs"
+							className="h-6 gap-1 px-2 text-xs"
+							onClick={() => {
+								for (const path of dirty) void saveDraft(draftKey(cwd, path));
+							}}
+						>
+							<Save className="size-3.5" />
+							{t("files.saveAll")}
+						</Button>
+					</div>
+				)}
 				{expanded && (
 					<div className="flex shrink-0 items-center border-l px-1.5">
 						<Button

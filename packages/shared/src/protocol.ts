@@ -99,10 +99,12 @@ export type Capability =
 	| "fs.manage"
 	| "fs.write"
 	| "fs.findFiles"
+	| "fs.search"
 	| "git"
 	| "git.commitDiff"
 	| "terminal"
 	| "terminal.startDir"
+	| "terminal.rename"
 	| "interaction.tui"
 	| "ui.extensions"
 	| "ui.extensions.client"
@@ -1879,6 +1881,8 @@ export interface ImageData {
 	data: string;
 }
 
+export type SearchMatch = { path: string; line: number; column: number; text: string };
+
 /** One fs.findFiles result (decisions D43). */
 export interface FoundFile {
 	/** Absolute path on the backend machine. */
@@ -2328,6 +2332,8 @@ export interface Methods {
 	};
 	/** Kill the shell (if running) and forget the terminal and its history. Closing an unknown id is a no-op. */
 	"terminal.close": { params: { terminalId: string }; result: Record<string, never> };
+	/** Rename a terminal tab (capability "terminal.rename"). */
+	"terminal.rename": { params: { terminalId: string; title: string }; result: TerminalInfo };
 	/**
 	 * Read a file for the in-app viewer. `target` is a path as a model or tool wrote it: absolute,
 	 * relative to `cwd`, `~/…` or `file://…`, possibly wrapped in quotes / backticks / brackets, with an
@@ -2351,6 +2357,11 @@ export interface Methods {
 	"fs.findFiles": {
 		params: { root: string; query: string; limit?: number };
 		result: { files: FoundFile[]; truncated?: boolean };
+	};
+	/** Full-text search across files under `root` (capability "fs.search"). */
+	"fs.search": {
+		params: { root: string; query: string; caseSensitive?: boolean; regex?: boolean; limit?: number };
+		result: { matches: SearchMatch[]; truncated: boolean };
 	};
 	"fs.readFile": {
 		params: { target: string; cwd?: string; literal?: boolean; ifChanged?: { size: number; modifiedAt: number } };

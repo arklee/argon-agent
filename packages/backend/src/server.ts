@@ -40,6 +40,7 @@ import {
 	writeTextFile,
 } from "./fs-api.ts";
 import { FsOperations } from "./fs-operations.ts";
+import { searchFiles } from "./fs-search.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
 
@@ -80,6 +81,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"environment.info": "free",
 	"fs.listDir": "free",
 	"fs.findFiles": "free",
+	"fs.search": "free",
 	"fs.writeFile": "free",
 	"fs.createFile": "free",
 	"fs.createDir": "free",
@@ -126,6 +128,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"terminal.write": "free",
 	"terminal.resize": "free",
 	"terminal.close": "free",
+	"terminal.rename": "free",
 	"fs.readFile": "free",
 	"sessions.editMessage": "exclusive",
 	"sessions.continue": "exclusive",
@@ -408,6 +411,7 @@ export function createHandlers(
 			terminal().close(p.terminalId);
 			return empty;
 		},
+		"terminal.rename": async (p) => terminal().rename(p.terminalId, p.title),
 		"environment.info": async () => config.environment,
 		"tools.status": async () => ({ status: await registry.searchTools.status() }),
 		"tools.install": async (params) => ({ status: await registry.searchTools.install(params) }),
@@ -415,6 +419,7 @@ export function createHandlers(
 			status: await registry.searchTools.upload(params.tool, params.name, params.data),
 		}),
 		"fs.findFiles": async (params) => fileFinder.find(params.root, params.query, params.limit),
+		"fs.search": async (params) => searchFiles(config.agentDir, params),
 		"fs.listDir": async (params) =>
 			listDir(
 				params.path,
@@ -928,6 +933,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"ui.extensions.global",
 						"fs.listDir.includeHidden",
 						"fs.findFiles",
+						"fs.search",
 						"fs.tree.includeIgnored",
 						"fs.manage",
 						"fs.write",
@@ -945,7 +951,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"sessions.trace",
 						"resources.manage",
 						...optionalCapabilities,
-						...(terminals.available ? ["terminal", "terminal.startDir"] : []),
+						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),
 					],
 				});
 				return;

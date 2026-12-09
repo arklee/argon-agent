@@ -226,3 +226,10 @@ export function moveDrafts(cwd: string, from: string, to: string): void {
 		useEditorDrafts.setState((s) => ({ drafts: { ...s.drafts, [next]: { ...draft, path: moved } } }));
 	}
 }
+
+if (typeof window !== "undefined") {
+	window.addEventListener("beforeunload", (e) => {
+		const hasDirty = Object.values(useEditorDrafts.getState().drafts).some((d) => d.dirty);
+		if (hasDirty) e.preventDefault();
+	});
+}

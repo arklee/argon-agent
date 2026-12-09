@@ -296,3 +296,22 @@ it("does not resurrect history when closed during an asynchronous save", async (
 	await done;
 	expect(readdirSync(join(home, "terminals"))).toEqual([]);
 });
+
+it("renames a terminal, trims long titles, and emits terminals_changed", () => {
+	const { manager, home } = setup();
+	const events: string[] = [];
+	manager.onGlobalEvent((event) => {
+		if (event.type === "terminals_changed") events.push(event.cwd);
+	});
+	const { terminalId } = manager.create(home, 80, 24);
+	events.length = 0;
+
+	const renamed = manager.rename(terminalId, "  dev server  ");
+	expect(renamed.title).toBe("dev server");
+	expect(manager.list(home)[0]?.title).toBe("dev server");
+	expect(events).toEqual([home]);
+
+	const longTitle = "x".repeat(120);
+	expect(manager.rename(terminalId, longTitle).title).toHaveLength(80);
+	expect(() => manager.rename("missing-id", "nope")).toThrow(/Unknown terminal/);
+});

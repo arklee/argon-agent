@@ -1,12 +1,22 @@
 import type { TerminalInfo } from "@argon/shared";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { MessageSquarePlus, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, MessageSquarePlus, Plus, RotateCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+	ContextMenu,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Input } from "@/components/ui/input";
 import { insertIntoComposer } from "@/lib/composer-insert";
 import { getActiveScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -25,10 +35,17 @@ function errorText(error: unknown): string {
 export function TerminalTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const connected = useApp((s) => s.connection?.status === "connected");
+	const canRename = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("terminal.rename"),
+	);
 	const active = useSidePanel((s) => cwdPanel(s, cwd).terminal);
 	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
 	const [terminals, setTerminals] = useState<TerminalInfo[]>();
 	const [error, setError] = useState<string>();
+	const [editingId, setEditingId] = useState<string>();
+	const [editingTitle, setEditingTitle] = useState("");
+	const [oscTitles, setOscTitles] = useState<Record<string, string>>({});
+	const [searchOpenFor, setSearchOpenFor] = useState<string>();
 	const autoCreated = useRef(false);
 
 	const refresh = useCallback(async () => {
@@ -62,6 +79,19 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 		setTerminals((current) => current?.filter((x) => x.terminalId !== terminalId));
 	};
 
+	const commitRename = async (terminalId: string) => {
+		const next = editingTitle.trim();
+		setEditingId(undefined);
+		const current = terminals?.find((x) => x.terminalId === terminalId);
+		if (!current || next === current.title) return;
+		try {
+			const updated = await getClient().request("terminal.rename", { terminalId, title: next });
+			setTerminals((list) => list?.map((x) => (x.terminalId === terminalId ? updated : x)));
+		} catch (e) {
+			toast.error(errorText(e));
+		}
+	};
+
 	// First view of a cwd without terminals opens one, like an editor's terminal panel (the panel remounts
 	// this tab per cwd).
 	useEffect(() => {
@@ -85,7 +115,9 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 				<div className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]" role="tablist">
 					{terminals?.map((x, i) => {
 						const selected = x.terminalId === shown?.terminalId;
-						const title = x.title || t("terminal.untitled", { index: i + 1 });
+						const osc = oscTitles[x.terminalId];
+						const title = x.title || osc || t("terminal.untitled", { index: i + 1 });
+						const isEditing = editingId === x.terminalId;
 						return (
 							<div
 								key={x.terminalId}
@@ -95,19 +127,55 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 									x.status === "exited" && "italic",
 								)}
 							>
-								<button
-									type="button"
-									role="tab"
-									aria-selected={selected}
-									title={x.status === "exited" ? `${title} (${t("terminal.exited")})` : title}
-									onClick={() => setActiveTerminal(cwd, x.terminalId)}
-									onAuxClick={(e) => {
-										if (e.button === 1) void close(x.terminalId);
-									}}
-									className="h-full min-w-0 truncate pr-1 pl-3"
-								>
-									{title}
-								</button>
+								{isEditing ? (
+									<Input
+										autoFocus
+										value={editingTitle}
+										onChange={(e) => setEditingTitle(e.target.value)}
+										onBlur={() => void commitRename(x.terminalId)}
+										onKeyDown={(e) => {
+											if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+												e.preventDefault();
+												void commitRename(x.terminalId);
+											} else if (e.key === "Escape") {
+												e.preventDefault();
+												setEditingId(undefined);
+											}
+										}}
+										className="mx-1.5 h-6 w-28 px-1.5 text-xs"
+									/>
+								) : (
+									<button
+										type="button"
+										role="tab"
+										aria-selected={selected}
+										title={
+											x.status === "exited"
+												? `${title} (${t("terminal.exited")})`
+												: canRename
+													? `${title} (${t("terminal.renameHint")})`
+													: title
+										}
+										onClick={() => setActiveTerminal(cwd, x.terminalId)}
+										onDoubleClick={() => {
+											if (!canRename) return;
+											setEditingId(x.terminalId);
+											setEditingTitle(x.title || osc || "");
+										}}
+										onAuxClick={(e) => {
+											if (e.button === 1) void close(x.terminalId);
+										}}
+										className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
+									>
+										<span
+											className={cn(
+												"size-1.5 shrink-0 rounded-full",
+												x.status === "running" ? "bg-emerald-500" : "bg-muted-foreground/40",
+											)}
+										/>
+										<span className="truncate">{title}</span>
+									</button>
+								)}
 								<button
 									type="button"
 									aria-label={t("terminal.close", { title })}
@@ -124,6 +192,18 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 						);
 					})}
 				</div>
+				{shown && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						className="my-auto ml-1"
+						aria-label={t("terminal.search")}
+						title={t("terminal.search")}
+						onClick={() => setSearchOpenFor((cur) => (cur === shown.terminalId ? undefined : shown.terminalId))}
+					>
+						<Search />
+					</Button>
+				)}
 				<Button
 					variant="ghost"
 					size="icon-xs"
@@ -143,7 +223,21 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 				<p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("terminal.none")}</p>
 			) : (
 				// Every terminal stays mounted so switching keeps its screen; only the shown one is visible.
-				terminals.map((x) => <TerminalView key={x.terminalId} info={x} hidden={x.terminalId !== shown?.terminalId} />)
+				terminals.map((x) => (
+					<TerminalView
+						key={x.terminalId}
+						cwd={cwd}
+						info={x}
+						hidden={x.terminalId !== shown?.terminalId}
+						searchOpen={searchOpenFor === x.terminalId}
+						onOpenSearch={() => setSearchOpenFor(x.terminalId)}
+						onCloseSearch={() => setSearchOpenFor(undefined)}
+						onTitleChange={(title) =>
+							setOscTitles((prev) => (prev[x.terminalId] === title ? prev : { ...prev, [x.terminalId]: title }))
+						}
+						onRestart={() => void create()}
+					/>
+				))
 			)}
 		</div>
 	);
@@ -163,17 +257,47 @@ function readTheme() {
 	};
 }
 
+const FILE_LINK_RE =
+	/(?<![\w:/-])((?:\/|~\/|\.\.?\/)?(?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?)(?![\w/-])/g;
+
 /** One terminal's screen: an xterm.js view kept in step with the backend by `seq`. */
-function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean }) {
+function TerminalView({
+	cwd,
+	info,
+	hidden,
+	searchOpen,
+	onOpenSearch,
+	onCloseSearch,
+	onTitleChange,
+	onRestart,
+}: {
+	cwd: string;
+	info: TerminalInfo;
+	hidden: boolean;
+	searchOpen: boolean;
+	onOpenSearch: () => void;
+	onCloseSearch: () => void;
+	onTitleChange: (title: string) => void;
+	onRestart: () => void;
+}) {
 	const { t } = useTranslation();
 	const connected = useApp((s) => s.connection?.status === "connected");
 	const host = useRef<HTMLDivElement>(null);
 	const term = useRef<Terminal>(undefined);
 	const fit = useRef<FitAddon>(undefined);
+	const search = useRef<SearchAddon>(undefined);
+	const searchInput = useRef<HTMLInputElement>(null);
 	const [selection, setSelection] = useState("");
+	const [searchQuery, setSearchQuery] = useState("");
+	const [caseSensitive, setCaseSensitive] = useState(false);
+	const [useRegex, setUseRegex] = useState(false);
 	const running = info.status === "running";
 	const runningRef = useRef(running);
 	runningRef.current = running;
+	const onOpenSearchRef = useRef(onOpenSearch);
+	onOpenSearchRef.current = onOpenSearch;
+	const onTitleChangeRef = useRef(onTitleChange);
+	onTitleChangeRef.current = onTitleChange;
 
 	// Create the xterm instance once per terminal.
 	useEffect(() => {
@@ -188,10 +312,82 @@ function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean })
 			theme: readTheme(),
 		});
 		const fitAddon = new FitAddon();
+		const searchAddon = new SearchAddon();
+		const webLinksAddon = new WebLinksAddon();
 		instance.loadAddon(fitAddon);
+		instance.loadAddon(searchAddon);
+		instance.loadAddon(webLinksAddon);
 		instance.open(element);
 		term.current = instance;
 		fit.current = fitAddon;
+		search.current = searchAddon;
+
+		const linkProvider = instance.registerLinkProvider({
+			provideLinks(bufferLineNumber, callback) {
+				const line = instance.buffer.active.getLine(bufferLineNumber - 1)?.translateToString(true);
+				if (!line) {
+					callback(undefined);
+					return;
+				}
+				const links: {
+					range: { start: { x: number; y: number }; end: { x: number; y: number } };
+					text: string;
+					activate: () => void;
+				}[] = [];
+				FILE_LINK_RE.lastIndex = 0;
+				for (const match of line.matchAll(FILE_LINK_RE)) {
+					const text = match[1];
+					if (!text || match.index === undefined) continue;
+					const startX = match.index + 1;
+					const endX = startX + text.length - 1;
+					links.push({
+						range: {
+							start: { x: startX, y: bufferLineNumber },
+							end: { x: endX, y: bufferLineNumber },
+						},
+						text,
+						activate() {
+							useSidePanel.getState().openFile(cwd, { target: text, cwd });
+						},
+					});
+				}
+				callback(links.length ? links : undefined);
+			},
+		});
+
+		instance.attachCustomKeyEventHandler((e) => {
+			if (e.type !== "keydown") return true;
+			const mod = e.metaKey || e.ctrlKey;
+			if (!mod) return true;
+			const key = e.key.toLowerCase();
+			if (key === "k") {
+				instance.clear();
+				return false;
+			}
+			if (key === "f") {
+				onOpenSearchRef.current();
+				return false;
+			}
+			if (key === "c" && instance.hasSelection()) {
+				void navigator.clipboard.writeText(instance.getSelection());
+				return false;
+			}
+			if (key === "v" && (e.shiftKey || e.metaKey)) {
+				if (!runningRef.current) return false;
+				void navigator.clipboard.readText().then((text) => {
+					if (text)
+						void getClient()
+							.request("terminal.write", { terminalId: info.terminalId, data: text })
+							.catch(() => {});
+				});
+				return false;
+			}
+			return true;
+		});
+
+		const titleSub = instance.onTitleChange((title) => {
+			onTitleChangeRef.current(title.trim());
+		});
 		const input = instance.onData((data) => {
 			if (!runningRef.current) return;
 			void getClient()
@@ -211,12 +407,15 @@ function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean })
 		return () => {
 			input.dispose();
 			select.dispose();
+			titleSub.dispose();
+			linkProvider.dispose();
 			themeObserver.disconnect();
 			instance.dispose();
 			term.current = undefined;
 			fit.current = undefined;
+			search.current = undefined;
 		};
-	}, [info.terminalId]);
+	}, [cwd, info.terminalId]);
 
 	// Attach (again after every reconnect) and follow the output by seq.
 	useEffect(() => {
@@ -295,6 +494,20 @@ function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean })
 		};
 	}, [hidden, info.terminalId]);
 
+	useEffect(() => {
+		if (searchOpen && !hidden) {
+			requestAnimationFrame(() => searchInput.current?.focus());
+		}
+	}, [searchOpen, hidden]);
+
+	useEffect(() => {
+		if (!searchOpen || !searchQuery) {
+			search.current?.clearDecorations();
+			return;
+		}
+		search.current?.findNext(searchQuery, { caseSensitive, regex: useRegex, incremental: true });
+	}, [searchOpen, searchQuery, caseSensitive, useRegex]);
+
 	const sendSelection = () => {
 		const text = selection.replace(/\s+$/, "");
 		if (!text) return;
@@ -302,16 +515,140 @@ function TerminalView({ info, hidden }: { info: TerminalInfo; hidden: boolean })
 		term.current?.clearSelection();
 	};
 
+	const sendRecentOutput = () => {
+		const buf = term.current?.buffer.active;
+		if (!buf) return;
+		const lines: string[] = [];
+		for (let i = buf.length - 1; i >= 0 && lines.length < 50; i--) {
+			const text = buf.getLine(i)?.translateToString(true) ?? "";
+			if (lines.length === 0 && !text.trim()) continue;
+			lines.push(text);
+		}
+		const out = lines.reverse().join("\n").replace(/\s+$/, "");
+		if (out) insertIntoComposer(`\n\`\`\`text\n${out}\n\`\`\`\n`);
+	};
+
+	const pasteFromClipboard = () => {
+		if (!runningRef.current) return;
+		void navigator.clipboard.readText().then((text) => {
+			if (text)
+				void getClient()
+					.request("terminal.write", { terminalId: info.terminalId, data: text })
+					.catch(() => {});
+		});
+	};
+
 	return (
 		<div className={cn("relative flex min-h-0 flex-1 flex-col", hidden && "hidden")}>
 			{(info.status === "exited" || info.restored) && (
-				<div className="shrink-0 border-b px-3 py-1 text-xs text-muted-foreground">
-					{info.restored
-						? t("terminal.restored")
-						: t("terminal.exitedWith", { code: info.exitCode === undefined ? "?" : String(info.exitCode) })}
+				<div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-xs text-muted-foreground">
+					<span>
+						{info.restored
+							? t("terminal.restored")
+							: t("terminal.exitedWith", { code: info.exitCode === undefined ? "?" : String(info.exitCode) })}
+					</span>
+					<Button variant="ghost" size="xs" className="h-5 gap-1 px-1.5 text-xs" onClick={onRestart}>
+						<RotateCw className="size-3" />
+						{t("terminal.restart")}
+					</Button>
 				</div>
 			)}
-			<div ref={host} className="min-h-0 flex-1 overflow-hidden py-1 pl-2" />
+			{searchOpen && (
+				<div className="flex shrink-0 items-center gap-1 border-b bg-muted/40 px-2 py-1">
+					<Input
+						ref={searchInput}
+						value={searchQuery}
+						onChange={(e) => setSearchQuery(e.target.value)}
+						placeholder={t("terminal.searchPlaceholder")}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+								e.preventDefault();
+								if (e.shiftKey) search.current?.findPrevious(searchQuery, { caseSensitive, regex: useRegex });
+								else search.current?.findNext(searchQuery, { caseSensitive, regex: useRegex });
+							} else if (e.key === "Escape") {
+								e.preventDefault();
+								onCloseSearch();
+								term.current?.focus();
+							}
+						}}
+						className="h-6 min-w-0 flex-1 px-2 text-xs"
+					/>
+					<Button
+						variant={caseSensitive ? "secondary" : "ghost"}
+						size="icon-xs"
+						className="h-6 w-6 font-mono text-[11px]"
+						title={t("terminal.searchCase")}
+						aria-pressed={caseSensitive}
+						onClick={() => setCaseSensitive((v) => !v)}
+					>
+						Aa
+					</Button>
+					<Button
+						variant={useRegex ? "secondary" : "ghost"}
+						size="icon-xs"
+						className="h-6 w-6 font-mono text-[11px]"
+						title={t("terminal.searchRegex")}
+						aria-pressed={useRegex}
+						onClick={() => setUseRegex((v) => !v)}
+					>
+						.*
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						className="h-6 w-6"
+						title={t("terminal.searchPrev")}
+						onClick={() => search.current?.findPrevious(searchQuery, { caseSensitive, regex: useRegex })}
+					>
+						<ArrowUp className="size-3.5" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						className="h-6 w-6"
+						title={t("terminal.searchNext")}
+						onClick={() => search.current?.findNext(searchQuery, { caseSensitive, regex: useRegex })}
+					>
+						<ArrowDown className="size-3.5" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						className="h-6 w-6"
+						onClick={() => {
+							onCloseSearch();
+							term.current?.focus();
+						}}
+					>
+						<X className="size-3.5" />
+					</Button>
+				</div>
+			)}
+			<ContextMenu>
+				<ContextMenuTrigger asChild>
+					<div ref={host} className="min-h-0 flex-1 overflow-hidden py-1 pl-2" />
+				</ContextMenuTrigger>
+				<ContextMenuContent>
+					<ContextMenuItem
+						disabled={!selection}
+						onSelect={() => {
+							if (selection) void navigator.clipboard.writeText(selection);
+						}}
+					>
+						{t("terminal.copy")}
+					</ContextMenuItem>
+					<ContextMenuItem disabled={!running} onSelect={pasteFromClipboard}>
+						{t("terminal.paste")}
+					</ContextMenuItem>
+					<ContextMenuItem onSelect={() => term.current?.selectAll()}>{t("terminal.selectAll")}</ContextMenuItem>
+					<ContextMenuItem onSelect={() => term.current?.clear()}>{t("terminal.clear")}</ContextMenuItem>
+					<ContextMenuSeparator />
+					<ContextMenuItem disabled={!selection.trim()} onSelect={sendSelection}>
+						{t("terminal.sendSelection")}
+					</ContextMenuItem>
+					<ContextMenuItem onSelect={sendRecentOutput}>{t("terminal.sendRecentOutput")}</ContextMenuItem>
+				</ContextMenuContent>
+			</ContextMenu>
 			{selection.trim() && (
 				<Button
 					variant="secondary"

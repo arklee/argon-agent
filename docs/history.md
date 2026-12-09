@@ -275,6 +275,7 @@
 - [x] 文件 Git 历史：文件右键“查看 Git 历史”，`git.log { path }` 跟随重命名，每条提交带当时的路径，`git.commitDiff { path }` 在重命名提交里显示为重命名；绝对路径由 backend 经 realpath 换算；`git.repositories` 默认只找包含 cwd 的仓库，子目录扫描改为按需
 - [x] 文件树管理补强（2026-12-07，借鉴外部 PR #3）：只改大小写的重命名、跨卷移动（复制、确认源未变再删除）、拒绝把目录移入/复制进自身、先占位再 rename 防覆盖、目录复制先放临时目录；`uniqueSuffix` 由 backend 选副本名，`operationId` 让重试只执行一次，成功后广播 `fs_changed`；`isValidFileName` 前后端共用（含 Windows 保留名），拒绝改动 `.git` 内的路径；`fs.readFile { literal }`（文件树打开时不解析 `:行号`）；`DirEntry.isSymlink` 标记；右键“添加到对话”和“在终端中打开”（`terminal.create { startDir }`，能力 `terminal.startDir`）
 - [x] Quick Open（2026-12-08，Cmd/Ctrl+P，D43）：新增 `fs.findFiles`，backend 用 `rg --files` 枚举文件，并按 VS Code fuzzyScorer 的规则打分；前端支持命中高亮、`:行号` 跳转，空查询时列出已打开的文件。
+- [x] 右侧栏终端与文件管理补强（2026-12-09）：终端接入 `@xterm/addon-search`（`Cmd/Ctrl+F`）、`@xterm/addon-web-links` 与 `file:line:col` 路径点击跳转、`terminal.rename` 能力与双击重命名、状态圆点/OSC 标题回退、已退出横幅一键重启、右键菜单与快捷键（`Cmd/Ctrl+K` 清屏、复制粘贴、发送最近 50 行输出）；文件树支持当前文件高亮与定位、键盘导航、树内拖拽移动、`createFile`/`createDir` 多级路径自动建父目录、重命名默认选中主干、过滤框与 gitignore 开关；新增 `fs.search`（`rg` 全文搜索）与 `GlobalSearch` 弹窗、文件 tab 右键菜单（关闭其他/右侧/已保存/全部）、「全部保存」及 `beforeunload` 未保存草稿拦截。
 
 ## Git 与 worktree
 

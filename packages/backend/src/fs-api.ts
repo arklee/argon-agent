@@ -325,6 +325,7 @@ function managedPath(path: string, target = false): string {
 export async function createFile(target: string): Promise<{ path: string }> {
 	const path = managedPath(target, true);
 	try {
+		await mkdir(dirname(path), { recursive: true });
 		const handle = await open(path, "wx");
 		await handle.close();
 		return { path };
@@ -335,6 +336,7 @@ export async function createFile(target: string): Promise<{ path: string }> {
 export async function createDir(target: string): Promise<{ path: string }> {
 	const path = managedPath(target, true);
 	try {
+		await mkdir(dirname(path), { recursive: true });
 		await mkdir(path);
 		return { path };
 	} catch (error) {

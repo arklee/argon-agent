@@ -262,6 +262,21 @@ export class TerminalManager {
 		});
 		this.changed(t.info.cwd);
 	}
+	rename(id: string, title: string): TerminalInfo {
+		this.requireAvailable();
+		const t = this.terminals.get(id);
+		if (!t) throw new RequestError("not_found", `Unknown terminal ${id}`);
+		const trimmed = title.trim().slice(0, 80);
+		if (trimmed !== t.info.title) {
+			t.info.title = trimmed;
+			t.saveTimer ??= setTimeout(() => {
+				t.saveTimer = undefined;
+				this.save(t);
+			}, 2000);
+			this.changed(t.info.cwd);
+		}
+		return { ...t.info };
+	}
 	private emit(t: Terminal, event: TerminalEvent): void {
 		for (const listener of t.listeners) {
 			try {
