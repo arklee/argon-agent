@@ -1,5 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { ToolNamespace } from "@earendil-works/pi-coding-agent";
+import type { ToolLoadout, ToolNamespace } from "@earendil-works/pi-coding-agent";
 
 const NON_IDENT = /[^A-Za-z0-9_$]/g;
 
@@ -70,16 +70,38 @@ function oneLine(text: string | undefined, max = 140): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+export interface ToolContract {
+	tool: AgentTool;
+	name: string;
+	ident: string;
+	description: string;
+	guidelines: string[];
+}
+
+export function normalizeGuidelines(guidelines: readonly string[] | undefined): string[] {
+	return [...new Set((guidelines ?? []).map((guideline) => guideline.trim()).filter(Boolean))];
+}
+
+export function collectToolContracts(loadout: ToolLoadout, tools: readonly AgentTool[]): ToolContract[] {
+	return tools.map((tool) => ({
+		tool,
+		name: tool.name,
+		ident: sanitizeJsIdentifier(tool.name),
+		description: tool.description.trim(),
+		guidelines: normalizeGuidelines(loadout.getPromptGuidelines(tool.name)),
+	}));
+}
+
 /**
  * Generate deterministic TypeScript SDK declarations for DeepSeek-style PTC mode.
  * Tools are grouped by namespace (e.g. MCP server) for readability and KV-cache stability.
  */
 export function formatToolSdkDeclarations(
-	tools: readonly AgentTool[],
+	tools: readonly ToolContract[],
 	getNamespace: (name: string) => ToolNamespace | undefined,
 ): string {
 	const sorted = [...tools].sort((a, b) => a.name.localeCompare(b.name));
-	const groups = new Map<string, { ns?: ToolNamespace; items: AgentTool[] }>();
+	const groups = new Map<string, { ns?: ToolNamespace; items: ToolContract[] }>();
 
 	for (const tool of sorted) {
 		const ns = getNamespace(tool.name);
@@ -99,11 +121,19 @@ export function formatToolSdkDeclarations(
 			lines.push(`  // Namespace: ${groupKey}${nsDesc ? ` — ${nsDesc}` : ""}`);
 		}
 		for (const tool of group.items) {
-			const ident = sanitizeJsIdentifier(tool.name);
-			const desc = oneLine(tool.description);
-			if (desc) lines.push(`  /** ${desc} */`);
-			const paramsTs = jsonSchemaToTs(tool.parameters, 1);
-			const returnTs = tool.outputSchema ? jsonSchemaToTs(tool.outputSchema, 1) : "unknown";
+			const ident = tool.ident;
+			if (tool.description || tool.guidelines.length) {
+				lines.push("  /**");
+				for (const line of tool.description ? tool.description.split("\n") : [])
+					lines.push(`   * ${line.replaceAll("*/", "* /")}`);
+				for (const guideline of tool.guidelines) {
+					for (const [index, line] of guideline.split("\n").entries())
+						lines.push(`   * ${index === 0 ? "- " : "  "}${line.replaceAll("*/", "* /")}`);
+				}
+				lines.push("   */");
+			}
+			const paramsTs = jsonSchemaToTs(tool.tool.parameters, 1);
+			const returnTs = tool.tool.outputSchema ? jsonSchemaToTs(tool.tool.outputSchema, 1) : "unknown";
 			lines.push(`  ${ident}(args: ${paramsTs}): Promise<${returnTs}>;`);
 		}
 	}
@@ -116,10 +146,10 @@ export function formatToolSdkDeclarations(
  * and each `mcp__<server>` namespace is collapsed into a single `tools.mcp__<server>(req?)` binding.
  */
 export function formatCodexToolSummary(
-	tools: readonly AgentTool[],
+	tools: readonly ToolContract[],
 	getNamespace: (name: string) => ToolNamespace | undefined,
 ): string {
-	const regular: AgentTool[] = [];
+	const regular: ToolContract[] = [];
 	const mcpServers = new Map<string, { description?: string; count: number }>();
 
 	for (const tool of [...tools].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -143,7 +173,7 @@ export function formatCodexToolSummary(
 		const ident = sanitizeJsIdentifier(tool.name);
 		const desc = oneLine(tool.description, 100);
 		if (desc) lines.push(`  /** ${desc} */`);
-		lines.push(`  ${ident}(args: ${jsonSchemaToTs(tool.parameters, 1)}): Promise<unknown>;`);
+		lines.push(`  ${ident}(args: ${jsonSchemaToTs(tool.tool.parameters, 1)}): Promise<unknown>;`);
 	}
 	for (const [server, info] of mcpServers) {
 		const ident = sanitizeJsIdentifier(server);
@@ -154,5 +184,9 @@ export function formatCodexToolSummary(
 		lines.push(`  ${ident}(req?: { tool?: string; args?: Record<string, unknown> }): Promise<unknown>;`);
 	}
 	lines.push("};", "```");
+	const guidelines = regular.flatMap((tool) =>
+		tool.guidelines.map((guideline) => `- tools.${tool.ident}: ${guideline.replace(/\s*\n\s*/g, " ")}`),
+	);
+	if (guidelines.length) lines.push("", "Tool guidelines:", ...guidelines);
 	return lines.join("\n");
 }

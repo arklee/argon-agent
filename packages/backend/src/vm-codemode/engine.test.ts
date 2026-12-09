@@ -13,6 +13,39 @@ describe("VmEngine", () => {
 		await Promise.all(engines.splice(0).map((e) => e.dispose()));
 	});
 
+	it("exposes full tool metadata and guidelines in ALL_TOOLS", async () => {
+		const engine = createEngine();
+		const result = await engine.run({
+			code: "text(JSON.stringify(ALL_TOOLS))",
+			stateMode: "scoped-repl",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "Error",
+			tools: [
+				{
+					name: "read",
+					exposed: "read",
+					description: "Full description\nSecond line",
+					guidelines: ["First", "Second"],
+				},
+				{ name: "other", exposed: "other", description: "Other" },
+			],
+			callTool: async () => ({ value: null }),
+		});
+		expect(result.status).toBe("completed");
+		if (result.status === "completed")
+			expect(result.output).toEqual([
+				{
+					type: "text",
+					text: JSON.stringify([
+						{ name: "read", description: "Full description\nSecond line", guidelines: ["First", "Second"] },
+						{ name: "other", description: "Other", guidelines: [] },
+					]),
+				},
+			]);
+	});
+
 	it("persists scoped-repl bindings, allows re-declaration, and resets cleanly", async () => {
 		const engine = createEngine();
 		const r1 = await engine.run({

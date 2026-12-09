@@ -239,8 +239,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
       tools = Object.freeze(table);
       metadata = Object.freeze(
         defs
-          .filter((d) => d.description !== undefined)
-          .map((d) => Object.freeze({ name: d.exposed, description: d.description }))
+          .map((d) => Object.freeze({ name: d.exposed, description: d.description ?? "", guidelines: Object.freeze(d.guidelines ?? []) }))
       );
     },
     settle(id, valueJson, inspectText, errorMsg, toolName) {

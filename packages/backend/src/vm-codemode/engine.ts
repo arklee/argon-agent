@@ -223,7 +223,12 @@ export class VmEngine {
 
 		const worker = this.ensureWorker();
 		const toolsJson = JSON.stringify(
-			options.tools.map((t) => ({ name: t.name, exposed: t.exposed, description: t.description })),
+			options.tools.map((t) => ({
+				name: t.name,
+				exposed: t.exposed,
+				description: t.description,
+				guidelines: t.guidelines,
+			})),
 		);
 
 		worker.postMessage({

@@ -7,6 +7,8 @@ export interface VmToolBinding {
 	exposed: string;
 	/** Optional description for `ALL_TOOLS`. */
 	description?: string;
+	/** Guidelines exposed via `ALL_TOOLS`. */
+	guidelines?: string[];
 	/** Whether the tool is read-only (safe for concurrent execution under write barrier). */
 	readOnly?: boolean;
 }

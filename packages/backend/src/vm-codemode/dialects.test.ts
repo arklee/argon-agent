@@ -53,4 +53,34 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(desc).toContain("mcp__github__get_issue(");
 		expect(desc).toContain("read(");
 	});
+	it("preserves full descriptions and normalized guidelines for folded tools", () => {
+		const longDescription = `First line ${"detail ".repeat(35)}\nSecond line remains intact.`;
+		const detailed = fakeTool("long-tool", `  ${longDescription}  `);
+		const plain = fakeTool("plain", "No rules");
+		const withRules: ToolLoadout = {
+			...loadout,
+			callable: [detailed, plain, ...tools.slice(1)],
+			getPromptGuidelines: (name) =>
+				name === "long-tool"
+					? [" First rule ", "Second rule", "", "First rule"]
+					: name.startsWith("mcp__")
+						? ["MCP rule"]
+						: [],
+		};
+		const codex = buildCodexExecDescription(withRules);
+		expect(codex).toContain("- tools.long_tool: First rule\n- tools.long_tool: Second rule");
+		expect(codex).not.toContain("- tools.plain:");
+		expect(codex).not.toContain("MCP rule");
+		expect(codex).toContain("mcp__github(req?:");
+		expect(codex).not.toContain("mcp__github__list_issues(");
+		const ptc = buildPtcDescription(withRules);
+		expect(ptc).toContain(longDescription.replace("\n", "\n   * "));
+		expect(ptc).toContain("   * - First rule\n   * - Second rule");
+		expect(ptc).toContain("   * No rules\n   */");
+		expect(ptc).not.toContain("   * - \n");
+	});
+
+	it("omits the Codex guidelines section when no tools have guidelines", () => {
+		expect(buildCodexExecDescription(loadout)).not.toContain("Tool guidelines:");
+	});
 });

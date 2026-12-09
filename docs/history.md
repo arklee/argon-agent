@@ -219,6 +219,7 @@
 ## 用户自定义预设（设计见 decisions D29）
 
 - [x] 内置风格预设默认模式调整：Codex 默认 Codex VM，DeepSeek 默认 PTC，并从 DeepSeek 的可选模式中移除“由扩展接管”；同步中英文说明与回归测试。
+- [x] VM codemode 补回被折叠工具的提示词（2026-12-09）：`codex_vm` / `ptc` 把其他工具都放进 `hiddenDeclarations`，pi 的 `<rules>` 只取未隐藏工具，导致 read/edit/ask/todo 等的 `promptGuidelines` 全部丢失、描述被截断。现在两个方言共用 `collectToolContracts`（完整描述 + `loadout.getPromptGuidelines`）：PTC 写进每个工具的多行 JSDoc，Codex VM 在摘要后附 "Tool guidelines:"；`ALL_TOOLS` 带 `guidelines`；`exec` / `run_code` 补 `promptSnippet`
 
 - [x] Profile 模板新增“传统”（与标准配置相同，仅改用传统工具模式）；Codex 风格默认改为“仅 Codemode”，已有 Profile 不变；新建 Profile 和首次启动引导不再用首个可选模式覆盖模板默认模式
 - [x] 1. 协议：`AgentPreset` / `ModePromptSlot` 类型，`presets.save` / `presets.delete`，预设系统总开关，`ToolPresetInfo` 加可选的 `mode` / `owner` / `unsandboxed`（不升版本）；旧的 `defaultToolPreset` / `argon.tool_preset` 迁移到新 id

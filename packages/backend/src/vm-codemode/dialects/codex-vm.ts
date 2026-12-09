@@ -2,7 +2,12 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { VmEngine } from "../engine.ts";
-import { formatCodexToolSummary, sanitizeJsIdentifier } from "../sdk-declarations.ts";
+import {
+	collectToolContracts,
+	formatCodexToolSummary,
+	normalizeGuidelines,
+	sanitizeJsIdentifier,
+} from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmToolBinding } from "../types.ts";
 
@@ -13,6 +18,7 @@ const CODEX_VM_INSTRUCTIONS = [
 	"Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared.",
 	"",
 	"Globals:",
+	"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
 	"- `tools.<name>(args)` — call an available tool asynchronously (`await tools.read({ path: 'README.md' })`).",
 	"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
 	"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
@@ -63,7 +69,7 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 			bindings.push({
 				name: tool.name,
 				exposed: sanitizeJsIdentifier(tool.name),
-				description: tool.description,
+				description: tool.description.trim(),
 			});
 		}
 	}
@@ -81,7 +87,7 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 
 export function buildCodexExecDescription(loadout: ToolLoadout): string {
 	const callable = loadout.callable.filter((t) => !CODEX_VM_SELF_TOOLS.has(t.name));
-	const summary = formatCodexToolSummary(callable, (name) => loadout.getNamespace(name));
+	const summary = formatCodexToolSummary(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
 	return `${CODEX_VM_INSTRUCTIONS}\n\n${summary}`;
 }
 
@@ -90,6 +96,7 @@ export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void
 		name: "exec",
 		label: "exec",
 		description: CODEX_VM_INSTRUCTIONS,
+		promptSnippet: "Run JavaScript/TypeScript in the persistent session VM; other tools are called from inside it",
 		exposure: "model-only",
 		defaultActive: false,
 		reachesTools: () => "all",
@@ -115,6 +122,10 @@ export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void
 		},
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const { bindings, mcpServers } = buildCodexBindings(ctx.tools);
+			const guidelines = new Map(
+				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
+			);
+			for (const binding of bindings) binding.guidelines = guidelines.get(binding.name) ?? [];
 			const maxOutputChars =
 				params.max_output_tokens !== undefined ? Math.max(1000, Math.floor(params.max_output_tokens * 4)) : 64_000;
 

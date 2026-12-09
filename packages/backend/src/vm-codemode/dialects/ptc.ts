@@ -3,7 +3,12 @@ import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox";
 import { READ_ONLY_TOOLS } from "../../permissions.ts";
 import type { VmEngine } from "../engine.ts";
-import { formatToolSdkDeclarations, sanitizeJsIdentifier } from "../sdk-declarations.ts";
+import {
+	collectToolContracts,
+	formatToolSdkDeclarations,
+	normalizeGuidelines,
+	sanitizeJsIdentifier,
+} from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmToolBinding } from "../types.ts";
 
@@ -16,6 +21,7 @@ const PTC_INSTRUCTIONS = [
 	"The declarations below are SDK bindings for this program. Only `run_code` may be called directly.",
 	"",
 	"Inside the program:",
+	"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
 	"- Call tools as `await tools.name(args)`. Tool arguments must be lossless JSON.",
 	"- A failed tool call rejects with `ToolCallError` (`err.toolName`, `err.message`) — `try/catch` it to handle and continue.",
 	"- Independent read-only calls may overlap under `Promise.all`; mutating calls run serially as barriers.",
@@ -31,7 +37,7 @@ function isReadOnlyTool(tool: AgentTool): boolean {
 
 export function buildPtcDescription(loadout: ToolLoadout): string {
 	const callable = loadout.callable.filter((t) => !PTC_SELF_TOOLS.has(t.name));
-	const sdk = formatToolSdkDeclarations(callable, (name) => loadout.getNamespace(name));
+	const sdk = formatToolSdkDeclarations(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
 	return `${PTC_INSTRUCTIONS}\n\n${sdk}`;
 }
 
@@ -40,6 +46,8 @@ export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
 		name: "run_code",
 		label: "run_code",
 		description: PTC_INSTRUCTIONS,
+		promptSnippet:
+			"Run a TypeScript program in the persistent session VM; other tools are called from inside it as SDK bindings",
 		exposure: "model-only",
 		defaultActive: false,
 		reachesTools: () => "all",
@@ -62,12 +70,16 @@ export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 120_000, 1_000), 600_000);
 			const maxToolCalls = Math.max(32, Math.floor((timeoutMs / 60_000) * 1024));
+			const guidelines = new Map(
+				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
+			);
 			const bindings: VmToolBinding[] = ctx.tools
 				.filter((t) => !PTC_SELF_TOOLS.has(t.name))
 				.map((t) => ({
 					name: t.name,
 					exposed: sanitizeJsIdentifier(t.name),
-					description: t.description,
+					description: t.description.trim(),
+					guidelines: guidelines.get(t.name) ?? [],
 					readOnly: isReadOnlyTool(t),
 				}));
 
