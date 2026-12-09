@@ -40,7 +40,7 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 			agent: findAgent(agents, "Explore"),
 			task: "Inspect the repository",
 			projectTrusted: false,
-			permissionMode: "ask" as const,
+			permissionMode: "workspace-write" as const,
 			policy: { deny: [] },
 			systemPromptAppendices: [],
 			enableExtensions: true,
@@ -83,7 +83,7 @@ it("exposes role bash tools in codemode-only and permits nested delegation using
 				parentSessionId: child.sessionId,
 				parentBroker: rootBroker,
 				parentAllowedDomains: domains,
-				permissionMode: "ask",
+				permissionMode: "workspace-write",
 			}),
 		);
 	} finally {

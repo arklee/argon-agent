@@ -1,0 +1,220 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildBwrapArgs } from "../src/sandbox-linux.ts";
+import { buildSeatbeltProfile } from "../src/sandbox-macos.ts";
+import { canonicalPath, SandboxPolicy } from "../src/sandbox-policy.ts";
+import { evaluateToolCall } from "../src/tool-policy.ts";
+
+const dirs: string[] = [];
+function makeEnv() {
+	const root = canonicalPath(mkdtempSync(join(tmpdir(), "argon-policy-")));
+	dirs.push(root);
+	const cwd = join(root, "project");
+	const outside = join(root, "outside");
+	const argonHome = join(root, "argon-home");
+	for (const dir of [cwd, outside, argonHome]) mkdirSync(dir, { recursive: true });
+	return { root, cwd, outside, argonHome };
+}
+
+afterEach(() => {
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function check(toolName: string, input: unknown) {
+	return { toolCallId: "tc-1", toolName, input, signal: undefined };
+}
+
+describe("evaluateToolCall", () => {
+	it("enforces read-only mode for writes and bash escalation while allowing safe reads", () => {
+		const { cwd, argonHome } = makeEnv();
+		const base = {
+			permissionMode: "read-only" as const,
+			cwd,
+			argonHome,
+			sandboxSupported: true,
+			sessionWritableRoots: new Set<string>(),
+			sessionAllowedTools: new Set<string>(),
+		};
+
+		expect(evaluateToolCall({ ...base, check: check("read", { path: "src/index.ts" }) })).toEqual({ kind: "allow" });
+		expect(evaluateToolCall({ ...base, check: check("read", { path: join(argonHome, "agent/auth.json") }) }).kind).toBe(
+			"ask",
+		);
+
+		const writeDecision = evaluateToolCall({ ...base, check: check("write", { path: "src/a.ts" }) });
+		expect(writeDecision).toMatchObject({
+			kind: "ask",
+			requestedMode: "workspace-write",
+			sessionGrant: { kind: "writable_dir", dir: join(cwd, "src") },
+		});
+
+		// Sandboxed bash without escalation is allowed (runs under read-only OS sandbox).
+		expect(evaluateToolCall({ ...base, check: check("bash", { command: "ls" }) })).toEqual({ kind: "allow" });
+
+		// Escalated bash asks with requestedMode and justification.
+		const bashEscalation = evaluateToolCall({
+			...base,
+			check: check("bash", {
+				command: "npm install",
+				sandboxPermissions: "workspace-write",
+				justification: "Install dependencies",
+			}),
+		});
+		expect(bashEscalation).toMatchObject({
+			kind: "ask",
+			requestedMode: "workspace-write",
+			justification: "Install dependencies",
+			unsandboxed: false,
+			sessionGrant: { kind: "escalation", mode: "workspace-write" },
+		});
+	});
+
+	it("auto-allows in-workspace writes and sandboxed bash in workspace-write mode", () => {
+		const { cwd, argonHome } = makeEnv();
+		const outside = canonicalPath("/etc/argon-outside-test");
+		const base = {
+			permissionMode: "workspace-write" as const,
+			cwd,
+			argonHome,
+			sandboxSupported: true,
+			sessionWritableRoots: new Set<string>(),
+			sessionAllowedTools: new Set<string>(),
+		};
+
+		expect(evaluateToolCall({ ...base, check: check("write", { path: "src/a.ts" }) })).toEqual({ kind: "allow" });
+		expect(
+			evaluateToolCall({
+				...base,
+				check: check("apply_patch", { input: "*** Begin Patch\n*** Add File: a.ts\n*** End Patch" }),
+			}),
+		).toEqual({ kind: "allow" });
+
+		const outsideWrite = evaluateToolCall({ ...base, check: check("write", { path: join(outside, "x.txt") }) });
+		expect(outsideWrite).toMatchObject({
+			kind: "ask",
+			sessionGrant: { kind: "writable_dir", dir: outside },
+		});
+
+		// Requesting workspace-write while already in workspace-write is a no-op.
+		expect(
+			evaluateToolCall({
+				...base,
+				check: check("bash", { command: "echo hi", sandboxPermissions: "workspace-write" }),
+			}),
+		).toEqual({ kind: "allow" });
+
+		const fullEsc = evaluateToolCall({
+			...base,
+			check: check("bash", { command: "brew install jq", sandboxPermissions: "full-access", justification: "Need jq" }),
+		});
+		expect(fullEsc).toMatchObject({
+			kind: "ask",
+			unsandboxed: true,
+			requestedMode: "full-access",
+			justification: "Need jq",
+			suggestedRule: undefined,
+			sessionGrant: { kind: "escalation", mode: "full-access" },
+		});
+	});
+
+	it("respects session grants for writable_dir, escalation, and tools", () => {
+		const { cwd, outside, argonHome } = makeEnv();
+
+		expect(
+			evaluateToolCall({
+				permissionMode: "workspace-write",
+				cwd,
+				argonHome,
+				sandboxSupported: true,
+				sessionWritableRoots: new Set([outside]),
+				sessionAllowedTools: new Set(),
+				check: check("write", { path: join(outside, "file.txt") }),
+			}),
+		).toEqual({ kind: "allow" });
+
+		expect(
+			evaluateToolCall({
+				permissionMode: "read-only",
+				cwd,
+				argonHome,
+				sandboxSupported: true,
+				sessionWritableRoots: new Set(),
+				sessionEscalationMode: "full-access",
+				sessionAllowedTools: new Set(),
+				check: check("bash", { command: "rm -rf /tmp/x", sandboxPermissions: "workspace-write" }),
+			}),
+		).toEqual({ kind: "allow" });
+
+		expect(
+			evaluateToolCall({
+				permissionMode: "workspace-write",
+				cwd,
+				argonHome,
+				sandboxSupported: true,
+				sessionWritableRoots: new Set(),
+				sessionAllowedTools: new Set(["custom_tool"]),
+				check: check("custom_tool", { x: 1 }),
+			}),
+		).toEqual({ kind: "allow" });
+	});
+
+	it("asks for bash when OS sandbox is unavailable, and always enforces subagent boundaries", () => {
+		const { cwd, argonHome } = makeEnv();
+		expect(
+			evaluateToolCall({
+				permissionMode: "workspace-write",
+				cwd,
+				argonHome,
+				sandboxSupported: false,
+				sessionWritableRoots: new Set(),
+				sessionAllowedTools: new Set(),
+				check: check("bash", { command: "ls" }),
+			}),
+		).toMatchObject({
+			kind: "ask",
+			unsandboxed: true,
+			requestedMode: "full-access",
+			sessionGrant: { kind: "escalation", mode: "full-access" },
+		});
+
+		expect(
+			evaluateToolCall({
+				permissionMode: "full-access",
+				cwd,
+				argonHome,
+				sandboxSupported: true,
+				subagentPolicy: { deny: ["bash"] },
+				sessionWritableRoots: new Set(),
+				sessionAllowedTools: new Set(),
+				check: check("bash", { command: "ls" }),
+			}),
+		).toMatchObject({ kind: "deny" });
+	});
+});
+
+describe("sandbox profiles for read-only and full-write-keep-read-deny", () => {
+	it("preserves readDeny in Seatbelt and bwrap during full-write escalation", () => {
+		const { cwd, argonHome } = makeEnv();
+		const policy = new SandboxPolicy(cwd, argonHome, cwd, [join(cwd, "tmp")]);
+
+		const roSbpl = buildSeatbeltProfile(policy, { mode: "read-only" });
+		expect(roSbpl).toContain("(deny file-write*)");
+		expect(roSbpl).not.toContain(`(allow file-write* (subpath ${JSON.stringify(cwd)}))`);
+
+		const escSbpl = buildSeatbeltProfile(policy, { mode: "full-write-keep-read-deny" });
+		expect(escSbpl).toContain("(allow default)");
+		expect(escSbpl).not.toContain("(deny file-write*)");
+		expect(escSbpl).toContain(`(deny file-read* file-write* (subpath ${JSON.stringify(argonHome)}))`);
+
+		const roBwrap = buildBwrapArgs(policy, { mode: "read-only" });
+		expect(roBwrap.slice(0, 3)).toEqual(["--ro-bind", "/", "/"]);
+		expect(roBwrap).not.toContain(cwd);
+
+		const escBwrap = buildBwrapArgs(policy, { mode: "full-write-keep-read-deny" });
+		expect(escBwrap.slice(0, 3)).toEqual(["--bind", "/", "/"]);
+		expect(escBwrap).toContain("--tmpfs");
+		expect(escBwrap).toContain(argonHome);
+	});
+});

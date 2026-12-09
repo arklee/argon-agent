@@ -30,6 +30,7 @@ import type {
 	ThinkingLevel,
 	WebSearchSettings,
 } from "@argon/shared";
+import { normalizePermissionMode } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { configVersion } from "./models-config.ts";
@@ -404,7 +405,7 @@ const DEFAULT_ARGON: ArgonSettings = {
 	presetsEnabled: true,
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
-	permissions: { defaultMode: "ask", rules: [] },
+	permissions: { defaultMode: "workspace-write", rules: [] },
 	sandbox: { allowedDomains: [] },
 	subagents: { enableExtensions: true, enableMcp: true, enableSkills: true },
 	autoCheckin: false,
@@ -467,7 +468,8 @@ function validatePermissionRules(value: unknown): value is PermissionRule[] {
 
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
-	if (value?.permissionMode === "auto" || value?.permissionMode === "ask") result.permissionMode = value.permissionMode;
+	const mode = normalizePermissionMode(value?.permissionMode);
+	if (mode) result.permissionMode = mode;
 	if (value?.mcpServers && typeof value.mcpServers === "object" && !Array.isArray(value.mcpServers)) {
 		const entries = Object.entries(value.mcpServers).filter(([, enabled]) => typeof enabled === "boolean");
 		if (entries.length) result.mcpServers = Object.fromEntries(entries);
@@ -545,7 +547,7 @@ export class ArgonSettingsStore {
 		this.path = join(argonHome, "settings.json");
 		this.current = {
 			...DEFAULT_ARGON,
-			permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("ask", support) },
+			permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("workspace-write", support) },
 		};
 	}
 
@@ -576,7 +578,10 @@ export class ArgonSettingsStore {
 					allowedDomains: validateAllowedDomains(data.sandbox?.allowedDomains) ? data.sandbox.allowedDomains : [],
 				},
 				permissions: {
-					defaultMode: effectiveMode(permissions.defaultMode === "auto" ? "auto" : "ask", this.support),
+					defaultMode: effectiveMode(
+						normalizePermissionMode(permissions.defaultMode) ?? "workspace-write",
+						this.support,
+					),
 					rules: Array.isArray(permissions.rules) ? permissions.rules.filter(isPermissionRule) : [],
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
@@ -590,7 +595,7 @@ export class ArgonSettingsStore {
 		} catch {
 			this.current = {
 				...DEFAULT_ARGON,
-				permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("ask", this.support) },
+				permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("workspace-write", this.support) },
 			};
 		}
 		if (this.current.subagents?.customize === undefined) {
@@ -637,7 +642,8 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid gptApplyPatch");
 		if (patch.presetsEnabled !== undefined && typeof patch.presetsEnabled !== "boolean")
 			throw new Error("Invalid presetsEnabled");
-		if (patch.permissions?.defaultMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
+		if (patch.permissions?.defaultMode !== undefined && !normalizePermissionMode(patch.permissions.defaultMode))
+			throw new RequestError("bad_request", "Invalid permissions defaultMode");
 		if (patch.permissions?.rules !== undefined && !validatePermissionRules(patch.permissions.rules))
 			throw new Error("Invalid permissions rules");
 		if (patch.sandbox && !validateAllowedDomains(patch.sandbox.allowedDomains))
@@ -727,7 +733,7 @@ export class ArgonSettingsStore {
 
 	async updateProject(cwd: string, set: ArgonProjectSettings = {}, unset: (keyof ArgonProjectSettings)[] = []) {
 		if (!cwd?.trim()) throw new Error("cwd is required");
-		if (set.permissionMode !== undefined && set.permissionMode !== "auto" && set.permissionMode !== "ask")
+		if (set.permissionMode !== undefined && !normalizePermissionMode(set.permissionMode))
 			throw new Error("Invalid permissionMode");
 		if (
 			set.mcpServers !== undefined &&
@@ -741,7 +747,6 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid permissionRules");
 		if (set.allowedDomains !== undefined && !validateAllowedDomains(set.allowedDomains))
 			throw new Error("Invalid sandbox allowedDomains");
-		if (set.permissionMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
 		const key = canonicalProjectPath(cwd);
 		const existing = this.getProject(key);
 		for (const field of unset) delete existing[field];

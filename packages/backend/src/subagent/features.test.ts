@@ -223,7 +223,7 @@ it("runs with effective defaults while off and carries run appearance/name throu
 				enableMcp: false,
 				models: { "general-purpose": { provider: "invalid", id: "invalid" } },
 			}),
-			getParentPermissionMode: () => "ask",
+			getParentPermissionMode: () => "workspace-write",
 			spawnChildSession: spawn,
 			releaseChildSession: vi.fn(),
 		},
@@ -294,23 +294,20 @@ it("enforces the custom switch for save/delete and exports builtins when enablin
 	expect(await readFile(join(home, "agent", "agents", "custom.md"), "utf8")).toContain("Custom");
 });
 
-it("adds a narrowly quoted final Seatbelt memory grant after ancestor write denies", async () => {
-	const { withMemoryWriteAccess } = await import("../sandbox.ts");
-	const { execFileSync } = await import("node:child_process");
+it("adds a final Seatbelt memory grant after ancestor write denies", async () => {
+	const { buildSeatbeltProfile } = await import("../sandbox-macos.ts");
+	const { canonicalPath, SandboxPolicy } = await import("../sandbox-policy.ts");
 	const dir = await temp();
 	const root = join(dir, "memory's $(never-execute)");
 	await mkdir(root);
-	const profile = '(version 1)\n(deny file-write* (subpath "/protected"))\n; apostrophe: \'\n';
-	const quote = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
-	const wrapped = `env /usr/bin/sandbox-exec -p ${quote(profile)} /bin/sh -c ${quote("echo 'hello'")}`;
-	const result = withMemoryWriteAccess(wrapped, [root]);
-	// Decode using the actual shell, without executing the wrapped command.
-	const decoded = execFileSync("/bin/sh", ["-c", `set -- ${result}; printf '%s' "$4"`], { encoding: "utf8" });
-	expect(decoded.startsWith(profile)).toBe(true);
-	expect(decoded).toContain("(allow file-write* (subpath ");
-	expect(decoded).toContain("memory's $(never-execute)");
-	expect(() => withMemoryWriteAccess("unexpected wrapper", [root])).toThrow("unrecognized sandbox wrapper");
-	expect(withMemoryWriteAccess(wrapped, [])).toBe(wrapped);
+	const argonHome = join(dir, ".argon");
+	await mkdir(argonHome);
+	const policy = new SandboxPolicy(dir, argonHome, dir, undefined, [root]);
+	const profile = buildSeatbeltProfile(policy);
+	const denyIndex = profile.indexOf(`(deny file-read* (subpath ${JSON.stringify(canonicalPath(argonHome))}))`);
+	const allowIndex = profile.indexOf(`(allow file-read* file-write* (subpath ${JSON.stringify(canonicalPath(root))}))`);
+	expect(denyIndex).toBeGreaterThan(-1);
+	expect(allowIndex).toBeGreaterThan(denyIndex);
 });
 
 it("ignores memory symlinks that would grant access outside the designated directory", async () => {

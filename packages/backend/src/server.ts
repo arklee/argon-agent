@@ -17,6 +17,7 @@ import {
 	type MethodParams,
 	type MethodResult,
 	MIN_PROTOCOL_VERSION,
+	normalizePermissionMode,
 	PROTOCOL_VERSION,
 	type ProtocolError,
 	protocolMismatch,
@@ -548,9 +549,9 @@ export function createHandlers(
 		"onboarding.get": async () => registry.onboarding.get(),
 		"onboarding.update": async (params) => registry.onboarding.update(params),
 		"sessions.setPermissionMode": async (params) => {
-			if (params.mode === "ask" && !config.environment.sandbox.supported)
-				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
-			requireWritable(params.sessionId).setPermissionMode(params.mode);
+			const mode = normalizePermissionMode(params.mode);
+			if (!mode) throw new RequestError("bad_request", `Invalid permissionMode: "${String(params.mode)}"`);
+			requireWritable(params.sessionId).setPermissionMode(mode);
 			return empty;
 		},
 		"sessions.rename": async (params) => {
@@ -745,8 +746,14 @@ export function createHandlers(
 			return empty;
 		},
 		"settings.update": async (params) => {
-			if (params.argon?.permissions?.defaultMode === "ask" && !config.environment.sandbox.supported)
-				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
+			if (
+				params.argon?.permissions?.defaultMode !== undefined &&
+				!normalizePermissionMode(params.argon.permissions.defaultMode)
+			)
+				throw new RequestError(
+					"bad_request",
+					`Invalid permissionMode: "${String(params.argon.permissions.defaultMode)}"`,
+				);
 			await registry.updateSettings(params);
 			return empty;
 		},

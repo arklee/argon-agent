@@ -35,10 +35,11 @@ describe("subagent policy", () => {
 		expect(subagentBoundaryViolation(policy, "mcp__github__create_issue", {})).toContain("not in allowed tools");
 	});
 
-	it("retains the parent ask cap", () => {
-		expect(subagentPermissionMode("ask", "auto")).toBe("ask");
-		expect(subagentPermissionMode("auto", "ask")).toBe("ask");
-		expect(subagentPermissionMode("auto")).toBe("auto");
+	it("retains the parent permission mode cap", () => {
+		expect(subagentPermissionMode("read-only", "full-access")).toBe("read-only");
+		expect(subagentPermissionMode("workspace-write", "full-access")).toBe("workspace-write");
+		expect(subagentPermissionMode("full-access", "workspace-write")).toBe("workspace-write");
+		expect(subagentPermissionMode("full-access")).toBe("full-access");
 	});
 });
 

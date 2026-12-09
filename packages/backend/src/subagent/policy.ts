@@ -12,9 +12,16 @@ export function isDenyPattern(value: unknown): value is string {
 	return typeof value === "string" && /^[\w-]+(?:: [^\r\n]+)?$/.test(value);
 }
 
+const MODE_RANK: Record<PermissionMode, number> = {
+	"read-only": 0,
+	"workspace-write": 1,
+	"full-access": 2,
+};
+
 /** Subagents can never escalate beyond the parent's permission mode. */
 export function subagentPermissionMode(parent: PermissionMode, declared?: PermissionMode): PermissionMode {
-	return parent === "ask" ? "ask" : (declared ?? "auto");
+	if (!declared) return parent;
+	return MODE_RANK[declared] < MODE_RANK[parent] ? declared : parent;
 }
 
 function globToRegExp(glob: string): RegExp {

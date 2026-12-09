@@ -54,6 +54,8 @@ export const zhCN = {
 		submitUrl: "提交网址",
 		unsandboxedDescription: "在沙箱外，该命令可以读取和修改你的任何文件，也可以访问网络。",
 		unsandboxedQuestion: "是否在沙箱外运行 {{tool}}？",
+		escalatedQuestion: "是否以 {{mode}} 权限运行 {{tool}}？",
+		justification: "原因：{{reason}}",
 	},
 	attachments: {
 		remove: "移除 {{file}}",
@@ -91,7 +93,14 @@ export const zhCN = {
 		requestFailed: "请求失败",
 		retryStatus: "<emphasis>正在重试（{{attempt, number}}/{{max, number}}）…</emphasis>{{error}}",
 		runEverything: "允许所有工具",
-		sandboxed: "命令在沙箱中运行，只读工具直接运行",
+		readOnly: "只读",
+		readOnlyDescription: "自由读取文件；命令以只读模式运行，任何修改前都会询问。",
+		workspaceWrite: "工作区可写",
+		workspaceWriteDescription: "工作区内修改与沙箱命令自动放行；越出工作区前询问。",
+		fullAccess: "完全权限",
+		fullAccessDescription: "关闭沙箱与审批。仅在你信任的项目中使用。",
+		sandboxPartial: "命令在写受限沙箱中运行（Windows 暂不隔离读取和网络）。",
+		sandboxUnavailableFallback: "当前系统无可用 OS 沙箱；执行 shell 命令前将逐次询问。",
 		sandboxFailed: "沙箱无法启动：{{reason}}",
 		sandboxUnavailable: "需要沙箱，此系统暂不支持",
 		stopped: "已由你停止",
@@ -807,16 +816,20 @@ export const zhCN = {
 			title: "添加模型",
 		},
 		permissions: {
-			ask: {
-				description: "读文件自动放行；执行命令和修改文件前先询问，命令在沙箱里执行。",
-				label: "先询问再执行（推荐）",
+			"read-only": {
+				label: "只读",
+				description: "读操作自动放行；任何文件修改或写命令前先询问。",
 			},
-			auto: {
+			"workspace-write": {
+				label: "工作区可写（推荐）",
+				description: "工作区内修改与沙箱内命令自动执行；越出边界时询问。",
+			},
+			"full-access": {
+				label: "完全权限",
 				description: "执行命令、修改文件都不询问。只在你信任的项目里使用。",
-				label: "自动执行",
 			},
 			sandbox:
-				"询问模式下，命令在系统沙箱里执行，限制写文件和联网。由扩展接管的模式不受沙箱保护。每个会话都可以单独切换。",
+				"在只读和工作区可写模式下，命令会在 OS 沙箱中运行（若当前系统无沙箱，则在执行前询问）。你可以随时在会话中切换。",
 			subtitle: "选择 agent 可以自主做到什么程度。",
 			title: "权限",
 		},

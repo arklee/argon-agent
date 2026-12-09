@@ -1,5 +1,5 @@
 import type { SessionState } from "@argon/shared";
-import { ShieldCheck, ShieldQuestion } from "lucide-react";
+import { Shield, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ModelCombobox } from "@/components/ModelCombobox";
 import { Button } from "@/components/ui/button";
@@ -79,52 +79,66 @@ export function PermissionPicker({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const setPermissionMode = useApp((s) => s.setPermissionMode);
 	const sandbox = useApp((s) => s.environment?.sandbox);
-	const ask = session.permissionMode === "ask";
-	// Older backends do not report sandbox support; assume it so "ask" stays selectable.
-	const sandboxDescription = !sandbox
-		? t("chat.sandboxed")
+	const mode = session.permissionMode;
+	const modeLabel =
+		mode === "read-only"
+			? t("chat.readOnly")
+			: mode === "full-access"
+				? t("chat.fullAccess")
+				: t("chat.workspaceWrite");
+	const sandboxSubtitle = !sandbox
+		? t("chat.workspaceWriteDescription")
 		: !sandbox.supported
-			? t("chat.sandboxUnavailable")
+			? t("chat.sandboxUnavailableFallback")
 			: sandbox.reason
 				? t("chat.sandboxFailed", { reason: sandbox.reason })
-				: t("chat.sandboxed");
+				: sandbox.enforcement === "partial"
+					? t("chat.sandboxPartial")
+					: t("chat.workspaceWriteDescription");
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<Button
-					variant="ghost"
-					size="sm"
-					className={toolbarButton}
-					title={`${t("chat.permissionMode")}: ${ask ? t("chat.askChanges") : t("chat.runEverything")}`}
-				>
-					{ask ? <ShieldQuestion /> : <ShieldCheck className="text-amber-600 dark:text-amber-400" />}
-					<span className="@max-xl/header:hidden">{ask ? t("chat.ask") : t("chat.auto")}</span>
+				<Button variant="ghost" size="sm" className={toolbarButton} title={`${t("chat.permissionMode")}: ${modeLabel}`}>
+					{mode === "read-only" ? (
+						<Shield />
+					) : mode === "full-access" ? (
+						<ShieldAlert className="text-amber-600 dark:text-amber-400" />
+					) : (
+						<ShieldCheck />
+					)}
+					<span className="@max-xl/header:hidden">{modeLabel}</span>
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-64">
+			<DropdownMenuContent align="end" className="w-72">
 				<DropdownMenuLabel>{t("chat.permissionMode")}</DropdownMenuLabel>
 				<DropdownMenuSeparator />
 				<DropdownMenuRadioGroup
-					value={session.permissionMode}
+					value={mode}
 					onValueChange={(v) => void setPermissionMode(v as SessionState["permissionMode"])}
 				>
-					<DropdownMenuRadioItem value="ask" disabled={sandbox?.supported === false}>
+					<DropdownMenuRadioItem value="read-only">
 						<div>
-							<div>{t("chat.askChanges")}</div>
+							<div>{t("chat.readOnly")}</div>
+							<div className="text-xs text-muted-foreground">{t("chat.readOnlyDescription")}</div>
+						</div>
+					</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem value="workspace-write">
+						<div>
+							<div>{t("chat.workspaceWrite")}</div>
 							<div
 								className={cn(
 									"text-xs text-muted-foreground",
 									sandbox?.supported && sandbox.reason && "text-destructive",
 								)}
 							>
-								{sandboxDescription}
+								{sandboxSubtitle}
 							</div>
 						</div>
 					</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem value="auto">
+					<DropdownMenuRadioItem value="full-access">
 						<div>
-							<div>{t("chat.runEverything")}</div>
-							<div className="text-xs text-muted-foreground">{t("chat.noApprovals")}</div>
+							<div className="text-amber-600 dark:text-amber-400">{t("chat.fullAccess")}</div>
+							<div className="text-xs text-muted-foreground">{t("chat.fullAccessDescription")}</div>
 						</div>
 					</DropdownMenuRadioItem>
 				</DropdownMenuRadioGroup>
