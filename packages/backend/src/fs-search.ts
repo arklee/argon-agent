@@ -1,24 +1,17 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import type { SearchMatch } from "@argon/shared";
+import { findRipgrep } from "./find-files.ts";
 import { RequestError } from "./request-error.ts";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
 const MAX_SNIPPET_CHARS = 240;
-
-function findRg(agentDir: string): string | undefined {
-	const name = process.platform === "win32" ? "rg.exe" : "rg";
-	const dirs = [join(agentDir, "bin"), process.env.ARGON_BUNDLED_TOOLS, ...(process.env.PATH ?? "").split(delimiter)];
-	return dirs
-		.filter((dir): dir is string => !!dir)
-		.map((dir) => join(dir.replace(/^"(.*)"$/, "$1"), name))
-		.find(existsSync);
-}
+// rg prints the whole line for every match; cap it so a minified file cannot flood the result.
+const MAX_COLUMNS = 500;
 
 function expandRoot(root: string): string {
 	const trimmed = root.trim();
@@ -45,13 +38,22 @@ export async function searchFiles(
 		throw new RequestError("not_found", `Directory not found: ${root}`);
 	}
 
-	const rg = findRg(agentDir);
+	const rg = findRipgrep(agentDir);
 	if (!rg) {
 		throw new RequestError("internal", "ripgrep (rg) is not available on this backend");
 	}
 
 	const limit = Math.max(1, Math.min(MAX_LIMIT, params.limit ?? DEFAULT_LIMIT));
-	const args = ["--vimgrep", "--no-heading", "--color=never", "--glob", "!.git"];
+	const args = [
+		"--vimgrep",
+		"--no-heading",
+		"--color=never",
+		"--no-require-git",
+		`--max-columns=${MAX_COLUMNS}`,
+		"--max-columns-preview",
+		"--glob",
+		"!.git",
+	];
 	if (!params.regex) args.push("--fixed-strings");
 	if (!params.caseSensitive) args.push("--ignore-case");
 	args.push("--", query, ".");
@@ -63,8 +65,9 @@ export async function searchFiles(
 		stderr += chunk;
 	});
 
-	const done = new Promise<number | null>((resolveDone, reject) => {
-		child.once("error", reject);
+	// Settles to the exit code or the spawn error; never rejects, so nothing goes unhandled while stdout is read.
+	const done = new Promise<number | null | Error>((resolveDone) => {
+		child.once("error", resolveDone);
 		child.once("close", resolveDone);
 	});
 
@@ -89,7 +92,9 @@ export async function searchFiles(
 	}
 
 	const code = await done;
-	if (!truncated && code !== 0 && code !== 1) {
+	if (code instanceof Error) throw new RequestError("internal", `Could not run rg: ${code.message}`);
+	// Exit code 2 also covers partial failures (an unreadable file or directory): keep the matches found.
+	if (!truncated && code !== 0 && code !== 1 && matches.length === 0) {
 		throw new RequestError("bad_request", stderr.trim() || `rg exited with code ${code}`);
 	}
 	return { matches, truncated };

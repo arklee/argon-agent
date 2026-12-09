@@ -8,7 +8,7 @@ import { useSidebar } from "@/stores/sidebar";
 
 const platform =
 	(navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;
-const mac = /mac/i.test(platform);
+export const mac = /mac/i.test(platform);
 export const shortcutLabels = {
 	newSession: mac ? "⌘⇧O" : "Ctrl+Shift+O",
 	switchSession: mac ? "⌘⌥↑ / ↓" : "Ctrl+Alt+↑ / ↓",

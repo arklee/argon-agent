@@ -92,6 +92,7 @@ export const en = {
 		sandboxed: "Commands run in a sandbox; read-only tools run freely",
 		sandboxFailed: "The sandbox could not start: {{reason}}",
 		sandboxUnavailable: "Needs the sandbox, which is not available on this system yet",
+		scrollToBottom: "Scroll to bottom",
 		stopped: "Stopped by you",
 		thinking: "Thinking",
 		nextStep: "{{done}}, thinking about the next step",
@@ -282,6 +283,12 @@ export const en = {
 			reload: "Reload Window",
 			show: "Show Argon",
 			quit: "Quit Argon",
+		},
+		unsavedDrafts: {
+			cancel: "Cancel",
+			detail: "Files open in the editor have changes that are not saved. They are lost if you continue.",
+			discard: "Discard and Continue",
+			message: "You have unsaved changes",
 		},
 		updateBanner: {
 			downloading: "Downloading Argon {{version}}…",

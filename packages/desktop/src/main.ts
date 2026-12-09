@@ -98,6 +98,9 @@ function emitWindowState(): void {
 if (process.platform === "linux" && (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY))
 	app.commandLine.appendSwitch("enable-wayland-ime");
 let quitRequested = false;
+// Set once the user agreed to discard unsaved editor drafts (or there were none), so the renderer's beforeunload
+// guard no longer blocks the quit.
+let unloadConfirmed = false;
 let stopUpdateChecks: (() => void) | undefined;
 let quitting = false;
 let installingUpdate = false;
@@ -577,7 +580,17 @@ async function loadWindowNow(): Promise<void> {
 		// Windows logoff/shutdown skips before-quit; without this the close handler above would block it.
 		window.on("session-end", () => {
 			quitRequested = true;
+			unloadConfirmed = true;
 			app.quit();
+		});
+		// The renderer's beforeunload guard (unsaved editor drafts) silently cancels a close or reload in Electron;
+		// ask instead. Quits are confirmed earlier, in before-quit, before the backend is stopped.
+		window.webContents.on("will-prevent-unload", (event) => {
+			if (unloadConfirmed || !window || window.isDestroyed()) {
+				event.preventDefault();
+				return;
+			}
+			if (discardDraftsDialog(window, true) === 0) event.preventDefault();
 		});
 		window.webContents.setWindowOpenHandler(({ url }) => {
 			external(url);
@@ -827,7 +840,54 @@ async function createNativeAutoUpdater(): Promise<NativeAutoUpdater | undefined>
 	}
 }
 
+function discardDraftsDialog(target: BrowserWindow, sync: true): number;
+function discardDraftsDialog(target: BrowserWindow, sync: false): Promise<number>;
+function discardDraftsDialog(target: BrowserWindow, sync: boolean): number | Promise<number> {
+	const labels = (app.getLocale().startsWith("zh") ? zhCN : en).desktop.unsavedDrafts;
+	const options = {
+		type: "warning" as const,
+		message: labels.message,
+		detail: labels.detail,
+		buttons: [labels.discard, labels.cancel],
+		defaultId: 1,
+		cancelId: 1,
+	};
+	return sync
+		? dialog.showMessageBoxSync(target, options)
+		: dialog.showMessageBox(target, options).then((result) => result.response);
+}
+
+/** Asks before a quit would drop unsaved editor drafts; resolves true when the quit may go on. */
+async function confirmQuitWithDrafts(): Promise<boolean> {
+	const target = window;
+	if (!target || target.isDestroyed()) return true;
+	const dirty = await Promise.race([
+		target.webContents
+			.executeJavaScript("Boolean(window.__argonHasUnsavedDrafts?.())", true)
+			.then((value) => value === true)
+			.catch(() => false),
+		new Promise<boolean>((resolveTimeout) => setTimeout(() => resolveTimeout(false), 1000)),
+	]);
+	if (!dirty || target.isDestroyed()) return true;
+	if (!target.isVisible()) target.show();
+	target.focus();
+	return (await discardDraftsDialog(target, false)) === 0;
+}
+
+let confirmingQuit = false;
 app.on("before-quit", (event) => {
+	if (!unloadConfirmed) {
+		event.preventDefault();
+		if (confirmingQuit) return;
+		confirmingQuit = true;
+		void confirmQuitWithDrafts().then((ok) => {
+			confirmingQuit = false;
+			if (!ok) return;
+			unloadConfirmed = true;
+			app.quit();
+		});
+		return;
+	}
 	quitRequested = true;
 	stopUpdateChecks?.();
 	stopUpdateChecks = undefined;

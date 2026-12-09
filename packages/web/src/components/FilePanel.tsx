@@ -113,7 +113,11 @@ function FileWorkspace({
 			.join("\0");
 	});
 	const dirty = useMemo(() => new Set(dirtyPaths ? dirtyPaths.split("\0") : []), [dirtyPaths]);
-	const [closing, setClosing] = useState<OpenFile>();
+	// Dirty tabs waiting for "save / discard / cancel", one dialog at a time (Close All can queue several).
+	const [closingQueue, setClosingQueue] = useState<OpenFile[]>([]);
+	const closing = closingQueue[0];
+	const nextClosing = () => setClosingQueue((queue) => queue.slice(1));
+	const cancelClosing = () => setClosingQueue([]);
 	const [closingBusy, setClosingBusy] = useState(false);
 	const [draggingKey, setDraggingKey] = useState<string>();
 	const [dragOverKey, setDragOverKey] = useState<string>();
@@ -123,10 +127,24 @@ function FileWorkspace({
 		pruneDrafts(cwd, new Set(files.flatMap((x) => (x.resolved ? [x.resolved] : []))));
 	}, [cwd, files]);
 
-	const requestClose = (x: OpenFile) => {
-		const shared = x.resolved && files.some((other) => other.key !== x.key && other.resolved === x.resolved);
-		if (x.resolved && dirty.has(x.resolved) && !shared) setClosing(x);
-		else closeFile(cwd, x.key);
+	const requestClose = (targets: OpenFile[]) => {
+		const closingKeys = new Set(targets.map((x) => x.key));
+		const remaining = files.filter((f) => !closingKeys.has(f.key));
+		const asked = new Set<string>();
+		const ask: OpenFile[] = [];
+		for (const x of targets) {
+			// A dirty file still open in a tab that stays needs no prompt: its buffer lives on there.
+			const resolved = x.resolved;
+			if (resolved && dirty.has(resolved) && !remaining.some((f) => f.resolved === resolved)) {
+				if (!asked.has(resolved)) {
+					asked.add(resolved);
+					ask.push(x);
+					continue;
+				}
+			}
+			closeFile(cwd, x.key);
+		}
+		if (ask.length) setClosingQueue((queue) => [...queue, ...ask.filter((x) => !queue.some((q) => q.key === x.key))]);
 	};
 
 	const closeWith = async (action: "save" | "discard") => {
@@ -144,13 +162,13 @@ function FileWorkspace({
 							? t("editor.deletedTitle")
 							: t("editor.saveFailed", { error: result.message ?? "" }),
 				);
-				setClosing(undefined);
+				cancelClosing();
 				setActiveFile(cwd, closing.key);
 				return;
 			}
 		} else discardDraft(key);
 		closeFile(cwd, closing.key);
-		setClosing(undefined);
+		nextClosing();
 	};
 
 	const hasApproval = (session?.pendingInteractions.length ?? 0) > 0;
@@ -247,7 +265,7 @@ function FileWorkspace({
 											title={x.target}
 											onClick={() => setActiveFile(cwd, x.key)}
 											onAuxClick={(e) => {
-												if (e.button === 1) requestClose(x);
+												if (e.button === 1) requestClose([x]);
 											}}
 											className="flex h-full min-w-0 items-center gap-1.5 pr-1 pl-2.5"
 										>
@@ -258,7 +276,7 @@ function FileWorkspace({
 											type="button"
 											aria-label={t("files.closeTab", { file: name })}
 											title={unsaved ? t("editor.unsaved") : t("files.close")}
-											onClick={() => requestClose(x)}
+											onClick={() => requestClose([x])}
 											className={cn(
 												"group/close relative mr-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100",
 												(selected || unsaved) && "opacity-100",
@@ -272,14 +290,10 @@ function FileWorkspace({
 									</div>
 								</ContextMenuTrigger>
 								<ContextMenuContent>
-									<ContextMenuItem onSelect={() => requestClose(x)}>{t("files.close")}</ContextMenuItem>
+									<ContextMenuItem onSelect={() => requestClose([x])}>{t("files.close")}</ContextMenuItem>
 									<ContextMenuItem
 										disabled={files.length <= 1}
-										onSelect={() => {
-											for (const other of files) {
-												if (other.key !== x.key) requestClose(other);
-											}
-										}}
+										onSelect={() => requestClose(files.filter((other) => other.key !== x.key))}
 									>
 										{t("files.closeOthers")}
 									</ContextMenuItem>
@@ -287,9 +301,7 @@ function FileWorkspace({
 										disabled={files.at(-1)?.key === x.key}
 										onSelect={() => {
 											const idx = files.findIndex((f) => f.key === x.key);
-											if (idx >= 0) {
-												for (const right of files.slice(idx + 1)) requestClose(right);
-											}
+											if (idx >= 0) requestClose(files.slice(idx + 1));
 										}}
 									>
 										{t("files.closeRight")}
@@ -303,13 +315,7 @@ function FileWorkspace({
 									>
 										{t("files.closeSaved")}
 									</ContextMenuItem>
-									<ContextMenuItem
-										onSelect={() => {
-											for (const f of files) requestClose(f);
-										}}
-									>
-										{t("files.closeAll")}
-									</ContextMenuItem>
+									<ContextMenuItem onSelect={() => requestClose(files)}>{t("files.closeAll")}</ContextMenuItem>
 									<FilePathMenuItems target={x.resolved ?? x.target} cwd={x.cwd ?? cwd} />
 								</ContextMenuContent>
 							</ContextMenu>
@@ -355,14 +361,14 @@ function FileWorkspace({
 			)}
 			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} expanded={expanded} />}
 			{expanded && !panelVisible && <ReviewCommentsTray cwd={cwd} />}
-			<Dialog open={!!closing} onOpenChange={(open) => !open && !closingBusy && setClosing(undefined)}>
+			<Dialog open={!!closing} onOpenChange={(open) => !open && !closingBusy && cancelClosing()}>
 				<DialogContent showCloseButton={false}>
 					<DialogHeader>
 						<DialogTitle>{t("editor.closeDirtyTitle", { file: closing ? basename(closing.target) : "" })}</DialogTitle>
 						<DialogDescription>{t("editor.closeDirtyDesc")}</DialogDescription>
 					</DialogHeader>
 					<DialogFooter>
-						<Button variant="outline" onClick={() => setClosing(undefined)} disabled={closingBusy}>
+						<Button variant="outline" onClick={cancelClosing} disabled={closingBusy}>
 							{t("common.cancel")}
 						</Button>
 						<Button variant="outline" onClick={() => void closeWith("discard")} disabled={closingBusy}>

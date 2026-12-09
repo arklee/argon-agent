@@ -13,6 +13,16 @@ const TTL = 30_000;
 type Listing = { paths: string[]; truncated: boolean };
 type Entry = { listing?: Listing; expires: number; pending?: Promise<Listing> };
 
+/** Locates rg: the copy Argon installed, the desktop's bundled one, then PATH. */
+export function findRipgrep(agentDir: string): string | undefined {
+	const name = process.platform === "win32" ? "rg.exe" : "rg";
+	const dirs = [join(agentDir, "bin"), process.env.ARGON_BUNDLED_TOOLS, ...(process.env.PATH ?? "").split(delimiter)];
+	return dirs
+		.filter((dir): dir is string => !!dir)
+		.map((dir) => join(dir.replace(/^"(.*)"$/, "$1"), name))
+		.find(existsSync);
+}
+
 export class FileFinder {
 	private readonly cache = new Map<string, Entry>();
 	constructor(private readonly agentDir: string) {}
@@ -26,20 +36,8 @@ export class FileFinder {
 			)
 				this.cache.delete(root);
 	}
-	private rg(): string | undefined {
-		const name = process.platform === "win32" ? "rg.exe" : "rg";
-		const dirs = [
-			join(this.agentDir, "bin"),
-			process.env.ARGON_BUNDLED_TOOLS,
-			...(process.env.PATH ?? "").split(delimiter),
-		];
-		return dirs
-			.filter((dir): dir is string => !!dir)
-			.map((dir) => join(dir.replace(/^"(.*)"$/, "$1"), name))
-			.find(existsSync);
-	}
 	private async list(root: string): Promise<Listing> {
-		const rg = this.rg();
+		const rg = findRipgrep(this.agentDir);
 		if (!rg) return this.walk(root);
 		try {
 			const child = spawn(rg, ["--files", "--no-require-git", "--glob", "!.git"], {

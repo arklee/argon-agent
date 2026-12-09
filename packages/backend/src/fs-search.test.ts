@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -40,6 +40,30 @@ describe("searchFiles", () => {
 		const limited = await searchFiles(root, { root, query: "hello", limit: 1 });
 		expect(limited.matches).toHaveLength(1);
 		expect(limited.truncated).toBe(true);
+	});
+
+	it("keeps matches when some files cannot be read", async () => {
+		if (process.platform === "win32" || process.getuid?.() === 0) return;
+		const root = makeTempDir();
+		writeFileSync(join(root, "ok.txt"), "needle\n");
+		const locked = join(root, "locked");
+		mkdirSync(locked);
+		writeFileSync(join(locked, "x.txt"), "needle\n");
+		chmodSync(locked, 0);
+		try {
+			const result = await searchFiles(root, { root, query: "needle" });
+			expect(result.matches).toEqual([expect.objectContaining({ path: "ok.txt", line: 1 })]);
+		} finally {
+			chmodSync(locked, 0o755);
+		}
+	});
+
+	it("caps very long lines", async () => {
+		const root = makeTempDir();
+		writeFileSync(join(root, "min.js"), `${"a".repeat(5000)}needle${"b".repeat(5000)}\n`);
+		const result = await searchFiles(root, { root, query: "needle" });
+		expect(result.matches).toHaveLength(1);
+		expect(result.matches[0]!.text.length).toBeLessThanOrEqual(241);
 	});
 
 	it("rejects empty queries", async () => {

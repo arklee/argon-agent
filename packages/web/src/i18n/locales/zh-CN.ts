@@ -94,6 +94,7 @@ export const zhCN = {
 		sandboxed: "命令在沙箱中运行，只读工具直接运行",
 		sandboxFailed: "沙箱无法启动：{{reason}}",
 		sandboxUnavailable: "需要沙箱，此系统暂不支持",
+		scrollToBottom: "滚动到底部",
 		stopped: "已由你停止",
 		thinking: "思考级别",
 		nextStep: "{{done}}，思考下一步",
@@ -277,6 +278,12 @@ export const zhCN = {
 			reload: "重新加载窗口",
 			show: "显示 Argon",
 			quit: "退出 Argon",
+		},
+		unsavedDrafts: {
+			cancel: "取消",
+			detail: "编辑器中打开的文件有未保存的修改，继续将丢失这些修改。",
+			discard: "放弃修改并继续",
+			message: "有未保存的修改",
 		},
 		updateBanner: {
 			downloading: "正在下载 Argon {{version}}…",

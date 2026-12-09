@@ -5,7 +5,7 @@
  */
 
 import type { BranchPoint, SessionState, TranscriptItem } from "@argon/shared";
-import { CircleAlert } from "lucide-react";
+import { ArrowDown, CircleAlert } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
@@ -38,6 +38,7 @@ import { useSidePanel } from "@/stores/side-panel";
 import { findTreeNodeForEntry, useTreeView } from "@/stores/tree-view";
 
 const isPinned = (call: CallRef) => isPinnedCall(call);
+const SCROLL_TO_BOTTOM_THRESHOLD = 80;
 
 const PinnedRow = memo(
 	function PinnedRow({ call, tools, pending }: { call: CallRef; tools: Tools; pending: ReadonlySet<string> }) {
@@ -246,15 +247,36 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const requestRegenerate = useMemo(() => (regenerate ? () => setConfirmRegenerate(true) : undefined), [regenerate]);
 
 	const count = rows.length;
+	const countRef = useRef(count);
+	countRef.current = count;
 	const list = useRef<VirtualizerHandle>(null);
 	const lastOffset = useRef(0);
 	const touchY = useRef<number>(undefined);
+	const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+	const smoothScrollingToBottom = useRef(false);
+	const smoothScrollTimer = useRef<number | undefined>(undefined);
+	const clearSmoothScroll = useCallback(() => {
+		smoothScrollingToBottom.current = false;
+		if (smoothScrollTimer.current !== undefined) {
+			window.clearTimeout(smoothScrollTimer.current);
+			smoothScrollTimer.current = undefined;
+		}
+	}, []);
+	useEffect(() => clearSmoothScroll, [clearSmoothScroll]);
+	const syncScrollToBottom = useCallback((distance: number) => {
+		setShowScrollToBottom(!pinned.current && distance > SCROLL_TO_BOTTOM_THRESHOLD);
+	}, []);
 	const unpin = () => {
 		pinned.current = false;
+		clearSmoothScroll();
 	};
 	useLayoutEffect(() => {
-		if (sending?.sessionId === session.sessionId) pinned.current = true;
-	}, [sending, session.sessionId]);
+		if (sending?.sessionId === session.sessionId) {
+			pinned.current = true;
+			clearSmoothScroll();
+			setShowScrollToBottom(false);
+		}
+	}, [sending, session.sessionId, clearSmoothScroll]);
 	const cache = useMemo(() => rowCaches.get(session.sessionId), [session.sessionId]);
 	useLayoutEffect(() => {
 		const handle = list.current;
@@ -282,9 +304,38 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		if (target) anchor(target.key);
 	}, [rows, lastTurn, anchor]);
 	const follow = useCallback(() => {
-		if (pinned.current && count) list.current?.scrollToIndex(count - 1, { align: "end" });
-	}, [count]);
+		if (smoothScrollingToBottom.current) return;
+		const handle = list.current;
+		if (pinned.current && count) {
+			handle?.scrollToIndex(count - 1, { align: "end" });
+			setShowScrollToBottom(false);
+			return;
+		}
+		if (!pinned.current && handle) {
+			const distance = handle.scrollSize - handle.scrollOffset - handle.viewportSize;
+			syncScrollToBottom(distance);
+		}
+	}, [count, syncScrollToBottom]);
 	useLayoutEffect(follow, [follow]);
+
+	const scrollToBottom = useCallback(() => {
+		const handle = list.current;
+		if (!count || !handle) return;
+		pinned.current = true;
+		setShowScrollToBottom(false);
+		clearSmoothScroll();
+		smoothScrollingToBottom.current = true;
+		handle.scrollToIndex(count - 1, { align: "end", smooth: true });
+		smoothScrollTimer.current = window.setTimeout(() => {
+			smoothScrollTimer.current = undefined;
+			smoothScrollingToBottom.current = false;
+			const currentHandle = list.current;
+			const latest = countRef.current;
+			if (!pinned.current || !currentHandle || !latest) return;
+			const distance = currentHandle.scrollSize - currentHandle.scrollOffset - currentHandle.viewportSize;
+			if (distance > 2) currentHandle.scrollToIndex(latest - 1, { align: "end" });
+		}, 800);
+	}, [count, clearSmoothScroll]);
 
 	// Bidirectional sync between chat transcript and session tree.
 	const scrollChatRequest = useTreeView((s) => s.scrollChatRequest);
@@ -371,117 +422,147 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	);
 
 	return (
-		<section
-			aria-label={t("chat.transcript")}
-			onKeyDown={(event) => {
-				const target = event.target;
-				if (target instanceof HTMLElement && (target.closest("input, textarea") || target.isContentEditable)) return;
-				if (event.key === "ArrowUp" || event.key === "PageUp" || (event.key === " " && event.shiftKey)) unpin();
-				if (event.key !== "Home" && event.key !== "End") return;
-				event.preventDefault();
-				pinned.current = event.key === "End";
-				if (count)
-					list.current?.scrollToIndex(event.key === "Home" ? 0 : count - 1, {
-						align: event.key === "Home" ? "start" : "end",
-					});
-			}}
-			// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can focus and scroll the transcript.
-			tabIndex={0}
-			onWheel={(event) => {
-				if (event.deltaY < 0) unpin();
-			}}
-			onTouchStart={(event) => {
-				touchY.current = event.touches[0]?.clientY;
-			}}
-			onTouchMove={(event) => {
-				const y = event.touches[0]?.clientY;
-				if (y !== undefined && touchY.current !== undefined && y > touchY.current) unpin();
-				touchY.current = y;
-			}}
-			ref={scroller}
-			className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
-		>
-			<Virtualizer
-				cache={cache}
-				data={{ length: count }}
-				ref={list}
-				bufferSize={1000}
-				onResize={follow}
-				onScroll={(offset: number) => {
-					const handle = list.current;
-					if (!handle) return;
-					const distance = handle.scrollSize - offset - handle.viewportSize;
-					// Moving up away from the bottom (e.g. dragging the scrollbar) unpins; the content shrinking under
-					// a pinned view also moves up, but leaves it at the bottom. Moving down near the bottom pins again.
-					if (offset < lastOffset.current && distance > 1) unpin();
-					else if (offset > lastOffset.current && distance < 80) pinned.current = true;
-					lastOffset.current = offset;
-
-					if (scrollSyncTimerRef.current === undefined) {
-						scrollSyncTimerRef.current = window.setTimeout(() => {
-							scrollSyncTimerRef.current = undefined;
-							if (performance.now() < suppressTreeSyncUntilRef.current) return;
-							const treeState = useTreeView.getState();
-							if (!treeState.syncWithChat) return;
-							const panelState = useSidePanel.getState();
-							if (!(panelState.open && panelState.tab === "tree")) return;
-							const currentHandle = list.current;
-							if (!currentHandle) return;
-							const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
-							const entryId = rowEntryId(rowsRef.current, idx);
-							if (!entryId) return;
-							const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
-							const current = treeState.scrollHighlight;
-							if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
-								treeState.setScrollHighlight(session.sessionId, node.id);
-								treeState.requestFocusNode(session.sessionId, node.id);
-							}
-						}, 100);
+		<div className="relative flex min-h-0 flex-1 flex-col">
+			<section
+				aria-label={t("chat.transcript")}
+				onKeyDown={(event) => {
+					const target = event.target;
+					if (target instanceof HTMLElement && (target.closest("input, textarea") || target.isContentEditable)) return;
+					if (event.key === "ArrowUp" || event.key === "PageUp" || (event.key === " " && event.shiftKey)) unpin();
+					if (event.key !== "Home" && event.key !== "End") return;
+					event.preventDefault();
+					pinned.current = event.key === "End";
+					if (event.key === "End") {
+						clearSmoothScroll();
+						setShowScrollToBottom(false);
 					}
+					if (count)
+						list.current?.scrollToIndex(event.key === "Home" ? 0 : count - 1, {
+							align: event.key === "Home" ? "start" : "end",
+						});
 				}}
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can focus and scroll the transcript.
+				tabIndex={0}
+				onWheel={(event) => {
+					if (event.deltaY < 0) unpin();
+				}}
+				onTouchStart={(event) => {
+					touchY.current = event.touches[0]?.clientY;
+				}}
+				onTouchMove={(event) => {
+					const y = event.touches[0]?.clientY;
+					if (y !== undefined && touchY.current !== undefined && y > touchY.current) unpin();
+					touchY.current = y;
+				}}
+				ref={scroller}
+				className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
 			>
-				{(_: unknown, index: number) => {
-					const row = rows[index];
-					if (!row) return <div key={`missing-${index}`} />;
-					return (
-						<div
-							key={row.key}
-							data-row-key={row.key}
-							data-kind={row.kind}
-							style={{ paddingTop: rowGap(row, rows[index - 1]) }}
-							className={cn(
-								"mx-auto flow-root w-full max-w-3xl",
-								compact ? "px-3" : "px-6",
-								index === count - 1 && (compact ? "pb-6" : "pb-10"),
-							)}
-						>
-							{renderRow(row)}
-						</div>
-					);
-				}}
-			</Virtualizer>
-			<Dialog open={confirmRegenerate && regenerate !== undefined} onOpenChange={setConfirmRegenerate}>
-				<DialogContent className="sm:max-w-md">
-					<DialogHeader>
-						<DialogTitle>{t("chat.confirmRegenerateTitle")}</DialogTitle>
-						<DialogDescription>{t("chat.confirmRegenerateDescription")}</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setConfirmRegenerate(false)}>
-							{t("common.cancel")}
-						</Button>
-						<Button
-							variant="destructive"
-							onClick={() => {
-								setConfirmRegenerate(false);
-								regenerate?.();
-							}}
-						>
-							{t("chat.regenerate")}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		</section>
+				<Virtualizer
+					cache={cache}
+					data={{ length: count }}
+					ref={list}
+					bufferSize={1000}
+					onResize={follow}
+					onScroll={(offset: number) => {
+						const handle = list.current;
+						if (!handle) return;
+						const distance = handle.scrollSize - offset - handle.viewportSize;
+						// Moving up away from the bottom (e.g. dragging the scrollbar) unpins; the content shrinking under
+						// a pinned view also moves up, but leaves it at the bottom. Moving down near the bottom pins again.
+						if (smoothScrollingToBottom.current) {
+							// Moving up during the smooth scroll can only be the user (e.g. dragging the scrollbar).
+							if (offset < lastOffset.current && distance > 1) unpin();
+							else if (distance <= 2) clearSmoothScroll();
+						} else if (offset < lastOffset.current && distance > 1) {
+							unpin();
+						} else if (offset > lastOffset.current && distance < SCROLL_TO_BOTTOM_THRESHOLD) {
+							pinned.current = true;
+						}
+						lastOffset.current = offset;
+						syncScrollToBottom(distance);
+
+						if (scrollSyncTimerRef.current === undefined) {
+							scrollSyncTimerRef.current = window.setTimeout(() => {
+								scrollSyncTimerRef.current = undefined;
+								if (performance.now() < suppressTreeSyncUntilRef.current) return;
+								const treeState = useTreeView.getState();
+								if (!treeState.syncWithChat) return;
+								const panelState = useSidePanel.getState();
+								if (!(panelState.open && panelState.tab === "tree")) return;
+								const currentHandle = list.current;
+								if (!currentHandle) return;
+								const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
+								const entryId = rowEntryId(rowsRef.current, idx);
+								if (!entryId) return;
+								const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
+								const current = treeState.scrollHighlight;
+								if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
+									treeState.setScrollHighlight(session.sessionId, node.id);
+									treeState.requestFocusNode(session.sessionId, node.id);
+								}
+							}, 100);
+						}
+					}}
+				>
+					{(_: unknown, index: number) => {
+						const row = rows[index];
+						if (!row) return <div key={`missing-${index}`} />;
+						return (
+							<div
+								key={row.key}
+								data-row-key={row.key}
+								data-kind={row.kind}
+								style={{ paddingTop: rowGap(row, rows[index - 1]) }}
+								className={cn(
+									"mx-auto flow-root w-full max-w-3xl",
+									compact ? "px-3" : "px-6",
+									index === count - 1 && (compact ? "pb-6" : "pb-10"),
+								)}
+							>
+								{renderRow(row)}
+							</div>
+						);
+					}}
+				</Virtualizer>
+				<Dialog open={confirmRegenerate && regenerate !== undefined} onOpenChange={setConfirmRegenerate}>
+					<DialogContent className="sm:max-w-md">
+						<DialogHeader>
+							<DialogTitle>{t("chat.confirmRegenerateTitle")}</DialogTitle>
+							<DialogDescription>{t("chat.confirmRegenerateDescription")}</DialogDescription>
+						</DialogHeader>
+						<DialogFooter>
+							<Button variant="outline" onClick={() => setConfirmRegenerate(false)}>
+								{t("common.cancel")}
+							</Button>
+							<Button
+								variant="destructive"
+								onClick={() => {
+									setConfirmRegenerate(false);
+									regenerate?.();
+								}}
+							>
+								{t("chat.regenerate")}
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
+			</section>
+			<Button
+				type="button"
+				variant="outline"
+				size="icon-sm"
+				aria-label={t("chat.scrollToBottom")}
+				title={t("chat.scrollToBottom")}
+				tabIndex={showScrollToBottom ? 0 : -1}
+				aria-hidden={!showScrollToBottom}
+				onClick={scrollToBottom}
+				className={cn(
+					"absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border-border/80 bg-background/90 shadow-sm backdrop-blur-sm transition-all duration-150 hover:bg-muted",
+					showScrollToBottom ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+				)}
+			>
+				<ArrowDown className="size-4" />
+			</Button>
+		</div>
 	);
 }

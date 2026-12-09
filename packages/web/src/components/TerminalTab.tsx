@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { insertIntoComposer } from "@/lib/composer-insert";
+import { mac } from "@/lib/shortcuts";
 import { getActiveScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -355,31 +356,30 @@ function TerminalView({
 			},
 		});
 
+		// macOS uses ⌘ for these; elsewhere plain Ctrl+K / Ctrl+F belong to the shell (readline, vim), so require Shift.
+		// Returning false only stops xterm from encoding the key, so handled keys also preventDefault (⌘F, Ctrl+Shift+C).
 		instance.attachCustomKeyEventHandler((e) => {
-			if (e.type !== "keydown") return true;
-			const mod = e.metaKey || e.ctrlKey;
-			if (!mod) return true;
+			if (e.type !== "keydown" || e.altKey) return true;
 			const key = e.key.toLowerCase();
+			const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
+			// Ctrl+C with a selection copies (as in Windows Terminal); without one it still sends SIGINT.
+			if (key === "c" && instance.hasSelection() && (mod || (!mac && e.ctrlKey && !e.metaKey))) {
+				e.preventDefault();
+				void navigator.clipboard.writeText(instance.getSelection());
+				return false;
+			}
+			if (!mod) return true;
+			// Let the browser fire its paste event: xterm handles it with bracketed paste, so a multi-line paste
+			// is not executed line by line.
+			if (key === "v") return false;
 			if (key === "k") {
+				e.preventDefault();
 				instance.clear();
 				return false;
 			}
 			if (key === "f") {
+				e.preventDefault();
 				onOpenSearchRef.current();
-				return false;
-			}
-			if (key === "c" && instance.hasSelection()) {
-				void navigator.clipboard.writeText(instance.getSelection());
-				return false;
-			}
-			if (key === "v" && (e.shiftKey || e.metaKey)) {
-				if (!runningRef.current) return false;
-				void navigator.clipboard.readText().then((text) => {
-					if (text)
-						void getClient()
-							.request("terminal.write", { terminalId: info.terminalId, data: text })
-							.catch(() => {});
-				});
 				return false;
 			}
 			return true;
@@ -528,16 +528,14 @@ function TerminalView({
 		if (out) insertIntoComposer(`\n\`\`\`text\n${out}\n\`\`\`\n`);
 	};
 
+	// xterm's paste() applies bracketed paste and newline normalisation, then sends the text through onData,
+	// so a multi-line paste is not executed line by line.
 	const pasteFromClipboard = () => {
 		if (!runningRef.current) return;
 		void navigator.clipboard.readText().then((text) => {
-			if (text)
-				void getClient()
-					.request("terminal.write", { terminalId: info.terminalId, data: text })
-					.catch(() => {});
+			if (text) term.current?.paste(text);
 		});
 	};
-
 	return (
 		<div className={cn("relative flex min-h-0 flex-1 flex-col", hidden && "hidden")}>
 			{(info.status === "exited" || info.restored) && (

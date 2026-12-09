@@ -116,9 +116,9 @@ R1、R2、R3 之间没有依赖，R0 完成后可以并行。
 - Git tab 改版（对标 VS Code）：列表与详情分开，点文件进入整页 diff（← 返回、上一个/下一个、Alt+↑/↓、Esc 先回列表），列表保持挂载，展开状态和上次查看的文件保留；工作区改动和提交里的文件共用同一种文件行（文件名、灰色目录、`+n −m`、状态字母，提交文件的 A/D/R 从 diff 头解析）；提交行改为提交图样式（圆点和竖线，HEAD 实心），标题在前，ref 精简为标签：远端同名分支并进本地分支（云图标），`<remote>/HEAD` 隐藏，超过两个折叠为 `+n`。远端名按 `<remote>/HEAD`、upstream 和 origin/upstream 推断（`lib/git-display.ts`），未做真正的多分支连线，需要时给 `git.log` 加可选的 `parents`。
 - 刷新修正：文件树展开或收起不再触发全量刷新（`refresh` 经 ref 读取已展开目录）；请求进行中到达的刷新不再丢弃，而是结束后补跑一次（`coalescer`）。`fs.readFile` 新增可选 `ifChanged { size, modifiedAt }`，未变时只返回 `FileUnchanged`，轮询打开的文件（尤其图片）只花一次 stat；旧 backend 忽略该字段、照常返回内容，不升协议版本。
 - 体验补强（2026-12-09）：
-  - **终端**：接入 `@xterm/addon-search`（`Cmd/Ctrl+F`）与 `@xterm/addon-web-links`，并注册 `file:line:col` 路径点击跳转；新增 `terminal.rename` 能力支持双击 tab 重命名、状态圆点与 OSC 标题回退、已退出/恢复横幅一键新开、右键菜单（复制/粘贴/清屏/全选/发送选中或最近 50 行输出到对话）与 `Cmd/Ctrl+K` 清屏。
+  - **终端**：接入 `@xterm/addon-search`（macOS `⌘F`，其他平台 `Ctrl+Shift+F`，不占用 shell 的 Ctrl+F/K）与 `@xterm/addon-web-links`，并注册 `file:line:col` 路径点击跳转；新增 `terminal.rename` 能力支持双击 tab 重命名、状态圆点与 OSC 标题回退、已退出/恢复横幅一键新开、右键菜单（复制/粘贴/清屏/全选/发送选中或最近 50 行输出到对话）与 `⌘K` / `Ctrl+Shift+K` 清屏。
   - **文件树**：支持当前打开文件高亮与「在文件树中定位」、键盘导航（`↑/↓/←/→/Enter/F2/Delete/Cmd+C/X/V`）、树内拖拽移动、`createFile`/`createDir` 自动创建缺失父目录、重命名文件默认选中不含扩展名的主干、过滤输入框与隐藏/显示 gitignore 开关。
-  - **全文搜索与 Tab 管理**：新增 `fs.search` 能力（backend `rg --vimgrep`）与 `GlobalSearch` 弹窗按文件分组展示匹配并点击跳行；文件二级 tab 右键菜单补齐「关闭其他/右侧/已保存/全部」，多文件未保存时显示「全部保存」，并在 `beforeunload` 拦截未保存草稿。
+  - **全文搜索与 Tab 管理**：新增 `fs.search` 能力（backend `rg --vimgrep`）与 `GlobalSearch` 弹窗按文件分组展示匹配并点击跳行；文件二级 tab 右键菜单补齐「关闭其他/右侧/已保存/全部」，多文件未保存时显示「全部保存」，并在 `beforeunload` 拦截未保存草稿（桌面版经 `will-prevent-unload` 弹原生确认框，退出前在 `before-quit` 里先确认再停 backend）。
 - 验证：全套测试 678 通过、4 跳过；类型检查、Biome 和桌面构建通过。终端测试包含本机真实 PTY 无效 `$SHELL` 回退、退出保存及写盘中关闭；刷新调度测试覆盖事件合并、cwd 隔离、可见轮询和清理；历史提交测试覆盖初始/合并/空提交、重命名、删除、二进制、超大 diff、无效 hash 及工作区隔离。实际点击验收已完成（隔离 backend、浏览器 1280×900 与 531×804）：Markdown/代码/图片自动更新，删除后重建恢复，代码内容变化不回跳锚点，历史第二页和展开状态跨轮询保留，初始提交内容不混入工作区，合并提交仅显示第一父提交之后的改动，二进制与纯重命名说明正确。backend 重启会丢弃未保存空会话；重新在同 cwd 建会话后文件 tab 恢复并读到最新内容。未验收打包后的应用、Linux / Windows 实机终端或真实远程连接。
 
 ## 待讨论（已定项保留作记录）

@@ -227,9 +227,19 @@ export function moveDrafts(cwd: string, from: string, to: string): void {
 	}
 }
 
+export function hasUnsavedDrafts(): boolean {
+	return Object.values(useEditorDrafts.getState().drafts).some((d) => d.dirty);
+}
+
+// Warn before a reload or close drops unsaved drafts. The desktop shell turns this into a native dialog
+// (will-prevent-unload) and, before quitting, asks through window.__argonHasUnsavedDrafts.
 if (typeof window !== "undefined") {
-	window.addEventListener("beforeunload", (e) => {
-		const hasDirty = Object.values(useEditorDrafts.getState().drafts).some((d) => d.dirty);
-		if (hasDirty) e.preventDefault();
-	});
+	const onBeforeUnload = (e: BeforeUnloadEvent) => {
+		if (!hasUnsavedDrafts()) return;
+		e.preventDefault();
+		e.returnValue = "";
+	};
+	window.addEventListener("beforeunload", onBeforeUnload);
+	(window as Window & { __argonHasUnsavedDrafts?: () => boolean }).__argonHasUnsavedDrafts = hasUnsavedDrafts;
+	import.meta.hot?.dispose(() => window.removeEventListener("beforeunload", onBeforeUnload));
 }
