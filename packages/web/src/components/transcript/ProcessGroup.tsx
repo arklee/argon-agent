@@ -7,7 +7,7 @@
 
 import type { ToolDisplay } from "@argon/shared";
 import { Brain, ChevronRight, Code2 } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { ThinkingBlock } from "@/components/ThinkingBlock";
@@ -160,6 +160,43 @@ function Steps({ steps, tools, pending }: { steps: readonly Step[]; tools: Tools
 	);
 }
 
+/** Within this many pixels of the end counts as at the end. */
+const STICK_PX = 24;
+
+/**
+ * An opened group scrolls inside itself once taller than about the space between a user message and the
+ * composer, so a long one does not stretch the transcript. While the group is live it follows new steps,
+ * unless the user has scrolled up inside it.
+ */
+function StepsScroller({ live, steps, children }: { live: boolean; steps: readonly Step[]; children: ReactNode }) {
+	const ref = useRef<HTMLDivElement>(null);
+	const atEnd = useRef(true);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: follow whenever the steps change.
+	useLayoutEffect(() => {
+		const box = ref.current;
+		if (box && live && atEnd.current) box.scrollTop = box.scrollHeight;
+	}, [live, steps]);
+	return (
+		<div
+			ref={ref}
+			onScroll={(event) => {
+				const box = event.currentTarget;
+				atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < STICK_PX;
+			}}
+			onWheel={(event) => {
+				// A wheel turn this box absorbs is not the user leaving the bottom of the transcript.
+				const box = event.currentTarget;
+				const canScroll =
+					event.deltaY < 0 ? box.scrollTop > 0 : box.scrollTop + box.clientHeight < box.scrollHeight - 1;
+				if (canScroll) event.stopPropagation();
+			}}
+			className="max-h-[max(16rem,calc(var(--chat-viewport-h,100dvh)-9rem))] overflow-y-auto pr-1 pl-3"
+		>
+			{children}
+		</div>
+	);
+}
+
 /** Show the steps without a header: one step, or thoughts alone. */
 function flat(group: Group): boolean {
 	return group.steps.length === 1 || group.steps.every((step) => step.type === "thought");
@@ -187,8 +224,10 @@ function ProcessGroupView({ group, open, onToggle, tools, pending }: ProcessGrou
 					)}
 				/>
 			</button>
-			<Collapse open={open} className="mt-1 ml-1.5 border-l border-border/75 pl-3">
-				<Steps steps={group.steps} tools={tools} pending={pending} />
+			<Collapse open={open} className="mt-1 ml-1.5 border-l border-border/75">
+				<StepsScroller live={group.live} steps={group.steps}>
+					<Steps steps={group.steps} tools={tools} pending={pending} />
+				</StepsScroller>
 			</Collapse>
 		</div>
 	);

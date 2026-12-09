@@ -194,6 +194,14 @@ export function Transcript({ session, compact = false }: { session: SessionState
 
 	const scroller = useRef<HTMLElement>(null);
 	const anchor = useScrollAnchor(scroller);
+	// Expose the viewport's height so an opened process group can cap itself to about one screen (ProcessGroup).
+	useLayoutEffect(() => {
+		const view = scroller.current;
+		if (!view) return;
+		const observer = new ResizeObserver(() => view.style.setProperty("--chat-viewport-h", `${view.clientHeight}px`));
+		observer.observe(view);
+		return () => observer.disconnect();
+	}, []);
 	// Whether the list follows new output. Only the user unpins it (scrolling up); reaching the bottom again,
 	// End or sending a message pins it. Judging by distance alone loses to streaming: small wheel steps stay
 	// within the threshold and the next resize pulls the view back down.
