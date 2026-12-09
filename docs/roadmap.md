@@ -35,6 +35,7 @@
 - [ ] GPT 专用提示词：等工具模式对比做完再定
 - [ ] 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）；agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；接管模式下的行为（D29 修订末尾"待定"）
 - [ ] 子代理后续（D33 暂不做）：后台运行与 `get_subagent_result`、嵌套子代理、worktree 隔离、`@` 提及的 model 模式与自动补全、`prompt_mode: append`、pi 包自带 agent
+- [ ] 预设和用户可编辑 rules（D46，[prompt-rules.md](prompt-rules.md)）：解析器统一供 `<rules>`、VM dialect 和 `{{rules}}` 使用；设置页规则编辑区
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 - [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
 - [ ] 预设升级的"查看差异并合并"界面（目前只显示"预设有更新"）

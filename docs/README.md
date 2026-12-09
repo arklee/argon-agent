@@ -27,6 +27,7 @@
 | [session-tree.md](session-tree.md)                   | 会话树导图与请求检查器                             |          |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile（多 Profile 已被 D44 取消） | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                                   | D13、D17 |
+| [prompt-rules.md](prompt-rules.md)                   | 系统提示词 rules 的现状与可编辑设计（草案）        | D46      |
 | [oh-my-pi-comparison.md](oh-my-pi-comparison.md)     | Oh My Pi 模型智能性与防呆机制调研                  |          |
 | [package-size.md](package-size.md)                   | 安装包与运行包体积优化（草案）                     |          |
 

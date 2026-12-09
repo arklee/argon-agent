@@ -60,3 +60,4 @@
 | [D43](D43-quick-open.md)                     | Quick Open：后端枚举文件并模糊打分（移植 VS Code）  | 已实施                             |                                      |
 | [D44](D44-single-config-presets.md)          | 取消多 Profile，改为内置预设 + 全局单一配置         | 已实施                             | 修订 D29、D32、D35                   |
 | [D45](D45-transcript-reading-model.md)       | 对话记录的阅读模型：文本分组、三层展开、两处状态    | 已实施                             | 取代 D21 第 1–3 条                   |
+| [D46](D46-editable-rules.md)                 | 系统提示词的 rules 可由预设和用户修改               | 未实施                             | 扩充 D29、D44 的提示词部分           |
