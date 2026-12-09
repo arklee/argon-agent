@@ -159,6 +159,12 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	const [editing, setEditing] = useState(false);
 	const activeSessionId = useApp((s) => s.activeSessionId);
 	const unseenOutcome = useApp((s) => s.unseenSessions[session.sessionId]);
+	// A tracked session's mirror is fresher than the list; other sessions fall back to the summary.
+	const awaitingInput = useApp((s) => {
+		if (s.activeSessionId === session.sessionId) return false;
+		const state = s.sessionStates[session.sessionId];
+		return state ? state.pendingInteractions.length > 0 : Boolean(session.awaitingInput);
+	});
 	const openSession = useApp((s) => s.openSession);
 	const projects = useApp((s) => s.projects);
 	const scratchDir = useApp((s) => s.environment?.scratchDir);
@@ -215,7 +221,14 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 									session.sessionPath && "group-hover/row:invisible group-focus-within/row:invisible",
 								)}
 							>
-								{session.running ? (
+								{awaitingInput ? (
+									<span
+										role="img"
+										aria-label={t("sidebar.statusAwaitingInput")}
+										title={t("sidebar.statusAwaitingInput")}
+										className="argon-breathe size-2 rounded-full bg-amber-500 dark:bg-amber-400"
+									/>
+								) : session.running ? (
 									<span
 										role="img"
 										aria-label={t("sidebar.statusRunning")}

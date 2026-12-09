@@ -262,6 +262,8 @@ export interface SessionSummary {
 	running: boolean;
 	/** Outcome of the most recent settled run in this loaded session, cleared while running. */
 	lastRunOutcome?: SessionRunOutcome;
+	/** The loaded session has pending interactions (asks, approvals, extension dialogs) waiting for the user. */
+	awaitingInput?: boolean;
 	/** Archived sessions are listed apart (Argon preference, per environment). */
 	archived?: boolean;
 	/** When the session was pinned (epoch ms); pinned sessions are listed apart, newest pin first (D16). */

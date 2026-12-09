@@ -2148,6 +2148,7 @@ export const zhCN = {
 		updateReady: "Argon {{version}} 已下载，点击安装",
 		statusRunning: "运行中",
 		statusCompleted: "已完成",
+		statusAwaitingInput: "等待你的操作",
 		statusFailed: "运行失败或中断",
 	},
 	terminal: {

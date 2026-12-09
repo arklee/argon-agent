@@ -2202,6 +2202,7 @@ export const en = {
 		updateDownloading: "Downloading Argon {{version}}…",
 		statusRunning: "Running",
 		statusCompleted: "Finished",
+		statusAwaitingInput: "Waiting for your input",
 		statusFailed: "Failed or interrupted",
 		updateReady: "Argon {{version}} downloaded — click to install",
 	},

@@ -63,7 +63,8 @@ export function updateUnseenFromSummaries(
 		}
 		if (id === activeSessionId || id in trackedSessionIds) continue;
 		if (prevById.get(id)?.running) {
-			const outcome = summary.lastRunOutcome ?? "completed";
+			// A session unloaded mid-run (backend crash, disposal) never settled: count it as interrupted.
+			const outcome = summary.loaded ? (summary.lastRunOutcome ?? "completed") : "error";
 			if ((next ?? unseen)[id] !== outcome) {
 				ensureMutable()[id] = outcome;
 			}

@@ -85,6 +85,12 @@ describe("unseen-sessions", () => {
 		});
 	});
 
+	it("marks a session unloaded mid-run as interrupted", () => {
+		const prev = [makeSummary("s1", { running: true })];
+		const next = [makeSummary("s1", { running: false, loaded: false })];
+		expect(updateUnseenFromSummaries({}, prev, next, {}, undefined)).toEqual({ s1: "error" });
+	});
+
 	it("prunes deleted, active, and newly running sessions from summaries", () => {
 		const initial: UnseenSessions = {
 			deleted: "completed",

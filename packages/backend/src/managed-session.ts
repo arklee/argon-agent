@@ -774,6 +774,11 @@ export class ManagedSession {
 		return this.state.lastRunOutcome;
 	}
 
+	/** Interactions (asks, approvals, extension dialogs) are waiting for the user. */
+	get awaitingInput(): boolean {
+		return this.state.pendingInteractions.length > 0;
+	}
+
 	get isReadOnly(): boolean {
 		return this.readOnly;
 	}

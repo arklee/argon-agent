@@ -900,6 +900,7 @@ export class SessionRegistry {
 				loaded: Boolean(loaded),
 				running: loaded?.isRunning ?? false,
 				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),
+				...(loaded?.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: this.prefs.pinnedAt(info.path),
 				...(this.prefs.isArchived(info.path) ? { archived: true } : {}),
 			});
@@ -924,6 +925,7 @@ export class SessionRegistry {
 				loaded: true,
 				running: session.isRunning,
 				...(session.lastRunOutcome ? { lastRunOutcome: session.lastRunOutcome } : {}),
+				...(session.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: session.sessionPath ? this.prefs.pinnedAt(session.sessionPath) : undefined,
 				...(session.sessionPath && this.prefs.isArchived(session.sessionPath) ? { archived: true } : {}),
 			});
@@ -1204,7 +1206,7 @@ export class SessionRegistry {
 		}
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
-		// Run state changes affect the session list (running dot, names, message counts).
+		// Run state and pending interactions affect the session list (status dots, names, message counts).
 		session.subscribe((envelope) => {
 			const type = envelope.event.type;
 			if (type === "run_settled") {
@@ -1212,7 +1214,13 @@ export class SessionRegistry {
 				if (state.model) this.accountPool.stale(state.model.provider);
 				void this.gitWatcher.turnEnded(state.cwd);
 			}
-			if (type === "run_started" || type === "run_settled" || type === "name_changed") {
+			if (
+				type === "run_started" ||
+				type === "run_settled" ||
+				type === "name_changed" ||
+				type === "interaction_requested" ||
+				type === "interaction_resolved"
+			) {
 				this.broadcast({ type: "sessions_changed" });
 			}
 		});
