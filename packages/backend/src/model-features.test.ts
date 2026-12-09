@@ -31,6 +31,16 @@ it("uses independent availability, overrides and registration", () => {
 		expect(reconcileFeatures({ ...defaults, ...options }).state["codex-compact"]).toBe(false);
 });
 
+it("checks web-search registration against the active search mode tools", () => {
+	expect(reconcileFeatures({ ...defaults, codexSearch: true, registered: ["web_search"] }).state["web-search"]).toBe(
+		false,
+	);
+	expect(reconcileFeatures({ ...defaults, codexSearch: true, registered: ["web_run"] }).state["web-search"]).toBe(true);
+	expect(reconcileFeatures({ ...defaults, codexSearch: false, registered: ["web_run"] }).state["web-search"]).toBe(
+		false,
+	);
+});
+
 it("core auto follows tool registration independently of model scope and tool ownership", () => {
 	for (const owned of [false, true]) {
 		const options = {

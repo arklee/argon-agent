@@ -23,7 +23,12 @@ export function WebSearchSettingsGroup() {
 	const codexSupported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("webSearch.codex"),
 	);
-	const codexSignedIn = useCodexSignedIn(codexSupported);
+	// A setting from a newer client means nothing to a backend without the capability.
+	const mode: Mode =
+		(webSearch.mode === "service" && !servicesSupported) || (webSearch.mode === "codex" && !codexSupported)
+			? "current"
+			: (webSearch.mode ?? "current");
+	const codexSignedIn = useCodexSignedIn(codexSupported && mode === "codex");
 	const searchable = models.some(canSearch);
 	const selected = webSearch.model
 		? models.find((m) => m.provider === webSearch.model?.provider && m.id === webSearch.model?.id)
@@ -46,11 +51,6 @@ export function WebSearchSettingsGroup() {
 		else setServices(undefined);
 	}, [servicesSupported, reload]);
 
-	// A setting from a newer client means nothing to a backend without the capability.
-	const mode: Mode =
-		(webSearch.mode === "service" && !servicesSupported) || (webSearch.mode === "codex" && !codexSupported)
-			? "current"
-			: (webSearch.mode ?? "current");
 	const service = services?.find((s) => s.id === webSearch.service);
 
 	const patchWebSearch = (patch: Partial<WebSearchSettings>) => {

@@ -488,11 +488,11 @@ export class SessionRegistry {
 	}
 
 	notifyProvidersChanged(): void {
-		this.refreshWebSearchFeatures();
+		this.refreshProviderFeatures();
 		this.broadcast({ type: "providers_changed" });
 	}
 
-	refreshWebSearchFeatures(): void {
+	refreshProviderFeatures(): void {
 		for (const session of this.sessions.values()) session.refreshToolSet();
 	}
 

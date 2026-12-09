@@ -11,7 +11,7 @@ it("lists only configuration metadata, validates mutations and refreshes every s
 	const argonHome = await mkdtemp(join(tmpdir(), "argon-search-rpc-"));
 	vi.stubEnv("BRAVE_API_KEY", "");
 	const refresh = vi.fn();
-	const registry = { refreshWebSearchFeatures: refresh } as unknown as SessionRegistry;
+	const registry = { refreshProviderFeatures: refresh } as unknown as SessionRegistry;
 	const handlers = createHandlers(registry, { argonHome } as BackendConfig, {} as never);
 	try {
 		expect(PACKAGE_LOCK["webSearch.services"]).toBe("free");
@@ -40,7 +40,7 @@ it("lists only configuration metadata, validates mutations and refreshes every s
 
 it("refreshes live session feature state through the same path as settings updates", () => {
 	const sessions = [{ refreshToolSet: vi.fn() }, { refreshToolSet: vi.fn() }];
-	SessionRegistry.prototype.refreshWebSearchFeatures.call({
+	SessionRegistry.prototype.refreshProviderFeatures.call({
 		sessions: new Map(sessions.map((session, index) => [String(index), session])),
 	} as unknown as SessionRegistry);
 	for (const session of sessions) expect(session.refreshToolSet).toHaveBeenCalledOnce();

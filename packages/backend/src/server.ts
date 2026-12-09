@@ -351,7 +351,7 @@ export function createHandlers(
 			if (params.key !== null && (typeof params.key !== "string" || !params.key.trim()))
 				throw new RequestError("bad_request", "Web search API key must not be empty.");
 			await searchKeys().set(params.service, params.key);
-			registry.refreshWebSearchFeatures();
+			registry.refreshProviderFeatures();
 			return empty;
 		},
 		"audio.transcriptionStatus": async () =>

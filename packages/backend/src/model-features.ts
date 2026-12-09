@@ -46,6 +46,7 @@ export function reconcileFeatures(options: {
 	imagegen: boolean;
 	compact: boolean;
 	search: boolean;
+	codexSearch?: boolean;
 	enabled: boolean;
 	owned: boolean;
 	overrides?: Record<string, boolean>;
@@ -64,8 +65,10 @@ export function reconcileFeatures(options: {
 						? options.imagegen
 						: options.compact;
 		scope[feature.id] = auto;
-		const registered = feature.tools.length
-			? feature.tools.some((name) => options.registered.includes(name))
+		const tools =
+			feature.id === "web-search" ? (options.codexSearch ? ["web_run"] : ["web_search", "url_context"]) : feature.tools;
+		const registered = tools.length
+			? tools.some((name) => options.registered.includes(name))
 			: options.compactRegistered;
 		state[feature.id] =
 			registered &&
