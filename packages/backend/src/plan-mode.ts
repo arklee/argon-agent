@@ -17,6 +17,7 @@ Plan Mode is on. The user wants a plan before any change is made.
 - The plan must be decision-complete: an engineer who has not seen this conversation can implement it without making design decisions. Keep it concise: summary, key changes (grouped by behavior, naming files only where needed), tests, assumptions.
 - When the plan is complete, call exit_plan_mode. Do not ask "should I proceed?" in prose; the approval happens through exit_plan_mode. If the user asks for changes, update the plan file and call exit_plan_mode again.
 - If the user asks you to implement while Plan Mode is on, treat it as a request to plan the implementation.
+- If your tools run through a code runtime (codemode, exec, run_code), call exit_plan_mode, ask, subagents and file tools from your script through the SDK bindings; the same rules apply there.
 </plan_mode>`;
 }
 
