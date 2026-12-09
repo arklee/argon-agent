@@ -96,6 +96,17 @@
 - [ ] Linux 后续：arm64、rpm、AUR、Flatpak
 - [ ] 缩减安装包体积：当前全部运行时依赖解包，缩减时需保留 worker、WASM、动态扩展及子进程路径兼容性
 
+## Bun / Electrobun 迁移
+
+在 `bun-electrobun` 分支维护，细节见 [bun-electrobun-migration.md](bun-electrobun-migration.md)。
+
+- [ ] backend 同时支持 Node 和 Bun：`stripTypeScriptTypes`、`ws` 的 `createConnection` 与 403 拒绝、VM worker 堆上限、远端服务转后台与锁、Bun 下的代理
+- [ ] CI 用 Node 和 Bun 两种运行时跑测试与冒烟
+- [ ] 补测 Bun 下的 Windows ConPTY、playwright-core、sandbox-runtime、jiti 扩展、WASM
+- [ ] 远端运行包的 Bun 版本与 SSH / WSL 验收
+- [ ] macOS Electrobun 原型：`views://` 的 Origin、麦克风授权、输入法、标题栏、签名公证与增量更新、实际体积
+- [ ] Windows / Linux：等 Electrobun 支持 Windows 10、可关闭 `--disable-web-security`、Wayland 和 Ubuntu 22.04 后再评估
+
 ## 远程与 server 模式
 
 设计见 D25，细节见 [remote.md](remote.md)、[ssh-onboarding.md](ssh-onboarding.md)；独立 server 模式的草案见 [server.md](server.md)，待逐项讨论。

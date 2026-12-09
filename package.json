@@ -13,6 +13,7 @@
 	},
 	"scripts": {
 		"dev": "node scripts/dev.mjs",
+		"dev:bun": "node scripts/dev.mjs --bun",
 		"dev:remote": "node scripts/dev-remote.mjs",
 		"ssh-testbed": "node scripts/ssh-testbed.mjs",
 		"remote:dev-deploy": "node scripts/remote-dev-deploy.mjs",

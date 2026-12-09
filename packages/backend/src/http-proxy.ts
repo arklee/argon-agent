@@ -27,6 +27,8 @@ function quiet<T>(dispatcher: T): T {
 	return dispatcher;
 }
 
+const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
+
 let initialEnv: InitialProxyEnv | undefined;
 let currentSetting: ProxySetting = { ...DEFAULT_PROXY_SETTING };
 let currentStatus: ProxyStatus | undefined;
@@ -38,34 +40,38 @@ export function configureHttpDispatcher(setting?: ProxySetting): ProxyStatus {
 	const effective = applyProxyEnv(process.env, currentSetting, initialEnv);
 	currentStatus = effective.status;
 
-	const client = (origin: string | URL, options: undici.Client.Options) => quiet(new undici.Client(origin, options));
-	const next = quiet(
-		new undici.EnvHttpProxyAgent({
-			httpProxy: effective.httpProxy,
-			httpsProxy: effective.httpsProxy,
-			noProxy: currentSetting.mode === "direct" ? "*" : effective.noProxy,
-			allowH2: false,
-			// Keep HTTP origins on CONNECT tunnels, as pi does.
-			proxyTunnel: true,
-			bodyTimeout: HTTP_IDLE_TIMEOUT_MS,
-			headersTimeout: HTTP_IDLE_TIMEOUT_MS,
-			connect: { autoSelectFamilyAttemptTimeout: AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS },
-			clientFactory: client,
-			factory: (origin, options) => {
-				const opts = options as undici.Pool.Options;
-				return opts.connections === 1
-					? client(origin, opts)
-					: quiet(new undici.Pool(origin, { ...opts, factory: client }));
-			},
-		}),
-	);
-	const previous = currentDispatcher;
-	currentDispatcher = next;
-	undici.setGlobalDispatcher(next);
-	// Keep fetch and the dispatcher on the same undici implementation (pi does the same: Node's
-	// bundled fetch can otherwise skip decompressing responses read through npm undici).
-	undici.install?.();
-	void previous?.close().catch(() => {});
+	// Bun's native fetch reads HTTP(S)_PROXY / NO_PROXY from process.env directly,
+	// whereas undici.getGlobalDispatcher().close() / undici.install() fail under Bun.
+	if (!isBun) {
+		const client = (origin: string | URL, options: undici.Client.Options) => quiet(new undici.Client(origin, options));
+		const next = quiet(
+			new undici.EnvHttpProxyAgent({
+				httpProxy: effective.httpProxy,
+				httpsProxy: effective.httpsProxy,
+				noProxy: currentSetting.mode === "direct" ? "*" : effective.noProxy,
+				allowH2: false,
+				// Keep HTTP origins on CONNECT tunnels, as pi does.
+				proxyTunnel: true,
+				bodyTimeout: HTTP_IDLE_TIMEOUT_MS,
+				headersTimeout: HTTP_IDLE_TIMEOUT_MS,
+				connect: { autoSelectFamilyAttemptTimeout: AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS },
+				clientFactory: client,
+				factory: (origin, options) => {
+					const opts = options as undici.Pool.Options;
+					return opts.connections === 1
+						? client(origin, opts)
+						: quiet(new undici.Pool(origin, { ...opts, factory: client }));
+				},
+			}),
+		);
+		const previous = currentDispatcher;
+		currentDispatcher = next;
+		undici.setGlobalDispatcher(next);
+		// Keep fetch and the dispatcher on the same undici implementation (pi does the same: Node's
+		// bundled fetch can otherwise skip decompressing responses read through npm undici).
+		undici.install?.();
+		void previous?.close().catch(() => {});
+	}
 
 	if (setting) {
 		(process as NodeJS.Process & { parentPort?: { postMessage(message: unknown): void } }).parentPort?.postMessage({
