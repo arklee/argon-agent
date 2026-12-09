@@ -217,4 +217,36 @@ describe("sandbox profiles for read-only and full-write-keep-read-deny", () => {
 		expect(escBwrap).toContain("--tmpfs");
 		expect(escBwrap).toContain(argonHome);
 	});
+
+	it("auto-allows verified built-in async subagent tools in read-only and workspace-write modes", () => {
+		const { cwd, argonHome } = makeEnv();
+		for (const permissionMode of ["read-only", "workspace-write"] as const) {
+			for (const toolName of ["Agent", "get_subagent_result", "steer_subagent", "stop_subagent"]) {
+				expect(
+					evaluateToolCall({
+						permissionMode,
+						cwd,
+						argonHome,
+						sandboxSupported: true,
+						sessionWritableRoots: new Set(),
+						sessionAllowedTools: new Set(),
+						check: check(toolName, {}),
+						isVerifiedBuiltin: (name, path) => name === toolName && path === "builtin:subagent",
+					}),
+				).toEqual({ kind: "allow" });
+			}
+		}
+		expect(
+			evaluateToolCall({
+				permissionMode: "workspace-write",
+				cwd,
+				argonHome,
+				sandboxSupported: true,
+				sessionWritableRoots: new Set(),
+				sessionAllowedTools: new Set(),
+				check: check("Agent", {}),
+				isVerifiedBuiltin: () => false,
+			}),
+		).toMatchObject({ kind: "ask" });
+	});
 });

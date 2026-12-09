@@ -30,6 +30,10 @@ export type ToolPolicyDecision =
 const BUILTIN_AUTO_ALLOW: Record<string, string> = {
 	ask: "builtin:ask",
 	subagent: "builtin:subagent",
+	Agent: "builtin:subagent",
+	get_subagent_result: "builtin:subagent",
+	steer_subagent: "builtin:subagent",
+	stop_subagent: "builtin:subagent",
 	update_plan: "builtin:todo",
 	propose_plan: "builtin:plan-mode",
 };

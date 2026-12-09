@@ -180,3 +180,87 @@ it.each([
 		await rm(home, { recursive: true, force: true });
 	}
 });
+
+it("does not inherit parent session_allow grants in a fork and dynamically caps permissionMode", async () => {
+	const home = await mkdtemp(join(tmpdir(), "argon-fork-sandbox-"));
+	const registry = await SessionRegistry.create({
+		agentDir: join(home, "agent"),
+		argonHome: home,
+		settings: new ArgonSettingsStore(home),
+	});
+	try {
+		const faux = fauxProvider({ provider: "fork-sb", api: "fork-sb" });
+		registry.modelRuntime.registerNativeProvider(faux.provider);
+		const host = registry as unknown as { load: (target: unknown) => Promise<ManagedSession> };
+		const parent = await host.load({
+			kind: "new",
+			cwd: home,
+			setup: async (manager: SessionManager) => {
+				manager.setSessionFile(join(home, "parent.jsonl"));
+				manager.appendCustomEntry("argon.session_allow", { escalationMode: "full-access" });
+				manager.appendCustomEntry("argon.session_allow", { writableDir: home });
+			},
+		});
+		vi.spyOn(parent as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
+			undefined,
+		);
+		parent.setPermissionMode("workspace-write");
+		await parent.setModel({ provider: "fork-sb", id: faux.getModel().id }, registry.modelRuntime);
+		const session = (parent as unknown as { session: AgentSession }).session;
+		faux.setResponses([
+			fauxAssistantMessage([
+				fauxToolCall(
+					"Agent",
+					{
+						prompt: "check permissions",
+						description: "Check",
+						subagent_type: "general-purpose",
+						inherit_context: true,
+						run_in_background: false,
+					},
+					{ id: "parent-agent" },
+				),
+			]),
+			fauxAssistantMessage("child done"),
+			fauxAssistantMessage("parent done"),
+		]);
+		await session.prompt("Go");
+		const record = parent.snapshot().state.subagents?.[0];
+		expect(record?.sessionPath).toBeTruthy();
+		const child = await host.load({
+			kind: "subagent",
+			config: {
+				cwd: home,
+				sessionDir: join(home, "agent", "sessions-subagents"),
+				resumeSessionPath: record!.sessionPath,
+				parentSessionId: parent.sessionId,
+				agent: BUILTIN_AGENTS[0]!,
+				task: "check",
+				projectTrusted: false,
+				permissionMode: "workspace-write",
+				policy: { deny: [] },
+				systemPromptAppendices: [],
+				enableExtensions: true,
+				enableMcp: true,
+				enableSkills: true,
+				parentBroker: (parent as unknown as { broker: never }).broker,
+				parentAllowedDomains: new Set(),
+				getParentPermissionMode: () => parent.snapshot().state.permissionMode,
+			},
+		});
+		const childInternal = child as unknown as {
+			sessionEscalationMode?: string;
+			sessionWritableRoots: Set<string>;
+			effectivePermissionMode(): string;
+		};
+		expect(childInternal.sessionEscalationMode).toBeUndefined();
+		expect(childInternal.sessionWritableRoots.size).toBe(0);
+		expect(childInternal.effectivePermissionMode()).toBe("workspace-write");
+		parent.setPermissionMode("read-only");
+		expect(childInternal.effectivePermissionMode()).toBe("read-only");
+	} finally {
+		vi.restoreAllMocks();
+		await registry.dispose();
+		await rm(home, { recursive: true, force: true });
+	}
+});

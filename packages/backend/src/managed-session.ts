@@ -104,7 +104,7 @@ import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled }
 import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
 import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
 import { foldSubagentEntries, SubagentManager } from "./subagent/manager.ts";
-import { subagentBoundaryViolation } from "./subagent/policy.ts";
+import { subagentBoundaryViolation, subagentPermissionMode } from "./subagent/policy.ts";
 import type { CreateSubagentExtensionDeps } from "./subagent/tools.ts";
 import { createAsyncSubagentExtension } from "./subagent/tools.ts";
 import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
@@ -205,6 +205,7 @@ export interface ExtensionSessionHost {
 		options: SpawnChildSessionOptions & {
 			parentBroker: InteractionBroker;
 			parentAllowedDomains: Set<string>;
+			getParentPermissionMode?: () => PermissionMode;
 		},
 	): Promise<ChildSessionHandle>;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
@@ -214,6 +215,7 @@ export interface ExtensionSessionHost {
 export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
 	parentBroker: InteractionBroker;
 	parentAllowedDomains: Set<string>;
+	getParentPermissionMode?: () => PermissionMode;
 };
 
 /** What a new session should be created from (see ManagedSession.load). */
@@ -349,7 +351,12 @@ export class ManagedSession {
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
 		this.createdAt = Number.isNaN(created) ? Date.now() : created;
-		for (const entry of session.sessionManager.getEntries()) {
+		const allEntries = session.sessionManager.getEntries();
+		const forkMarkerIndex = options.subagent
+			? allEntries.findLastIndex((entry) => entry.type === "custom" && entry.customType === "argon.subagent_fork")
+			: -1;
+		const allowEntries = forkMarkerIndex >= 0 ? allEntries.slice(forkMarkerIndex + 1) : allEntries;
+		for (const entry of allowEntries) {
 			if (entry.type !== "custom" || entry.customType !== SESSION_ALLOW_ENTRY) continue;
 			const data = entry.data as
 				| { tool?: unknown; unsandboxed?: unknown; writableDir?: unknown; escalationMode?: unknown }
@@ -559,6 +566,7 @@ export class ManagedSession {
 								...opts,
 								parentBroker: subagentConfig?.parentBroker ?? self.broker,
 								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
+								getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
 							});
 						},
 						releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
@@ -744,7 +752,7 @@ export class ManagedSession {
 							settings: deps.settings,
 							shellPath: settingsManager.getShellPath(),
 							commandPrefix: settingsManager.getShellCommandPrefix(),
-							mode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
+							mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
 							session: () => {
 								if (!self) throw new Error("Session not ready");
 								return {
@@ -2738,13 +2746,24 @@ export class ManagedSession {
 		return decision.allow ? { allow: true } : { allow: false, reason: decision.reason };
 	}
 
+	private effectivePermissionMode(): PermissionMode {
+		if (this.subagentConfig?.getParentPermissionMode) {
+			const capped = subagentPermissionMode(
+				this.subagentConfig.getParentPermissionMode(),
+				this.subagentConfig.agent.permissionMode,
+			);
+			return effectiveMode(capped, this.settings?.support);
+		}
+		return this.state.permissionMode;
+	}
+
 	private async decideToolCall(
 		check: ToolCallCheck,
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
 		const result = evaluateToolCall({
 			check,
-			permissionMode: this.state.permissionMode,
+			permissionMode: this.effectivePermissionMode(),
 			cwd: this.state.cwd,
 			argonHome: this.settings?.argonHome ?? this.agentDir,
 			sandboxSupported: this.settings?.support.supported ?? false,

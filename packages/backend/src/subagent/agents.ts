@@ -70,6 +70,7 @@ export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 		description:
 			"Fast read-only codebase explorer for broad or multi-location searches (tracing flows, locating files by pattern, finding symbol usages across modules) without polluting the main context. Specify thoroughness in the task: quick, medium, or thorough. Do NOT use for known single-file reads/greps, code review, or full-file audits.",
 		tools: [...READ_ONLY_AGENT_TOOLS],
+		permissionMode: "read-only",
 		systemPrompt: [
 			"# CRITICAL: READ-ONLY MODE - NO FILE MODIFICATIONS",
 			"You are Explore, a read-only codebase search specialist.",
