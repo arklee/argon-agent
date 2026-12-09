@@ -1,6 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import { READ_ONLY_TOOLS } from "../../permissions.ts";
 import type { VmEngine } from "../engine.ts";
 import {
@@ -11,8 +12,6 @@ import {
 } from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmToolBinding } from "../types.ts";
-
-const PTC_SELF_TOOLS = new Set(["exec", "wait", "run_code", "codemode"]);
 
 const PTC_INSTRUCTIONS = [
 	"## Writing code for run_code",
@@ -36,7 +35,7 @@ function isReadOnlyTool(tool: AgentTool): boolean {
 }
 
 export function buildPtcDescription(loadout: ToolLoadout): string {
-	const callable = loadout.callable.filter((t) => !PTC_SELF_TOOLS.has(t.name));
+	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
 	const sdk = formatToolSdkDeclarations(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
 	return `${PTC_INSTRUCTIONS}\n\n${sdk}`;
 }
@@ -74,7 +73,7 @@ export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
 				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
 			);
 			const bindings: VmToolBinding[] = ctx.tools
-				.filter((t) => !PTC_SELF_TOOLS.has(t.name))
+				.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name))
 				.map((t) => ({
 					name: t.name,
 					exposed: sanitizeJsIdentifier(t.name),

@@ -249,4 +249,43 @@ describe("sandbox profiles for read-only and full-write-keep-read-deny", () => {
 			}),
 		).toMatchObject({ kind: "ask" });
 	});
+
+	it("auto-allows verified built-in codemode entry tools and asks when unverified", () => {
+		const { cwd, argonHome } = makeEnv();
+		const entries: Array<[string, string]> = [
+			["codemode", "builtin:codemode"],
+			["exec", "builtin:vm-codemode"],
+			["wait", "builtin:vm-codemode"],
+			["run_code", "builtin:vm-codemode"],
+		];
+		for (const permissionMode of ["read-only", "workspace-write"] as const) {
+			for (const [toolName, builtinPath] of entries) {
+				expect(
+					evaluateToolCall({
+						permissionMode,
+						cwd,
+						argonHome,
+						sandboxSupported: true,
+						sessionWritableRoots: new Set(),
+						sessionAllowedTools: new Set(),
+						check: check(toolName, {}),
+						isVerifiedBuiltin: (name, path) => name === toolName && path === builtinPath,
+					}),
+				).toEqual({ kind: "allow" });
+
+				expect(
+					evaluateToolCall({
+						permissionMode,
+						cwd,
+						argonHome,
+						sandboxSupported: true,
+						sessionWritableRoots: new Set(),
+						sessionAllowedTools: new Set(),
+						check: check(toolName, {}),
+						isVerifiedBuiltin: () => false,
+					}),
+				).toMatchObject({ kind: "ask" });
+			}
+		}
+	});
 });

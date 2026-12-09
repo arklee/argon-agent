@@ -38,7 +38,7 @@ import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
 import type { ResolvedAgentConfig } from "./tool-presets.ts";
 import { createTurnRecoveryExtension } from "./turn-recovery.ts";
-import { createVmCodemodeExtension } from "./vm-codemode/index.ts";
+import { createVmCodemodeExtension, type VmCodemodeHooks } from "./vm-codemode/index.ts";
 import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
@@ -165,6 +165,7 @@ export function createBuiltinExtensions(
 	mcpOptions: Parameters<typeof createMcpExtension>[0] = {},
 	featureEnabled: (id: string) => boolean = () => false,
 	agentMode: () => string = () => "classic",
+	vmCodemodeHooks?: VmCodemodeHooks,
 ): InlineExtension[] {
 	return [
 		...createAuthoringSkillExtensions(() => settings.get().subagents ?? {}),
@@ -209,7 +210,7 @@ export function createBuiltinExtensions(
 			replaceable: true,
 			builtin: true,
 		},
-		createVmCodemodeExtension(agentMode),
+		createVmCodemodeExtension(agentMode, vmCodemodeHooks),
 		{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
 		// Never open a browser on the backend machine (it may be remote): sign-in URLs go to the client
 		// as an `oauth` interaction (see mcp-bridge.ts).

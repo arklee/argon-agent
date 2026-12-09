@@ -62,3 +62,4 @@
 | [D45](D45-transcript-reading-model.md)       | 对话记录的阅读模型：文本分组、三层展开、两处状态    | 已实施                             | 取代 D21 第 1–3 条                      |
 | [D46](D46-editable-rules.md)                 | 系统提示词的 rules 可由预设和用户修改               | 未实施                             | 扩充 D29、D44 的提示词部分              |
 | [D47](D47-async-subagents.md)                | 子代理重做：后台运行、Claude Code 式工具            | 已实施                             | 取代 D33 的执行模型与工具               |
+| [D48](D48-codemode-sandbox-permissions.md)   | Codemode 统一沙箱权限与审批期间计时器暂停           | 已实施                             |                                         |

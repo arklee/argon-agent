@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import type { PermissionMode, PermissionRule } from "@argon/shared";
 import { patchedPaths } from "./apply-patch.ts";
 import { isReadOnlyBrowserCall } from "./browser/index.ts";
+import { BUILTIN_CODEMODE_AUTO_ALLOW } from "./codemode-registry.ts";
 import { READ_ONLY_TOOLS, type ToolCallCheck } from "./permissions.ts";
 import { canonicalPath, SandboxPolicy, within } from "./sandbox-policy.ts";
 import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
@@ -28,6 +29,7 @@ export type ToolPolicyDecision =
 	  };
 
 const BUILTIN_AUTO_ALLOW: Record<string, string> = {
+	...BUILTIN_CODEMODE_AUTO_ALLOW,
 	ask: "builtin:ask",
 	subagent: "builtin:subagent",
 	Agent: "builtin:subagent",

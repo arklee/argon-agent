@@ -84,7 +84,6 @@
 - [ ] Windows：可用性探测和分档（MXC → srt Windows 后端 → 不隔离），首次安装 srt 后端的 UAC 引导，UI 显示当前隔离级别
 - [ ] Windows 实机验证：MXC 的系统 build 要求、Git Bash 与 powershell 工具、Schannel 工具（`Invoke-WebRequest`）在沙箱内失败
 - [ ] Linux（bubblewrap + seccomp，sandbox-runtime 已支持）：暂缓
-- [ ] VM codemode（`exec` / `wait` / `run_code`）的审批改成和 Codex 一致：入口按内置实现（`sourceInfo`）放行，嵌套调用逐个走 `decideToolCall`（沙箱策略内放行，越界才问），子代理边界也对嵌套调用生效。现状是入口每次都问，"本会话允许"后嵌套调用整体继承（`permissions.ts` 只排除关沙箱的 bash），工作区外的写也不再询问；`subagent/policy.ts` 的 allowlist 已豁免 `codemode` 和 VM 包装工具，嵌套调用逐个按 allowlist 检查。`codemode` 是否一起改另定，改时写 decision，并注明 VM 不是隔离边界（worker 在 backend 进程内，不在 OS 沙箱里）。和其他沙箱改动一起做
 
 ## 桌面
 
@@ -132,7 +131,7 @@
 
 ## 技术债与已知问题
 
-- [ ] VM codemode 里 yield 之后的 cell 生命周期：cell 仍用原 `exec` 调用的 signal，之后用户中止新一轮不会停掉它（只有 120s 超时、`wait(terminate)`、切换模式、`session_shutdown` 能停）；yield 之后的嵌套调用 pi 仍会正常执行和发事件，但 pi 在父调用出结果时就收走了嵌套记录，之后的调用和用量挂不到父结果上，嵌套 id 也可能重复。改法：cell 改为会话级生命周期，中止 / dispose 时终止；嵌套记录的归属需要改 pi 的记录方式（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
+- [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
 - [ ] 本地桌面冒烟偶发在剪贴板检查前未获得焦点（`Document is not focused`）；应等待页面实际获得焦点，而不是固定 200ms 延迟

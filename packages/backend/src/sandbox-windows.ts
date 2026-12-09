@@ -32,6 +32,7 @@ interface SessionSandboxEntry {
 export class WindowsAclHost {
 	private modulePromise: Promise<WinAclModule> | undefined;
 	private readonly sessions = new Map<string, SessionSandboxEntry>();
+	private readonly sessionQueues = new Map<string, Promise<void>>();
 
 	private async loadModule(): Promise<WinAclModule> {
 		if (process.platform !== "win32") {
@@ -87,7 +88,40 @@ export class WindowsAclHost {
 		return entry;
 	}
 
+	private async runSerialized<T>(sessionId: string, signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+		const prev = this.sessionQueues.get(sessionId) ?? Promise.resolve();
+		let release!: () => void;
+		const current = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const tail = prev.then(() => current);
+		this.sessionQueues.set(sessionId, tail);
+
+		try {
+			await prev;
+			if (signal?.aborted) throw new Error("aborted");
+			return await fn();
+		} finally {
+			release();
+			if (this.sessionQueues.get(sessionId) === tail) {
+				this.sessionQueues.delete(sessionId);
+			}
+		}
+	}
+
 	async exec(
+		argv: readonly string[],
+		cwd: string,
+		sessionId: string,
+		mode: SandboxMode,
+		options: SpawnSandboxedOptions,
+	): Promise<SpawnSandboxedResult> {
+		return this.runSerialized(sessionId, options.signal, () =>
+			this.execSerialized(argv, cwd, sessionId, mode, options),
+		);
+	}
+
+	private async execSerialized(
 		argv: readonly string[],
 		cwd: string,
 		sessionId: string,

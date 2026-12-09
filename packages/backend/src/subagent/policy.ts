@@ -1,5 +1,5 @@
 import type { PermissionMode } from "@argon/shared";
-import { VM_CODEMODE_TOOLS } from "../vm-codemode/index.ts";
+import { CODEMODE_WRAPPER_TOOLS } from "../codemode-registry.ts";
 
 export interface SubagentPolicy {
 	deny: readonly string[];
@@ -59,9 +59,6 @@ function extractTargetText(toolName: string, input: unknown): string | null {
  * Explicit user deny rules enforced regardless of permission mode.
  * Returns a violation reason if blocked, or undefined if allowed.
  */
-/** Code-mode wrappers run nothing themselves; the tools they call are checked one by one (nested calls). */
-const CODEMODE_WRAPPERS = new Set<string>(["codemode", ...VM_CODEMODE_TOOLS]);
-
 export function subagentBoundaryViolation(
 	policy: SubagentPolicy,
 	toolName: string,
@@ -72,7 +69,7 @@ export function subagentBoundaryViolation(
 	}
 	if (
 		policy.allowedTools &&
-		!CODEMODE_WRAPPERS.has(toolName) &&
+		!CODEMODE_WRAPPER_TOOLS.has(toolName) &&
 		!policy.allowedTools.includes(toolName) &&
 		!(
 			["edit", "write", "apply_patch"].includes(toolName) &&

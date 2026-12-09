@@ -211,6 +211,7 @@
 - [x] 联网搜索：vendor `@howaboua/pi-codex-web-run` 0.0.14 的请求、认证和 HTTP 核心（D18），工具 `web_run`；复用 Argon ModelRegistry 的 Codex 登录，支持其他聊天模型调用。由系统设置 → 常规 → 工具的“OpenAI 专属功能”统一控制；来源卡片提供可点击链接和完整检索内容，沿用工具输出保存历史。离线测试覆盖认证路由、开关、取消、失败和历史投影；真实账号搜索及服务端 ref_id 跨重启有效期尚未实测。
 - [x] OpenAI 专属功能统一配置：生图、联网搜索、服务端压缩共用“强制关闭 / 强制开启 / 仅 OpenAI”三态，默认仅 OpenAI（精确匹配 `openai` / `openai-codex`）。模型切换和设置修改即时生效，各会话独立判断；移除原来的三个布尔开关，旧配置缺少新字段时采用新默认值。
 - [x] VM codemode（2026-12-09）：内置 inline extension `vm-codemode`，用 `worker_threads` + `node:vm` 跑持久的 JS/TS 上下文（顶层绑定跨调用保留，堆上限 256 MiB，超时 / 中止时终止 worker 并清空状态）。两种模式：`codex_vm`（Codex 风格的 `exec` / `wait`，可 yield 后续跑，MCP 服务器折叠成一个 `tools.mcp__<server>` 入口）和 `ptc`（单一 `run_code` 入口，生成 SDK 声明，只读调用可并发、写调用串行）。`codex` 预设可选 `codex_vm`。VM 不是隔离边界；审批暂沿用"嵌套调用随父调用"，改法见 roadmap 沙箱一节
+- [x] Codemode 统一沙箱权限与审批计时器暂停（2026-12-10，[D48](decisions/D48-codemode-sandbox-permissions.md)）：`codemode` / `exec` / `wait` / `run_code` 收入 `codemode-registry.ts`，校验内置 `sourceInfo` 后入口自动放行；移除 `permissions.ts` 嵌套调用旁路，所有嵌套调用逐个走 `evaluateToolCall`；等待归属会话交互弹窗期间暂停 VM 超时与 `yield_time_ms` 计时；`ManagedSession.abort()` 同步终止 yielded cell；`WindowsAclHost` 按 `sessionId` 串行排队
 
 - [x] 通用设置的生图模型固定列表补充 Image 2.5 / 2.6（flare、sunburst 及反代的 `gpt-image-2.6` 别名），供 OpenAI API Key 通道选择；默认仍为 `gpt-image-2`，Codex OAuth 通道仍固定使用 `gpt-image-2`。
 

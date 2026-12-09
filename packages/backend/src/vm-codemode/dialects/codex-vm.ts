@@ -1,6 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import type { VmEngine } from "../engine.ts";
 import {
 	collectToolContracts,
@@ -10,8 +11,6 @@ import {
 } from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmToolBinding } from "../types.ts";
-
-const CODEX_VM_SELF_TOOLS = new Set(["exec", "wait", "run_code", "codemode"]);
 
 const CODEX_VM_INSTRUCTIONS = [
 	"Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`).",
@@ -43,7 +42,7 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 	const bindings: VmToolBinding[] = [];
 
 	for (const tool of callableTools) {
-		if (CODEX_VM_SELF_TOOLS.has(tool.name)) continue;
+		if (CODEMODE_WRAPPER_TOOLS.has(tool.name)) continue;
 		const nsName = (tool as { namespace?: { name?: string } }).namespace?.name;
 		const serverName = nsName?.startsWith("mcp__")
 			? nsName
@@ -86,7 +85,7 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 }
 
 export function buildCodexExecDescription(loadout: ToolLoadout): string {
-	const callable = loadout.callable.filter((t) => !CODEX_VM_SELF_TOOLS.has(t.name));
+	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
 	const summary = formatCodexToolSummary(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
 	return `${CODEX_VM_INSTRUCTIONS}\n\n${summary}`;
 }

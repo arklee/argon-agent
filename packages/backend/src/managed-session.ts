@@ -104,7 +104,7 @@ import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled }
 import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
 import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
 import { foldSubagentEntries, SubagentManager } from "./subagent/manager.ts";
-import { subagentBoundaryViolation, subagentPermissionMode } from "./subagent/policy.ts";
+import { subagentPermissionMode } from "./subagent/policy.ts";
 import type { CreateSubagentExtensionDeps } from "./subagent/tools.ts";
 import { createAsyncSubagentExtension } from "./subagent/tools.ts";
 import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
@@ -123,6 +123,7 @@ import {
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
+import type { VmCodemodeControls, VmCodemodeHooks } from "./vm-codemode/index.ts";
 import { webSearchAvailability } from "./web-search/index.ts";
 import { createWriteDiffExtension } from "./write-diff.ts";
 
@@ -316,6 +317,7 @@ export class ManagedSession {
 	private pendingTrace: RawTraceCapture | undefined;
 	private lastRequestContext?: unknown[];
 	private activeRunFirstUserTimestamp?: number;
+	private abortVmActive?: (reason?: string) => void;
 
 	private constructor(
 		private readonly runtime: AgentSessionRuntime,
@@ -416,13 +418,6 @@ export class ManagedSession {
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
 		const permissionExtension = createPermissionExtension({
-			checkNestedBoundary: (check) =>
-				self?.subagentConfig
-					? subagentBoundaryViolation(self.subagentConfig.policy, check.toolName, check.input)
-					: undefined,
-			previewNestedCall: async (check) => {
-				await self?.previewNestedCall(check);
-			},
 			checkToolCall: (check) =>
 				self ? self.checkToolCall(check) : Promise.resolve({ allow: false, reason: "Session not ready" }),
 		});
@@ -451,6 +446,37 @@ export class ManagedSession {
 			log.warn(message);
 			if (self) self.appendDiagnostic({ level: "error", source: "extension", message });
 			else trustErrors.push(message);
+		};
+
+		let vmControls: VmCodemodeControls | undefined;
+		let vmUnsubscribe: (() => void) | undefined;
+		const bindVmControls = () => {
+			vmUnsubscribe?.();
+			vmUnsubscribe = undefined;
+			if (!vmControls) return;
+			const waitingBroker = target.kind === "subagent" ? target.config.parentBroker : self?.broker;
+			if (!waitingBroker) return;
+			const filter =
+				target.kind === "subagent"
+					? target.config.identity
+						? (interaction: Interaction) => interaction.subagent?.id === target.config.identity!.id
+						: () => true
+					: (interaction: Interaction) => !interaction.subagent;
+			vmControls.setTimersPaused(waitingBroker.isWaiting(filter));
+			vmUnsubscribe = waitingBroker.subscribeWaiting(filter, (waiting) => vmControls?.setTimersPaused(waiting));
+			if (self) self.abortVmActive = (reason) => vmControls?.abortActive(reason);
+		};
+		const vmCodemodeHooks: VmCodemodeHooks = {
+			onEngineReady(controls) {
+				vmControls = controls;
+				bindVmControls();
+				return () => {
+					vmUnsubscribe?.();
+					vmUnsubscribe = undefined;
+					if (vmControls === controls) vmControls = undefined;
+					if (self) self.abortVmActive = undefined;
+				};
+			},
 		};
 
 		let subagentDeps: CreateSubagentExtensionDeps | undefined;
@@ -539,6 +565,7 @@ export class ManagedSession {
 							sessionMcpOptions(agentDir, sessionManager, deps.settings),
 							(id) => self?.featureState[id] ?? false,
 							() => (self?.appliedConfig ?? initialConfig).mode,
+							vmCodemodeHooks,
 						).filter((ext) => {
 							if (ext.name === "todo") return false;
 							if (ext.name === "mcp") return subagentConfig.enableMcp;
@@ -550,6 +577,7 @@ export class ManagedSession {
 							sessionMcpOptions(agentDir, sessionManager, deps.settings, fork?.mcpState),
 							(id) => self?.featureState[id] ?? false,
 							() => (self?.appliedConfig ?? initialConfig).mode,
+							vmCodemodeHooks,
 						);
 
 			subagentDeps = deps.sessionHost?.spawnSubagent
@@ -912,6 +940,7 @@ export class ManagedSession {
 			},
 		);
 		self = managed;
+		bindVmControls();
 		managed.subagentDeps = subagentDeps;
 		if (!isReadOnlyTarget) managed.state.subagents = [];
 		if (subagentDeps && !isReadOnlyTarget) {
@@ -1798,6 +1827,7 @@ export class ManagedSession {
 
 	async abort(): Promise<void> {
 		this.broker.cancelParent();
+		this.abortVmActive?.("Session aborted");
 		await this.session.abort();
 	}
 
@@ -2716,11 +2746,6 @@ export class ManagedSession {
 		).catch(() => undefined);
 		if (diff) this.emit({ type: "tool_diff", toolCallId: check.toolCallId, diffs: diff });
 		return diff;
-	}
-
-	private async previewNestedCall(check: ToolCallCheck) {
-		const diff = await this.previewToolCall(check);
-		if (check.toolName === "write" && diff) this.rememberWriteDiff(check.toolCallId, diff);
 	}
 
 	private rememberWriteDiff(toolCallId: string, diff: FileDiff[]) {
