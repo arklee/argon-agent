@@ -892,24 +892,25 @@ describe("sandbox permission boundary", () => {
 		}
 	});
 
-	it("auto mode bypasses approvals even for unsandboxed requests", async () => {
+	it("full-access mode bypasses approvals even for escalated requests", async () => {
 		const { managed } = await loadSession();
-		managed.setPermissionMode("auto");
-		await expect(check(managed, { command: "make", dangerouslyDisableSandbox: true })).resolves.toEqual({
+		managed.setPermissionMode("full-access");
+		await expect(check(managed, { command: "make", sandboxPermissions: "full-access" })).resolves.toEqual({
 			allow: true,
 		});
 	});
 });
 
-it("loads stored ask as auto on unsupported platforms and rejects switching back", async () => {
+it("migrates legacy stored ask to workspace-write and allows switching modes even without OS sandbox", async () => {
 	const { managed } = await loadSession({
 		sandboxSupported: false,
 		setup(manager) {
 			manager.appendCustomEntry("argon.permission_mode", { mode: "ask" });
 		},
 	});
-	expect(managed.snapshot().state.permissionMode).toBe("auto");
-	expect(() => managed.setPermissionMode("ask")).toThrow("not available");
+	expect(managed.snapshot().state.permissionMode).toBe("workspace-write");
+	managed.setPermissionMode("read-only");
+	expect(managed.snapshot().state.permissionMode).toBe("read-only");
 });
 
 it("keeps edit auto on OpenAI models and ignores legacy policy changes", async () => {
@@ -1029,7 +1030,7 @@ it("maps an edit allowlist to the reconciled patch tool for OpenAI subagents", a
 			task: "test",
 			agent: { name: "test", description: "", tools: ["read", "edit"], systemPrompt: "", source: "builtin" },
 			projectTrusted: false,
-			permissionMode: "ask",
+			permissionMode: "workspace-write",
 			policy: { deny: [] },
 			systemPromptAppendices: [],
 			enableExtensions: true,

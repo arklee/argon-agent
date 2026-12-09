@@ -643,7 +643,9 @@ function PermissionsStep() {
 	);
 	return (
 		<div className="space-y-4">
-			<div className="grid gap-2 sm:grid-cols-2">{(["ask", "auto"] as const).map(option)}</div>
+			<div className="grid gap-2 sm:grid-cols-3">
+				{(["read-only", "workspace-write", "full-access"] as const).map(option)}
+			</div>
 			<p className="rounded-lg bg-muted/50 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
 				{t("onboarding.permissions.sandbox")}
 			</p>

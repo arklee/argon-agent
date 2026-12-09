@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerFrame } from "@argon/shared";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, type ServerFrame } from "@argon/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { createConnections, readConnections, writeConnections } from "../src/connections.ts";
 import { classifySshFailure, createSsh, parseSshTarget, readSshHosts, sshOptions } from "../src/ssh.ts";
@@ -108,7 +108,10 @@ it("migrates activeId-only files and preserves private atomic writes", async () 
 
 const target = { hostname: "example.org", user: "me", port: 22 };
 function welcome(id: string) {
-	return { kind: "welcome", protocolVersion: 3, environment: { id } } as Extract<ServerFrame, { kind: "welcome" }>;
+	return { kind: "welcome", protocolVersion: PROTOCOL_VERSION, environment: { id } } as Extract<
+		ServerFrame,
+		{ kind: "welcome" }
+	>;
 }
 it("learns environment identity and requires active explicit confirmation to replace it", async () => {
 	const path = join(await directory(), "connections.json");
@@ -161,8 +164,8 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 	const report = {
 		ok: true,
 		token: "secret-test-token",
-		protocolVersion: 3,
-		minProtocolVersion: 3,
+		protocolVersion: PROTOCOL_VERSION,
+		minProtocolVersion: MIN_PROTOCOL_VERSION,
 		persistent: false,
 		warning: "kill-user-processes",
 	};
@@ -205,7 +208,7 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({
 		failure: "unsupported",
 		fatal: true,
-		message: "Remote protocol 8–9; desktop 3–3",
+		message: `Remote protocol 8–9; desktop ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`,
 	});
 });
 
@@ -226,8 +229,8 @@ it("keeps restarting non-fatal while suspended, surfaces stop_unconfirmed on fai
 		token: "orb-token",
 		version: "0.1.10",
 		installedVersion: "0.1.12",
-		protocolVersion: 3,
-		minProtocolVersion: 3,
+		protocolVersion: PROTOCOL_VERSION,
+		minProtocolVersion: MIN_PROTOCOL_VERSION,
 		persistent: true,
 	};
 	await writeFile(control, JSON.stringify({ fail: false, report }));

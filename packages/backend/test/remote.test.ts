@@ -6,6 +6,7 @@ import { createServer as httpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "@argon/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { loadConfig } from "../src/config.ts";
@@ -70,7 +71,7 @@ unix("remote paths and socket backend", () => {
 		for (const token of ["secret", "wrong"]) {
 			const ws = await open("ws://untrusted/", { createConnection: () => connect(path) });
 			const frame = message(ws);
-			ws.send(JSON.stringify({ kind: "hello", token, protocolVersion: 3, clientName: "test" }));
+			ws.send(JSON.stringify({ kind: "hello", token, protocolVersion: PROTOCOL_VERSION, clientName: "test" }));
 			expect(JSON.parse(await frame).kind).toBe(token === "secret" ? "welcome" : "fatal");
 			ws.terminate();
 		}

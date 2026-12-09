@@ -51,6 +51,8 @@ export const en = {
 		unsandboxedDescription:
 			"Outside the sandbox the command can read and change any of your files and use the network.",
 		unsandboxedQuestion: "Run {{tool}} outside the sandbox?",
+		escalatedQuestion: "Run {{tool}} with {{mode}} permissions?",
+		justification: "Reason: {{reason}}",
 	},
 	attachments: {
 		remove: "Remove {{file}}",
@@ -89,7 +91,14 @@ export const en = {
 		requestFailed: "The request failed",
 		retryStatus: "<emphasis>Retrying ({{attempt, number}}/{{max, number}})…</emphasis> {{error}}",
 		runEverything: "Run everything",
-		sandboxed: "Commands run in a sandbox; read-only tools run freely",
+		readOnly: "Read-only",
+		readOnlyDescription: "Read files freely; writes and commands run read-only and ask before changing anything.",
+		workspaceWrite: "Workspace write",
+		workspaceWriteDescription: "Edit workspace files and run sandboxed commands; ask before leaving the workspace.",
+		fullAccess: "Full access",
+		fullAccessDescription: "Disable the sandbox and approvals. Use only in trusted projects.",
+		sandboxPartial: "Commands run in a write-restricted sandbox (reads and network are not isolated on Windows).",
+		sandboxUnavailableFallback: "No OS sandbox on this system; shell commands will ask before running.",
 		sandboxFailed: "The sandbox could not start: {{reason}}",
 		sandboxUnavailable: "Needs the sandbox, which is not available on this system yet",
 		scrollToBottom: "Scroll to bottom",
@@ -846,16 +855,20 @@ export const en = {
 			title: "Add a model",
 		},
 		permissions: {
-			ask: {
-				description: "Reading files is automatic; commands and edits ask first, and commands run in a sandbox.",
-				label: "Ask before acting (recommended)",
+			"read-only": {
+				label: "Read-only",
+				description: "Reads are automatic; any file edit or write command asks first.",
 			},
-			auto: {
+			"workspace-write": {
+				label: "Workspace write (recommended)",
+				description: "Edits in the workspace and sandboxed commands run automatically; ask when leaving.",
+			},
+			"full-access": {
+				label: "Full access",
 				description: "Runs commands and edits files without asking. Only use with projects you trust.",
-				label: "Run automatically",
 			},
 			sandbox:
-				"In ask mode, commands run in an OS sandbox that limits file writes and network access. Modes managed by extensions are not sandboxed. You can change this per session.",
+				"In read-only and workspace-write modes, commands run in an OS sandbox when available (or ask before running when unavailable). You can change this per session.",
 			subtitle: "Choose how much the agent may do on its own.",
 			title: "Permissions",
 		},

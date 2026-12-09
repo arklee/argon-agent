@@ -22,8 +22,8 @@ import type {
  * older peer would misread bumps PROTOCOL_VERSION, and MIN_PROTOCOL_VERSION moves only when this build
  * drops support for the older protocol. Peers connect when their [min, version] ranges overlap.
  */
-export const PROTOCOL_VERSION = 3;
-export const MIN_PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
+export const MIN_PROTOCOL_VERSION = 4;
 
 /**
  * Optional features a backend announces in `welcome`. Clients enable a feature only when the backend
@@ -215,7 +215,9 @@ export interface ProxyStatus {
  */
 export interface SandboxSupport {
 	supported: boolean;
-	mechanism?: "seatbelt";
+	mechanism?: "seatbelt" | "bwrap" | "windows-acl";
+	enforcement?: "full" | "partial";
+	networkIsolation?: boolean;
 	reason?: string;
 }
 
@@ -240,12 +242,30 @@ export interface ModelInfo extends ModelRef {
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {});
 
 /**
- * "ask": shell commands run in the OS sandbox without asking; file writes inside the writable roots
- * are allowed; anything that leaves the sandbox (writes elsewhere, unlisted network hosts, running a
- * command unsandboxed, other tools) asks. Only available where `EnvironmentInfo.sandbox.supported`.
- * "auto": no sandbox, nothing asks.
+ * "read-only": reading files (outside read-deny) is automatic; file writes and shell commands run
+ * in a read-only OS sandbox (or ask when no OS sandbox is available).
+ * "workspace-write": file writes inside writable roots and sandboxed shell commands run without
+ * asking; anything leaving the sandbox asks.
+ * "full-access": no sandbox, nothing asks.
  */
-export type PermissionMode = "ask" | "auto";
+export type PermissionMode = "read-only" | "workspace-write" | "full-access";
+
+export function normalizePermissionMode(value: unknown): PermissionMode | undefined {
+	switch (value) {
+		case "read-only":
+			return "read-only";
+		case "workspace-write":
+		case "ask":
+		case "default":
+			return "workspace-write";
+		case "full-access":
+		case "auto":
+		case "fullAccess":
+			return "full-access";
+		default:
+			return undefined;
+	}
+}
 
 export interface SessionSummary {
 	sessionId: string;
@@ -333,6 +353,12 @@ export type Interaction =
 			suggestedRule?: PermissionRule;
 			/** The model asked to run this shell command outside the sandbox. */
 			unsandboxed?: boolean;
+			/** Escalated sandbox mode requested for this call. */
+			requestedMode?: "workspace-write" | "full-access";
+			/** Model-supplied reason for requesting wider permissions. */
+			justification?: string;
+			/** Human-readable description of what "Allow for this session" will grant. */
+			sessionGrantLabel?: string;
 	  })
 	/**
 	 * A sandboxed command tried to reach a host that is not in `ArgonSettings.sandbox.allowedDomains`.

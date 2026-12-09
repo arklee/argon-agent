@@ -77,6 +77,7 @@
 
 设计见 D15，调研见 [sandbox.md](sandbox.md)。
 
+- [ ] 修复第二版沙箱审查发现的 10 个问题（Linux 无网络隔离、会话目录授权绕过 readDeny 等），清单见 [sandbox-v2-review.md](sandbox-v2-review.md)
 - [ ] 沙箱命令卡片显示"沙箱内 / 沙箱外"；设置页手动添加允许的域名
 - [ ] 按路径放开写权限（目前写工作区外只能单次批准 write / edit，或让命令在沙箱外运行）
 - [ ] 已知限制写进用户文档：MCP 服务器和扩展自启的子进程不受约束、domain fronting、Unix socket

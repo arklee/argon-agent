@@ -564,7 +564,7 @@ function SubagentEditorDialog({
 			...(deny.length > 0 ? { deny } : {}),
 			...(source?.model ? { model: source.model } : {}),
 			...(source?.thinking ? { thinking: source.thinking } : {}),
-			...(permissionMode === "ask" || permissionMode === "auto"
+			...(permissionMode === "read-only" || permissionMode === "workspace-write" || permissionMode === "full-access"
 				? { permissionMode: permissionMode as PermissionMode }
 				: {}),
 			...(inheritContext ? { inheritContext: true } : {}),
@@ -758,8 +758,9 @@ function SubagentEditorDialog({
 										ariaLabel={t("settings.subagents.editor.permissionMode")}
 										options={[
 											{ value: INHERIT_VALUE, label: t("settings.subagents.editor.permissionInherit") },
-											{ value: "ask", label: t("settings.subagents.editor.permissionAsk") },
-											{ value: "auto", label: t("settings.subagents.editor.permissionAuto") },
+											{ value: "read-only", label: t("chat.readOnly") },
+											{ value: "workspace-write", label: t("chat.workspaceWrite") },
+											{ value: "full-access", label: t("chat.fullAccess") },
 										]}
 									/>
 								</div>

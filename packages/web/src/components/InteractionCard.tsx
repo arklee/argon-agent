@@ -41,7 +41,7 @@ export function InteractionCard({
 		</div>
 	);
 
-	const approvalActions = (toolName: string, rule: PermissionRule | undefined) => (
+	const approvalActions = (toolName: string, rule: PermissionRule | undefined, sessionGrantLabel?: string) => (
 		<>
 			<Button variant="ghost" size="sm" onClick={() => onRespond({ decision: "deny" })}>
 				{t("approval.deny")}
@@ -65,7 +65,7 @@ export function InteractionCard({
 				</Button>
 			)}
 			<Button variant="outline" size="sm" onClick={() => onRespond({ decision: "allow_session" })}>
-				{t("approval.allowSession", { tool: toolName })}
+				{sessionGrantLabel ?? t("approval.allowSession", { tool: toolName })}
 			</Button>
 			<Button size="sm" onClick={() => onRespond({ decision: "allow" })} autoFocus>
 				{t("approval.allow")}
@@ -93,15 +93,22 @@ export function InteractionCard({
 			// The path belongs in the question for file changes; other previews show the call themselves.
 			const title = interaction.unsandboxed
 				? t("approval.unsandboxedQuestion", { tool: interaction.toolName })
-				: view.display.kind === "file_change" && summary
-					? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
-					: t("approval.question", { tool: interaction.toolName });
+				: interaction.requestedMode
+					? t("approval.escalatedQuestion", { tool: interaction.toolName, mode: interaction.requestedMode })
+					: view.display.kind === "file_change" && summary
+						? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
+						: t("approval.question", { tool: interaction.toolName });
 			const Preview = renderer.Preview;
 			return frame(
 				title,
 				<>
 					{interaction.unsandboxed && (
 						<p className="mb-2 text-sm text-muted-foreground">{t("approval.unsandboxedDescription")}</p>
+					)}
+					{interaction.justification && (
+						<p className="mb-2 text-sm text-muted-foreground">
+							{t("approval.justification", { reason: interaction.justification })}
+						</p>
 					)}
 					<div className="max-h-80 overflow-auto rounded-md bg-muted p-2">
 						{Preview ? (
@@ -114,7 +121,11 @@ export function InteractionCard({
 					</div>
 				</>,
 				// A saved rule never covers running unsandboxed, so do not offer one.
-				approvalActions(interaction.toolName, interaction.unsandboxed ? undefined : interaction.suggestedRule),
+				approvalActions(
+					interaction.toolName,
+					interaction.unsandboxed ? undefined : interaction.suggestedRule,
+					interaction.sessionGrantLabel,
+				),
 			);
 		}
 		case "network_access": {

@@ -1,11 +1,17 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChunkedUploads } from "../src/chunked-upload.ts";
 import { InteractionBroker } from "../src/interactions.ts";
-import { ArgonSandbox, domainMatches, NetworkAttribution, runtimeConfig } from "../src/sandbox.ts";
+import { ArgonSandbox, domainMatches, NetworkAttribution, validateAllowedDomains } from "../src/sandbox.ts";
+import { isPrivateOrLoopbackIp } from "../src/sandbox-domain.ts";
+import { classifySandboxOutcome } from "../src/sandbox-driver.ts";
+import { BWRAP_DENIAL_SIGNATURES, BWRAP_RUNNER_FAILURE_RULES, buildBwrapArgs } from "../src/sandbox-linux.ts";
+import { buildSeatbeltProfile } from "../src/sandbox-macos.ts";
 import { canonicalPath, effectiveMode, SandboxPolicy, sandboxSupport } from "../src/sandbox-policy.ts";
+import { SandboxProxy } from "../src/sandbox-proxy.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 
 const dirs: string[] = [];
@@ -73,29 +79,60 @@ it("protects metadata, gitdir targets, shell configuration and secret paths", ()
 	expect(policy.canRead(f.home, true)).toBe(false);
 	expect(policy.canRead(f.root, true)).toBe(false);
 	expect(policy.canRead(f.cwd, true)).toBe(true);
-	const config = runtimeConfig(policy);
-	expect(config.filesystem.allowWrite).toContainEqual({ path: f.cwd, literal: true });
-	expect(config.filesystem.denyWrite).toContain("/**/.git");
-	expect(config.network.allowUnixSockets).toEqual([]);
+
+	const sbpl = buildSeatbeltProfile(policy, { proxyPort: 9999 });
+	expect(sbpl).toContain(`(allow file-write* (subpath ${JSON.stringify(f.cwd)}))`);
+	expect(sbpl).toContain(`(deny file-read* (subpath ${JSON.stringify(f.argon)}))`);
+	expect(sbpl).toContain('(allow network-outbound (remote ip "localhost:9999"))');
+
+	const bwrapArgs = buildBwrapArgs(policy);
+	expect(bwrapArgs).toContain("--ro-bind");
+	expect(bwrapArgs).toContain(f.cwd);
+	expect(bwrapArgs).toContain("--tmpfs");
+	expect(bwrapArgs).toContain(f.argon);
 });
 
-it("keeps platform unavailability distinct from initialization failure", () => {
-	for (const platform of ["win32", "linux"]) {
-		expect(sandboxSupport(platform).supported).toBe(false);
-		expect(effectiveMode("ask", sandboxSupport(platform))).toBe("auto");
-	}
-	expect(effectiveMode("ask", { ...sandboxSupport("darwin"), reason: "rg missing" })).toBe("ask");
+it("reports platform support accurately and keeps unavailability distinct from initialization failure", () => {
+	expect(sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) })).toEqual({
+		supported: true,
+		mechanism: "seatbelt",
+		enforcement: "full",
+		networkIsolation: true,
+	});
+	expect(sandboxSupport("linux", { bwrap: () => ({ ok: true }) })).toEqual({
+		supported: true,
+		mechanism: "bwrap",
+		enforcement: "full",
+		networkIsolation: true,
+	});
+	expect(sandboxSupport("linux", { bwrap: () => ({ ok: false, reason: "bwrap missing" }) })).toEqual({
+		supported: false,
+		reason: "bwrap missing",
+	});
+	expect(sandboxSupport("win32")).toEqual({
+		supported: true,
+		mechanism: "windows-acl",
+		enforcement: "partial",
+		networkIsolation: false,
+	});
+	expect(sandboxSupport("freebsd").supported).toBe(false);
+	expect(effectiveMode("workspace-write", sandboxSupport("freebsd"))).toBe("workspace-write");
+	expect(
+		effectiveMode("read-only", { ...sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) }), reason: "init err" }),
+	).toBe("read-only");
 });
 
-it("migrates old settings and rejects ask on unsupported platforms", async () => {
+it("migrates legacy settings and allows all modes even when OS sandbox is unavailable", async () => {
 	const { argon } = fixture();
 	writeFileSync(join(argon, "settings.json"), JSON.stringify({ permissions: { defaultMode: "ask", rules: [] } }));
-	const settings = new ArgonSettingsStore(argon, "ask", sandboxSupport("linux"));
+	const unsupported = sandboxSupport("linux", { bwrap: () => ({ ok: false, reason: "bwrap not installed" }) });
+	const settings = new ArgonSettingsStore(argon, undefined, unsupported);
 	await settings.load();
-	expect(settings.defaultPermissionMode).toBe("auto");
-	expect(settings.get().permissions.defaultMode).toBe("auto");
+	expect(settings.defaultPermissionMode).toBe("workspace-write");
+	expect(settings.get().permissions.defaultMode).toBe("workspace-write");
 	expect(settings.get().sandbox.allowedDomains).toEqual([]);
-	await expect(settings.update({ permissions: { defaultMode: "ask", rules: [] } })).rejects.toThrow("Linux");
+	await settings.update({ permissions: { defaultMode: "read-only", rules: [] } });
+	expect(settings.defaultPermissionMode).toBe("read-only");
 	await Promise.all([settings.addAllowedDomain("one.example"), settings.addAllowedDomain("two.example")]);
 	expect(JSON.parse(readFileSync(join(argon, "settings.json"), "utf8")).sandbox.allowedDomains).toEqual([
 		"one.example",
@@ -116,18 +153,20 @@ function session(id: string, answer: "allow" | "allow_session" | "allow_always" 
 	return { id, cwd: process.cwd(), broker, allowedDomains: new Set<string>(), requested };
 }
 
-it("attributes concurrent commands by session, with latest-start fallback", () => {
+it("attributes concurrent commands by token first, with latest-start fallback", () => {
 	const attribution = new NetworkAttribution();
 	const a = session("a");
 	const b = session("b");
-	const endA = attribution.start({ session: a, toolCallId: "a1" });
-	const endA2 = attribution.start({ session: a, toolCallId: "a2" });
+	const callA = attribution.start({ session: a, toolCallId: "a1" });
+	const callA2 = attribution.start({ session: a, toolCallId: "a2" });
 	expect(attribution.select()).toMatchObject({ ambiguous: false, call: { toolCallId: "a2" } });
-	const endB = attribution.start({ session: b, toolCallId: "b1" });
+	const callB = attribution.start({ session: b, toolCallId: "b1" });
+	// Heuristic without token is ambiguous, but exact token resolves deterministically.
 	expect(attribution.select()).toMatchObject({ ambiguous: true, call: { toolCallId: "b1" } });
-	endA();
-	endA2();
-	endB();
+	expect(attribution.select(callA.token)).toMatchObject({ ambiguous: false, call: { toolCallId: "a1" } });
+	callA.finish();
+	callA2.finish();
+	callB.finish();
 	expect(attribution.select()).toMatchObject({ ambiguous: true, call: { toolCallId: "b1" } });
 	attribution.forget("b");
 	expect(attribution.select().call).toBeUndefined();
@@ -135,38 +174,126 @@ it("attributes concurrent commands by session, with latest-start fallback", () =
 
 it("keeps host grants session-local, persists always, and denies cancellation", async () => {
 	const { argon } = fixture();
-	const settings = new ArgonSettingsStore(argon, undefined, sandboxSupport("darwin"));
+	const settings = new ArgonSettingsStore(
+		argon,
+		undefined,
+		sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) }),
+	);
 	const sandbox = new ArgonSandbox(settings);
 	const a = session("a", "allow_session");
-	const end = sandbox.attribution.start({ session: a, toolCallId: "a1" });
-	expect(await sandbox.askNetwork("example.com", 443)).toBe(true);
-	expect(await sandbox.askNetwork("example.com", 443)).toBe(true);
+	const { token, finish } = sandbox.attribution.start({ session: a, toolCallId: "a1" });
+	expect(await sandbox.askNetwork("example.com", 443, token)).toBe(true);
+	expect(await sandbox.askNetwork("example.com", 443, token)).toBe(true);
 	expect(a.requested).toHaveBeenCalledTimes(1);
 	expect(a.requested.mock.calls[0]?.[0]).toMatchObject({
 		kind: "network_access",
 		host: "example.com",
 		toolCallId: "a1",
 	});
-	end();
+	finish();
 	const b = session("b");
-	const endB = sandbox.attribution.start({ session: b, toolCallId: "b1" });
-	expect(await sandbox.askNetwork("example.com", 443)).toBe(false);
-	endB();
+	const callB = sandbox.attribution.start({ session: b, toolCallId: "b1" });
+	expect(await sandbox.askNetwork("example.com", 443, callB.token)).toBe(false);
+	callB.finish();
 	const c = session("c", "allow_always");
-	sandbox.attribution.start({ session: c, toolCallId: "c1" });
-	expect(await sandbox.askNetwork("saved.example", 443)).toBe(true);
+	const callC = sandbox.attribution.start({ session: c, toolCallId: "c1" });
+	expect(await sandbox.askNetwork("saved.example", 443, callC.token)).toBe(true);
 	expect(settings.get().sandbox.allowedDomains).toEqual(["saved.example"]);
+	callC.finish();
 	const abort = new AbortController();
 	abort.abort();
 	sandbox.attribution.start({ session: b, toolCallId: "cancel", signal: abort.signal });
 	expect(await sandbox.askNetwork("other.example", 443)).toBe(false);
 });
 
-it("matches the runtime's strict subdomain and port semantics", () => {
+it("matches strict subdomain, IP, and port patterns and identifies private IPs", () => {
 	expect(domainMatches("x.example.com", "*.example.com")).toBe(true);
+	expect(domainMatches("a.b.example.com", "*.example.com")).toBe(true);
 	expect(domainMatches("example.com", "*.example.com")).toBe(false);
 	expect(domainMatches("example.com", "example.com:8443", 443)).toBe(false);
 	expect(domainMatches("example.com", "example.com:8443", 8443)).toBe(true);
+	expect(domainMatches("1.2.3.4", "1.2.3.4:8080", 8080)).toBe(true);
+	expect(domainMatches("::1", "[::1]:8080", 8080)).toBe(true);
+	expect(validateAllowedDomains(["example.com", "*.sub.example.com:443", "1.2.3.4"])).toBe(true);
+	expect(validateAllowedDomains(["*", "*.com", "https://example.com", "example.com/path"])).toBe(false);
+
+	expect(isPrivateOrLoopbackIp("127.0.0.1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("10.0.0.1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("172.16.5.4")).toBe(true);
+	expect(isPrivateOrLoopbackIp("192.168.1.1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("169.254.169.254")).toBe(true);
+	expect(isPrivateOrLoopbackIp("::1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("::ffff:127.0.0.1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("fe80::1")).toBe(true);
+	expect(isPrivateOrLoopbackIp("93.184.216.34")).toBe(false);
+});
+
+it("blocks disallowed hosts and private destinations in SandboxProxy", async () => {
+	const seenTokens: Array<string | undefined> = [];
+	const proxy = new SandboxProxy(async ({ host, token }) => {
+		seenTokens.push(token);
+		return host === "127.0.0.1" || host === "allowed.example";
+	});
+	const port = await proxy.start();
+	try {
+		const auth = Buffer.from("argon:tok-123").toString("base64");
+		const denied = await new Promise<number>((resolve, reject) => {
+			const req = http.request(
+				{
+					host: "127.0.0.1",
+					port,
+					method: "GET",
+					path: "http://blocked.example/",
+					headers: { "Proxy-Authorization": `Basic ${auth}` },
+				},
+				(res) => {
+					res.resume();
+					resolve(res.statusCode ?? 0);
+				},
+			);
+			req.on("error", reject);
+			req.end();
+		});
+		expect(denied).toBe(403);
+		expect(seenTokens).toEqual(["tok-123"]);
+
+		// Even if decider allows 127.0.0.1, private-IP guard rejects loopback destination.
+		const loopbackBlocked = await new Promise<number>((resolve, reject) => {
+			const req = http.request({ host: "127.0.0.1", port, method: "GET", path: "http://127.0.0.1:8080/" }, (res) => {
+				res.resume();
+				resolve(res.statusCode ?? 0);
+			});
+			req.on("error", reject);
+			req.end();
+		});
+		expect(loopbackBlocked).toBe(403);
+	} finally {
+		await proxy.close();
+	}
+});
+
+it("classifies runner failures before denial signatures", () => {
+	expect(
+		classifySandboxOutcome(
+			1,
+			"bwrap: No permissions to creating new namespace",
+			BWRAP_DENIAL_SIGNATURES,
+			BWRAP_RUNNER_FAILURE_RULES,
+		),
+	).toEqual({
+		runnerFailure: "bwrap: No permissions to creating new namespace",
+		denied: false,
+	});
+	expect(
+		classifySandboxOutcome(
+			1,
+			"touch: cannot touch 'x': Read-only file system",
+			BWRAP_DENIAL_SIGNATURES,
+			BWRAP_RUNNER_FAILURE_RULES,
+		),
+	).toEqual({
+		denied: true,
+	});
 });
 
 describe("macOS Seatbelt integration (opt in outside an enclosing OS sandbox)", () => {
@@ -193,12 +320,29 @@ describe("macOS Seatbelt integration (opt in outside an enclosing OS sandbox)", 
 				expect((await run("touch ./x")).exitCode).toBe(0);
 				const denied = await run('touch "$HOME/argon-sbx-test"');
 				expect(denied.exitCode).not.toBe(0);
-				expect(denied.output).toMatch(/sandbox/i);
+				expect(denied.output).toMatch(/sandboxPermissions|not permitted/i);
 				expect((await run(`cat '${join(f.argon, "secret")}'`)).exitCode).not.toBe(0);
 				await run("curl -sI --max-time 10 https://example.com");
 				expect(owner.requested).toHaveBeenCalledWith(
 					expect.objectContaining({ kind: "network_access", host: "example.com" }),
 				);
+
+				// read-only mode blocks writes even inside cwd.
+				const roOps = sandbox.operations({ session: owner, toolCallId: "ro" }, undefined, "read-only");
+				const roRes = await roOps.exec("touch ./ro-blocked", f.cwd, { onData() {}, timeout: 15 });
+				expect(roRes.exitCode).not.toBe(0);
+
+				// full-write-keep-read-deny allows writes outside cwd while still blocking readDeny.
+				const escOps = sandbox.operations(
+					{ session: owner, toolCallId: "esc" },
+					undefined,
+					"full-write-keep-read-deny",
+				);
+				const escReadSecret = await escOps.exec(`cat '${join(f.argon, "secret")}'`, f.cwd, {
+					onData() {},
+					timeout: 15,
+				});
+				expect(escReadSecret.exitCode).not.toBe(0);
 			} finally {
 				await sandbox.dispose();
 			}
@@ -207,46 +351,57 @@ describe("macOS Seatbelt integration (opt in outside an enclosing OS sandbox)", 
 	);
 });
 
-it("rejects unsupported ask updates as protocol bad_request before touching a session", async () => {
+it("rejects invalid permission modes as protocol bad_request before touching a session", async () => {
 	const { createHandlers } = await import("../src/server.ts");
 	const { argon } = fixture();
 	const { loadConfig } = await import("../src/config.ts");
 	const config = loadConfig({ ARGON_HOME: argon });
-	config.environment.sandbox = sandboxSupport("linux");
+	config.environment.sandbox = sandboxSupport("freebsd");
 	const handlers = createHandlers({} as Parameters<typeof createHandlers>[0], config, new ChunkedUploads("/unused"));
 	await expect(
-		handlers["sessions.setPermissionMode"]({ sessionId: "test", mode: "ask" }, {} as never),
+		handlers["sessions.setPermissionMode"]({ sessionId: "test", mode: "invalid" as never }, {} as never),
 	).rejects.toMatchObject({ code: "bad_request" });
 	await expect(
-		handlers["settings.update"]({ argon: { permissions: { defaultMode: "ask", rules: [] } } }, {} as never),
+		handlers["settings.update"](
+			{ argon: { permissions: { defaultMode: "invalid" as never, rules: [] } } },
+			{} as never,
+		),
 	).rejects.toMatchObject({ code: "bad_request" });
 });
 
 it("adds live project domain grants to global grants for the attributed session", async () => {
 	const { argon, cwd, temp } = fixture();
-	const settings = new ArgonSettingsStore(argon);
+	const settings = new ArgonSettingsStore(
+		argon,
+		undefined,
+		sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) }),
+	);
 	const sandbox = new ArgonSandbox(settings);
 	await settings.addAllowedDomain("global.example");
 	const project = { ...session("project"), cwd };
-	const endProject = sandbox.attribution.start({ session: project, toolCallId: "project" });
+	const callProject = sandbox.attribution.start({ session: project, toolCallId: "project" });
 	await settings.updateProject(cwd, { allowedDomains: ["*.project.example:8443"] });
-	expect(await sandbox.askNetwork("global.example")).toBe(true);
-	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(true);
+	expect(await sandbox.askNetwork("global.example", 443, callProject.token)).toBe(true);
+	expect(await sandbox.askNetwork("api.project.example", 8443, callProject.token)).toBe(true);
 	expect(project.requested).not.toHaveBeenCalled();
-	expect(await sandbox.askNetwork("api.project.example", 443)).toBe(false);
+	expect(await sandbox.askNetwork("api.project.example", 443, callProject.token)).toBe(false);
 
 	const other = { ...session("other"), cwd: temp };
-	const endOther = sandbox.attribution.start({ session: other, toolCallId: "other" });
-	const endLatest = sandbox.attribution.start({ session: project, toolCallId: "latest" });
+	const callOther = sandbox.attribution.start({ session: other, toolCallId: "other" });
+	const callLatest = sandbox.attribution.start({ session: project, toolCallId: "latest" });
+	// Without a token, attribution is ambiguous so project grants are withheld, while global grants still apply.
 	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
-	expect(await sandbox.askNetwork("global.example")).toBe(true);
-	endLatest();
-	endProject();
+	expect(await sandbox.askNetwork("global.example", 443)).toBe(true);
+	// With the exact token, project grants still apply deterministically!
+	expect(await sandbox.askNetwork("api.project.example", 8443, callLatest.token)).toBe(true);
+	callLatest.finish();
+	callProject.finish();
 	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
-	endOther();
+	callOther.finish();
 
-	sandbox.attribution.start({ session: project, toolCallId: "after-unset" });
+	const afterUnset = sandbox.attribution.start({ session: project, toolCallId: "after-unset" });
 	await settings.updateProject(cwd, {}, ["allowedDomains"]);
-	expect(await sandbox.askNetwork("api.project.example", 8443)).toBe(false);
-	expect(await sandbox.askNetwork("global.example")).toBe(true);
+	expect(await sandbox.askNetwork("api.project.example", 8443, afterUnset.token)).toBe(false);
+	expect(await sandbox.askNetwork("global.example", 443, afterUnset.token)).toBe(true);
+	afterUnset.finish();
 });

@@ -1,13 +1,14 @@
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-	PermissionMode,
-	SubagentInfo,
-	SubagentMemoryScope,
-	SubagentPresetInput,
-	SubagentSettings,
-	ThinkingLevel,
+import {
+	normalizePermissionMode,
+	type PermissionMode,
+	type SubagentInfo,
+	type SubagentMemoryScope,
+	type SubagentPresetInput,
+	type SubagentSettings,
+	type ThinkingLevel,
 } from "@argon/shared";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { RequestError } from "../request-error.ts";
@@ -210,9 +211,8 @@ export function parseAgentMarkdown(
 				: "";
 	let permissionMode: PermissionMode | undefined;
 	if (rawMode) {
-		if (rawMode === "ask" || rawMode === "auto") permissionMode = rawMode;
-		else if (rawMode === "default") permissionMode = "ask";
-		else if (rawMode === "fullAccess") permissionMode = "auto";
+		const normalized = normalizePermissionMode(rawMode);
+		if (normalized) permissionMode = normalized;
 		else warnings.push(`Invalid permissionMode: "${rawMode}"`);
 	}
 
@@ -510,10 +510,11 @@ function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPres
 
 	let permissionMode: PermissionMode | undefined;
 	if (preset.permissionMode !== undefined) {
-		if (preset.permissionMode !== "ask" && preset.permissionMode !== "auto") {
+		const normalized = normalizePermissionMode(preset.permissionMode);
+		if (!normalized) {
 			throw new RequestError("bad_request", `Invalid permissionMode: "${String(preset.permissionMode)}"`);
 		}
-		permissionMode = preset.permissionMode;
+		permissionMode = normalized;
 	}
 
 	let maxTurns: number | undefined;

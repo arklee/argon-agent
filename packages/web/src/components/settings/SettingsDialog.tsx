@@ -999,8 +999,9 @@ function PermissionsSection() {
 						ariaLabel={t("settings.permissions.defaultMode")}
 						value={(project ? argonProject?.permissionMode : undefined) ?? permissions.defaultMode}
 						options={[
-							{ value: "ask", label: t("chat.askChanges"), disabled: !sandboxSupported },
-							{ value: "auto", label: t("chat.runEverything") },
+							{ value: "read-only", label: t("chat.readOnly") },
+							{ value: "workspace-write", label: t("chat.workspaceWrite") },
+							{ value: "full-access", label: t("chat.fullAccess") },
 						]}
 						onChange={(defaultMode) =>
 							void (project

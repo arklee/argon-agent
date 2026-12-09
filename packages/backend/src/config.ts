@@ -9,10 +9,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join, resolve } from "node:path";
-import type { EnvironmentInfo, PermissionMode } from "@argon/shared";
+import { type EnvironmentInfo, normalizePermissionMode, type PermissionMode } from "@argon/shared";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
-import { log } from "./log.ts";
-import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
+import { sandboxSupport } from "./sandbox-policy.ts";
 import { getServiceShellEnvironmentStatus } from "./shell-environment-setting.ts";
 
 import { ARGON_VERSION } from "./version.ts";
@@ -92,12 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BackendConfig 
 		.split(",")
 		.map((s) => s.trim())
 		.filter(Boolean);
-	let permissionModeOverride: PermissionMode | undefined =
-		env.ARGON_PERMISSION_MODE === "auto" ? "auto" : env.ARGON_PERMISSION_MODE === "ask" ? "ask" : undefined;
-	if (permissionModeOverride === "ask" && !sandboxSupport().supported) {
-		log.warn("ARGON_PERMISSION_MODE=ask is unavailable on this platform; using auto");
-		permissionModeOverride = effectiveMode(permissionModeOverride);
-	}
+	const permissionModeOverride: PermissionMode | undefined = normalizePermissionMode(env.ARGON_PERMISSION_MODE);
 	return {
 		argonHome,
 		agentDir: join(argonHome, "agent"),

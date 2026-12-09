@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PROTOCOL_VERSION } from "@argon/shared";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from "@argon/shared";
 import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { loadConfig } from "../src/config.ts";
@@ -75,11 +75,15 @@ it("negotiates ranges after authentication and answers application pings", async
 		return new Promise((resolve) => socket.once("message", (data) => resolve(JSON.parse(data.toString()))));
 	}
 	try {
-		const hello = { kind: "hello", token: "secret", clientName: "test", protocolVersion: 3 };
-		const first = await exchange({ ...hello, protocolVersion: 4, minProtocolVersion: 3 });
+		const hello = { kind: "hello", token: "secret", clientName: "test", protocolVersion: PROTOCOL_VERSION };
+		const first = await exchange({
+			...hello,
+			protocolVersion: PROTOCOL_VERSION + 1,
+			minProtocolVersion: MIN_PROTOCOL_VERSION,
+		});
 		expect(first.frame).toMatchObject({
 			kind: "welcome",
-			minProtocolVersion: 3,
+			minProtocolVersion: MIN_PROTOCOL_VERSION,
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
 			capabilities: expect.arrayContaining([
 				"heartbeat",
@@ -99,15 +103,15 @@ it("negotiates ranges after authentication and answers application pings", async
 		first.socket.send(JSON.stringify({ kind: "ping", nonce: "probe" }));
 		expect(await pong).toEqual({ kind: "pong", nonce: "probe" });
 		for (const [version, upgrade] of [
-			[2, "client"],
-			[4, "backend"],
+			[MIN_PROTOCOL_VERSION - 1, "client"],
+			[PROTOCOL_VERSION + 1, "backend"],
 		] as const) {
 			expect((await exchange({ ...hello, protocolVersion: version })).frame).toMatchObject({
 				kind: "fatal",
 				error: {
 					code: "protocol_mismatch",
 					mismatch: {
-						backend: { version: 3, min: 3 },
+						backend: { version: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION },
 						client: { version, min: version },
 						upgrade,
 					},

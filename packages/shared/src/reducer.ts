@@ -17,7 +17,7 @@ export function createEmptySessionState(init: { sessionId: string; cwd: string; 
 		status: "idle",
 		thinkingLevel: "off",
 		availableThinkingLevels: [],
-		permissionMode: "ask",
+		permissionMode: "workspace-write",
 		diagnostics: [],
 		items: [],
 		tools: {},

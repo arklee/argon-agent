@@ -2,16 +2,36 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PermissionMode, SandboxSupport } from "@argon/shared";
+import { normalizePermissionMode, type PermissionMode, type SandboxSupport } from "@argon/shared";
+import { probeBwrap } from "./sandbox-linux.ts";
+import { probeSeatbelt } from "./sandbox-macos.ts";
 
-export function sandboxSupport(platform: string = process.platform): SandboxSupport {
-	return platform === "darwin"
-		? { supported: true, mechanism: "seatbelt" }
-		: { supported: false, reason: `The sandbox is not available on ${platform === "win32" ? "Windows" : "Linux"} yet` };
+export interface SandboxProbes {
+	seatbelt?: () => { ok: boolean; reason?: string };
+	bwrap?: () => { ok: boolean; reason?: string };
 }
 
-export function effectiveMode(mode: PermissionMode, support = sandboxSupport()): PermissionMode {
-	return support.supported ? mode : "auto";
+export function sandboxSupport(platform: string = process.platform, probes?: SandboxProbes): SandboxSupport {
+	if (platform === "darwin") {
+		const res = probes?.seatbelt ? probes.seatbelt() : platform === process.platform ? probeSeatbelt() : { ok: true };
+		return res.ok
+			? { supported: true, mechanism: "seatbelt", enforcement: "full", networkIsolation: true }
+			: { supported: false, reason: res.reason ?? "macOS Seatbelt (/usr/bin/sandbox-exec) is not available" };
+	}
+	if (platform === "linux") {
+		const res = probes?.bwrap ? probes.bwrap() : platform === process.platform ? probeBwrap() : { ok: true };
+		return res.ok
+			? { supported: true, mechanism: "bwrap", enforcement: "full", networkIsolation: true }
+			: { supported: false, reason: res.reason ?? "Bubblewrap (bwrap) is not available" };
+	}
+	if (platform === "win32") {
+		return { supported: true, mechanism: "windows-acl", enforcement: "partial", networkIsolation: false };
+	}
+	return { supported: false, reason: `The sandbox is not available on ${platform} yet` };
+}
+
+export function effectiveMode(mode: PermissionMode, _support = sandboxSupport()): PermissionMode {
+	return normalizePermissionMode(mode) ?? "workspace-write";
 }
 
 /** Resolve even new files against their nearest existing ancestor. Broken symlinks fail closed. */

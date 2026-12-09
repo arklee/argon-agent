@@ -1,22 +1,21 @@
-/** The only adapter to srt's process-global manager. Filesystem policy is per invocation. */
 import { randomUUID } from "node:crypto";
-import { getDefaultWritePaths, SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
-import {
-	isValidAllowedDomainEntry,
-	matchesDomainPatternWithPort,
-} from "@anthropic-ai/sandbox-runtime/dist/sandbox/domain-pattern.js";
 import type { PermissionMode } from "@argon/shared";
 import {
 	type BashOperations,
 	createBashToolDefinition,
-	createLocalBashOperations,
 	getShellConfig,
 	type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { InteractionBroker } from "./interactions.ts";
 import { log } from "./log.ts";
-import { canonicalPath, PROTECTED_NAMES, SandboxPolicy, within } from "./sandbox-policy.ts";
+import { isValidAllowedDomainEntry, matchesDomainPatternWithPort } from "./sandbox-domain.ts";
+import { classifySandboxOutcome, type SandboxMode, spawnSandboxedArgv, type WrappedCommand } from "./sandbox-driver.ts";
+import { wrapBwrap } from "./sandbox-linux.ts";
+import { wrapSeatbelt } from "./sandbox-macos.ts";
+import { SandboxPolicy } from "./sandbox-policy.ts";
+import { SandboxProxy } from "./sandbox-proxy.ts";
+import { WINDOWS_DENIAL_SIGNATURES, WINDOWS_RUNNER_FAILURE_RULES, WindowsAclHost } from "./sandbox-windows.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
 
 export interface SandboxSession {
@@ -26,93 +25,75 @@ export interface SandboxSession {
 	allowedDomains: Set<string>;
 	extraWritableRoots?: string[];
 }
+
 interface Invocation {
 	session: SandboxSession;
 	toolCallId: string;
 	signal?: AbortSignal;
 }
 
-/** Requests have no trustworthy session id. Keep the explicitly documented fallback deterministic. */
+/**
+ * Tracks active sandboxed commands and maps proxy requests back to the originating session.
+ * Per-invocation proxy tokens provide exact attribution; unauthenticated requests fall back
+ * deterministically to the active-session heuristic.
+ */
 export class NetworkAttribution {
 	private readonly active = new Map<string, Invocation>();
+	private readonly tokens = new Map<string, Invocation>();
 	private latest: Invocation | undefined;
-	start(call: Invocation): () => void {
+
+	constructor(private readonly onForget?: (sessionId: string) => void) {}
+
+	start(call: Invocation): { token: string; finish: () => void } {
 		const key = randomUUID();
+		const token = randomUUID();
 		this.active.set(key, call);
+		this.tokens.set(token, call);
 		this.latest = call;
-		return () => {
-			this.active.delete(key);
+		return {
+			token,
+			finish: () => {
+				this.active.delete(key);
+				this.tokens.delete(token);
+			},
 		};
 	}
-	select(): { call: Invocation | undefined; ambiguous: boolean } {
+
+	select(token?: string): { call: Invocation | undefined; ambiguous: boolean } {
+		if (token) {
+			const exact = this.tokens.get(token);
+			if (exact) return { call: exact, ambiguous: false };
+		}
 		const calls = [...this.active.values()];
 		const sessions = new Set(calls.map((call) => call.session.id));
 		return { call: calls.at(-1) ?? this.latest, ambiguous: sessions.size !== 1 };
 	}
+
 	hasActive(): boolean {
 		return this.active.size > 0;
 	}
+
 	forget(sessionId: string): void {
-		for (const [key, call] of this.active) if (call.session.id === sessionId) this.active.delete(key);
-		if (this.latest?.session.id === sessionId) this.latest = [...this.active.values()].at(-1);
+		for (const [key, call] of this.active) {
+			if (call.session.id === sessionId) this.active.delete(key);
+		}
+		for (const [token, call] of this.tokens) {
+			if (call.session.id === sessionId) this.tokens.delete(token);
+		}
+		if (this.latest?.session.id === sessionId) {
+			this.latest = [...this.active.values()].at(-1);
+		}
+		this.onForget?.(sessionId);
 	}
-}
-
-export function runtimeConfig(policy: SandboxPolicy): SandboxRuntimeConfig {
-	const literals = (paths: string[]) => paths.map((path) => ({ path, literal: true as const }));
-	// srt also grants ~/.npm/_logs and ~/.claude/debug by default. Remove those
-	// convenience grants unless the session's actual roots already include them.
-	const extraDenies = getDefaultWritePaths().filter(
-		(path) => !path.startsWith("/dev/") && !policy.writableRoots.some((root) => within(canonicalPath(path), root)),
-	);
-	return {
-		network: { allowedDomains: [], deniedDomains: [], allowUnixSockets: [], allowLocalBinding: false },
-		filesystem: {
-			allowWrite: literals(policy.writableRoots),
-			allowRead: literals([...policy.extraWritableRoots]),
-			denyRead: literals(policy.readDeny),
-			denyWrite: [
-				...literals([...policy.writeDeny, ...extraDenies]),
-				...PROTECTED_NAMES.flatMap((name) => [
-					`/**/${name}`,
-					`/**/${name.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`)}`,
-				]),
-			],
-		},
-	};
-}
-
-/**
- * srt emits write denies after grants, so an extra allowWrite root cannot carve memory out of
- * .argon / ARGON_HOME. Add a final, literal Seatbelt grant for only these child-owned roots.
- * Decode only srt's single-quoted profile argument; fail closed if its wrapper format changes.
- */
-export function withMemoryWriteAccess(wrapped: string, roots: readonly string[]): string {
-	if (!roots.length) return wrapped;
-	const marker = "/usr/bin/sandbox-exec -p '";
-	const start = wrapped.indexOf(marker);
-	if (start < 0) throw new Error("Cannot grant child memory access: unrecognized sandbox wrapper");
-	const begin = start + marker.length;
-	let cursor = begin;
-	let profile = "";
-	while (cursor < wrapped.length) {
-		if (wrapped.startsWith("'\"'\"'", cursor)) {
-			profile += "'";
-			cursor += 5;
-		} else if (wrapped[cursor] === "'") break;
-		else profile += wrapped[cursor++];
-	}
-	if (cursor === wrapped.length || wrapped[cursor + 1] !== " " || !profile.startsWith("(version 1)"))
-		throw new Error("Cannot grant child memory access: malformed sandbox profile");
-	for (const root of roots) profile += `\n(allow file-write* (subpath ${JSON.stringify(canonicalPath(root))}))`;
-	const quoted = `'${profile.replaceAll("'", "'\"'\"'")}'`;
-	return wrapped.slice(0, begin - 1) + quoted + wrapped.slice(cursor + 1);
 }
 
 export class ArgonSandbox {
-	readonly attribution = new NetworkAttribution();
+	private readonly windowsHost = new WindowsAclHost();
+	readonly attribution = new NetworkAttribution((sessionId) => this.windowsHost.forget(sessionId));
+	private proxy: SandboxProxy | undefined;
 	private initialization: Promise<void> | undefined;
 	private proxyDirty = false;
+
 	constructor(private readonly settings: ArgonSettingsStore) {}
 
 	async initialize(): Promise<void> {
@@ -126,33 +107,30 @@ export class ArgonSandbox {
 	}
 
 	private async initializeOnce(): Promise<void> {
-		const config = runtimeConfig(new SandboxPolicy(process.cwd(), this.settings.argonHome));
-		// pi may have downloaded rg into its private bin directory. No download here.
-		const entry = import.meta.resolve("@earendil-works/pi-coding-agent");
-		const { getToolPath } = (await import(new URL("./utils/tools-manager.js", entry).href)) as {
-			getToolPath(tool: "rg"): string | null;
-		};
-		const rg = getToolPath("rg");
-		if (rg) config.ripgrep = { command: rg };
-		await SandboxManager.initialize(config, (request) => this.askNetwork(request.host, request.port));
+		if (this.settings.support.networkIsolation) {
+			const proxy = new SandboxProxy((request) => this.askNetwork(request.host, request.port, request.token));
+			await proxy.start();
+			this.proxy = proxy;
+		}
 	}
 
-	async askNetwork(host: string, port?: number): Promise<boolean> {
-		const { call, ambiguous } = this.attribution.select();
-		if (ambiguous)
+	async askNetwork(host: string, port?: number, token?: string): Promise<boolean> {
+		const { call, ambiguous } = this.attribution.select(token);
+		if (ambiguous) {
 			log.warn(
 				`Sandbox network request for ${host}: ambiguous session attribution; using most recently started command`,
 			);
+		}
 		if (!call) return false;
-		// Resolve grants at request time. Project grants require a single active session
-		// because the shared proxy cannot identify which command sent the request.
+		// Resolve grants at request time. Project grants require unambiguous session attribution.
 		if (
 			this.settings
 				.allowedDomainsFor(ambiguous ? undefined : call.session.cwd)
 				.some((pattern) => domainMatches(host, pattern, port)) ||
 			call.session.allowedDomains.has(host)
-		)
+		) {
 			return true;
+		}
 		const response = await call.session.broker.request(
 			{ kind: "network_access", host, port, toolCallId: call.toolCallId },
 			{ signal: call.signal, timeoutMs: 600_000, fallback: { decision: "deny" } },
@@ -170,42 +148,88 @@ export class ArgonSandbox {
 		return decision === "allow" || decision === "allow_session" || decision === "allow_always";
 	}
 
-	operations(call: Invocation, shellPath?: string): BashOperations {
+	operations(call: Invocation, shellPath?: string, mode: SandboxMode = "workspace-write"): BashOperations {
 		return {
 			exec: async (command, cwd, options) => {
 				if (this.proxyDirty && !this.attribution.hasActive()) await this.dispose();
 				await this.initialize();
 				if (options.signal?.aborted) throw new Error("aborted");
-				const commandId = randomUUID();
-				const config = runtimeConfig(
-					new SandboxPolicy(cwd, this.settings.argonHome, undefined, undefined, call.session.extraWritableRoots),
+
+				const shellConfig = getShellConfig(shellPath);
+				const commandArgv = [shellConfig.shell, ...shellConfig.args, command];
+				const policy = new SandboxPolicy(
+					cwd,
+					this.settings.argonHome,
+					undefined,
+					undefined,
+					call.session.extraWritableRoots,
 				);
-				let wrapped = await SandboxManager.wrapWithSandbox(
-					command,
-					getShellConfig(shellPath).shell,
-					config,
-					options.signal,
-					{ commandId },
-				);
-				if (call.session.extraWritableRoots?.length)
-					wrapped = withMemoryWriteAccess(wrapped, call.session.extraWritableRoots);
-				const finish = this.attribution.start({ ...call, signal: options.signal });
+				const { token, finish } = this.attribution.start({ ...call, signal: options.signal });
+
 				try {
-					// The outer shell must not source attacker-controlled startup files before Seatbelt.
 					const env = { ...(options.env ?? process.env) };
 					delete env.BASH_ENV;
 					delete env.ENV;
-					const result = await createLocalBashOperations({ shellPath }).exec(wrapped, cwd, { ...options, env });
-					if (result.exitCode !== 0) {
-						const annotation = SandboxManager.annotateStderrWithSandboxFailures(commandId, "");
-						options.onData(
-							Buffer.from(
-								annotation ||
-									"\n[Sandboxed command failed. If this was caused by sandbox restrictions and access outside the sandbox is necessary, retry with dangerouslyDisableSandbox: true to request approval.]\n",
-							),
+
+					const mechanism = this.settings.support.mechanism;
+					if (mechanism === "windows-acl") {
+						const result = await this.windowsHost.exec(commandArgv, cwd, call.session.id, mode, {
+							onData: options.onData,
+							signal: options.signal,
+							timeout: options.timeout,
+							env,
+						});
+						const outcome = classifySandboxOutcome(
+							result.exitCode,
+							result.outputTail,
+							WINDOWS_DENIAL_SIGNATURES,
+							WINDOWS_RUNNER_FAILURE_RULES,
 						);
+						if (outcome.runnerFailure) {
+							throw new Error(`Sandbox runner failed: ${outcome.runnerFailure}`);
+						}
+						if (outcome.denied) {
+							options.onData(Buffer.from(denialHint(mode)));
+						}
+						return { exitCode: result.exitCode };
 					}
-					return result;
+
+					const proxyPort = mode === "full-write-keep-read-deny" ? undefined : this.proxy?.port;
+					if (proxyPort) {
+						const proxyUrl = `http://argon:${token}@127.0.0.1:${proxyPort}`;
+						env.HTTP_PROXY = proxyUrl;
+						env.HTTPS_PROXY = proxyUrl;
+						env.http_proxy = proxyUrl;
+						env.https_proxy = proxyUrl;
+					}
+
+					let wrapped: WrappedCommand;
+					if (mechanism === "bwrap") {
+						wrapped = wrapBwrap(commandArgv, policy, { mode });
+					} else {
+						wrapped = wrapSeatbelt(commandArgv, policy, { mode, proxyPort });
+					}
+
+					const result = await spawnSandboxedArgv(wrapped.argv, cwd, {
+						onData: options.onData,
+						signal: options.signal,
+						timeout: options.timeout,
+						env,
+					});
+
+					const outcome = classifySandboxOutcome(
+						result.exitCode,
+						result.outputTail,
+						wrapped.denialSignatures,
+						wrapped.runnerFailureRules,
+					);
+					if (outcome.runnerFailure) {
+						throw new Error(`Sandbox runner failed: ${outcome.runnerFailure}`);
+					}
+					if (outcome.denied) {
+						options.onData(Buffer.from(denialHint(mode)));
+					}
+					return { exitCode: result.exitCode };
 				} finally {
 					finish();
 				}
@@ -220,15 +244,18 @@ export class ArgonSandbox {
 	}
 
 	async dispose(): Promise<void> {
-		if (this.initialization) {
-			this.initialization = undefined;
-			this.proxyDirty = false;
-			await SandboxManager.reset();
+		this.initialization = undefined;
+		this.proxyDirty = false;
+		this.windowsHost.dispose();
+		if (this.proxy) {
+			const proxy = this.proxy;
+			this.proxy = undefined;
+			await proxy.close();
 		}
 	}
 }
 
-/** Keep settings matching identical to the pinned runtime, including port-scoped domains. */
+/** Keep settings matching identical to the proxy, including port-scoped domains. */
 export function domainMatches(host: string, pattern: string, port = 443): boolean {
 	return isValidAllowedDomainEntry(pattern) && matchesDomainPatternWithPort(host, port, pattern);
 }
@@ -249,6 +276,11 @@ export function sandboxFor(settings: ArgonSettingsStore): ArgonSandbox {
 	return sandbox;
 }
 
+function denialHint(mode: SandboxMode): string {
+	const nextMode = mode === "read-only" ? "workspace-write" : "full-access";
+	return `\n[Sandboxed command failed under ${mode} mode. If this was caused by sandbox restrictions and wider access is necessary, retry with sandboxPermissions: "${nextMode}" and a brief justification to request approval.]\n`;
+}
+
 export function createSandboxExtension(host: {
 	mode(): PermissionMode;
 	session(): SandboxSession;
@@ -264,25 +296,62 @@ export function createSandboxExtension(host: {
 			const base = createBashToolDefinition(host.cwd, { shellPath: host.shellPath, commandPrefix: host.commandPrefix });
 			const parameters = Type.Object({
 				...base.parameters.properties,
-				dangerouslyDisableSandbox: Type.Optional(
-					Type.Boolean({
+				sandboxPermissions: Type.Optional(
+					Type.Union([Type.Literal("workspace-write"), Type.Literal("full-access")], {
 						description:
-							"Use only after a command failed because of the sandbox and it genuinely needs access outside it; the user will be asked.",
+							"Request wider sandbox permissions only after a command was blocked by the current sandbox mode; requires user approval.",
 					}),
 				),
+				justification: Type.Optional(
+					Type.String({
+						description: "Brief reason explaining why wider sandbox permissions are needed.",
+					}),
+				),
+			});
+			pi.on("before_agent_start", async (event) => {
+				const mode = host.mode();
+				if (mode === "full-access") return undefined;
+				const note =
+					mode === "read-only"
+						? "Sandbox mode: read-only (writes and network are blocked; if a command truly needs wider access after failing, retry with sandboxPermissions: 'workspace-write' or 'full-access' and justification)."
+						: "Sandbox mode: workspace-write (writes are limited to the workspace and temp directories; if a command truly needs access outside the sandbox after failing, retry with sandboxPermissions: 'full-access' and justification).";
+				return { systemPrompt: `${event.systemPrompt}\n\n${note}` };
 			});
 			pi.registerTool({
 				...base,
 				parameters,
 				async execute(id, input, signal, onUpdate, ctx) {
-					if (host.mode() === "auto" || input.dangerouslyDisableSandbox === true)
+					const sessionMode = host.mode();
+					const support = host.settings.support;
+					if (sessionMode === "full-access" || !support.supported) {
 						return base.execute(id, input, signal, onUpdate, ctx);
+					}
+					const rawInput = input as {
+						sandboxPermissions?: "workspace-write" | "full-access";
+						dangerouslyDisableSandbox?: boolean;
+					};
+					const escalated =
+						rawInput.sandboxPermissions ?? (rawInput.dangerouslyDisableSandbox === true ? "full-access" : undefined);
+
+					let execMode: SandboxMode;
+					if (escalated === "full-access") {
+						if (support.mechanism === "windows-acl") {
+							return base.execute(id, input, signal, onUpdate, ctx);
+						}
+						execMode = "full-write-keep-read-deny";
+					} else if (escalated === "workspace-write") {
+						execMode = "workspace-write";
+					} else {
+						execMode = sessionMode;
+					}
+
 					const tool = createBashToolDefinition(host.cwd, {
 						shellPath: host.shellPath,
 						commandPrefix: host.commandPrefix,
 						operations: sandboxFor(host.settings).operations(
 							{ session: host.session(), toolCallId: id, signal },
 							host.shellPath,
+							execMode,
 						),
 					});
 					return tool.execute(id, input, signal, onUpdate, ctx);

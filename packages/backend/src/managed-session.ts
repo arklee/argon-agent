@@ -31,6 +31,7 @@ import {
 	type McpAction,
 	type McpExposure,
 	type ModelRef,
+	normalizePermissionMode,
 	type PermissionMode,
 	type SessionDiagnostic,
 	type SessionEvent,
@@ -62,10 +63,9 @@ import {
 	SettingsManager,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
+import { patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
-import { isReadOnlyBrowserCall } from "./browser/index.ts";
 import {
 	createBuiltinExtensions,
 	createPreApprovalExtensions,
@@ -90,34 +90,24 @@ import { activeToolNames } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
-import {
-	createPermissionExtension,
-	isUnsandboxedBash,
-	READ_ONLY_TOOLS,
-	type ToolCallCheck,
-	type ToolCallDecision,
-} from "./permissions.ts";
+import { createPermissionExtension, type ToolCallCheck, type ToolCallDecision } from "./permissions.ts";
 import { buildImplementationPrompt, createPlanModeExtension } from "./plan-mode.ts";
 import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
-import { effectiveMode, SandboxPolicy } from "./sandbox-policy.ts";
+import { effectiveMode } from "./sandbox-policy.ts";
 import { projectSessionTree } from "./session-tree.ts";
-import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
+import type { ArgonSettingsStore } from "./settings.ts";
 import { discoverAgents, effectiveSubagentSettings } from "./subagent/agents.ts";
 import type { CreateSubagentExtensionDeps } from "./subagent/extension.ts";
 import { finalizeSubagentResult } from "./subagent/extension.ts";
-import {
-	type ChildSessionHandle,
-	createSubagentExtension,
-	type SpawnChildSessionOptions,
-	subagentBoundaryViolation,
-} from "./subagent/index.ts";
+import { type ChildSessionHandle, createSubagentExtension, type SpawnChildSessionOptions } from "./subagent/index.ts";
 import { resolveMentionTarget } from "./subagent/mention.ts";
 import { runSubagent, type SingleSubagentResult } from "./subagent/runner.ts";
 import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
+import { type EscalationMode, evaluateToolCall, mergeEscalationMode } from "./tool-policy.ts";
 import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
 import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
@@ -264,8 +254,9 @@ export class ManagedSession {
 	private tuiHost?: TuiHost;
 	private readonly broker: InteractionBroker;
 	private readonly promptResults = new Map<string, Promise<PromptDisposition>>();
-	private unsandboxedBashAllowed = false;
+	private sessionEscalationMode: EscalationMode | undefined;
 	private readonly networkAllowedDomains = new Set<string>();
+	private readonly sessionWritableRoots = new Set<string>();
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
 	/** A newer global config waiting for the turn to finish; `appliedConfig` stays what this turn runs with. */
@@ -342,9 +333,18 @@ export class ManagedSession {
 		this.createdAt = Number.isNaN(created) ? Date.now() : created;
 		for (const entry of session.sessionManager.getEntries()) {
 			if (entry.type !== "custom" || entry.customType !== SESSION_ALLOW_ENTRY) continue;
-			const data = entry.data as { tool?: unknown; unsandboxed?: unknown } | undefined;
-			if (data?.tool === "bash" && data.unsandboxed === true) this.unsandboxedBashAllowed = true;
-			else if (typeof data?.tool === "string") this.sessionAllowedTools.add(data.tool);
+			const data = entry.data as
+				| { tool?: unknown; unsandboxed?: unknown; writableDir?: unknown; escalationMode?: unknown }
+				| undefined;
+			if (typeof data?.writableDir === "string") {
+				this.sessionWritableRoots.add(data.writableDir);
+			} else if (data?.escalationMode === "workspace-write" || data?.escalationMode === "full-access") {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, data.escalationMode);
+			} else if (data?.tool === "bash" && data.unsandboxed === true) {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, "full-access");
+			} else if (typeof data?.tool === "string") {
+				this.sessionAllowedTools.add(data.tool);
+			}
 		}
 		this.state = createEmptySessionState({
 			sessionId: session.sessionId,
@@ -625,7 +625,10 @@ export class ManagedSession {
 									cwd: self.state.cwd,
 									broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
 									allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
-									extraWritableRoots: subagentConfig?.extraWritableRoots,
+									extraWritableRoots: [
+										...(subagentConfig?.extraWritableRoots ?? []),
+										...(self ? self.sessionWritableRoots : []),
+									],
 								};
 							},
 						}),
@@ -1796,11 +1799,11 @@ export class ManagedSession {
 	}
 
 	setPermissionMode(mode: PermissionMode): void {
-		if (mode !== effectiveMode(mode, this.settings?.support))
-			throw new Error("The sandbox is not available on this platform");
-		this.emit({ type: "permission_mode_changed", mode });
+		const normalized = normalizePermissionMode(mode);
+		if (!normalized) throw new Error(`Invalid permissionMode: "${String(mode)}"`);
+		this.emit({ type: "permission_mode_changed", mode: normalized });
 		// Stored in the session file, so reopening the session restores it.
-		this.session.sessionManager.appendCustomEntry(PERMISSION_ENTRY, { mode });
+		this.session.sessionManager.appendCustomEntry(PERMISSION_ENTRY, { mode: normalized });
 	}
 
 	/** The permission mode last chosen in this session, if any (see setPermissionMode). */
@@ -1809,7 +1812,7 @@ export class ManagedSession {
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i] as { type?: string; customType?: string; data?: { mode?: unknown } };
 			if (entry.type === "custom" && entry.customType === PERMISSION_ENTRY) {
-				return entry.data?.mode === "auto" ? "auto" : entry.data?.mode === "ask" ? "ask" : undefined;
+				return normalizePermissionMode(entry.data?.mode);
 			}
 		}
 		return undefined;
@@ -2510,71 +2513,30 @@ export class ManagedSession {
 		check: ToolCallCheck,
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
-		if (this.subagentConfig) {
-			const violation = subagentBoundaryViolation(this.subagentConfig.policy, check.toolName, check.input);
-			if (violation) {
-				return {
-					allow: false,
-					reason: `Subagent boundary violation (${violation}). Do not rephrase and retry; report the blocker.`,
-				};
-			}
-		}
-		if (this.state.permissionMode === "auto") return { allow: true, waited: false };
-		// Only the built-in implementations are exempt; a replacement is not trusted by name.
-		const builtinAutoAllowExtension: Record<string, string> = {
-			ask: "builtin:ask",
-			subagent: "builtin:subagent",
-			update_plan: "builtin:todo",
-			propose_plan: "builtin:plan-mode",
-		};
-		const expectedBuiltinPath = builtinAutoAllowExtension[check.toolName];
-		if (
-			expectedBuiltinPath &&
-			this.session
-				.getAllTools()
-				.some(
-					(tool) =>
-						tool.name === check.toolName &&
-						tool.sourceInfo.source === "builtin" &&
-						tool.sourceInfo.path === expectedBuiltinPath,
-				)
-		)
-			return { allow: true, waited: false };
-		const unsandboxed = isUnsandboxedBash(check);
-		const policy = new SandboxPolicy(
-			this.state.cwd,
-			this.settings?.argonHome ?? this.agentDir,
-			undefined,
-			undefined,
-			this.subagentConfig?.extraWritableRoots,
-		);
-		const path = (check.input as { path?: unknown } | undefined)?.path;
-		const safePath = typeof path === "string" ? path : ".";
-		const patchPaths =
-			check.toolName === "apply_patch" ? patchedPaths((check.input as { input?: string })?.input ?? "") : undefined;
-		const safeBuiltin =
-			check.toolName === "apply_patch"
-				? Boolean(
-						patchPaths?.length &&
-							patchPaths.every(
-								(file) => policy.canWrite(file.path) && (!file.movePath || policy.canWrite(file.movePath)),
-							),
-					)
-				: check.toolName === "bash"
-					? !unsandboxed
-					: READ_ONLY_TOOLS.has(check.toolName)
-						? policy.canRead(safePath, check.toolName === "grep" || check.toolName === "find")
-						: isReadOnlyBrowserCall(check.toolName, check.input)
-							? true
-							: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
-								typeof path === "string" &&
-								policy.canWrite(path);
-		if (safeBuiltin || (unsandboxed ? this.unsandboxedBashAllowed : this.sessionAllowedTools.has(check.toolName))) {
-			return { allow: true, waited: false };
-		}
-		if (!unsandboxed && this.settings?.allows(check.toolName, check.input, this.state.cwd))
-			return { allow: true, waited: false };
-		const suggestedRule = unsandboxed ? undefined : suggestRule(check.toolName, check.input);
+		const result = evaluateToolCall({
+			check,
+			permissionMode: this.state.permissionMode,
+			cwd: this.state.cwd,
+			argonHome: this.settings?.argonHome ?? this.agentDir,
+			sandboxSupported: this.settings?.support.supported ?? false,
+			subagentPolicy: this.subagentConfig?.policy,
+			extraWritableRoots: this.subagentConfig?.extraWritableRoots,
+			sessionWritableRoots: this.sessionWritableRoots,
+			sessionEscalationMode: this.sessionEscalationMode,
+			sessionAllowedTools: this.sessionAllowedTools,
+			settings: this.settings,
+			isVerifiedBuiltin: (toolName, expectedPath) =>
+				this.session
+					.getAllTools()
+					.some(
+						(tool) =>
+							tool.name === toolName && tool.sourceInfo.source === "builtin" && tool.sourceInfo.path === expectedPath,
+					),
+		});
+
+		if (result.kind === "allow") return { allow: true, waited: false };
+		if (result.kind === "deny") return { allow: false, reason: result.reason };
+
 		const approvalBroker = this.subagentConfig ? this.subagentConfig.parentBroker : this.broker;
 		const subagentTag = this.subagentConfig
 			? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
@@ -2586,22 +2548,31 @@ export class ManagedSession {
 				toolName: `${subagentTag}${check.toolName}`,
 				args: check.input,
 				diffs: diff,
-				suggestedRule,
-				unsandboxed: unsandboxed || undefined,
+				suggestedRule: result.suggestedRule,
+				unsandboxed: result.unsandboxed || undefined,
+				requestedMode: result.requestedMode,
+				justification: result.justification,
+				sessionGrantLabel: result.sessionGrantLabel,
 			},
 			{ signal: check.signal, fallback: { decision: "deny", reason: "Cancelled" } },
 		);
 		const decision = "decision" in response ? response.decision : "deny";
 		if (decision === "allow_session") {
-			if (unsandboxed) this.unsandboxedBashAllowed = true;
-			else this.sessionAllowedTools.add(check.toolName);
-			this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, {
-				tool: check.toolName,
-				...(unsandboxed ? { unsandboxed: true } : {}),
-			});
+			const grant = result.sessionGrant;
+			if (grant?.kind === "writable_dir") {
+				this.sessionWritableRoots.add(grant.dir);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { writableDir: grant.dir });
+			} else if (grant?.kind === "escalation") {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, grant.mode);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { escalationMode: grant.mode });
+			} else {
+				const toolName = grant?.kind === "tool" ? grant.toolName : check.toolName;
+				this.sessionAllowedTools.add(toolName);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { tool: toolName });
+			}
 		}
-		if (decision === "allow_always" && !unsandboxed) {
-			const rule = ("rule" in response && response.rule) || suggestedRule;
+		if (decision === "allow_always" && result.requestedMode !== "full-access") {
+			const rule = ("rule" in response && response.rule) || result.suggestedRule;
 			if (rule) await this.settings?.addRule(rule).catch((e) => log.warn(`could not save permission rule: ${e}`));
 		}
 		if (decision === "allow" || decision === "allow_session" || decision === "allow_always") {
