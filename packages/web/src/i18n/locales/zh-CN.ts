@@ -2246,6 +2246,7 @@ export const zhCN = {
 			resumed: "子代理继续运行",
 		},
 		stopFailed: "无法停止子代理：{{error}}",
+		stopOne: "停止子代理",
 		backgroundFailed: "无法转到后台：{{error}}",
 		deliverFailed: "无法把结果交给 agent：{{error}}",
 		toBackground: "转到后台",
@@ -2254,6 +2255,9 @@ export const zhCN = {
 		newSubagent: "新子代理",
 		continuePlaceholder: "继续和这个子代理对话…",
 		fromSubagent: "来自子代理 @{{name}}",
+		delivery: {
+			held: "待处理",
+		},
 		notice: {
 			started: "你启动了 @{{name}}",
 			results_one: "1 个子代理已完成",
@@ -2263,6 +2267,7 @@ export const zhCN = {
 		},
 		dock: {
 			summary: "子代理：{{running, number}} 个运行中 · {{queued, number}} 个排队",
+			waitingApproval: "{{count, number}} 个等待审批",
 			stopAll: "全部停止",
 			more_one: "再显示 {{count, number}} 个",
 			more_other: "再显示 {{count, number}} 个",

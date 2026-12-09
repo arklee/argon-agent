@@ -441,7 +441,7 @@ function AgentInline({ view }: { view: ToolView }) {
 	const activeId = useApp((s) => s.activeSessionId);
 	const sessionId = transcriptSessionId ?? activeId;
 	const subagentId = view.display.kind === "agent" ? view.display.subagentId : undefined;
-	const record = useSubagent(sessionId, subagentId);
+	const record = useSubagent(sessionId, subagentId, view.toolCallId);
 	if (!record || !sessionId) return null;
 	const foreground = record.mode === "foreground" && record.status === "running";
 	return (

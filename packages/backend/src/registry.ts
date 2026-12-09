@@ -1165,7 +1165,7 @@ export class SessionRegistry {
 		shutdown: (session) => {
 			if (this.sessions.get(session.sessionId) !== session) return false;
 			log.info(`session ${session.sessionId} requested shutdown`);
-			void this.unload(session.sessionId).catch((error) => log.error("shutdown unload failed", error));
+			void this.unload(session.sessionId, true).catch((error) => log.error("shutdown unload failed", error));
 			return true;
 		},
 		spawnSubagent: async (config: SubagentRuntimeOptions) => {

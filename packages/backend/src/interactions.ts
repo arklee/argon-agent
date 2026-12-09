@@ -22,7 +22,7 @@ export interface InteractionHost {
 }
 
 export class InteractionBroker {
-	private readonly cancellationListeners = new Set<() => void>();
+	private readonly cancellationListeners = new Map<() => void, boolean>();
 	private readonly pending = new Map<string, PendingInteraction>();
 
 	constructor(private readonly host: InteractionHost) {}
@@ -93,15 +93,25 @@ export class InteractionBroker {
 	}
 
 	/** Include custom factories that have not produced a component yet. */
-	onCancel(listener: () => void): () => void {
-		this.cancellationListeners.add(listener);
+	onCancel(listener: () => void, isSubagent = false): () => void {
+		this.cancellationListeners.set(listener, isSubagent);
 		return () => {
 			this.cancellationListeners.delete(listener);
 		};
 	}
 
+	/** Cancel only the parent session's own interactions, leaving background subagent interactions pending. */
+	cancelParent(): void {
+		for (const [listener, isSubagent] of [...this.cancellationListeners]) {
+			if (!isSubagent) listener();
+		}
+		for (const pending of [...this.pending.values()]) {
+			if (!pending.interaction.subagent) pending.resolve({ cancelled: true });
+		}
+	}
+
 	cancelAll(): void {
-		for (const listener of [...this.cancellationListeners]) listener();
+		for (const listener of [...this.cancellationListeners.keys()]) listener();
 		for (const pending of [...this.pending.values()]) pending.resolve({ cancelled: true });
 	}
 
@@ -125,6 +135,7 @@ export function attributedBroker(
 					target.requestLive({ ...draft, subagent }, dismiss);
 			if (property === "updateLive")
 				return (interaction: Extract<Interaction, { kind: "tui" }>) => target.updateLive({ ...interaction, subagent });
+			if (property === "onCancel") return (listener: () => void) => target.onCancel(listener, true);
 			const value = Reflect.get(target, property, target);
 			return typeof value === "function" ? value.bind(target) : value;
 		},

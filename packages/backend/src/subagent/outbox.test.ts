@@ -45,18 +45,82 @@ describe("SubagentOutbox", () => {
 	it.each(["aborted", "error"] as const)("holds results after %s and delivers on demand", (outcome) => {
 		vi.useFakeTimers();
 		const sendNotice = vi.fn();
-		const box = new SubagentOutbox({ isRunning: () => false, lastRunOutcome: () => outcome, sendNotice }, () => {});
+		const clearHeldNotices = vi.fn();
+		const box = new SubagentOutbox(
+			{ isRunning: () => false, lastRunOutcome: () => outcome, clearHeldNotices, sendNotice },
+			() => {},
+		);
 		const item = record("one");
-		box.enqueue(item, "report");
+		box.enqueue(item, "report with <T> && </report>");
 		vi.advanceTimersByTime(200);
 		expect(item.delivery).toBe("held");
-		expect(sendNotice.mock.calls[0]?.[0]).toContain("<report>report</report>");
+		expect(sendNotice.mock.calls[0]?.[0]).toContain("<report>report with <T> && &lt;/report></report>");
 		expect(sendNotice.mock.calls[0]?.[2]).toEqual({ deliverAs: "nextTurn", triggerTurn: false });
 		expect(box.deliverHeld()).toBe(1);
-		expect(sendNotice.mock.calls[1]?.[0]).toBe(
-			"The subagent results above were held while you were stopped. Review them and continue.",
-		);
+		expect(clearHeldNotices).toHaveBeenCalledTimes(2);
+		expect(sendNotice.mock.calls[1]?.[0]).toContain("<report>report with <T> && &lt;/report></report>");
+		expect(sendNotice.mock.calls[1]?.[2]).toEqual({ deliverAs: "steer", triggerTurn: true });
 		expect(item.delivery).toBe("delivered");
+	});
+	it("withdraws a held result when read and re-queues remaining held items", () => {
+		vi.useFakeTimers();
+		const sendNotice = vi.fn();
+		const clearHeldNotices = vi.fn();
+		const box = new SubagentOutbox(
+			{ isRunning: () => false, lastRunOutcome: () => "aborted", clearHeldNotices, sendNotice },
+			() => {},
+		);
+		const one = record("one");
+		const two = record("two");
+		box.enqueue(one, "first");
+		box.enqueue(two, "second");
+		vi.advanceTimersByTime(200);
+		expect(one.delivery).toBe("held");
+		expect(two.delivery).toBe("held");
+		box.read("one");
+		expect(one.delivery).toBe("read");
+		expect(clearHeldNotices).toHaveBeenCalledTimes(2);
+		expect(sendNotice).toHaveBeenCalledTimes(2);
+		expect(sendNotice.mock.calls[1]?.[1].subagent).toEqual({
+			event: "results",
+			subagentIds: ["two"],
+			held: true,
+		});
+		expect(sendNotice.mock.calls[1]?.[2]).toEqual({ deliverAs: "nextTurn", triggerTurn: false });
+	});
+	it("skips flushing on aborted/error turn_end and coalesces separate held arrivals", () => {
+		vi.useFakeTimers();
+		let running = true;
+		let outcome: "aborted" | undefined;
+		const sendNotice = vi.fn();
+		const clearHeldNotices = vi.fn();
+		const box = new SubagentOutbox(
+			{ isRunning: () => running, lastRunOutcome: () => outcome, clearHeldNotices, sendNotice },
+			() => {},
+		);
+		const one = record("one");
+		box.enqueue(one, "first");
+		box.onTurnEnd("aborted");
+		expect(sendNotice).not.toHaveBeenCalled();
+
+		running = false;
+		outcome = "aborted";
+		box.onSettled();
+		vi.advanceTimersByTime(200);
+		expect(one.delivery).toBe("held");
+		expect(sendNotice).toHaveBeenCalledTimes(1);
+
+		const two = record("two");
+		box.enqueue(two, "second");
+		vi.advanceTimersByTime(200);
+		expect(two.delivery).toBe("held");
+		expect(clearHeldNotices).toHaveBeenCalledTimes(2);
+		expect(sendNotice).toHaveBeenCalledTimes(2);
+		expect(sendNotice.mock.calls[1]?.[1].subagent).toEqual({
+			event: "results",
+			subagentIds: ["one", "two"],
+			held: true,
+		});
 	});
 });
 

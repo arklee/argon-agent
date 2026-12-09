@@ -186,12 +186,20 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 	const [types, setTypes] = useState<{ cwd: string | undefined; agents: SubagentInfo[] }>();
 	const wanted = query !== undefined;
 	useEffect(() => {
-		if (!wanted || types?.cwd === cwd) return;
+		if (!wanted) return;
+		let cancelled = false;
 		getClient()
 			.request("subagents.list", { cwd })
-			.then(({ agents }) => setTypes({ cwd, agents }))
-			.catch(() => setTypes({ cwd, agents: [] }));
-	}, [wanted, cwd, types?.cwd]);
+			.then(({ agents }) => {
+				if (!cancelled) setTypes({ cwd, agents });
+			})
+			.catch(() => {
+				if (!cancelled) setTypes({ cwd, agents: [] });
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [wanted, cwd]);
 	return useMemo(() => {
 		if (query === undefined) return [];
 		const rest = text.slice(cursor).replace(/^\S*/, "");

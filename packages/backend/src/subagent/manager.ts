@@ -36,6 +36,7 @@ interface Entry {
 	poolSlot?: boolean;
 	owned?: boolean;
 	completedOffBranch?: boolean;
+	resultPersistedRound?: number;
 	timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -100,8 +101,11 @@ export class SubagentManager {
 			this.emit({ ...record });
 	}
 	private persistRecord(record: SubagentRecord): void {
-		if (this.disposed || !this.visible.has(record.id) || this.entries.get(record.id)?.record !== record) return;
-		const result = this.entries.get(record.id)?.result;
+		const entry = this.entries.get(record.id);
+		if (this.disposed || !this.visible.has(record.id) || entry?.record !== record) return;
+		const includeResult = entry.result !== undefined && entry.resultPersistedRound !== record.round;
+		if (includeResult) entry.resultPersistedRound = record.round;
+		const result = includeResult ? entry.result : undefined;
 		this.persist?.(
 			{ ...record },
 			result ? { content: result.content ?? "", error: result.error, summary: result.summary } : undefined,
@@ -155,7 +159,13 @@ export class SubagentManager {
 							...item.result,
 						}
 					: undefined;
-				entry = { record, result, queuedSteers: [], lastEmit: 0 } as unknown as Entry;
+				entry = {
+					record,
+					result,
+					queuedSteers: [],
+					lastEmit: 0,
+					...(result ? { resultPersistedRound: record.round } : {}),
+				} as unknown as Entry;
 				this.newRound(entry);
 				if (result) entry.resolve(result);
 				this.entries.set(record.id, entry);
@@ -268,11 +278,14 @@ export class SubagentManager {
 			...(inherit &&
 			(spec.agent.model !== undefined ||
 				spec.agent.thinking !== undefined ||
+				spec.agent.memory !== undefined ||
 				spec.agent.tools !== undefined ||
 				spec.agent.extensions !== undefined ||
 				spec.agent.mcp !== undefined ||
-				spec.agent.skills !== undefined)
-				? { notes: ["forked: agent model/tools settings ignored, restrictions enforced at call time"] }
+				spec.agent.skills !== undefined ||
+				settings.models?.[spec.agent.name] !== undefined ||
+				settings.thinking?.[spec.agent.name] !== undefined)
+				? { notes: ["forked: agent model/tools/memory settings ignored, restrictions enforced at call time"] }
 				: {}),
 			createdAt: Date.now(),
 			maxTurns: spec.maxTurnsOverride ?? spec.agent.maxTurns ?? 60,
@@ -384,23 +397,45 @@ export class SubagentManager {
 		this.drain();
 	}
 	async steer(target: string, text: string): Promise<SubagentSteerDisposition> {
+		return (await this.steerDetailed(target, text, true)).disposition;
+	}
+	async steerDetailed(
+		target: string,
+		text: string,
+		background = true,
+	): Promise<{
+		disposition: SubagentSteerDisposition;
+		record: SubagentRecord;
+		settled: Promise<SingleSubagentResult>;
+		backgrounded: Promise<void>;
+	}> {
 		const entry = this.find(target);
 		if (!entry) throw new Error(`Unknown subagent: ${target}`);
 		if (entry.record.status === "running") {
 			if (entry.child) await entry.child.steer(text);
 			else entry.queuedSteers.push(text);
-			return "steered";
+			return {
+				disposition: "steered",
+				record: { ...entry.record },
+				settled: entry.settled,
+				backgrounded: entry.backgrounded,
+			};
 		}
 		if (entry.record.status === "queued") {
 			entry.queuedSteers.push(text);
-			return "queued";
+			return {
+				disposition: "queued",
+				record: { ...entry.record },
+				settled: entry.settled,
+				backgrounded: entry.backgrounded,
+			};
 		}
 		if (!entry.record.sessionPath) throw new Error("Subagent has no session to resume");
 		const spec = entry.spec ?? (await this.restoreSpec?.(entry.record));
 		if (!spec) throw new Error("Cannot restore subagent definition");
 		const currentStatus: string = this.find(target)?.record.status ?? "";
-		if (currentStatus === "queued" || currentStatus === "running") return this.steer(target, text);
-		entry.spec = { ...spec, task: text, resume: entry.record.sessionPath, background: true };
+		if (currentStatus === "queued" || currentStatus === "running") return this.steerDetailed(target, text, background);
+		entry.spec = { ...spec, task: text, resume: entry.record.sessionPath, background };
 		if (entry.record.inheritContext && !entry.spec.fork) {
 			if (!this.deps.captureFork) throw new Error("Cannot restore parent configuration for this subagent");
 			entry.spec.fork = this.deps.captureFork(entry.spec);
@@ -410,7 +445,7 @@ export class SubagentManager {
 		entry.priorTokens = entry.record.tokens;
 		entry.record.round++;
 		entry.record.turns = 0;
-		entry.record.mode = "background";
+		entry.record.mode = background ? "background" : "foreground";
 		entry.record.status = "queued";
 		entry.record.delivery = undefined;
 		entry.record.startedAt = undefined;
@@ -420,7 +455,12 @@ export class SubagentManager {
 		this.newRound(entry);
 		this.change(entry);
 		this.enqueue(entry);
-		return "resumed";
+		return {
+			disposition: "resumed",
+			record: { ...entry.record },
+			settled: entry.settled,
+			backgrounded: entry.backgrounded,
+		};
 	}
 	stop(target?: string): number {
 		const entries = target ? [this.find(target)] : [...new Set([...this.entries.values(), ...this.detached.values()])];
@@ -468,10 +508,30 @@ export class SubagentManager {
 			}
 		return count;
 	}
-	async result(target: string, wait = false): Promise<{ record: SubagentRecord; result?: SingleSubagentResult }> {
+	async result(
+		target: string,
+		wait = false,
+		signal?: AbortSignal,
+	): Promise<{ record: SubagentRecord; result?: SingleSubagentResult }> {
 		const e = this.find(target);
 		if (!e) throw new Error(`Unknown subagent: ${target}`);
-		if (wait && ["queued", "running"].includes(e.record.status)) await e.settled;
+		if (wait && ["queued", "running"].includes(e.record.status)) {
+			if (signal?.aborted) throw new Error("Aborted");
+			if (signal) {
+				let onAbort!: () => void;
+				const aborted = new Promise<never>((_, reject) => {
+					onAbort = () => reject(new Error("Aborted"));
+					signal.addEventListener("abort", onAbort, { once: true });
+				});
+				try {
+					await Promise.race([e.settled, aborted]);
+				} finally {
+					signal.removeEventListener("abort", onAbort);
+				}
+			} else {
+				await e.settled;
+			}
+		}
 		this.outbox.read(e.record.id);
 		return { record: { ...e.record }, result: e.result };
 	}

@@ -323,7 +323,17 @@ it("persists delivered status and retains the report", async () => {
 	await run.settled;
 	f.manager.outbox.onTurnEnd();
 	expect(f.persisted.mock.calls.at(-1)?.[0].delivery).toBe("delivered");
-	expect(f.persisted.mock.calls.at(-1)?.[1].content).toBe("report");
+	const entries = f.persisted.mock.calls.map(([record, result], index) => ({
+		type: "custom" as const,
+		id: `${index}`,
+		parentId: index ? `${index - 1}` : null,
+		timestamp: new Date().toISOString(),
+		customType: "argon.subagent",
+		data: { record, ...(result ? { result } : {}) },
+	}));
+	const folded = foldSubagentEntries(entries);
+	expect(folded[0]?.record.delivery).toBe("delivered");
+	expect(folded[0]?.result?.content).toBe("report");
 	await f.manager.dispose();
 });
 
@@ -379,7 +389,9 @@ it("enforces fork decisions, rejects model overrides, and restores forked rounds
 	expect(() => f.manager.start({ ...base, thinkingOverride: "high" })).toThrow(/Drop model and thinking/);
 	const run = f.manager.start({ ...base, inheritContextOverride: false });
 	expect(run.record.inheritContext).toBe(true);
-	expect(run.record.notes).toContain("forked: agent model/tools settings ignored, restrictions enforced at call time");
+	expect(run.record.notes).toContain(
+		"forked: agent model/tools/memory settings ignored, restrictions enforced at call time",
+	);
 	await vi.waitFor(() => expect(f.children).toHaveLength(1));
 	const child = f.children[0]!;
 	expect(child.options.fork).toBeDefined();
@@ -421,5 +433,85 @@ it("honors never over the call and permits non-fork thinking overrides", async (
 	expect(f.children[0]!.options.thinkingLevel).toBe("low");
 	f.children[0]!.finish();
 	await run.settled;
+	await f.manager.dispose();
+});
+
+it("aborts get_subagent_result wait on signal without stopping the subagent", async () => {
+	const f = await fixture();
+	const run = f.manager.start({
+		parentSessionId: "parent",
+		parentBranch: [],
+		agent: BUILTIN_AGENTS[0]!,
+		task: "work",
+		cwd: f.dir,
+		projectTrusted: false,
+		description: "work",
+	});
+	await vi.waitFor(() => expect(f.children).toHaveLength(1));
+	const controller = new AbortController();
+	const waiting = f.manager.result(run.record.id, true, controller.signal);
+	controller.abort();
+	await expect(waiting).rejects.toThrow("Aborted");
+	expect(f.manager.resolve(run.record.id)?.status).toBe("running");
+	f.children[0]!.finish();
+	await run.settled;
+	await f.manager.dispose();
+});
+
+it("resumes a finished subagent in foreground when requested", async () => {
+	const f = await fixture();
+	const run = f.manager.start({
+		parentSessionId: "parent",
+		parentBranch: [],
+		agent: BUILTIN_AGENTS[0]!,
+		task: "first",
+		cwd: f.dir,
+		projectTrusted: false,
+		description: "first",
+	});
+	await vi.waitFor(() => expect(f.children).toHaveLength(1));
+	f.children[0]!.finish();
+	await run.settled;
+
+	const resumed = await f.manager.steerDetailed(run.record.id, "second", false);
+	expect(resumed.disposition).toBe("resumed");
+	expect(resumed.record.mode).toBe("foreground");
+	await vi.waitFor(() => expect(f.children).toHaveLength(2));
+	f.children[1]!.finish();
+	await resumed.settled;
+	await f.manager.dispose();
+});
+
+it("persists result once per round and notes ignored fork memory/model settings", async () => {
+	const f = await fixture();
+	f.deps.getSubagentSettings = () => ({
+		inheritContext: "always",
+		models: { [BUILTIN_AGENTS[0]!.name]: { provider: "p", id: "m" } },
+	});
+	f.deps.captureFork = () => ({
+		entries: [],
+		promptOptions: {},
+		activeTools: ["read"],
+		thinkingLevel: "off",
+		config: {},
+	});
+	const run = f.manager.start({
+		parentSessionId: "parent",
+		parentBranch: [],
+		agent: { ...BUILTIN_AGENTS[0]!, memory: "user" },
+		task: "work",
+		cwd: f.dir,
+		projectTrusted: false,
+		description: "work",
+	});
+	expect(run.record.notes).toContain(
+		"forked: agent model/tools/memory settings ignored, restrictions enforced at call time",
+	);
+	await vi.waitFor(() => expect(f.children).toHaveLength(1));
+	f.children[0]!.finish();
+	await run.settled;
+	f.manager.outbox.onTurnEnd();
+	const withResult = f.persisted.mock.calls.filter(([, result]) => result !== undefined);
+	expect(withResult).toHaveLength(1);
 	await f.manager.dispose();
 });

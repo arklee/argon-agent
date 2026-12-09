@@ -3,6 +3,7 @@ import type { SubagentNoticeInfo, SubagentRecord } from "@argon/shared";
 export interface OutboxParent {
 	isRunning(): boolean;
 	lastRunOutcome(): "completed" | "aborted" | "error" | undefined;
+	clearHeldNotices?: () => void;
 	sendNotice(
 		content: string,
 		details: { subagent: SubagentNoticeInfo },
@@ -17,6 +18,7 @@ interface Item {
 }
 const escapeXml = (s: string) =>
 	s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const escapeReportTag = (s: string) => s.replace(/<\/(report|agent|subagent_notification)\b/gi, "&lt;/$1");
 
 /** Batches completed background rounds until the parent can consume them. */
 export class SubagentOutbox {
@@ -40,8 +42,8 @@ export class SubagentOutbox {
 			if (!this.parent.isRunning()) this.flush();
 		}, 200);
 	}
-	onTurnEnd(): void {
-		if (this.parent.isRunning()) this.flush();
+	onTurnEnd(stopReason?: string): void {
+		if (stopReason !== "aborted" && stopReason !== "error" && this.parent.isRunning()) this.flush();
 	}
 	onSettled(): void {
 		this.schedule();
@@ -54,19 +56,35 @@ export class SubagentOutbox {
 		this.held.clear();
 	}
 	read(id: string): void {
-		const item = this.pending.get(id) ?? this.held.get(id);
-		if (!item) return;
-		this.pending.delete(id);
+		const inPending = this.pending.get(id);
+		if (inPending) {
+			this.pending.delete(id);
+			inPending.record.delivery = "read";
+			this.update(inPending.record);
+			return;
+		}
+		const inHeld = this.held.get(id);
+		if (!inHeld) return;
 		this.held.delete(id);
-		item.record.delivery = "read";
-		this.update(item.record);
+		inHeld.record.delivery = "read";
+		this.update(inHeld.record);
+		this.parent.clearHeldNotices?.();
+		const remaining = [...this.held.values()];
+		if (remaining.length > 0) {
+			this.parent.sendNotice(
+				this.formatNotification(remaining),
+				{ subagent: { event: "results", subagentIds: remaining.map((i) => i.record.id), held: true } },
+				{ deliverAs: "nextTurn", triggerTurn: false },
+			);
+		}
 	}
 	deliverHeld(): number {
 		if (this.parent.isRunning()) throw new Error("Cannot deliver held results while the parent is running");
 		const items = [...this.held.values()];
 		if (!items.length) return 0;
+		this.parent.clearHeldNotices?.();
 		this.parent.sendNotice(
-			"The subagent results above were held while you were stopped. Review them and continue.",
+			this.formatNotification(items),
 			{ subagent: { event: "results", subagentIds: items.map((i) => i.record.id) } },
 			{ deliverAs: "steer", triggerTurn: true },
 		);
@@ -83,13 +101,8 @@ export class SubagentOutbox {
 		this.flush(true);
 	}
 
-	private flush(forceHeld = false): void {
-		const items = [...this.pending.values()];
-		if (!items.length) return;
-		this.pending.clear();
-		const busy = this.parent.isRunning();
-		const held = forceHeld || (!busy && ["aborted", "error"].includes(this.parent.lastRunOutcome() ?? ""));
-		const content = [
+	private formatNotification(items: Item[]): string {
+		return [
 			"<subagent_notification>",
 			"The following subagents finished. This notice is written by Argon; each <report> is the subagent's own final answer.",
 			...items.map(({ record: r, report, commands }) => {
@@ -101,22 +114,44 @@ export class SubagentOutbox {
 					`<agent id="${escapeXml(r.id)}" handle="${escapeXml(r.handle)}" type="${escapeXml(r.agent)}" status="${r.status}" round="${r.round}" duration_ms="${(r.endedAt ?? 0) - (r.startedAt ?? 0)}" tokens="${r.tokens ?? 0}" tool_uses="${r.toolUses ?? 0}">`,
 					`<changed_files>${escapeXml((r.changedFiles ?? []).map((f) => `${f.path} (+${f.added}/-${f.removed})`).join(", "))}</changed_files>`,
 					`<commands run="${commands}" failed="${r.failedCommands ?? 0}"/>`,
-					`<report>${escapeXml(body)}</report>`,
+					`<report>${escapeReportTag(body)}</report>`,
 					"</agent>",
 				].join("\n");
 			}),
 			"</subagent_notification>",
 		].join("\n");
+	}
+
+	private flush(forceHeld = false): void {
+		const items = [...this.pending.values()];
+		if (!items.length) return;
+		this.pending.clear();
+		const busy = this.parent.isRunning();
+		const held = forceHeld || (!busy && ["aborted", "error"].includes(this.parent.lastRunOutcome() ?? ""));
+		if (held) {
+			for (const item of items) this.held.set(item.record.id, item);
+			this.parent.clearHeldNotices?.();
+			const allHeld = [...this.held.values()];
+			this.parent.sendNotice(
+				this.formatNotification(allHeld),
+				{ subagent: { event: "results", subagentIds: allHeld.map((i) => i.record.id), held: true } },
+				{ deliverAs: "nextTurn", triggerTurn: false },
+			);
+			for (const item of items) {
+				item.record.delivery = "held";
+				this.update(item.record);
+			}
+			return;
+		}
 		this.parent.sendNotice(
-			content,
-			{ subagent: { event: "results", subagentIds: items.map((i) => i.record.id), ...(held ? { held: true } : {}) } },
+			this.formatNotification(items),
+			{ subagent: { event: "results", subagentIds: items.map((i) => i.record.id) } },
 			// While the parent runs, a steer must keep its loop going (pi only appends custom messages sent
 			// mid-run with triggerTurn false, after the turn, where the model may never see them).
-			{ deliverAs: held ? "nextTurn" : "steer", triggerTurn: !held },
+			{ deliverAs: "steer", triggerTurn: true },
 		);
 		for (const item of items) {
-			item.record.delivery = held ? "held" : "delivered";
-			if (held) this.held.set(item.record.id, item);
+			item.record.delivery = "delivered";
 			this.update(item.record);
 		}
 	}

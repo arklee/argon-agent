@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { steerSubagent, subagentParentOf, useAsyncSubagents } from "@/lib/subagents";
+import { steerSubagent, useAsyncSubagents, useSubagentParent } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 
@@ -23,14 +23,14 @@ export function SubagentSteer({ session, compact = false }: { session: SessionSt
 	const [text, setText] = useState("");
 	const [sending, setSending] = useState(false);
 	const running = session.status === "running";
+	const parent = useSubagentParent(session);
 
 	const send = async () => {
 		const message = text.trim();
 		if (!message || sending) return;
 		setSending(true);
 		try {
-			const parent = async ? subagentParentOf(session) : undefined;
-			if (parent) {
+			if (async && parent) {
 				if (await steerSubagent(parent.parentSessionId, parent.id, message)) setText("");
 				return;
 			}
@@ -80,9 +80,10 @@ export function SubagentSteer({ session, compact = false }: { session: SessionSt
 /** Whether the steer input applies to this child session. */
 export function useCanSteerSubagent(session: SessionState): boolean {
 	const async = useAsyncSubagents();
+	const parent = useSubagentParent(session);
 	const legacy = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.steer"),
 	);
-	if (async) return Boolean(session.subagent?.id);
+	if (async) return Boolean(parent?.id);
 	return legacy && session.status === "running";
 }

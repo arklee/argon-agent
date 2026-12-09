@@ -19,19 +19,20 @@
 
 **方法**（`sessionId` 都是父会话）：
 
-| 方法 | 作用 |
-| --- | --- |
-| `subagents.steer { sessionId, target, text, clientMessageId }` | 与 `steer_subagent` 同语义：运行中插话、排队中暂存、已结束续跑一轮。返回 `disposition: "steered" \| "queued" \| "resumed"`。按 `clientMessageId` 幂等 |
-| `subagents.stop { sessionId, target? }` | 停止一个；不给 `target` 停止全部活动的子代理。返回 `stopped` 数量 |
-| `subagents.background { sessionId, target? }` | 把前台运行转到后台；不给 `target` 转全部 |
-| `subagents.deliver { sessionId }` | 把暂存（held）的结果送给模型并开一轮。父会话运行中时拒绝（conflict） |
-| `subagents.mention`（已有，语义改） | `@类型 文本` 由用户直接启动一个后台子代理（不经模型）；`@handle 文本` 等同 `subagents.steer`。`@main` 仍由前端处理。返回 `disposition: "started" \| "steered" \| "queued" \| "resumed"` |
+| 方法                                                           | 作用                                                                                                                                                                                    |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subagents.steer { sessionId, target, text, clientMessageId }` | 与 `steer_subagent` 同语义：运行中插话、排队中暂存、已结束续跑一轮。返回 `disposition: "steered" \| "queued" \| "resumed"`。按 `clientMessageId` 幂等                                   |
+| `subagents.stop { sessionId, target? }`                        | 停止一个；不给 `target` 停止全部活动的子代理。返回 `stopped` 数量                                                                                                                       |
+| `subagents.background { sessionId, target? }`                  | 把前台运行转到后台；不给 `target` 转全部                                                                                                                                                |
+| `subagents.deliver { sessionId }`                              | 把暂存（held）的结果送给模型并开一轮。父会话运行中时拒绝（conflict）                                                                                                                    |
+| `subagents.mention`（已有，语义改）                            | `@类型 文本` 由用户直接启动一个后台子代理（不经模型）；`@handle 文本` 等同 `subagents.steer`。`@main` 仍由前端处理。返回 `disposition: "started" \| "steered" \| "queued" \| "resumed"` |
 
 **审批**：`InteractionBase.subagent?: { id; handle }`，子代理发起的交互带上它，前端据此标注来源。子代理有待决交互时，记录的 `waitingApproval` 为 true。
 
 **设置**：`SubagentSettings` 增加 `maxConcurrent`（后台池上限，默认 8）、`inheritContext`（`"model"` 默认 / `"always"` / `"never"`）。
 
 **对话记录**：
+
 - `Agent` 工具调用的 `ToolDisplay` 为 `{ kind: "agent"; subagentId; agent; description }`，卡片从 `state.subagents` 按 id 取实时数据。
 - 送回给模型的通知、用户经 `@` 启动的记录，投影为 `notice` 项，`variant: "subagent"`，带 `subagent: { event: "started" | "results"; subagentIds; held? }`。
 - 旧的 `kind: "subagent"` 只出现在旧会话里。
@@ -50,6 +51,7 @@ backend 是唯一来源：`SubagentManager`（每个父会话一个）持有活�
 **完整结果**：最终报告全文写在该轮结束的条目的 `result` 里，`get_subagent_result` 从这里读；状态里只放 `resultPreview`（前 300 字符）。子会话的对话记录照旧存在 `sessions-subagents/` 下。
 
 **会话生命周期**：
+
 - 有活动子代理的父会话不卸载（即使没有客户端）。
 - 父会话被删除或 backend 退出时停止它的全部子代理。
 - 会话列表的"运行中"标记同时看父会话和它的活动子代理。
@@ -95,9 +97,10 @@ The following subagents finished. This notice is written by Argon; each <report>
 
 **并发**：后台池每个父会话 `maxConcurrent` 个，满了排队（`queued`），有空位按受理顺序启动；续跑一轮也占后台名额。前台不占名额。
 
-**轮次上限**：`max_turns`（调用参数 > 设置里按 agent 的覆盖 > agent 定义 > 默认 60）。到达上限时插一条消息要求收尾，再给 3 轮宽限，超出才停止，状态记为 `completed`，并在事实里注明"因轮次上限停止"。
+**轮次上限**：`max_turns`（调用参数 > agent 定义 > 默认 60）。到达上限时插一条消息要求收尾，再给 3 轮宽限，超出才停止，状态记为 `completed`，并在事实里注明"因轮次上限停止"。
 
 **插话**：
+
 - 运行中：`session.steer`。
 - 排队中：存进记录（不落盘），启动后作为第一条 steer 发出。
 - 已结束：在同一个子会话里开新的一轮，按并发规则排队。

@@ -4,6 +4,9 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { agentColor, agentColorText } from "@/lib/agent-color";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/stores/app";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
 import { AskCard } from "./AskCard";
@@ -23,6 +26,13 @@ export function InteractionCard({
 	const remoteName = useRemoteEnvironmentName();
 	const { t } = useTranslation();
 	const [text, setText] = useState(interaction.kind === "editor" ? (interaction.prefill ?? "") : "");
+	const subagentRecord = useApp((s) => {
+		const id = interaction.subagent?.id;
+		if (!id) return undefined;
+		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
+		return active?.subagents?.find((r) => r.id === id);
+	});
+	const badgeBg = agentColor(subagentRecord?.agentColor);
 
 	const secondsLeft = useCountdown(interaction);
 	const frame = (title: string, body: ReactNode, actions: ReactNode) => (
@@ -32,7 +42,11 @@ export function InteractionCard({
 				<span className="min-w-0 flex-1 whitespace-pre-wrap">{title}</span>
 				{interaction.subagent && (
 					<span
-						className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground"
+						className={cn(
+							"shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-normal",
+							!badgeBg && "bg-muted text-muted-foreground",
+						)}
+						style={badgeBg ? { backgroundColor: badgeBg, color: agentColorText(badgeBg) } : undefined}
 						title={t("subagents.fromSubagent", { name: interaction.subagent.handle })}
 					>
 						@{interaction.subagent.handle}

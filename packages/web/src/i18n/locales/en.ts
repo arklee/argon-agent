@@ -2302,6 +2302,7 @@ export const en = {
 			resumed: "The subagent is continuing",
 		},
 		stopFailed: "Could not stop the subagent: {{error}}",
+		stopOne: "Stop subagent",
 		backgroundFailed: "Could not move the subagent to the background: {{error}}",
 		deliverFailed: "Could not hand the results to the agent: {{error}}",
 		toBackground: "Run in background",
@@ -2310,6 +2311,9 @@ export const en = {
 		newSubagent: "New subagent",
 		continuePlaceholder: "Continue with this subagent…",
 		fromSubagent: "Requested by subagent @{{name}}",
+		delivery: {
+			held: "Waiting",
+		},
 		notice: {
 			started: "You started @{{name}}",
 			results_one: "A subagent finished",
@@ -2319,6 +2323,7 @@ export const en = {
 		},
 		dock: {
 			summary: "Subagents: {{running, number}} running · {{queued, number}} queued",
+			waitingApproval: "{{count, number}} awaiting approval",
 			stopAll: "Stop all",
 			more_one: "Show {{count, number}} more",
 			more_other: "Show {{count, number}} more",

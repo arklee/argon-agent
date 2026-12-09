@@ -13,7 +13,7 @@ import type { SubagentManager } from "./manager.ts";
 
 export const agentParams = Type.Object({
 	prompt: Type.String({ minLength: 1 }),
-	description: Type.String({ minLength: 1 }),
+	description: Type.Optional(Type.String()),
 	subagent_type: Type.Optional(Type.String()),
 	name: Type.Optional(Type.String()),
 	model: Type.Optional(Type.String()),
@@ -92,15 +92,42 @@ export function createAsyncSubagentExtension(
 					label: "Agent",
 					description: agentToolDescription(agentList),
 					parameters: agentParams,
-					async execute(id, p, signal, _update, ctx) {
+					async execute(id, p, signal, update, ctx) {
 						const manager = getManager();
+						const awaitForeground = async (run: {
+							record: { id: string; handle: string };
+							settled: Promise<import("./runner.ts").SingleSubagentResult>;
+							backgrounded: Promise<void>;
+						}) => {
+							const details = { subagentId: run.record.id };
+							update?.({ content: [{ type: "text", text: "" }], details });
+							const abort = () => {
+								manager.stop(run.record.id);
+							};
+							signal?.addEventListener("abort", abort, { once: true });
+							if (signal?.aborted) abort();
+							try {
+								const outcome = await Promise.race([run.settled, run.backgrounded.then(() => undefined)]);
+								if (!outcome) return text(launched(run.record.handle, run.record.id), details);
+								const facts = outcome.summary;
+								return text(
+									`${outcome.content ?? outcome.error ?? ""}\n\nChanged files: ${facts?.changedFiles.map((f) => `${f.path} (+${f.added}/-${f.removed})`).join(", ") || "none"}\nCommands: ${facts?.commands.length ?? 0} run, ${facts?.failedCommands ?? 0} failed\nDuration: ${outcome.durationMs} ms; tokens: ${outcome.tokens}`,
+									details,
+									outcome.status !== "done",
+								);
+							} finally {
+								signal?.removeEventListener("abort", abort);
+							}
+						};
 						if (p.resume) {
 							const record = manager.resolve(p.resume);
 							if (!record) throw new Error("Unknown subagent");
 							if (record.status === "running" || record.status === "queued")
 								throw new Error("resume requires a finished subagent");
-							await manager.steer(p.resume, p.prompt);
-							return text(launched(record.handle, record.id), { subagentId: record.id });
+							const background = p.run_in_background !== false;
+							const run = await manager.steerDetailed(p.resume, p.prompt, background);
+							if (background) return text(launched(record.handle, record.id), { subagentId: record.id });
+							return awaitForeground(run);
 						}
 						const settings = effectiveSubagentSettings(deps.getSubagentSettings());
 						const trusted = ctx.isProjectTrusted();
@@ -127,29 +154,13 @@ export function createAsyncSubagentExtension(
 							maxTurnsOverride: p.max_turns,
 							inheritContextOverride: p.inherit_context,
 							name: p.name,
-							description: p.description,
+							description: p.description?.trim() || p.prompt.trim().split(/\s+/).slice(0, 5).join(" "),
 							toolCallId: id,
 							background: p.run_in_background !== false,
 						});
 						const details = { subagentId: run.record.id };
 						if (p.run_in_background !== false) return text(launched(run.record.handle, run.record.id), details);
-						const abort = () => {
-							manager.stop(run.record.id);
-						};
-						signal?.addEventListener("abort", abort, { once: true });
-						if (signal?.aborted) abort();
-						try {
-							const outcome = await Promise.race([run.settled, run.backgrounded.then(() => undefined)]);
-							if (!outcome) return text(launched(run.record.handle, run.record.id), details);
-							const facts = outcome.summary;
-							return text(
-								`${outcome.content ?? outcome.error ?? ""}\n\nChanged files: ${facts?.changedFiles.map((f) => `${f.path} (+${f.added}/-${f.removed})`).join(", ") || "none"}\nCommands: ${facts?.commands.length ?? 0} run, ${facts?.failedCommands ?? 0} failed\nDuration: ${outcome.durationMs} ms; tokens: ${outcome.tokens}`,
-								details,
-								outcome.status !== "done",
-							);
-						} finally {
-							signal?.removeEventListener("abort", abort);
-						}
+						return awaitForeground(run);
 					},
 				});
 				pi.registerTool({
@@ -162,13 +173,24 @@ export function createAsyncSubagentExtension(
 						wait: Type.Optional(Type.Boolean()),
 						verbose: Type.Optional(Type.Boolean()),
 					}),
-					async execute(_id, p) {
-						const { record, result } = await getManager().result(p.agent_id, p.wait);
+					async execute(_id, p, signal) {
+						const { record, result } = await getManager().result(p.agent_id, p.wait, signal);
 						return text(
 							JSON.stringify({
-								record,
+								id: record.id,
+								handle: record.handle,
+								agent: record.agent,
+								status: record.status,
+								round: record.round,
+								mode: record.mode,
+								turns: record.turns,
+								tokens: record.tokens,
+								toolUses: record.toolUses,
+								changedFiles: record.changedFiles,
+								failedCommands: record.failedCommands,
+								notes: record.notes,
 								report: result?.content,
-								error: result?.error,
+								error: result?.error ?? record.error,
 								...(p.verbose ? { toolCalls: result?.summary?.toolCalls, commands: result?.summary?.commands } : {}),
 							}),
 						);

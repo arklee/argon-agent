@@ -30,7 +30,11 @@ it("requests wrap-up at the limit and aborts after three more turns", async () =
 		},
 	};
 	const managed = Object.create(ManagedSession.prototype) as ManagedSession;
-	Object.assign(managed, { runtime: { session }, state: { sessionId: "child" }, broker: { cancelAll: vi.fn() } });
+	Object.assign(managed, {
+		runtime: { session },
+		state: { sessionId: "child" },
+		broker: { cancelAll: vi.fn(), cancelParent: vi.fn() },
+	});
 	const onActivity = vi.fn();
 	const result = await managed.asSubagentHandle().runPrompt("work", { maxTurns: 1, onActivity });
 	expect(onActivity).toHaveBeenCalledWith({ toolUses: 1, activity: "bash: npm test" });

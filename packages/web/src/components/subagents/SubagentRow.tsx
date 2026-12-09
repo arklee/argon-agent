@@ -1,7 +1,19 @@
 import type { SubagentRecord, SubagentStatus } from "@argon/shared";
-import { AlertCircle, CheckCircle2, ChevronRight, Clock, Hand, Loader2, PauseCircle, XCircle } from "lucide-react";
+import {
+	AlertCircle,
+	ArrowDownRight,
+	CheckCircle2,
+	ChevronRight,
+	Clock,
+	Hand,
+	Loader2,
+	PauseCircle,
+	Square,
+	XCircle,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { agentColor, agentColorText } from "@/lib/agent-color";
 import { formatDuration, formatTokens } from "@/lib/format";
 import { isActiveSubagent, subagentElapsed } from "@/lib/subagents";
@@ -91,27 +103,135 @@ export function SubagentFacts({ record, className }: { record: SubagentRecord; c
 	);
 }
 
-/** Clickable row: status, label, description / activity, facts. */
+/** Clickable row: status, label, description / activity, facts, and optional actions. */
 export function SubagentRow({
 	record,
 	onOpen,
+	onStop,
+	onBackground,
 	trailing,
 	className,
+	selected = false,
+	compact = false,
 	showFacts = true,
 }: {
 	record: SubagentRecord;
 	onOpen?: () => void;
+	onStop?: () => void;
+	onBackground?: () => void;
 	trailing?: ReactNode;
 	className?: string;
+	selected?: boolean;
+	compact?: boolean;
 	showFacts?: boolean;
 }) {
 	const { t } = useTranslation();
 	const statusText = useSubagentStatusText();
 	const active = isActiveSubagent(record.status);
+	const foreground = record.mode === "foreground" && record.status === "running";
+	const waiting = Boolean(record.waitingApproval && record.status === "running");
 	const secondary = active ? statusText(record) : record.error || undefined;
 	const clickable = Boolean(onOpen && record.sessionPath);
+	const actions = (
+		<>
+			{foreground && onBackground && (
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					className="size-6 shrink-0 text-muted-foreground opacity-70 hover:text-foreground group-hover/sub:opacity-100"
+					title={t("subagents.toBackgroundHint")}
+					aria-label={t("subagents.toBackground")}
+					onClick={(e) => {
+						e.stopPropagation();
+						onBackground();
+					}}
+				>
+					<ArrowDownRight className="size-3.5" />
+				</Button>
+			)}
+			{active && onStop && (
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					className="size-6 shrink-0 text-muted-foreground opacity-70 hover:text-destructive group-hover/sub:opacity-100"
+					title={t("subagents.stopOne")}
+					aria-label={t("subagents.stopOne")}
+					onClick={(e) => {
+						e.stopPropagation();
+						onStop();
+					}}
+				>
+					<Square className="size-2.5 fill-current" />
+				</Button>
+			)}
+			{trailing}
+		</>
+	);
+
+	if (compact) {
+		return (
+			<div
+				className={cn(
+					"group/sub flex min-w-0 items-start gap-2 rounded-md px-2.5 py-2 text-xs transition-colors",
+					selected && "bg-muted",
+					clickable && "hover:bg-muted/80",
+					className,
+				)}
+			>
+				<button
+					type="button"
+					disabled={!clickable}
+					onClick={onOpen}
+					title={clickable ? t("tools.subagent.openTranscript") : statusText(record)}
+					className={cn(
+						"flex min-w-0 flex-1 items-start gap-2 text-left",
+						clickable ? "cursor-pointer" : "cursor-default opacity-80",
+					)}
+				>
+					<span className="mt-0.5">
+						<SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} />
+					</span>
+					<div className="min-w-0 flex-1 space-y-0.5">
+						<div className="flex items-center gap-1.5">
+							<SubagentLabel record={record} />
+							{record.delivery === "held" && (
+								<span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-600 dark:text-amber-400">
+									{t("subagents.delivery.held")}
+								</span>
+							)}
+							<span className="min-w-0 flex-1 truncate font-medium text-foreground">{record.description}</span>
+						</div>
+						<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+							<span
+								className={cn(
+									"min-w-0 flex-1 truncate",
+									record.status === "failed" && "text-destructive",
+									waiting && "font-medium text-amber-600 dark:text-amber-400",
+								)}
+								title={secondary ?? statusText(record)}
+							>
+								{secondary ?? statusText(record)}
+							</span>
+							{showFacts && <SubagentFacts record={record} />}
+						</div>
+					</div>
+				</button>
+				<div className="flex shrink-0 items-center gap-0.5">
+					{actions}
+					{clickable && (
+						<ChevronRight className="mt-1 size-3.5 shrink-0 text-muted-foreground opacity-60 group-hover/sub:opacity-100" />
+					)}
+				</div>
+			</div>
+		);
+	}
+
 	return (
-		<div className={cn("group/sub flex min-w-0 items-center gap-2 px-3 py-2 text-xs", className)}>
+		<div
+			className={cn("group/sub flex min-w-0 items-center gap-2 px-3 py-2 text-xs", selected && "bg-muted", className)}
+		>
 			<button
 				type="button"
 				disabled={!clickable}
@@ -128,19 +248,31 @@ export function SubagentRow({
 					<span className="text-foreground/90">{record.description}</span>
 					{secondary && (
 						<span
-							className={cn("ml-2", record.status === "failed" ? "text-destructive" : "text-muted-foreground")}
+							className={cn(
+								"ml-2",
+								record.status === "failed"
+									? "text-destructive"
+									: waiting
+										? "font-medium text-amber-600 dark:text-amber-400"
+										: "text-muted-foreground",
+							)}
 							title={secondary}
 						>
 							{secondary}
 						</span>
 					)}
 				</span>
+				{record.delivery === "held" && (
+					<span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-600 dark:text-amber-400">
+						{t("subagents.delivery.held")}
+					</span>
+				)}
 				{showFacts && <SubagentFacts record={record} />}
 				{clickable && (
 					<ChevronRight className="size-3.5 shrink-0 text-muted-foreground opacity-60 group-hover/sub:opacity-100" />
 				)}
 			</button>
-			{trailing}
+			{actions}
 		</div>
 	);
 }

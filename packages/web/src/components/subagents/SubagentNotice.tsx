@@ -1,9 +1,9 @@
 import type { SubagentNoticeInfo } from "@argon/shared";
 import { Bot, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
-import { findSubagent, openSubagent } from "@/lib/subagents";
+import { openSubagent } from "@/lib/subagents";
 import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -13,11 +13,11 @@ import { SubagentRow } from "./SubagentRow";
 export function SubagentNotice({ info, fallbackTitle }: { info: SubagentNoticeInfo; fallbackTitle: string }) {
 	const { t } = useTranslation();
 	const sessionId = useTranscriptSessionId();
-	const records = useApp((s) => {
-		const state = sessionId ? s.sessionStates[sessionId] : undefined;
-		return info.subagentIds.map((id) => findSubagent(state, id));
-	});
-	const known = records.filter((r) => r !== undefined);
+	const subagents = useApp((s) => (sessionId ? s.sessionStates[sessionId]?.subagents : undefined));
+	const known = useMemo(() => {
+		const map = new Map(subagents?.map((r) => [r.id, r]));
+		return info.subagentIds.map((id) => map.get(id)).filter((r) => r !== undefined);
+	}, [subagents, info.subagentIds]);
 	const [open, setOpen] = useState(false);
 	if (known.length === 0) {
 		return (

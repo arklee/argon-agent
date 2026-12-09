@@ -26,6 +26,7 @@
 | [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理         | D42      |
 | [git.md](git.md)                                     | Git 与 worktree（P2 起为草案）                     | D26      |
 | [session-tree.md](session-tree.md)                   | 会话树导图与请求检查器                             |          |
+| [subagents.md](subagents.md)                         | 后台子代理：协议、状态、持久化、发件箱与 UI        | D47      |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile（多 Profile 已被 D44 取消） | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                                   | D13、D17 |
 | [prompt-rules.md](prompt-rules.md)                   | 系统提示词 rules 的现状与可编辑设计（草案）        | D46      |

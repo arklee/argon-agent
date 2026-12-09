@@ -410,7 +410,7 @@ export class ManagedSession {
 		let self: ManagedSession | undefined;
 		const permissionExtension = createPermissionExtension({
 			checkNestedBoundary: (check) =>
-				self?.subagentConfig?.fork
+				self?.subagentConfig
 					? subagentBoundaryViolation(self.subagentConfig.policy, check.toolName, check.input)
 					: undefined,
 			previewNestedCall: async (check) => {
@@ -913,6 +913,7 @@ export class ManagedSession {
 				{
 					isRunning: () => managed.isRunning,
 					lastRunOutcome: () => (managed.lastRunOutcome === "error" ? "error" : managed.lastRunOutcome),
+					clearHeldNotices: () => managed.clearPendingHeldNotices(),
 					sendNotice: (content, details, opts) => {
 						void managed.session
 							.sendCustomMessage({ customType: "argon.subagent_notice", content, display: true, details }, opts)
@@ -1148,6 +1149,8 @@ export class ManagedSession {
 			}
 		});
 
+		const startIndex = this.session.sessionManager.getBranch().length;
+
 		try {
 			let handled = false;
 			await this.session.prompt(text, {
@@ -1176,7 +1179,7 @@ export class ManagedSession {
 			stopReason: lastAssistant?.stopReason,
 			errorMessage: lastAssistant?.errorMessage,
 			tokens: peakTokens > 0 ? peakTokens : sumInputOutput,
-			branch: this.session.sessionManager.getBranch(),
+			branch: this.session.sessionManager.getBranch().slice(startIndex),
 			turnLimitReached,
 		};
 	}
@@ -1406,6 +1409,7 @@ export class ManagedSession {
 		if (!params.clientMessageId || !params.target?.trim() || !params.text?.trim())
 			return Promise.reject(new RequestError("bad_request", "clientMessageId, target and text are required"));
 		const result = (async () => {
+			await this.applyPendingProjectTrust();
 			const manager = this.requireSubagentManager();
 			const record = manager.resolve(params.target);
 			if (record) return { disposition: await manager.steer(params.target, params.text), subagentId: record.id };
@@ -1692,10 +1696,8 @@ export class ManagedSession {
 		this.emit({ type: "branches_changed", userBranches: next });
 	}
 
-	/** After the session's history changed underneath (tree navigation): send everyone a fresh state. */
-	private rebuildState(): void {
-		// pi queues nextTurn custom messages outside the session tree. Drop held results from the old
-		// branch before restoring the selected branch, or they would leak across navigation.
+	/** Drop held subagent notices from pi's pending next-turn queue. */
+	private clearPendingHeldNotices(): void {
 		const queued = (
 			this.session as unknown as {
 				_pendingNextTurnMessages?: Array<{
@@ -1704,17 +1706,23 @@ export class ManagedSession {
 				}>;
 			}
 		)._pendingNextTurnMessages;
-		if (queued) {
-			for (let i = queued.length - 1; i >= 0; i--) {
-				const message = queued[i];
-				if (
-					message?.customType === "argon.subagent_notice" &&
-					message.details?.subagent?.event === "results" &&
-					message.details.subagent.held
-				)
-					queued.splice(i, 1);
-			}
+		if (!queued) return;
+		for (let i = queued.length - 1; i >= 0; i--) {
+			const message = queued[i];
+			if (
+				message?.customType === "argon.subagent_notice" &&
+				message.details?.subagent?.event === "results" &&
+				message.details.subagent.held
+			)
+				queued.splice(i, 1);
 		}
+	}
+
+	/** After the session's history changed underneath (tree navigation): send everyone a fresh state. */
+	private rebuildState(): void {
+		// pi queues nextTurn custom messages outside the session tree. Drop held results from the old
+		// branch before restoring the selected branch, or they would leak across navigation.
+		this.clearPendingHeldNotices();
 		this.resetFromSession();
 		this.emit({ type: "reset", state: this.state });
 	}
@@ -1781,7 +1789,7 @@ export class ManagedSession {
 	}
 
 	async abort(): Promise<void> {
-		this.broker.cancelAll();
+		this.broker.cancelParent();
 		await this.session.abort();
 	}
 
@@ -2759,9 +2767,10 @@ export class ManagedSession {
 		if (result.kind === "deny") return { allow: false, reason: result.reason };
 
 		const approvalBroker = this.subagentConfig ? this.subagentConfig.parentBroker : this.broker;
-		const subagentTag = this.subagentConfig
-			? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
-			: "";
+		const subagentTag =
+			this.subagentConfig && !this.subagentConfig.identity
+				? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
+				: "";
 		const response = await approvalBroker.request(
 			{
 				kind: "tool_approval",
@@ -2895,9 +2904,11 @@ export class ManagedSession {
 		)
 			return;
 		switch (event.type) {
-			case "turn_end":
-				this.subagentManager?.outbox.onTurnEnd();
+			case "turn_end": {
+				const stopReason = (event.message as { stopReason?: string } | undefined)?.stopReason;
+				this.subagentManager?.outbox.onTurnEnd(stopReason);
 				return;
+			}
 			case "agent_start":
 				this.activeRunFirstUserTimestamp = undefined;
 				this.subagentManager?.outbox.onRunStart();
@@ -3044,7 +3055,9 @@ export class ManagedSession {
 					this.scheduleToolView(event.toolCallId, "result");
 				}
 				const { output } = toolResultOutput(event.partialResult);
-				const display = subagentDisplayFromResult(event.partialResult);
+				const display =
+					agentDisplayFromResult(event.toolName, this.state.tools[event.toolCallId]?.args, event.partialResult) ??
+					subagentDisplayFromResult(event.partialResult);
 				this.emit({
 					type: "tool_updated",
 					toolCallId: event.toolCallId,

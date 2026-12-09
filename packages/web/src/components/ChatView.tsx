@@ -1,6 +1,6 @@
 import type { SessionState } from "@argon/shared";
 import { ArrowLeft, Minimize2, Square } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
@@ -17,10 +17,19 @@ import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
 import { SubagentDock } from "@/components/subagents/SubagentDock";
+import { SubagentFacts, SubagentLabel, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
-import { stopSubagents, subagentParentOf, useAsyncSubagents } from "@/lib/subagents";
+import {
+	backgroundSubagents,
+	isActiveSubagent,
+	stopSubagents,
+	subagentParentOf,
+	useAsyncSubagents,
+	useSubagentInteractions,
+	useSubagentParent,
+} from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { getClient, useApp } from "@/stores/app";
@@ -45,6 +54,23 @@ export function ChatView({ session }: { session: SessionState }) {
 	const hasParent = useApp((s) => Boolean(s.subagentParents[session.sessionId] || session.parentSessionId));
 	const canSteer = useCanSteerSubagent(session);
 	const asyncSubagents = useAsyncSubagents();
+	const subagentParent = useSubagentParent(session);
+	const bridged = useSubagentInteractions(session);
+	const openSubagentSession = useApp((s) => s.openSubagentSession);
+	useEffect(() => {
+		const nextId = subagentParent?.record?.sessionId;
+		const nextPath = subagentParent?.record?.sessionPath;
+		if (session.readOnly && asyncSubagents && nextId && nextId !== session.sessionId && nextPath) {
+			void openSubagentSession(nextPath);
+		}
+	}, [
+		session.readOnly,
+		session.sessionId,
+		asyncSubagents,
+		subagentParent?.record?.sessionId,
+		subagentParent?.record?.sessionPath,
+		openSubagentSession,
+	]);
 	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
@@ -98,6 +124,25 @@ export function ChatView({ session }: { session: SessionState }) {
 							>
 								<span className="truncate">{headerTitle || t("common.untitledSession")}</span>
 							</button>
+						) : session.readOnly && subagentParent?.record ? (
+							<div className="flex min-w-0 items-center gap-2">
+								<SubagentStatusIcon
+									status={subagentParent.record.status}
+									waitingApproval={subagentParent.record.waitingApproval}
+								/>
+								<SubagentLabel record={subagentParent.record} />
+								<span
+									className="min-w-0 truncate text-sm font-medium text-foreground"
+									title={displayPath(session.cwd, environment?.homeDir)}
+								>
+									{subagentParent.record.description || headerTitle || t("common.untitledSession")}
+								</span>
+								{subagentParent.record.round > 1 && (
+									<span className="shrink-0 rounded bg-muted px-1.5 py-px text-[11px] text-muted-foreground">
+										{t("subagents.round", { round: subagentParent.record.round })}
+									</span>
+								)}
+							</div>
 						) : (
 							<div className="truncate text-sm font-medium" title={displayPath(session.cwd, environment?.homeDir)}>
 								{headerTitle || t("common.untitledSession")}
@@ -164,28 +209,45 @@ export function ChatView({ session }: { session: SessionState }) {
 							<Transcript key={`transcript:${session.sessionId}`} session={session} />
 						)}
 
-						{session.pendingInteractions.length > 0 && (
-							// Disabled until the session is current again: an approval shown from before a reconnect
-							// may already have been answered by another client.
-							<fieldset
-								disabled={!writable}
-								aria-busy={!writable}
-								className="mx-auto w-full min-w-0 max-w-3xl space-y-2 px-6 pb-2 disabled:opacity-60"
-							>
-								{session.pendingInteractions.map((interaction) => (
-									<InteractionCard
-										key={interaction.id}
-										interaction={interaction}
-										toolCall={
-											interaction.kind === "tool_approval"
-												? findToolCallBlock(session.items, interaction.toolCallId)
-												: undefined
-										}
-										onRespond={(response) => void respond(interaction.id, response, session.sessionId)}
-									/>
-								))}
-							</fieldset>
-						)}
+						{(() => {
+							const allInteractions = [
+								...session.pendingInteractions.map((interaction) => ({
+									interaction,
+									targetSessionId: session.sessionId,
+								})),
+								...(session.readOnly && asyncSubagents && bridged
+									? bridged.interactions
+											.filter((i) => !session.pendingInteractions.some((existing) => existing.id === i.id))
+											.map((interaction) => ({
+												interaction,
+												targetSessionId: bridged.parentSessionId,
+											}))
+									: []),
+							];
+							if (allInteractions.length === 0) return null;
+							return (
+								// Disabled until the session is current again: an approval shown from before a reconnect
+								// may already have been answered by another client.
+								<fieldset
+									disabled={!writable}
+									aria-busy={!writable}
+									className="mx-auto w-full min-w-0 max-w-3xl space-y-2 px-6 pb-2 disabled:opacity-60"
+								>
+									{allInteractions.map(({ interaction, targetSessionId }) => (
+										<InteractionCard
+											key={interaction.id}
+											interaction={interaction}
+											toolCall={
+												interaction.kind === "tool_approval"
+													? findToolCallBlock(session.items, interaction.toolCallId)
+													: undefined
+											}
+											onRespond={(response) => void respond(interaction.id, response, targetSessionId)}
+										/>
+									))}
+								</fieldset>
+							);
+						})()}
 
 						{session.readOnly ? (
 							<div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 border-t px-6 py-2.5">
@@ -217,9 +279,23 @@ export function ChatView({ session }: { session: SessionState }) {
 											{t("context.tokens", { tokens: formatTokens(session.lastUsage.totalTokens) })}
 										</span>
 									) : null}
+									{subagentParent?.record && <SubagentFacts record={subagentParent.record} />}
 								</div>
 								<div className="flex shrink-0 items-center gap-2">
-									{session.status === "running" && (
+									{subagentParent?.record?.mode === "foreground" && subagentParent.record.status === "running" && (
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											title={t("subagents.toBackgroundHint")}
+											onClick={() => void backgroundSubagents(subagentParent.parentSessionId, subagentParent.id)}
+										>
+											{t("subagents.toBackground")}
+										</Button>
+									)}
+									{(subagentParent?.record
+										? isActiveSubagent(subagentParent.record.status)
+										: session.status === "running") && (
 										<Button
 											type="button"
 											variant="destructive"
@@ -234,7 +310,7 @@ export function ChatView({ session }: { session: SessionState }) {
 											{t("tools.subagent.stop")}
 										</Button>
 									)}
-									{hasParent && (
+									{!subagentParent?.record && hasParent && (
 										<Button
 											type="button"
 											variant="outline"

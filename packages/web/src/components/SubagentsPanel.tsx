@@ -5,6 +5,7 @@ import {
 	ChevronDown,
 	ChevronRight,
 	Clock,
+	Inbox,
 	Loader2,
 	Maximize2,
 	Square,
@@ -17,10 +18,20 @@ import { SubagentRunBadge } from "@/components/AgentBadge";
 import { ContextMeter } from "@/components/ContextMeter";
 import { InteractionCard } from "@/components/InteractionCard";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
+import { SubagentLabel, SubagentRow, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
-import { stopSubagents, subagentParentOf, useAsyncSubagents } from "@/lib/subagents";
+import {
+	backgroundSubagents,
+	deliverHeldSubagents,
+	isActiveSubagent,
+	sortActiveSubagents,
+	stopSubagents,
+	subagentParentOf,
+	useAsyncSubagents,
+	useSubagentInteractions,
+} from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import {
@@ -33,53 +44,14 @@ import {
 } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
-interface SessionSubagentEntry {
+interface LegacySubagentEntry {
 	key: string;
 	run: SubagentRunItem;
 }
 
-const RECORD_STATUS: Record<SubagentRecord["status"], SubagentRunItem["status"]> = {
-	queued: "queued",
-	running: "running",
-	completed: "done",
-	failed: "failed",
-	stopped: "aborted",
-	interrupted: "aborted",
-};
-
-/** Records are replaced on change, so the view of one keeps its identity until the record changes. */
-const recordRuns = new WeakMap<SubagentRecord, SubagentRunItem>();
-
-function runOfRecord(record: SubagentRecord): SubagentRunItem {
-	let run = recordRuns.get(record);
-	if (!run) {
-		run = {
-			agent: record.agent,
-			agentDisplayName: record.agentDisplayName,
-			agentColor: record.agentColor,
-			runName: record.handle.toLowerCase() === record.agent.toLowerCase() ? undefined : record.handle,
-			task: record.description,
-			status: RECORD_STATUS[record.status],
-			sessionId: record.sessionId,
-			sessionPath: record.sessionPath,
-			model: record.model,
-			thinkingLevel: record.thinkingLevel,
-			tokens: record.tokens,
-			durationMs: record.startedAt ? (record.endedAt ?? Date.now()) - record.startedAt : undefined,
-			changedFileCount: record.changedFiles?.length,
-			failedCommandCount: record.failedCommands,
-			error: record.error,
-		};
-		recordRuns.set(record, run);
-	}
-	return run;
-}
-
-function collectSessionSubagents(session: SessionState | undefined): SessionSubagentEntry[] {
-	if (!session) return [];
-	// Background subagents (D47): the session keeps its own list.
-	if (session.subagents) return session.subagents.map((record) => ({ key: record.id, run: runOfRecord(record) }));
-	const entries: SessionSubagentEntry[] = [];
+function collectLegacySubagents(session: SessionState | undefined): LegacySubagentEntry[] {
+	if (!session || session.subagents) return [];
+	const entries: LegacySubagentEntry[] = [];
 	const seenToolIds = new Set<string>();
 
 	const pushTool = (toolCallId: string) => {
@@ -104,21 +76,19 @@ function collectSessionSubagents(session: SessionState | undefined): SessionSuba
 	return entries;
 }
 
-/**
- * Resolve the owning parent session when the user is currently inspecting a read-only subagent,
- * so the side panel stays populated and lets them jump between sibling subagents.
- */
-function sameEntries(a: SessionSubagentEntry[], b: SessionSubagentEntry[]): boolean {
+function sameLegacyEntries(a: LegacySubagentEntry[], b: LegacySubagentEntry[]): boolean {
 	return a.length === b.length && a.every((e, i) => e.key === b[i]?.key && e.run === b[i]?.run);
 }
 
 /**
- * Subscribes to the owner's subagent runs only: the result keeps its identity while the runs are unchanged,
- * so per-event changes elsewhere in a streaming session do not re-render the panel or its badge.
+ * Resolve the owning parent session when the user is currently inspecting a read-only subagent,
+ * so the side panel stays populated and lets them jump between sibling subagents.
  */
 function useSubagentOwnerSession(): {
 	ownerId: string | undefined;
-	entries: SessionSubagentEntry[];
+	ownerStatus: SessionState["status"] | undefined;
+	records: SubagentRecord[] | undefined;
+	legacyEntries: LegacySubagentEntry[];
 	viewingChildId?: string;
 } {
 	const activeId = useApp((s) =>
@@ -133,21 +103,33 @@ function useSubagentOwnerSession(): {
 	const hasParent = useApp((s) => Boolean(parentId && s.sessionStates[parentId]));
 	const viewingChild = readOnly && hasParent;
 	const ownerId = viewingChild ? parentId : activeId;
-	const cached = useRef<SessionSubagentEntry[]>([]);
-	const entries = useApp((s) => {
-		const next = collectSessionSubagents(ownerId ? s.sessionStates[ownerId] : undefined);
-		if (!sameEntries(cached.current, next)) cached.current = next;
-		return cached.current;
+	const ownerStatus = useApp((s) => (ownerId ? s.sessionStates[ownerId]?.status : undefined));
+	const records = useApp((s) => (ownerId ? s.sessionStates[ownerId]?.subagents : undefined));
+	const cachedLegacy = useRef<LegacySubagentEntry[]>([]);
+	const legacyEntries = useApp((s) => {
+		const next = collectLegacySubagents(ownerId ? s.sessionStates[ownerId] : undefined);
+		if (!sameLegacyEntries(cachedLegacy.current, next)) cachedLegacy.current = next;
+		return cachedLegacy.current;
 	});
-	return { ownerId, entries, viewingChildId: viewingChild ? activeId : undefined };
+	return {
+		ownerId,
+		ownerStatus,
+		records,
+		legacyEntries,
+		viewingChildId: viewingChild ? activeId : undefined,
+	};
 }
 
 export function useSessionSubagentsSummary(): { activeCount: number; totalCount: number } {
-	const { entries } = useSubagentOwnerSession();
+	const { records, legacyEntries } = useSubagentOwnerSession();
 	return useMemo(() => {
-		const activeCount = entries.filter((e) => e.run.status === "running" || e.run.status === "queued").length;
-		return { activeCount, totalCount: entries.length };
-	}, [entries]);
+		if (records) {
+			const activeCount = records.filter((r) => isActiveSubagent(r.status)).length;
+			return { activeCount, totalCount: records.length };
+		}
+		const activeCount = legacyEntries.filter((e) => e.run.status === "running" || e.run.status === "queued").length;
+		return { activeCount, totalCount: legacyEntries.length };
+	}, [records, legacyEntries]);
 }
 
 function shortModelName(model: string): string {
@@ -162,7 +144,7 @@ function formatDuration(ms: number): string {
 	return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
 }
 
-function StatusIcon({ status }: { status: SubagentRunItem["status"] }) {
+function LegacyStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 	switch (status) {
 		case "running":
 			return <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />;
@@ -177,14 +159,14 @@ function StatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 	}
 }
 
-function RunRow({
+function LegacyRunRow({
 	entry,
 	selected,
 	onOpen,
 }: {
-	entry: SessionSubagentEntry;
+	entry: LegacySubagentEntry;
 	selected: boolean;
-	onOpen: (entry: SessionSubagentEntry) => void;
+	onOpen: (entry: LegacySubagentEntry) => void;
 }) {
 	const { t } = useTranslation();
 	const { run } = entry;
@@ -221,7 +203,7 @@ function RunRow({
 			)}
 		>
 			<span className="mt-0.5">
-				<StatusIcon status={run.status} />
+				<LegacyStatusIcon status={run.status} />
 			</span>
 			<div className="min-w-0 flex-1 space-y-1">
 				<div className="flex items-center gap-1.5">
@@ -252,21 +234,127 @@ function RunRow({
 	);
 }
 
-function SubagentList({
+function AsyncSubagentList({
+	ownerId,
+	ownerStatus,
+	active,
+	finished,
+	heldCount,
+	selectedId,
+	selectedSessionId,
+	onOpen,
+}: {
+	ownerId: string;
+	ownerStatus: SessionState["status"] | undefined;
+	active: SubagentRecord[];
+	finished: SubagentRecord[];
+	heldCount: number;
+	selectedId?: string;
+	selectedSessionId?: string;
+	onOpen: (record: SubagentRecord) => void;
+}) {
+	const { t } = useTranslation();
+	const isSelected = (record: SubagentRecord) =>
+		Boolean((selectedSessionId && record.sessionId === selectedSessionId) || (selectedId && record.id === selectedId));
+
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-[11px] text-muted-foreground">
+				<span>
+					{active.length > 0
+						? t("tools.subagent.panelSummaryActive", { running: active.length, finished: finished.length })
+						: t("tools.subagent.panelSummaryDone", { count: finished.length })}
+				</span>
+				{active.length > 0 && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+						onClick={() => void stopSubagents(ownerId)}
+					>
+						<Square className="mr-1 size-2 fill-current" />
+						{t("subagents.dock.stopAll")}
+					</Button>
+				)}
+			</div>
+			{heldCount > 0 && (
+				<div className="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
+					<Inbox className="size-3.5 shrink-0" />
+					<span className="min-w-0 flex-1 truncate">{t("subagents.dock.held", { count: heldCount })}</span>
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						className="h-6 px-2 text-[11px]"
+						disabled={ownerStatus !== "idle"}
+						onClick={() => void deliverHeldSubagents(ownerId)}
+					>
+						{t("subagents.dock.deliver")}
+					</Button>
+				</div>
+			)}
+			<div className="min-h-0 flex-1 overflow-y-auto p-2">
+				{active.length > 0 && (
+					<div className="mb-3">
+						<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
+							{t("tools.subagent.sectionRunning")}
+						</div>
+						<div className="space-y-0.5">
+							{active.map((record) => (
+								<SubagentRow
+									key={record.id}
+									record={record}
+									compact
+									selected={isSelected(record)}
+									onOpen={() => onOpen(record)}
+									onStop={() => void stopSubagents(ownerId, record.id)}
+									onBackground={() => void backgroundSubagents(ownerId, record.id)}
+								/>
+							))}
+						</div>
+					</div>
+				)}
+				{finished.length > 0 && (
+					<div>
+						{active.length > 0 && (
+							<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
+								{t("tools.subagent.sectionFinished")}
+							</div>
+						)}
+						<div className="space-y-0.5">
+							{finished.map((record) => (
+								<SubagentRow
+									key={record.id}
+									record={record}
+									compact
+									selected={isSelected(record)}
+									onOpen={() => onOpen(record)}
+								/>
+							))}
+						</div>
+					</div>
+				)}
+			</div>
+		</div>
+	);
+}
+
+function LegacySubagentList({
 	active,
 	finished,
 	selectedKey,
 	selectedSessionId,
 	onOpen,
 }: {
-	active: SessionSubagentEntry[];
-	finished: SessionSubagentEntry[];
+	active: LegacySubagentEntry[];
+	finished: LegacySubagentEntry[];
 	selectedKey?: string;
 	selectedSessionId?: string;
-	onOpen: (entry: SessionSubagentEntry) => void;
+	onOpen: (entry: LegacySubagentEntry) => void;
 }) {
 	const { t } = useTranslation();
-	const isSelected = (entry: SessionSubagentEntry) =>
+	const isSelected = (entry: LegacySubagentEntry) =>
 		Boolean(
 			(selectedSessionId && entry.run.sessionId === selectedSessionId) || (selectedKey && entry.key === selectedKey),
 		);
@@ -289,7 +377,7 @@ function SubagentList({
 						</div>
 						<div className="space-y-0.5">
 							{active.map((entry) => (
-								<RunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
+								<LegacyRunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
 							))}
 						</div>
 					</div>
@@ -303,7 +391,7 @@ function SubagentList({
 						)}
 						<div className="space-y-0.5">
 							{finished.map((entry) => (
-								<RunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
+								<LegacyRunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
 							))}
 						</div>
 					</div>
@@ -394,13 +482,15 @@ function SubagentSplitHandle({
 
 function SubagentDetailPane({
 	session,
-	entry,
+	record,
+	legacyEntry,
 	loading,
 	onExpand,
 	onClose,
 }: {
 	session: SessionState | undefined;
-	entry: SessionSubagentEntry | undefined;
+	record: SubagentRecord | undefined;
+	legacyEntry: LegacySubagentEntry | undefined;
 	loading: boolean;
 	onExpand: () => void;
 	onClose: () => void;
@@ -412,30 +502,63 @@ function SubagentDetailPane({
 		(s) => Boolean(session) && s.connection?.status === "connected" && !s.syncingSessions[session?.sessionId ?? ""],
 	);
 	const asyncSubagents = useAsyncSubagents();
+	const subagentInteractions = useSubagentInteractions(session);
+	const bridged = asyncSubagents ? subagentInteractions : undefined;
 
-	const taskTitle = entry
-		? (entry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
-		: (session?.name ?? t("common.untitledSession"));
-	const status: SubagentRunItem["status"] = entry
-		? entry.run.status
+	const taskTitle = record
+		? record.description
+		: legacyEntry
+			? (legacyEntry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
+			: (session?.name ?? t("common.untitledSession"));
+	const legacyStatus: SubagentRunItem["status"] = legacyEntry
+		? legacyEntry.run.status
 		: session?.status === "running"
 			? "running"
 			: "done";
 
+	const active = record ? isActiveSubagent(record.status) : session?.status === "running";
+	const foreground = record?.mode === "foreground" && record.status === "running";
+	const allInteractions = [
+		...(session?.pendingInteractions ?? []).map((interaction) => ({
+			interaction,
+			targetSessionId: session!.sessionId,
+		})),
+		...(bridged?.interactions ?? [])
+			.filter((i) => !session?.pendingInteractions.some((existing) => existing.id === i.id))
+			.map((interaction) => ({
+				interaction,
+				targetSessionId: bridged!.parentSessionId,
+			})),
+	];
+
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-2.5">
-				<StatusIcon status={status} />
-				{entry ? (
-					<SubagentRunBadge run={entry.run} />
-				) : session?.subagent?.agent ? (
-					<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
-						{session.subagent.agent}
-					</span>
-				) : null}
+				{record ? (
+					<>
+						<SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} />
+						<SubagentLabel record={record} />
+					</>
+				) : (
+					<>
+						<LegacyStatusIcon status={legacyStatus} />
+						{legacyEntry ? (
+							<SubagentRunBadge run={legacyEntry.run} />
+						) : session?.subagent?.agent ? (
+							<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+								{session.subagent.agent}
+							</span>
+						) : null}
+					</>
+				)}
 				<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
 					{taskTitle || t("common.untitledSession")}
 				</span>
+				{record && record.round > 1 && (
+					<span className="shrink-0 rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+						{t("subagents.round", { round: record.round })}
+					</span>
+				)}
 				<div className="flex shrink-0 items-center gap-0.5">
 					{session?.sessionPath && (
 						<Button
@@ -470,13 +593,13 @@ function SubagentDetailPane({
 			) : (
 				<>
 					<Transcript key={`subagent-transcript:${session.sessionId}`} session={session} compact />
-					{session.pendingInteractions.length > 0 && (
+					{allInteractions.length > 0 && (
 						<fieldset
 							disabled={!writable}
 							aria-busy={!writable}
 							className="w-full min-w-0 space-y-2 px-3 pb-2 disabled:opacity-60"
 						>
-							{session.pendingInteractions.map((interaction) => (
+							{allInteractions.map(({ interaction, targetSessionId }) => (
 								<InteractionCard
 									key={interaction.id}
 									interaction={interaction}
@@ -485,7 +608,7 @@ function SubagentDetailPane({
 											? findToolCallBlock(session.items, interaction.toolCallId)
 											: undefined
 									}
-									onRespond={(response) => void respond(interaction.id, response, session.sessionId)}
+									onRespond={(response) => void respond(interaction.id, response, targetSessionId)}
 								/>
 							))}
 						</fieldset>
@@ -514,22 +637,39 @@ function SubagentDetailPane({
 									</span>
 								) : null}
 							</div>
-							{session.status === "running" && (
-								<Button
-									type="button"
-									variant="destructive"
-									size="xs"
-									className="shrink-0"
-									onClick={() => {
-										const parent = asyncSubagents ? subagentParentOf(session) : undefined;
-										if (parent) void stopSubagents(parent.parentSessionId, parent.id);
-										else void abort(session.sessionId);
-									}}
-								>
-									<Square className="mr-1 size-2.5 fill-current" />
-									{t("tools.subagent.stop")}
-								</Button>
-							)}
+							<div className="flex shrink-0 items-center gap-1.5">
+								{foreground && (
+									<Button
+										type="button"
+										variant="ghost"
+										size="xs"
+										className="shrink-0"
+										title={t("subagents.toBackgroundHint")}
+										onClick={() => {
+											const parent = subagentParentOf(session);
+											if (parent) void backgroundSubagents(parent.parentSessionId, parent.id);
+										}}
+									>
+										{t("subagents.toBackground")}
+									</Button>
+								)}
+								{active && (
+									<Button
+										type="button"
+										variant="destructive"
+										size="xs"
+										className="shrink-0"
+										onClick={() => {
+											const parent = asyncSubagents ? subagentParentOf(session) : undefined;
+											if (parent) void stopSubagents(parent.parentSessionId, parent.id);
+											else void abort(session.sessionId);
+										}}
+									>
+										<Square className="mr-1 size-2.5 fill-current" />
+										{t("tools.subagent.stop")}
+									</Button>
+								)}
+							</div>
 						</div>
 						<PanelSteer session={session} />
 					</div>
@@ -544,7 +684,7 @@ export function SubagentsTab(_props: { cwd: string }) {
 	const { t } = useTranslation();
 	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
 	const openSubagentSession = useApp((s) => s.openSubagentSession);
-	const { ownerId, entries: ownerEntries, viewingChildId } = useSubagentOwnerSession();
+	const { ownerId, ownerStatus, records, legacyEntries, viewingChildId } = useSubagentOwnerSession();
 
 	const inspectedChildId = useSidePanel((s) => (ownerId ? s.subagentDetailByParent[ownerId] : undefined));
 	const setSubagentDetail = useSidePanel((s) => s.setSubagentDetail);
@@ -558,24 +698,74 @@ export function SubagentsTab(_props: { cwd: string }) {
 	const [listCollapsed, setListCollapsed] = useState(false);
 	const [loadingKey, setLoadingKey] = useState<string>();
 
-	const { all, active, finished, total } = useMemo(() => {
-		const entries = ownerEntries;
-		const activeList: SessionSubagentEntry[] = [];
-		const finishedList: SessionSubagentEntry[] = [];
-		for (const entry of entries) {
+	const { asyncActive, asyncFinished, heldCount } = useMemo(() => {
+		const activeList: SubagentRecord[] = [];
+		const finishedList: SubagentRecord[] = [];
+		let held = 0;
+		for (const r of records ?? []) {
+			if (r.delivery === "held") held++;
+			if (isActiveSubagent(r.status)) activeList.push(r);
+			else finishedList.push(r);
+		}
+		return {
+			asyncActive: sortActiveSubagents(activeList),
+			asyncFinished: finishedList.reverse(),
+			heldCount: held,
+		};
+	}, [records]);
+
+	const { legacyActive, legacyFinished } = useMemo(() => {
+		const activeList: LegacySubagentEntry[] = [];
+		const finishedList: LegacySubagentEntry[] = [];
+		for (const entry of legacyEntries) {
 			if (entry.run.status === "running" || entry.run.status === "queued") activeList.push(entry);
 			else finishedList.push(entry);
 		}
-		return { all: entries, active: activeList, finished: finishedList.reverse(), total: entries.length };
-	}, [ownerEntries]);
+		return { legacyActive: activeList, legacyFinished: finishedList.reverse() };
+	}, [legacyEntries]);
 
-	const inspectedEntry = useMemo(
+	const total = records ? records.length : legacyEntries.length;
+
+	const inspectedRecord = useMemo(
 		() =>
-			all.find(
-				(e) => (inspectedChildId && e.run.sessionId === inspectedChildId) || (loadingKey && e.key === loadingKey),
+			records?.find(
+				(r) =>
+					(inspectedChildId && r.sessionId === inspectedChildId) ||
+					(inspectedSession?.sessionPath && r.sessionPath === inspectedSession.sessionPath) ||
+					(loadingKey && r.id === loadingKey),
 			),
-		[all, inspectedChildId, loadingKey],
+		[records, inspectedChildId, inspectedSession?.sessionPath, loadingKey],
 	);
+
+	const inspectedLegacy = useMemo(
+		() =>
+			legacyEntries.find(
+				(e) =>
+					(inspectedChildId && e.run.sessionId === inspectedChildId) ||
+					(inspectedSession?.sessionPath && e.run.sessionPath === inspectedSession.sessionPath) ||
+					(loadingKey && e.key === loadingKey),
+			),
+		[legacyEntries, inspectedChildId, inspectedSession?.sessionPath, loadingKey],
+	);
+
+	useEffect(() => {
+		const nextId = inspectedRecord?.sessionId ?? inspectedLegacy?.run.sessionId;
+		const nextPath = inspectedRecord?.sessionPath ?? inspectedLegacy?.run.sessionPath;
+		if (ownerId && inspectedChildId && nextId && nextId !== inspectedChildId && nextPath) {
+			void inspectSubagentSession(nextPath).then((state) => {
+				if (state) setSubagentDetail(ownerId, state.sessionId);
+			});
+		}
+	}, [
+		ownerId,
+		inspectedChildId,
+		inspectedRecord?.sessionId,
+		inspectedRecord?.sessionPath,
+		inspectedLegacy?.run.sessionId,
+		inspectedLegacy?.run.sessionPath,
+		inspectSubagentSession,
+		setSubagentDetail,
+	]);
 
 	const showDetail = !viewingChildId && Boolean((ownerId && inspectedSession) || loadingKey);
 
@@ -615,15 +805,14 @@ export function SubagentsTab(_props: { cwd: string }) {
 		});
 	}, [showDetail, containerHeight, clampedHeight]);
 
-	const handleInspect = async (entry: SessionSubagentEntry) => {
-		const path = entry.run.sessionPath;
+	const handleInspect = async (key: string, path: string | undefined) => {
 		if (!path || !ownerId) return;
-		setLoadingKey(entry.key);
+		setLoadingKey(key);
 		try {
 			const state = await inspectSubagentSession(path);
 			if (state) setSubagentDetail(ownerId, state.sessionId);
 		} finally {
-			setLoadingKey((current) => (current === entry.key ? undefined : current));
+			setLoadingKey((current) => (current === key ? undefined : current));
 		}
 	};
 
@@ -637,10 +826,25 @@ export function SubagentsTab(_props: { cwd: string }) {
 
 	// Main screen is currently showing an expanded subagent: show only the sibling list in the side panel.
 	if (viewingChildId) {
+		if (records && ownerId) {
+			return (
+				<AsyncSubagentList
+					ownerId={ownerId}
+					ownerStatus={ownerStatus}
+					active={asyncActive}
+					finished={asyncFinished}
+					heldCount={heldCount}
+					selectedSessionId={viewingChildId}
+					onOpen={(record) => {
+						if (record.sessionPath) void openSubagentSession(record.sessionPath);
+					}}
+				/>
+			);
+		}
 		return (
-			<SubagentList
-				active={active}
-				finished={finished}
+			<LegacySubagentList
+				active={legacyActive}
+				finished={legacyFinished}
 				selectedSessionId={viewingChildId}
 				onOpen={(entry) => {
 					if (entry.run.sessionPath) void openSubagentSession(entry.run.sessionPath);
@@ -650,21 +854,36 @@ export function SubagentsTab(_props: { cwd: string }) {
 	}
 
 	if (!showDetail) {
+		if (records && ownerId) {
+			return (
+				<AsyncSubagentList
+					ownerId={ownerId}
+					ownerStatus={ownerStatus}
+					active={asyncActive}
+					finished={asyncFinished}
+					heldCount={heldCount}
+					selectedSessionId={inspectedChildId}
+					onOpen={(record) => void handleInspect(record.id, record.sessionPath)}
+				/>
+			);
+		}
 		return (
-			<SubagentList
-				active={active}
-				finished={finished}
+			<LegacySubagentList
+				active={legacyActive}
+				finished={legacyFinished}
 				selectedSessionId={inspectedChildId}
-				onOpen={(entry) => void handleInspect(entry)}
+				onOpen={(entry) => void handleInspect(entry.key, entry.run.sessionPath)}
 			/>
 		);
 	}
 
-	const compactTitle = inspectedEntry
-		? (inspectedEntry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
-		: (inspectedSession?.name ?? t("common.untitledSession"));
-	const compactStatus: SubagentRunItem["status"] = inspectedEntry
-		? inspectedEntry.run.status
+	const compactTitle = inspectedRecord
+		? inspectedRecord.description
+		: inspectedLegacy
+			? (inspectedLegacy.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
+			: (inspectedSession?.name ?? t("common.untitledSession"));
+	const compactLegacyStatus: SubagentRunItem["status"] = inspectedLegacy
+		? inspectedLegacy.run.status
 		: inspectedSession?.status === "running"
 			? "running"
 			: "done";
@@ -673,8 +892,17 @@ export function SubagentsTab(_props: { cwd: string }) {
 		<div ref={containerRef} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", resizing && "select-none")}>
 			{listCollapsed ? (
 				<div className="flex h-10 shrink-0 items-center gap-1.5 bg-muted/30 px-2.5 text-xs">
-					<StatusIcon status={compactStatus} />
-					{inspectedEntry && <SubagentRunBadge run={inspectedEntry.run} />}
+					{inspectedRecord ? (
+						<>
+							<SubagentStatusIcon status={inspectedRecord.status} waitingApproval={inspectedRecord.waitingApproval} />
+							<SubagentLabel record={inspectedRecord} />
+						</>
+					) : (
+						<>
+							<LegacyStatusIcon status={compactLegacyStatus} />
+							{inspectedLegacy && <SubagentRunBadge run={inspectedLegacy.run} />}
+						</>
+					)}
 					<span className="min-w-0 flex-1 truncate font-medium text-foreground">
 						{compactTitle || t("common.untitledSession")}
 					</span>
@@ -696,13 +924,24 @@ export function SubagentsTab(_props: { cwd: string }) {
 						<ChevronDown className="size-3.5" />
 					</Button>
 				</div>
+			) : records && ownerId ? (
+				<AsyncSubagentList
+					ownerId={ownerId}
+					ownerStatus={ownerStatus}
+					active={asyncActive}
+					finished={asyncFinished}
+					heldCount={heldCount}
+					selectedId={loadingKey}
+					selectedSessionId={inspectedChildId}
+					onOpen={(record) => void handleInspect(record.id, record.sessionPath)}
+				/>
 			) : (
-				<SubagentList
-					active={active}
-					finished={finished}
+				<LegacySubagentList
+					active={legacyActive}
+					finished={legacyFinished}
 					selectedKey={loadingKey}
 					selectedSessionId={inspectedChildId}
-					onOpen={(entry) => void handleInspect(entry)}
+					onOpen={(entry) => void handleInspect(entry.key, entry.run.sessionPath)}
 				/>
 			)}
 
@@ -721,7 +960,8 @@ export function SubagentsTab(_props: { cwd: string }) {
 			<div style={{ height: clampedHeight }} className="flex min-h-0 shrink-0 flex-col border-t bg-background">
 				<SubagentDetailPane
 					session={inspectedSession}
-					entry={inspectedEntry}
+					record={inspectedRecord}
+					legacyEntry={inspectedLegacy}
 					loading={Boolean(loadingKey)}
 					onExpand={() => {
 						if (inspectedSession?.sessionPath) void openSubagentSession(inspectedSession.sessionPath);
