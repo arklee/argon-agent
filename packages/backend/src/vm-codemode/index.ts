@@ -16,14 +16,15 @@ export function createVmCodemodeExtension(getMode: () => string): InlineExtensio
 		replaceable: true,
 		factory(pi) {
 			const engine = new VmEngine();
-			let lastMode = getMode();
+			// Read the mode lazily: the factory runs while the session is still being built, before the
+			// caller's config getter is usable (calling it here threw a TDZ ReferenceError and the
+			// extension failed to load).
+			let lastMode: string | undefined;
 
 			pi.on("before_agent_start", async () => {
 				const currentMode = getMode();
-				if (currentMode !== lastMode) {
-					lastMode = currentMode;
-					await engine.reset();
-				}
+				if (lastMode !== undefined && currentMode !== lastMode) await engine.reset();
+				lastMode = currentMode;
 			});
 
 			pi.on("session_shutdown", async () => {
