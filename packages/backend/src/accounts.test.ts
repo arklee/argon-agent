@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountRegistry, accountProvider } from "./accounts.ts";
 import type { AuthFlows } from "./auth-flows.ts";
 import type { MagpieHost } from "./magpie-host.ts";
-import { openaiFeaturesEnabled } from "./openai-features.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -130,11 +129,6 @@ describe("account providers", () => {
 		s.providers.delete("openai");
 		r.sync();
 		expect(s.providers.has("openai@abc123")).toBe(false);
-	});
-	it("uses the base provider for OpenAI policy", () => {
-		expect(openaiFeaturesEnabled("openai", "openai@abc123")).toBe(true);
-		expect(openaiFeaturesEnabled("openai", "openai-codex@abc123")).toBe(true);
-		expect(openaiFeaturesEnabled("openai", "anthropic@abc123")).toBe(false);
 	});
 });
 

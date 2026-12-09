@@ -82,6 +82,8 @@ export const MIN_PROTOCOL_VERSION = 3;
  *   `ArgonSettings.transcriptionCustom`.
  * - "webSearch.services": standalone search services (decisions D39): `webSearch.services`, `webSearch.setKey`,
  *   and `WebSearchSettings.mode === "service"`. Without it clients offer only the model-backed modes.
+ * - "webSearch.codex": `WebSearchSettings.mode === "codex"` (Codex `web_run` with the ChatGPT sign-in, any session
+ *   model; decisions D20 2026-12-09). Without it clients do not offer that source.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
@@ -122,6 +124,7 @@ export type Capability =
 	| "audio.transcribe"
 	| "audio.transcribe.services"
 	| "webSearch.services"
+	| "webSearch.codex"
 	| "onboarding";
 
 // ---------------------------------------------------------------------------
@@ -1362,8 +1365,12 @@ export interface WebSearchSettings {
 	 * How `web_search` / `url_context` chooses its provider/model:
 	 * - "current" (default): use the session's current model (when its provider supports native search).
 	 * - "model": always use the configured `model` (enables cross-provider search, e.g. chatting with OpenAI while searching via Google).
+	 * - "service": a standalone search service (`service`).
+	 * - "codex": Codex `web_run` (search, open pages, find in page) through the backend's ChatGPT sign-in, whatever
+	 *   the session model (capability "webSearch.codex"). Replaces `web_search` / `url_context`: the web-search
+	 *   feature exposes either `web_run` or those two, never both. Older backends drop it and fall back to "current".
 	 */
-	mode?: "current" | "model" | "service";
+	mode?: "current" | "model" | "service" | "codex";
 	/** Dedicated search model used when `mode === "model"`. */
 	model?: ModelRef;
 	/**
@@ -1397,9 +1404,9 @@ export interface ArgonSettings {
 	 */
 	gptApplyPatch: boolean;
 	/**
-	 * Which models image generation, web search and remote compaction apply to: `on` all models, `openai`
-	 * only the openai / openai-codex providers. Default openai. `off` is deprecated (use the extension
-	 * switches); a backend moves it to them at start (decisions D20).
+	 * @deprecated Ignored since D20 (2026-12-09 revision): image generation follows its credentials, Codex web
+	 * search is a `webSearch.mode`, remote compaction follows the session model's API. Still returned and accepted
+	 * so old clients keep working; `off` is still migrated to disabled extensions at start.
 	 */
 	openaiFeatures: "off" | "on" | "openai";
 	permissions: { defaultMode: PermissionMode; rules: PermissionRule[] };
@@ -1509,7 +1516,7 @@ export interface AgentPresetTools {
 
 /**
  * File editing tool choice (D29 revision, item 1). `apply_patch` and `edit` + `write` are never active together.
- * "auto" uses `apply_patch` when the session model is in the OpenAI scope (`openaiFeatures`), otherwise `edit`.
+ * "auto" is deprecated and resolves to `edit` (D20 2026-12-09 revision: the edit tool no longer follows the model).
  */
 export type PresetEditTool = "auto" | "edit" | "apply_patch" | "none";
 
@@ -1519,13 +1526,16 @@ export type PresetEditTool = "auto" | "edit" | "apply_patch" | "none";
  */
 export type PresetShellTool = "bash" | "none" | (string & {});
 
-/** Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more. */
+/**
+ * Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more.
+ * "codex-web-run" is no longer listed by current backends (folded into "web-search" via `webSearch.mode === "codex"`).
+ */
 export type ModelFeatureId = "codex-compact" | "codex-web-run" | "codex-imagegen" | "web-search" | (string & {});
 
 /** A feature the preset reconciler controls (D29 revision, items 3–6; core features: D35). */
 export interface ModelFeatureInfo {
 	id: ModelFeatureId;
-	/** "model": model-specific, "auto" follows a model scope. "core": Argon built-in capability, "auto" means on. Absent = "model". */
+	/** "model": "auto" follows availability for the session (model API, credentials, search source; see `inScope`). "core": Argon built-in capability, "auto" means on. Absent = "model". */
 	category?: "model" | "core";
 	label: string;
 	description?: string;

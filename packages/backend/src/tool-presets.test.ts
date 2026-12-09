@@ -16,7 +16,7 @@ it("folds legacy names with explicit fields winning and strips all managed tool 
 		}),
 	).toMatchObject({
 		editTool: "apply_patch",
-		features: { "codex-web-run": true, "codex-imagegen": true, "web-search": false },
+		features: { "codex-imagegen": true, "web-search": false },
 		tools: { include: ["bash"] },
 	});
 	expect(
@@ -26,7 +26,7 @@ it("folds legacy names with explicit fields winning and strips all managed tool 
 			features: { "codex-web-run": false },
 			tools: { include: ["apply_patch", "web_run"] },
 		}),
-	).toEqual({ ...base, editTool: "edit", features: { "codex-web-run": false } });
+	).toEqual({ ...base, editTool: "edit", features: { "codex-web-run": false, "web-search": true } });
 	for (const tools of [{ include: ["write"] }, { exclude: ["apply_patch"] }])
 		expect(sanitizeAgentConfig({ ...base, tools })?.editTool).toBe("edit");
 	expect(sanitizeAgentConfig({ ...base, tools: { exclude: ["edit"] } })).toEqual(base);
@@ -40,7 +40,7 @@ it("folds on load/save, preserves missing keys, and clears explicit auto/empty f
 		);
 		const store = new AgentConfigStore(home);
 		await store.load();
-		expect(store.get()).toMatchObject({ editTool: "apply_patch", features: { "codex-web-run": true } });
+		expect(store.get()).toMatchObject({ editTool: "apply_patch", features: { "web-search": true } });
 		await store.save({ ...base, editTool: "auto", features: {} });
 		expect(store.get().editTool).toBe("auto");
 		expect(store.get().features).toBeUndefined();

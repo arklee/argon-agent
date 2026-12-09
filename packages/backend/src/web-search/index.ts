@@ -1,6 +1,7 @@
 import type { ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { hasCodexOAuth } from "../codex-imagegen.ts";
 import type { ArgonSettingsStore } from "../settings.ts";
 import { webSearchKeys } from "./keys.ts";
 import { createNativeBackend, nativeSearchAvailability } from "./native.ts";
@@ -35,10 +36,11 @@ const SETTINGS_HINT = "Argon Settings → General → Web Search";
 export function webSearchAvailability(
 	settings: Settings,
 	model: ExtensionContext["model"],
-	registry: Pick<ExtensionContext["modelRegistry"], "find"> | undefined,
+	registry: ExtensionContext["modelRegistry"] | undefined,
 ) {
 	const native = nativeSearchAvailability(settings, model, registry);
 	const cfg = settings.get().webSearch;
+	if (cfg?.mode === "codex") return { ...native, search: !!registry && hasCodexOAuth(registry), urlContext: false };
 	if (cfg?.mode !== "service") return native;
 	const service = findService(cfg.service);
 	const configured = !!service && !!webSearchKeys(settings.argonHome).resolve(service.id);

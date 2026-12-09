@@ -22,7 +22,7 @@ export function createWebSearchExtension(
 			exposure: "direct",
 			defaultActive: false,
 			async execute(_id, params, signal, _onUpdate, ctx) {
-				if (!featureEnabled("codex-web-run")) throw new Error("Web search is disabled in Argon settings.");
+				if (!featureEnabled("web-search")) throw new Error("Web search is disabled in Argon settings.");
 				const combined = AbortSignal.any([lifetime.signal, AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]);
 				combined.throwIfAborted();
 				// Select Argon's Codex login even when the conversation uses another provider or proxy.

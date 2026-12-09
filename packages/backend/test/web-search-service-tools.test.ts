@@ -137,8 +137,8 @@ it("errors clearly for missing keys, unknown services and unavailable URL contex
 it("refreshes availability on key/settings changes and preserves dedicated service search alongside Codex", async () => {
 	const s = await setup("brave", null);
 	const options = {
-		openai: true,
-		dedicatedSearch: true,
+		imagegen: true,
+		compact: true,
 		enabled: true,
 		owned: false,
 		registered: ["web_run", "web_search", "url_context"],
@@ -147,7 +147,6 @@ it("refreshes availability on key/settings changes and preserves dedicated servi
 	expect(reconcileFeatures({ ...options, search: s.availability().search }).state["web-search"]).toBe(false);
 	await webSearchKeys(s.settings.argonHome).set("brave", "new-key");
 	expect(reconcileFeatures({ ...options, search: s.availability().search }).state).toMatchObject({
-		"codex-web-run": true,
 		"web-search": true,
 	});
 	await s.settings.update({ webSearch: { service: "tavily" } });

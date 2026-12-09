@@ -495,7 +495,8 @@ function sanitizeWebSearchSettings(raw: unknown): WebSearchSettings | undefined 
 	const data = raw as Record<string, unknown>;
 	const out: WebSearchSettings = {};
 	if (typeof data.service === "string" && data.service.trim()) out.service = data.service.trim();
-	if (data.mode === "current" || data.mode === "model" || data.mode === "service") out.mode = data.mode;
+	if (data.mode === "codex" || data.mode === "current" || data.mode === "model" || data.mode === "service")
+		out.mode = data.mode;
 	if (data.model && typeof data.model === "object" && !Array.isArray(data.model)) {
 		const ref = data.model as { provider?: unknown; id?: unknown };
 		const provider = typeof ref.provider === "string" ? ref.provider.trim() : "";

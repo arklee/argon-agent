@@ -64,7 +64,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 		shellTool: "none",
 		editTool: "none",
 		presetId: "codex",
-		presetVersion: 4,
+		presetVersion: 5,
 		prompt: { slots: { preamble: "Custom" } },
 	});
 	await expect(store.applyPreset({ presetId: "codex", overrides: { mode: "classic" } })).rejects.toMatchObject({
@@ -81,7 +81,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 	expect(reloaded.get()).toMatchObject({
 		mode: "classic",
 		presetId: "codex",
-		presetVersion: 4,
+		presetVersion: 5,
 	});
 	expect(reloaded.get().shellTool).toBeUndefined();
 	await reloaded.save({ mode: "classic", shellTool: "bash", editTool: "auto" });

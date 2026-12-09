@@ -55,7 +55,7 @@ function isCanonicalCodexBaseUrl(value: unknown): boolean {
 	);
 }
 
-function hasCodexOAuth(registry: ImageAuthRegistry): boolean {
+export function hasCodexOAuth(registry: ImageAuthRegistry): boolean {
 	const model = registry.getAll().find((candidate) => candidate.provider === CODEX_PROVIDER);
 	const provider = registry.getProvider(CODEX_PROVIDER);
 	if (!model || !provider || provider.id !== CODEX_PROVIDER) return false;
@@ -67,6 +67,17 @@ function hasCodexOAuth(registry: ImageAuthRegistry): boolean {
 
 function hasOpenAiApiKey(registry: ImageAuthRegistry): boolean {
 	return Boolean(registry.getProviderAuthStatus(OPENAI_PROVIDER).configured);
+}
+
+export function imagegenAvailable(
+	settings: Pick<ArgonSettingsStore, "get">,
+	registry: ImageAuthRegistry | undefined,
+): boolean {
+	if (!registry) return false;
+	const provider = settings.get().imageGen?.provider ?? "auto";
+	return (
+		(provider !== "openai" && hasCodexOAuth(registry)) || (provider !== "openai-codex" && hasOpenAiApiKey(registry))
+	);
 }
 
 function cancelBody(response: Response): void {

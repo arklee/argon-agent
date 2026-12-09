@@ -20,6 +20,10 @@ export function WebSearchSettingsGroup() {
 	const servicesSupported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("webSearch.services"),
 	);
+	const codexSupported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("webSearch.codex"),
+	);
+	const codexSignedIn = useCodexSignedIn(codexSupported);
 	const searchable = models.some(canSearch);
 	const selected = webSearch.model
 		? models.find((m) => m.provider === webSearch.model?.provider && m.id === webSearch.model?.id)
@@ -42,8 +46,11 @@ export function WebSearchSettingsGroup() {
 		else setServices(undefined);
 	}, [servicesSupported, reload]);
 
-	// A "service" setting from a newer client means nothing to a backend without the capability.
-	const mode: Mode = webSearch.mode === "service" && !servicesSupported ? "current" : (webSearch.mode ?? "current");
+	// A setting from a newer client means nothing to a backend without the capability.
+	const mode: Mode =
+		(webSearch.mode === "service" && !servicesSupported) || (webSearch.mode === "codex" && !codexSupported)
+			? "current"
+			: (webSearch.mode ?? "current");
 	const service = services?.find((s) => s.id === webSearch.service);
 
 	const patchWebSearch = (patch: Partial<WebSearchSettings>) => {
@@ -61,6 +68,7 @@ export function WebSearchSettingsGroup() {
 		{ value: "current", label: t("settings.general.webSearchModeCurrent") },
 		{ value: "model", label: t("settings.general.webSearchModeModel") },
 		...(servicesSupported ? [{ value: "service" as const, label: t("settings.general.webSearchModeService") }] : []),
+		...(codexSupported ? [{ value: "codex" as const, label: t("settings.general.webSearchModeCodex") }] : []),
 	];
 
 	return (
@@ -98,6 +106,17 @@ export function WebSearchSettingsGroup() {
 				</Row>
 			)}
 
+			{mode === "codex" && codexSignedIn === false && (
+				<Row
+					label={t("settings.general.webSearchCodexSignIn")}
+					description={t("settings.general.webSearchCodexSignInDescription")}
+				>
+					<Button variant="outline" size="sm" onClick={() => show("accounts")}>
+						{t("settings.general.connectProvider")}
+					</Button>
+				</Row>
+			)}
+
 			{mode === "service" && services && (
 				<>
 					<Row
@@ -124,6 +143,35 @@ export function WebSearchSettingsGroup() {
 			)}
 		</Group>
 	);
+}
+
+/** Whether the backend has a ChatGPT (openai-codex) sign-in; undefined while unknown. */
+function useCodexSignedIn(enabled: boolean): boolean | undefined {
+	const [signedIn, setSignedIn] = useState<boolean>();
+	useEffect(() => {
+		if (!enabled) {
+			setSignedIn(undefined);
+			return;
+		}
+		let active = true;
+		const refresh = async () => {
+			try {
+				const res = await getClient().request("providers.list", {});
+				if (active) setSignedIn(res.providers.some((p) => p.id === "openai-codex" && p.auth.configured));
+			} catch {
+				if (active) setSignedIn(undefined);
+			}
+		};
+		void refresh();
+		const off = getClient().onGlobalEvent((event) => {
+			if (event.type === "providers_changed") void refresh();
+		});
+		return () => {
+			active = false;
+			off();
+		};
+	}, [enabled]);
+	return signedIn;
 }
 
 /** Write-only API key: the backend never sends keys back, only whether one is set and where it comes from. */

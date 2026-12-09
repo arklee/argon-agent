@@ -912,55 +912,17 @@ it("loads stored ask as auto on unsupported platforms and rejects switching back
 	expect(() => managed.setPermissionMode("ask")).toThrow("not available");
 });
 
-it("reconciles model/settings changes only when idle and restores the edit group", async () => {
-	const { managed, emit, settings, setActiveToolsByName } = await loadSession({
+it("keeps edit auto on OpenAI models and ignores legacy policy changes", async () => {
+	const { managed, settings, setActiveToolsByName } = await loadSession({
 		activeTools: ["read", "edit"],
 		model: { provider: "openai", id: "gpt-4o" },
 		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
 	});
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
-	emit({ type: "agent_start" });
-	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "off" });
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
 	setActiveToolsByName.mockClear();
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "off" });
 	managed.refreshToolSet();
 	expect(setActiveToolsByName).not.toHaveBeenCalled();
-	emit({ type: "agent_settled", aborted: false });
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
-});
-
-it("defers model-driven switching until agent_settled", async () => {
-	const { managed, session, emit, setActiveToolsByName } = await loadSession({
-		activeTools: ["read", "edit", "write"],
-		model: { provider: "openrouter", id: "gpt-6-astra" },
-		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
-	});
-	session.setModel = async (model: unknown) => {
-		session.model = model;
-	};
-	const runtime = { getModel: (provider: string, id: string) => ({ provider, id }) } as unknown as ModelRuntime;
-	emit({ type: "agent_start" });
-	await managed.setModel({ provider: "openai-codex", id: "gpt-6-astra" }, runtime);
-	expect(setActiveToolsByName).not.toHaveBeenCalled();
-	emit({ type: "agent_settled", aborted: false });
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
-	await managed.setModel({ provider: "openrouter", id: "gpt-6-astra" }, runtime);
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
-});
-
-it("reconciles patch tools when the OpenAI feature policy changes", async () => {
-	const { managed, settings, setActiveToolsByName } = await loadSession({
-		activeTools: ["read", "edit", "write"],
-		model: { provider: "anthropic", id: "claude-opus" },
-		toolSources: { read: "builtin", edit: "builtin", write: "builtin", apply_patch: "builtin" },
-	});
-	expect(setActiveToolsByName).not.toHaveBeenCalled();
-	const initialSettings = settings.get();
-	const getSettings = vi.spyOn(settings, "get").mockReturnValue({ ...initialSettings, openaiFeatures: "on" });
-	managed.refreshToolSet();
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
-	getSettings.mockReturnValue(initialSettings);
-	managed.refreshToolSet();
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
 });
 
 it("adds the compaction notice when compaction ends, once even if entry_appended follows", async () => {
@@ -1025,17 +987,6 @@ it("emits concrete models with pool provenance, clearing it on a direct selectio
 	expect(managed.snapshot().state.modelPool).toBeUndefined();
 });
 
-it("warns once per fallback direction across repeated reconciliations", async () => {
-	const { managed } = await loadSession({
-		model: { provider: "openai", id: "test" },
-		activeTools: ["edit", "write"],
-		toolSources: { edit: "builtin", write: "builtin" },
-	});
-	managed.refreshToolSet();
-	managed.refreshToolSet();
-	expect(managed.snapshot().state.diagnostics?.filter((item) => item.message.includes("falling back"))).toHaveLength(1);
-	expect(managed.snapshot().state.diagnostics).toContainEqual(expect.objectContaining({ level: "warning" }));
-});
 it("activates the initial mode once after the first reconciliation", async () => {
 	const activate = vi.fn();
 	const original = ModeRegistry.prototype.get;
@@ -1088,31 +1039,9 @@ it("maps an edit allowlist to the reconciled patch tool for OpenAI subagents", a
 			parentAllowedDomains: new Set(),
 		},
 	});
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "apply_patch"]);
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "edit", "write"]);
 	expect(activate).not.toHaveBeenCalled();
 });
-it("holds applied capability policy until settle and preserves it through reload", async () => {
-	const { managed, emit, settings, setActiveToolsByName } = await loadSession({
-		model: { provider: "openai", id: "test" },
-		activeTools: ["read"],
-		toolSources: { read: "builtin", web_run: "builtin", codex_imagegen: "builtin" },
-	});
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_run", "codex_imagegen"]);
-	const state = () => (managed as unknown as { featureState: Record<string, boolean> }).featureState;
-	emit({ type: "agent_start" });
-	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "off" });
-	managed.refreshToolSet();
-	expect(state()["codex-web-run"]).toBe(true);
-	emit({ type: "agent_settled", aborted: false });
-	expect(state()["codex-web-run"]).toBe(false);
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read"]);
-	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), openaiFeatures: "on" });
-	managed.refreshToolSet();
-	await managed.refreshProjectTrust(true);
-	expect(state()["codex-web-run"]).toBe(true);
-	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_run", "codex_imagegen"]);
-});
-
 it("warns once when edit falls back to the only registered patch tool", async () => {
 	const { managed, setActiveToolsByName } = await loadSession({
 		model: { provider: "anthropic", id: "test" },
@@ -1135,4 +1064,28 @@ it("detects user messages in pi history even outside the current branch", async 
 	sessionManager.branch(root);
 	expect(sessionManager.getBranch().some((entry) => entry.type === "message")).toBe(false);
 	expect(managed.hasUserMessage()).toBe(true);
+});
+
+it("selects mutually exclusive web tools by source and compaction by API", async () => {
+	const { managed, settings, session, agentConfigStore, setActiveToolsByName } = await loadSession({
+		activeTools: ["read"],
+		model: { provider: "other", id: "test" },
+		toolSources: { read: "builtin", web_run: "builtin", web_search: "builtin", url_context: "builtin" },
+	});
+	vi.spyOn(agentConfigStore, "get").mockReturnValue(
+		resolveAgentConfig({ mode: "classic", features: { "web-search": true } }),
+	);
+	const initial = settings.get();
+	const get = vi.spyOn(settings, "get").mockReturnValue({ ...initial, webSearch: { mode: "codex" } });
+	managed.reloadAgentConfig();
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_run"]);
+	get.mockReturnValue({ ...initial, webSearch: { mode: "current" } });
+	managed.refreshToolSet();
+	expect(setActiveToolsByName).toHaveBeenLastCalledWith(["read", "web_search"]);
+	for (const api of ["openai-responses", "azure-openai-responses", "openai-codex-responses", "anthropic-messages"]) {
+		session.model = { provider: "other", id: "test", api };
+		expect(managed.getModelFeatures().find((f) => f.id === "codex-compact")?.inScope).toBe(
+			api !== "anthropic-messages",
+		);
+	}
 });

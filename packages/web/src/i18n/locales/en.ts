@@ -717,30 +717,30 @@ export const en = {
 			descriptions: {
 				ask: "Lets the model ask you questions with choices.",
 				browser: "Lets the model control the built-in browser.",
-				"codex-compact": "Compacts long conversations on OpenAI's servers instead of with pi's summary.",
-				"codex-imagegen": "Lets the model generate images with your Codex sign-in or OpenAI API key.",
-				"codex-web-run": "Lets the model search and open web pages with your Codex sign-in.",
+				"codex-compact":
+					"Compacts long conversations on the provider's servers instead of with pi's summary. Auto: on for models on the OpenAI Responses API.",
+				"codex-imagegen":
+					"Lets the model generate images with your ChatGPT sign-in or OpenAI API key, whatever the chat model.",
 				"plan-mode": "Lets the model propose a plan for your approval before it makes changes.",
 				subagents: "Lets the model hand work to subagents.",
 				todo: "Shows the model's task list above the composer.",
-				"web-search": "Web search through the model's own provider. Off by default when Codex web search is on.",
+				"web-search": "Lets the model search the web. The source is set in Settings → General → Web search.",
 			},
 			labels: {
 				ask: "Questions",
 				browser: "Browser control",
 				"codex-compact": "Remote compaction",
-				"codex-imagegen": "Codex image generation",
-				"codex-web-run": "Codex web search",
+				"codex-imagegen": "Image generation",
 				"plan-mode": "Plan mode",
 				subagents: "Subagents",
 				todo: "Task list",
-				"web-search": "Native web search",
+				"web-search": "Web search",
 			},
 		},
 		fields: {
 			auto: "Auto",
 			editTool: "Edit tool",
-			editToolDescription: "How the model changes files. Auto picks apply_patch for OpenAI models.",
+			editToolDescription: "How the model changes files. apply_patch suits models trained on it, such as GPT.",
 			mode: "Mode",
 			none: "None",
 			shell: "Shell",
@@ -750,7 +750,7 @@ export const en = {
 			ask: { description: "Ask you questions with choices", label: "Questions" },
 			all: "All features (Auto follows the preset and model)",
 			browser: { description: "Control the built-in browser", label: "Browser control" },
-			openai: { description: "Codex web search, images, remote compaction", label: "OpenAI features" },
+			imageGen: { description: "Generate images with ChatGPT or an OpenAI key", label: "Image generation" },
 			planMode: { description: "Propose a plan before making changes", label: "Plan mode" },
 			subagents: { description: "Hand work to subagents", label: "Subagents" },
 			title: "Key features",
@@ -765,7 +765,7 @@ export const en = {
 		templates: {
 			codex: {
 				bestFor: "OpenAI / patch-based workflow",
-				description: "OpenAI features, apply_patch instead of edit/write, and Codex VM mode by default.",
+				description: "apply_patch instead of edit/write, remote compaction, and Codex VM mode by default.",
 				label: "Codex style",
 			},
 			deepseek: {
@@ -845,8 +845,7 @@ export const en = {
 			title: "Choose a preset",
 		},
 		profiles: {
-			extensionsHint:
-				"Choose which extensions are enabled. OpenAI features (Codex web search, images, remote compaction) are one option.",
+			extensionsHint: "Choose which extensions are enabled.",
 			extensionsTab: "Extensions",
 			contentHint: "Everything the preset sets. You can adjust any of these here or later in Settings.",
 			contentTitle: "Based on {{template}}",
@@ -1417,12 +1416,6 @@ export const en = {
 			agentEnvironmentShell: "Login shell path",
 			agentEnvironmentShellDescription:
 				"Shell run once at service start to read PATH, nvm, conda and the like. Empty: the account’s shell.",
-			openaiFeatures: "Applies to",
-			openaiFeaturesDescription:
-				"The extensions below are built for OpenAI models and endpoints. OpenAI only turns them on when the current model’s provider is openai or openai-codex; All models also turns them on for other providers, which still need supported endpoints and credentials.",
-			openaiFeaturesOff: "Always off",
-			openaiFeaturesOn: "All models",
-			openaiFeaturesAuto: "OpenAI only",
 			add: "Add",
 			allModels: "All models",
 			clearModels: "Use all models",
@@ -1563,12 +1556,17 @@ export const en = {
 			webSearchModeCurrent: "Current model",
 			webSearchModeModel: "Another model",
 			webSearchModeService: "Search service",
+			webSearchModeCodex: "Codex (ChatGPT)",
+			webSearchCodexSignIn: "ChatGPT sign-in",
+			webSearchCodexSignInDescription: "Codex web search needs a ChatGPT sign-in on this backend.",
 			webSearchModeDescription: {
 				current: "The chat model runs its provider's native search. Unavailable when that model doesn't support it.",
 				model:
 					"The model below runs the search on its provider's side and hands back cited results; usage is billed to that model. Works across providers, e.g. chat with OpenAI and search with Gemini.",
 				service:
 					"A standalone search API returns a list of results that the chat model reads itself. Needs that service's own API key; works with any chat model.",
+				codex:
+					"Codex's web_run tool searches, opens pages and finds text in them through your ChatGPT sign-in. Works with any chat model and replaces the other search tools.",
 			},
 			webSearchModel: "Search model",
 			webSearchModelDescription:
@@ -1684,27 +1682,25 @@ export const en = {
 			edit: "Edit preset",
 			editTitle: "Edit preset",
 			editTool: "Edit tool",
-			editToolAuto: "Auto",
-			editToolDescription:
-				"Only one is active at a time. Auto uses apply_patch for models in the OpenAI scope and edit + write for others.",
+			editToolDescription: "Only one is active at a time.",
 			editorDescription: "Configure how this preset sets up the mode, prompt slots, and active tools.",
 			enable: "Enable preset system",
 			enableDescription:
 				"When turned off, Argon does not manage tools or system prompts so pi and third-party extensions have full control.",
-			featureAutoHint: "Auto follows the OpenAI-only scope set in Extensions.",
+			featureAutoHint: "Auto turns it on when the current model and credentials support it.",
 			featureAutoOff: "Auto: off for the current model",
 			featureAutoOn: "Auto: on for the current model",
 			featureDescriptions: {
-				"codex-compact": "Compacts long conversations on OpenAI's servers instead of with pi's summary.",
-				"codex-imagegen": "Lets the model generate images with your Codex sign-in or OpenAI API key.",
-				"codex-web-run": "Lets the model search and open web pages with your Codex sign-in.",
-				"web-search": "Web search through the model's own provider. Off by default when Codex web search is on.",
+				"codex-compact":
+					"Compacts long conversations on the provider's servers instead of with pi's summary. Auto: on for models on the OpenAI Responses API.",
+				"codex-imagegen":
+					"Lets the model generate images with your ChatGPT sign-in or OpenAI API key, whatever the chat model.",
+				"web-search": "Lets the model search the web. The source is set in Settings → General → Web search.",
 			},
 			featureLabels: {
 				"codex-compact": "Remote compaction",
-				"codex-imagegen": "Codex image generation",
-				"codex-web-run": "Codex web search",
-				"web-search": "Native web search",
+				"codex-imagegen": "Image generation",
+				"web-search": "Web search",
 			},
 			featureState: {
 				auto: "Auto",
@@ -1990,10 +1986,8 @@ export const en = {
 			uiTrust: "Run extension UI in the app",
 			uiTrustDescription:
 				"On: extensions on this connection draw their UI with the app's own components. Off: their UI runs in an isolated frame. Turn off for a remote machine you do not fully trust.",
-			openai: "OpenAI-only",
 			applyPatchDescription:
 				"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
-			openaiAllDisabled: "All extensions below are off, so this setting has no effect.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
 			standaloneDescription:

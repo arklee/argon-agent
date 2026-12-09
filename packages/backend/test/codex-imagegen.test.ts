@@ -4,8 +4,10 @@ import {
 	createImagegenExtension,
 	generateImageWithFallback,
 	generateOpenAiImageRequest,
+	imagegenAvailable,
 } from "../src/codex-imagegen.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
+import { webSearchAvailability } from "../src/web-search/index.ts";
 import type { ImageAuthRegistry } from "../vendor/codex-imagegen/src/image-client.ts";
 
 function fakeCodexJwt(accountId = "acct_123"): string {
@@ -228,4 +230,27 @@ it("respects explicit provider and model settings", async () => {
 			{ signal: new AbortController().signal, provider: "openai-codex" },
 		),
 	).rejects.toThrow("Codex OAuth (openai-codex) is not configured");
+});
+
+it("checks image provider credentials independent of the session model", () => {
+	const settings = new ArgonSettingsStore("/unused");
+	expect(imagegenAvailable(settings, makeRegistry({ codex: true }))).toBe(true);
+	expect(imagegenAvailable(settings, makeRegistry({}))).toBe(false);
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), imageGen: { provider: "openai" } });
+	expect(imagegenAvailable(settings, makeRegistry({ codex: true }))).toBe(false);
+	expect(imagegenAvailable(settings, makeRegistry({ openai: true }))).toBe(true);
+	vi.restoreAllMocks();
+});
+
+it("makes Codex web search available only with OAuth and never offers URL context", () => {
+	const settings = new ArgonSettingsStore("/unused");
+	vi.spyOn(settings, "get").mockReturnValue({ ...settings.get(), webSearch: { mode: "codex" } });
+	const model = { provider: "anthropic", id: "test", api: "anthropic-messages" } as Parameters<
+		typeof webSearchAvailability
+	>[1];
+	for (const codex of [true, false]) {
+		const registry = makeRegistry({ codex }) as unknown as Parameters<typeof webSearchAvailability>[2];
+		expect(webSearchAvailability(settings, model, registry)).toMatchObject({ search: codex, urlContext: false });
+	}
+	vi.restoreAllMocks();
 });

@@ -194,9 +194,9 @@ export function WorkModeFields({
 						<Segmented
 							size="md"
 							ariaLabel={t("profiles.fields.editTool")}
-							value={draft.editTool}
+							// "auto" is deprecated and means edit + write (D20, 2026-12-09).
+							value={draft.editTool === "auto" ? "edit" : draft.editTool}
 							options={[
-								{ value: "auto", label: t("profiles.fields.auto") },
 								{ value: "edit", label: "edit + write" },
 								{ value: "apply_patch", label: "apply_patch", disabled: !hasPatch && draft.editTool !== "apply_patch" },
 								{ value: "none", label: t("profiles.fields.none") },
@@ -335,12 +335,12 @@ export function StepList({
 
 /** The switches people look for first (D35): each row is one feature or a group of related features. */
 const KEY_FEATURES: {
-	id: "subagents" | "webSearch" | "openai" | "planMode" | "todo" | "browser" | "ask";
+	id: "subagents" | "webSearch" | "imageGen" | "planMode" | "todo" | "browser" | "ask";
 	features: string[];
 }[] = [
 	{ id: "subagents", features: ["subagents"] },
 	{ id: "webSearch", features: ["web-search"] },
-	{ id: "openai", features: ["codex-web-run", "codex-imagegen", "codex-compact"] },
+	{ id: "imageGen", features: ["codex-imagegen"] },
 	{ id: "planMode", features: ["plan-mode"] },
 	{ id: "todo", features: ["todo"] },
 	{ id: "browser", features: ["browser"] },

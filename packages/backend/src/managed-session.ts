@@ -83,11 +83,12 @@ import { createLogger } from "./log.ts";
 
 const log = createLogger("session");
 
+import { RESPONSES_COMPACTION_APIS } from "../vendor/codex-compact/src/model-api.ts";
+import { imagegenAvailable } from "./codex-imagegen.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
-import { openaiFeaturesEnabled } from "./openai-features.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
 import {
 	createPermissionExtension,
@@ -1632,7 +1633,6 @@ export class ManagedSession {
 		const active = this.session.getActiveToolNames();
 		const registered = this.session.getAllTools().map(({ name }) => name);
 		const owned = nextMode?.ownsTools ?? false;
-		const openai = openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider);
 		const availability = this.settings
 			? webSearchAvailability(
 					this.settings,
@@ -1641,9 +1641,11 @@ export class ManagedSession {
 				)
 			: { search: false, urlContext: false };
 		const features = reconcileFeatures({
-			openai,
+			imagegen:
+				!!this.settings &&
+				imagegenAvailable(this.settings, this.session.extensionRunner?.createCommandContext?.()?.modelRegistry),
+			compact: RESPONSES_COMPACTION_APIS.some((api) => api === this.session.model?.api),
 			search: availability.search,
-			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled,
 			owned,
 			overrides: config.features,
@@ -1654,7 +1656,7 @@ export class ManagedSession {
 		const managed = enabled && !owned;
 		const include = config.tools?.include ?? [];
 		const exclude = config.tools?.exclude ?? [];
-		const editTool = config.editTool && config.editTool !== "auto" ? config.editTool : openai ? "apply_patch" : "edit";
+		const editTool = config.editTool && config.editTool !== "auto" ? config.editTool : "edit";
 		if (managed && editTool !== "none") {
 			const chosenAvailable =
 				editTool === "apply_patch"
@@ -1701,6 +1703,8 @@ export class ManagedSession {
 				if (
 					this.featureState[feature.id] &&
 					registered.includes(name) &&
+					(feature.id !== "web-search" ||
+						(settings?.webSearch?.mode === "codex" ? name === "web_run" : name !== "web_run")) &&
 					(name !== "url_context" || availability.urlContext)
 				)
 					nextSet.add(name);
@@ -1771,9 +1775,11 @@ export class ManagedSession {
 				)
 			: { search: false };
 		const { scope } = reconcileFeatures({
-			openai: openaiFeaturesEnabled(settings?.openaiFeatures ?? "openai", this.session.model?.provider),
+			imagegen:
+				!!this.settings &&
+				imagegenAvailable(this.settings, this.session.extensionRunner?.createCommandContext?.()?.modelRegistry),
+			compact: RESPONSES_COMPACTION_APIS.some((api) => api === this.session.model?.api),
 			search: availability.search,
-			dedicatedSearch: settings?.webSearch?.mode === "model" || settings?.webSearch?.mode === "service",
 			enabled: settings?.presetsEnabled !== false,
 			owned: this.modeRegistry.get(this.appliedConfig.mode ?? "classic")?.ownsTools ?? false,
 			overrides: this.appliedConfig.features,

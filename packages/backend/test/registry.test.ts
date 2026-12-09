@@ -235,7 +235,7 @@ it("only reapplies the default pool to matching new sessions, leaving resumed ac
 it("lists feature metadata and marks fallback edit tools without a session", async () => {
 	await setup();
 	const result = registry!.getPresets();
-	expect(result.features).toHaveLength(9);
+	expect(result.features).toHaveLength(8);
 	expect(result.features.filter((feature) => feature.category === "core")).toHaveLength(5);
 	expect(result.features.every((feature) => feature.inScope === undefined)).toBe(true);
 	for (const name of ["edit", "write", "apply_patch"])
@@ -316,3 +316,19 @@ it.each(["trusted", "untrusted", "unchanged", "modelOnly", "thinkingOnly", "inva
 		if (scenario === "invalid") expect(readFileSync(path, "utf8")).toBe("{broken");
 	},
 );
+
+it("migrates legacy Codex web search configuration once without overriding choices", async () => {
+	await setup();
+	const r = registry! as unknown as {
+		agentConfig: { save(config: unknown): Promise<unknown>; get(): { features?: Record<string, boolean> } };
+		migrateLegacyWebSearch(): Promise<void>;
+	};
+	await r.agentConfig.save({ mode: "classic", features: { "codex-web-run": true, "web-search": false } });
+	await r.migrateLegacyWebSearch();
+	expect(r.agentConfig.get().features).toEqual({ "web-search": false });
+	expect(
+		(registry as unknown as { options: { settings: ArgonSettingsStore } }).options.settings.get().webSearch?.mode,
+	).toBe("codex");
+	await r.migrateLegacyWebSearch();
+	expect(r.agentConfig.get().features).toEqual({ "web-search": false });
+});

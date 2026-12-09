@@ -28,7 +28,6 @@ export function presetBestFor(preset: Pick<PresetInfo, "id">, t: typeof translat
 
 const KNOWN_FEATURES = [
 	"codex-compact",
-	"codex-web-run",
 	"codex-imagegen",
 	"web-search",
 	"subagents",
@@ -129,7 +128,7 @@ export function draftFromDefaults(
 	return {
 		mode: defaults.mode,
 		shellTool: defaults.shellTool ?? "bash",
-		editTool: defaults.editTool ?? "auto",
+		editTool: defaults.editTool && defaults.editTool !== "auto" ? defaults.editTool : "edit",
 		features: { ...defaults.features },
 		include: [...(defaults.tools?.include ?? [])],
 		exclude: [...(defaults.tools?.exclude ?? [])],

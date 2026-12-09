@@ -914,6 +914,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"audio.transcribe",
 						"audio.transcribe.services",
 						"webSearch.services",
+						"webSearch.codex",
 						"heartbeat",
 						"onboarding",
 						"packages.manage",

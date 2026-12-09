@@ -299,7 +299,7 @@ export class SessionRegistry {
 			(status) => this.broadcast({ type: "plugins_status", status }),
 			() => {
 				this.accounts?.sync();
-				this.broadcast({ type: "providers_changed" });
+				this.notifyProvidersChanged();
 				this.autoCheckin.triggerSoon(2_000);
 			},
 		);
@@ -367,7 +367,7 @@ export class SessionRegistry {
 		});
 		this.modelsConfig = new ModelsConfigStore(join(options.agentDir, "models.json"), modelRuntime, () => {
 			this.accounts.sync();
-			this.broadcast({ type: "providers_changed" });
+			this.notifyProvidersChanged();
 		});
 		this.auth = new AuthFlows(
 			modelRuntime,
@@ -383,7 +383,7 @@ export class SessionRegistry {
 					}
 				}
 			},
-			() => this.broadcast({ type: "providers_changed" }),
+			() => this.notifyProvidersChanged(),
 			(providerId) => this.magpie.isPluginProvider(providerId),
 			this.modelsConfig,
 			(providerId) => this.magpie.accountFeatures(providerId),
@@ -443,7 +443,7 @@ export class SessionRegistry {
 	async writeAuthText(text: string, version: string): Promise<MethodResult<"auth.config.set">> {
 		const result = writeAuthText(this.options.agentDir, text, version);
 		await this.modelRuntime.refresh();
-		this.broadcast({ type: "providers_changed" });
+		this.notifyProvidersChanged();
 		return result;
 	}
 
@@ -480,6 +480,7 @@ export class SessionRegistry {
 		if (
 			update.argon?.openaiFeatures !== undefined ||
 			update.argon?.webSearch !== undefined ||
+			update.argon?.imageGen !== undefined ||
 			update.argon?.presetsEnabled !== undefined
 		)
 			for (const session of this.sessions.values()) session.refreshToolSet();
@@ -487,6 +488,7 @@ export class SessionRegistry {
 	}
 
 	notifyProvidersChanged(): void {
+		this.refreshWebSearchFeatures();
 		this.broadcast({ type: "providers_changed" });
 	}
 
@@ -620,8 +622,24 @@ export class SessionRegistry {
 			for (const path of registry.prefs.externalSessions()) if (existsSync(path)) return true;
 			return false;
 		});
+		await registry.migrateLegacyWebSearch().catch((error) => log.warn("Web search settings migration", error));
 		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
 		return registry;
+	}
+
+	private async migrateLegacyWebSearch(): Promise<void> {
+		if (!this.agentConfig.hasStoredConfig()) return;
+		const config = this.agentConfig.get();
+		const features = { ...config.features };
+		const legacy = features["codex-web-run"];
+		if (legacy === undefined) return;
+		if (features["web-search"] === undefined) features["web-search"] = legacy;
+		const webSearch = this.options.settings.get().webSearch;
+		if (legacy && (!webSearch?.mode || webSearch.mode === "current"))
+			await this.options.settings.update({ webSearch: { ...webSearch, mode: "codex" } });
+		delete features["codex-web-run"];
+		await this.agentConfig.save({ ...config, features });
+		log.info("Migrated codex-web-run to web-search settings");
 	}
 
 	/**

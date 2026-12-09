@@ -3,66 +3,38 @@ import { reconcileFeatures } from "./model-features.ts";
 
 const unavailableCore = { subagents: false, todo: false, "plan-mode": false, ask: false, browser: false };
 const defaults = {
-	openai: true,
+	imagegen: true,
+	compact: true,
 	search: true,
-	dedicatedSearch: false,
 	enabled: true,
 	owned: false,
 	registered: ["web_run", "codex_imagegen", "web_search", "url_context"],
 	compactRegistered: true,
 };
-it("applies auto rules, registration and search deduplication", () => {
-	expect(reconcileFeatures(defaults).state).toEqual({
-		...unavailableCore,
-		"codex-compact": true,
-		"codex-web-run": true,
-		"codex-imagegen": true,
+it("uses independent availability, overrides and registration", () => {
+	const result = reconcileFeatures(defaults);
+	expect(result.state).toMatchObject({ "web-search": true, "codex-imagegen": true, "codex-compact": true });
+	expect(reconcileFeatures({ ...defaults, search: false, imagegen: false, compact: false }).scope).toMatchObject({
 		"web-search": false,
-	});
-	expect(reconcileFeatures({ ...defaults, dedicatedSearch: true }).state["web-search"]).toBe(true);
-	expect(reconcileFeatures({ ...defaults, openai: false }).state).toEqual({
-		...unavailableCore,
-		"codex-compact": false,
-		"codex-web-run": false,
 		"codex-imagegen": false,
-		"web-search": true,
-	});
-	expect(reconcileFeatures({ ...defaults, registered: [], compactRegistered: false }).state).toEqual({
-		...unavailableCore,
 		"codex-compact": false,
-		"codex-web-run": false,
-		"codex-imagegen": false,
+	});
+	expect(
+		reconcileFeatures({ ...defaults, imagegen: false, overrides: { "codex-imagegen": true } }).state["codex-imagegen"],
+	).toBe(true);
+	expect(reconcileFeatures({ ...defaults, registered: [], compactRegistered: false }).state).toMatchObject({
 		"web-search": false,
+		"codex-imagegen": false,
+		"codex-compact": false,
 	});
-});
-it("lets explicit overrides enable both searches and disable scoped features", () => {
-	expect(
-		reconcileFeatures({ ...defaults, overrides: { "web-search": true, "codex-imagegen": false } }).state,
-	).toMatchObject({ "web-search": true, "codex-imagegen": false });
-	expect(reconcileFeatures({ ...defaults, overrides: { "codex-web-run": false } }).state["web-search"]).toBe(true);
-	expect(
-		reconcileFeatures({ ...defaults, openai: false, overrides: { "codex-web-run": true } }).state["codex-web-run"],
-	).toBe(true);
-});
-it("yields replacement features while retaining capabilities for owners and disabled presets", () => {
-	for (const options of [{ owned: true }, { enabled: false }]) {
-		const state = reconcileFeatures({ ...defaults, ...options, overrides: { "codex-compact": true } }).state;
-		expect(state["codex-compact"]).toBe(false);
-		expect(state["codex-web-run"]).toBe(true);
-	}
-	expect(
-		reconcileFeatures({ ...defaults, owned: true, overrides: { "codex-web-run": false } }).state["codex-web-run"],
-	).toBe(false);
-	expect(
-		reconcileFeatures({ ...defaults, enabled: false, overrides: { "codex-web-run": false } }).state["codex-web-run"],
-	).toBe(true);
+	for (const options of [{ owned: true }, { enabled: false }])
+		expect(reconcileFeatures({ ...defaults, ...options }).state["codex-compact"]).toBe(false);
 });
 
 it("core auto follows tool registration independently of model scope and tool ownership", () => {
 	for (const owned of [false, true]) {
 		const options = {
 			...defaults,
-			openai: false,
 			owned,
 			registered: ["subagent", "update_plan", "propose_plan", "ask", "browser"],
 		};

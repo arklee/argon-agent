@@ -79,16 +79,16 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	},
 	{
 		id: "codex",
-		version: 4,
+		version: 5,
 		label: "Codex style",
-		description: "OpenAI features with apply_patch and Codex VM mode by default.",
+		description: "apply_patch, remote compaction and Codex VM mode by default.",
 		modeChoices: ["codemode", "codemode_only", "codex_vm"],
 		defaults: {
 			mode: "codex_vm",
 			editTool: "apply_patch",
 			shellTool: "bash",
 			features: {
-				"codex-web-run": true,
+				"web-search": true,
 				"codex-compact": true,
 				"codex-imagegen": true,
 				subagents: true,
@@ -136,7 +136,6 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 				"plan-mode": false,
 				ask: false,
 				browser: false,
-				"codex-web-run": false,
 				"codex-compact": false,
 				"codex-imagegen": false,
 			},

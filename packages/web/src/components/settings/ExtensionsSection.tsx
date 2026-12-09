@@ -10,20 +10,11 @@ import {
 	PackageGroup,
 	usePackages,
 } from "@/components/settings/PackagesSection";
-import { Choice, Group, Loading, Row, Segmented } from "@/components/settings/parts";
+import { Group, Loading, Row, Segmented } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useExtensionUiTrusted, useSetExtensionUiTrusted } from "@/slots/trust";
 import { getClient, useApp } from "@/stores/app";
-import { useSettings } from "@/stores/settings";
-
-/** OpenAI-only extensions: `openaiFeatures` picks the providers they apply to (decisions D17, D20). */
-const OPENAI_EXTENSIONS = [
-	"builtin:apply-patch",
-	"builtin:codex-compact",
-	"builtin:codex-web-run",
-	"builtin:codex-imagegen",
-];
 
 type Tab = "installed" | "discover" | "builtin";
 
@@ -91,8 +82,6 @@ export function ExtensionsSection() {
 			setRevision((r) => r + 1);
 		}
 	};
-	const argon = useSettings((s) => s.settings?.argon);
-	const updateArgon = useSettings((s) => s.updateArgon);
 
 	/** Inside a package (`root`: where it is installed), show the file relative to it. */
 	const row = (item: ExtensionInfo, root?: string) => (
@@ -123,8 +112,6 @@ export function ExtensionsSection() {
 
 	const items = status?.items ?? [];
 	const builtins = items.filter((i) => i.builtin);
-	const openai = builtins.filter((i) => OPENAI_EXTENSIONS.includes(i.id));
-	const openaiFeaturesEnabled = openai.some((i) => i.enabled);
 	const packageItems = packages.status?.items ?? [];
 	const packageSources = new Set(packageItems.map((p) => p.source));
 	const users = items.filter((i) => !i.builtin);
@@ -178,37 +165,7 @@ export function ExtensionsSection() {
 			{tab !== "discover" && !status && !error && <Loading />}
 			{status && tab === "builtin" && (
 				<>
-					<Group>{builtins.filter((i) => !OPENAI_EXTENSIONS.includes(i.id)).map((i) => row(i))}</Group>
-					{openai.length > 0 && (
-						<Group title={t("settings.extensions.openai")}>
-							{argon && (
-								<Row
-									label={t("settings.general.openaiFeatures")}
-									description={
-										openaiFeaturesEnabled
-											? t("settings.general.openaiFeaturesDescription")
-											: t("settings.extensions.openaiAllDisabled")
-									}
-								>
-									<Choice
-										value={argon.openaiFeatures}
-										ariaLabel={t("settings.general.openaiFeatures")}
-										disabled={!openaiFeaturesEnabled}
-										options={[
-											{ value: "openai", label: t("settings.general.openaiFeaturesAuto") },
-											{ value: "on", label: t("settings.general.openaiFeaturesOn") },
-											// Only an old client or a not yet migrated backend leaves this value.
-											...(argon.openaiFeatures === "off"
-												? [{ value: "off" as const, label: t("settings.general.openaiFeaturesOff") }]
-												: []),
-										]}
-										onChange={(openaiFeatures) => void updateArgon({ openaiFeatures })}
-									/>
-								</Row>
-							)}
-							{openai.map((i) => row(i))}
-						</Group>
-					)}
+					<Group>{builtins.map((i) => row(i))}</Group>
 					<p className="text-xs text-muted-foreground">{t("settings.extensions.protected")}</p>
 				</>
 			)}

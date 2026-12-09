@@ -5,23 +5,15 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		category: "model",
 		id: "codex-compact",
 		label: "Remote compaction",
-		description: "Compact context using Codex.",
+		description: "Compact long conversations on the provider's servers (OpenAI Responses APIs).",
 		kind: "replacement",
 		tools: [],
 	},
 	{
 		category: "model",
-		id: "codex-web-run",
-		label: "Codex web search",
-		description: "Research the web using Codex.",
-		kind: "capability",
-		tools: ["web_run"],
-	},
-	{
-		category: "model",
 		id: "codex-imagegen",
-		label: "Codex image generation",
-		description: "Generate images using Codex.",
+		label: "Image generation",
+		description: "Generate images with a Codex sign-in or an OpenAI API key.",
 		kind: "capability",
 		tools: ["codex_imagegen"],
 	},
@@ -31,7 +23,7 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 		label: "Web search",
 		description: "Search the web with a model's built-in search or a search service.",
 		kind: "capability",
-		tools: ["web_search", "url_context"],
+		tools: ["web_search", "url_context", "web_run"],
 	},
 	...(
 		[
@@ -50,11 +42,10 @@ export function toolFeature(name: string): string | undefined {
 		: MODEL_FEATURES.find((feature) => feature.tools.includes(name))?.id;
 }
 
-/** Ordered so native search can deduplicate against the applied Codex search decision. */
 export function reconcileFeatures(options: {
-	openai: boolean;
+	imagegen: boolean;
+	compact: boolean;
 	search: boolean;
-	dedicatedSearch: boolean;
 	enabled: boolean;
 	owned: boolean;
 	overrides?: Record<string, boolean>;
@@ -68,8 +59,10 @@ export function reconcileFeatures(options: {
 			feature.category === "core"
 				? feature.tools.some((name) => options.registered.includes(name))
 				: feature.id === "web-search"
-					? options.search && !(state["codex-web-run"] && !options.dedicatedSearch)
-					: options.openai;
+					? options.search
+					: feature.id === "codex-imagegen"
+						? options.imagegen
+						: options.compact;
 		scope[feature.id] = auto;
 		const registered = feature.tools.length
 			? feature.tools.some((name) => options.registered.includes(name))

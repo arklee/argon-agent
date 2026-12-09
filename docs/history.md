@@ -232,6 +232,7 @@
 - [x] 9. 模型专属功能统一调和（D29 修订第 2–6 条）：codex-* 扩展不再自己读 `openaiFeatures` / 改 `exposure`，由 `applyToolSet` 统一启用、本轮结束后生效；预设 `features` 逐项覆盖；`web_search` 与 `web_run` 去重；接管模式让出替代型功能；不再运行时读 `gptApplyPatch`
 - [x] 10. 会话加载时对初始模式调用 `activate`（D29 修订第 7 条）
 - [x] 顶栏的预设切换器和设置页在接管模式下注明编辑工具、上下文压缩已交给扩展（D29 修订第 6 条）；关闭预设系统时不调用初始模式的 `activate`
+- [x] 取消“OpenAI 专属”范围（D20 2026-12-09 修订）：编辑工具只看预设，`auto` 按 edit；生图按凭证自动开启；Codex `web_run` 成为联网搜索来源 `webSearch.mode = "codex"`，与 `web_search` / `url_context` 二选一；远程压缩按模型 API 自动开启；扩展页去掉 OpenAI 分组和“生效范围”
 - [x] D33 子代理：自定义开关、新 frontmatter 字段（display_name / color / disallowed_tools / memory / enabled）、持久记忆、运行名、插话、`@agent` direct 提及、宽松模型名
 
 ## 对话界面打磨（设计见 decisions D21）
