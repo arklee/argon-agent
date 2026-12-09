@@ -75,10 +75,29 @@ describe("buildSegments", () => {
 		};
 		const group = turnFrom([assistant("a", [call("root", "codemode")])], tools).entries[0]!;
 		expect(group.type).toBe("group");
+		if (group.type === "group") expect(group.group.steps.map((s) => s.type)).toEqual(["call", "call", "script"]);
 		if (group.type === "group")
-			expect(group.group.steps.map((s) => s.type)).toEqual(["call", "call", "script", "script"]);
-		if (group.type === "group")
-			expect(group.group.steps.filter((s) => s.type === "script").map((s) => s.count)).toEqual([1, 2]);
+			expect(group.group.steps.filter((s) => s.type === "script").map((s) => s.count)).toEqual([2]);
+	});
+
+	it.each([
+		{ status: "done" as const, expected: ["call"] },
+		{ status: "error" as const, expected: ["call", "script"] },
+		{ status: "blocked" as const, expected: ["call", "script"] },
+	])("handles single-child script line when status is $status", ({ status, expected }) => {
+		const tools: Tools = {
+			root: {
+				toolCallId: "root",
+				name: "run_code",
+				args: {},
+				status,
+				display: { kind: "script", title: "script", language: "ts", source: "" },
+			},
+			"root/1": { toolCallId: "root/1", parentToolCallId: "root", name: "bash", args: {}, status: "done" },
+		};
+		const group = turnFrom([assistant("a", [call("root", "run_code")])], tools).entries[0]!;
+		expect(group.type).toBe("group");
+		if (group.type === "group") expect(group.group.steps.map((s) => s.type)).toEqual(expected);
 	});
 
 	it("counts a pinned call inside codemode in the script line that follows it", () => {

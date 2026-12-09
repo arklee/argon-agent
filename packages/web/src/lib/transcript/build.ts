@@ -82,7 +82,11 @@ function buildTurn(
 					display: displayFor(child.name, child.args, child.display),
 					source: child.source,
 				});
-			steps.push({ type: "script", key: `script:${call.toolCallId}`, call, count: produced - before });
+			const count = produced - before;
+			const status = tools[call.toolCallId]?.status;
+			if (count > 1 || status === "error" || status === "blocked") {
+				steps.push({ type: "script", key: `script:${call.toolCallId}`, call, count });
+			}
 			return;
 		}
 		produced++;
@@ -242,9 +246,14 @@ export function turnChanges(turn: Turn, tools: Tools): FileDiff[] {
 			}
 		for (const child of childToolsOf(tools, id)) visit(child.toolCallId);
 	};
-	for (const call of turnCalls(turn)) visit(call.toolCallId);
-	for (const entry of turn.entries)
-		if (entry.type === "group")
-			for (const step of entry.group.steps) if (step.type === "script") visit(step.call.toolCallId);
+	const calls = turnCalls(turn);
+	for (const call of calls) visit(call.toolCallId);
+	for (const call of calls) {
+		let parentId = tools[call.toolCallId]?.parentToolCallId;
+		while (parentId) {
+			visit(parentId);
+			parentId = tools[parentId]?.parentToolCallId;
+		}
+	}
 	return [...byPath].map(([path, diffs]) => ({ path, diff: diffs.join("\n") }));
 }
