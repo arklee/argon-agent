@@ -325,7 +325,11 @@ describe("scoped binding and reset regressions", () => {
 		const engine = new VmEngine();
 		try {
 			let callAborted = false;
-			const first = await engine.run({
+			let notifyCallStarted!: () => void;
+			const callStarted = new Promise<void>((resolve) => {
+				notifyCallStarted = resolve;
+			});
+			const runPromise = engine.run({
 				...options,
 				yieldTimeMs: 20,
 				tools: [{ name: "waiter", exposed: "waiter", readOnly: true }],
@@ -339,9 +343,12 @@ describe("scoped binding and reset regressions", () => {
 							},
 							{ once: true },
 						);
+						notifyCallStarted();
 					}),
 				code: "await tools.waiter({});",
 			});
+			// Yield may precede worker startup on a busy runner. Wait for the tool's abort listener too.
+			const [first] = await Promise.all([runPromise, callStarted]);
 			expect(first.status).toBe("yielded");
 
 			engine.abortActive("Session aborted");

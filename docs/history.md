@@ -97,6 +97,7 @@
 - [x] `SessionMirror` 测试：缺口、重复事件、重连、后端重启
 - [x] 带真实会话的端到端冒烟脚本：`npm run smoke`（自带 backend，默认 openai/gpt-6-luna，可用 `ARGON_SMOKE_MODEL=provider/id` 换模型；覆盖发消息、幂等、bash 审批、sinceSeq 重连、重新打开后设置恢复）。注意：冒烟读取 `ARGON_HOME` 的全部配置，装了改变工具集的第三方包时 bash 审批一步会失败，可另建只含 `agent/auth.json` 和 `environment.json` 的 `ARGON_HOME` 来跑
 - [x] CI：typecheck、test、lint
+- [x] 修复 CI / 发版前置检查：Ubuntu Runner 显式安装搜索测试依赖 ripgrep；VM 后台 cell 中止测试等待工具注册 abort 监听，消除 Worker 启动耗时引发的竞态。
 - [x] i18n（中文 / 英文）：内置简体中文和英文，可在通用设置中即时切换。
 
 ## 阶段 2：Electron 桌面壳
