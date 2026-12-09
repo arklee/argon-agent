@@ -165,6 +165,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	const { actions, onCloseAutoFocus, deleteDialog } = useSessionActions(session, () => setEditing(true));
 	const title = sessionTitle(session);
 	const archiveLabel = t("sessionMenu.archive");
+	const canArchive = Boolean(session.sessionPath) && !session.running;
 	const projectLabel = showProject ? projectTitle(session.cwd, projects, scratchDir) : undefined;
 	// Archiving collapses the row first, then asks the backend; siblings slide up as the height animates to 0.
 	const [leaving, setLeaving] = useState(false);
@@ -212,7 +213,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 							<span
 								className={cn(
 									"flex min-w-6 shrink-0 justify-end",
-									session.sessionPath && "group-hover/row:invisible group-focus-within/row:invisible",
+									canArchive && "group-hover/row:invisible group-focus-within/row:invisible",
 								)}
 							>
 								{session.running ? (
@@ -241,7 +242,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 						</button>
 					</SessionContextMenu>
 				)}
-				{!editing && session.sessionPath && (
+				{!editing && canArchive && (
 					<button
 						type="button"
 						aria-label={`${archiveLabel}: ${title}`}

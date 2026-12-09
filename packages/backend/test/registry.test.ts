@@ -6,6 +6,7 @@ import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { ManagedSession, type SessionTarget } from "../src/managed-session.ts";
 import { SessionRegistry } from "../src/registry.ts";
+import { RequestError } from "../src/request-error.ts";
 import { SessionIndex } from "../src/session-index.ts";
 import { SessionPrefs } from "../src/session-prefs.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
@@ -418,4 +419,23 @@ it("applies remembered thinking only to new ordinary sessions", async () => {
 	await internal.loadWithResources({ kind: "subagent", config: {} as never });
 	expect(session.setThinkingLevel).toHaveBeenCalledOnce();
 	expect(session.setThinkingLevel).toHaveBeenCalledWith("high");
+});
+
+it("rejects archiving a running session, but allows unarchiving and archiving once idle", async () => {
+	await setup();
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	const sessionPath = join(home, "running.jsonl");
+	const session = { sessionPath, isListedRunning: true };
+	sessions.set("running", session);
+	try {
+		await expect(registry!.setArchived(sessionPath, true)).rejects.toMatchObject({
+			constructor: RequestError,
+			code: "conflict",
+		});
+		await expect(registry!.setArchived(sessionPath, false)).resolves.toBeUndefined();
+		session.isListedRunning = false;
+		await expect(registry!.setArchived(sessionPath, true)).resolves.toBeUndefined();
+	} finally {
+		sessions.clear();
+	}
 });

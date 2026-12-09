@@ -2655,7 +2655,7 @@ export interface Methods {
 		params: { sessionId: string; textBeforeCursor: string };
 		result: { prefix: string; items: (CompletionItem & { isDirectory: boolean })[] } | null;
 	};
-	/** Archive or restore a session (listed sessions only). Archiving does not unload it. */
+	/** Archive or restore a session (listed sessions only). Running sessions cannot be archived. */
 	/** Archiving also unpins. */
 	"sessions.setArchived": { params: { sessionPath: string; archived: boolean }; result: Record<string, never> };
 	"sessions.setPinned": { params: { sessionPath: string; pinned: boolean }; result: Record<string, never> };

@@ -986,6 +986,7 @@ export const zhCN = {
 		name: "会话名称",
 		rename: "重命名",
 		archive: "归档",
+		archiveDisabledRunning: "请先停止运行再归档",
 		archivedToast: "会话已归档",
 		pin: "置顶",
 		unarchive: "取消归档",

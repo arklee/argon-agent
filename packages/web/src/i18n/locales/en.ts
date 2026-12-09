@@ -1004,6 +1004,7 @@ export const en = {
 		name: "Session name",
 		rename: "Rename",
 		archive: "Archive",
+		archiveDisabledRunning: "Stop the session before archiving",
 		archivedToast: "Session archived",
 		pin: "Pin",
 		unarchive: "Unarchive",

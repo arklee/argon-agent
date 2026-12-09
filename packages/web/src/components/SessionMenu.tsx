@@ -90,6 +90,7 @@ interface SessionAction {
 	onSelect: () => void;
 	destructive?: boolean;
 	disabled?: boolean;
+	title?: string;
 	/** Draw a separator before this item. */
 	separated?: boolean;
 }
@@ -105,6 +106,7 @@ export function useSessionActions(session: SessionSummary, onRename: () => void,
 	const pending = useRef<"rename" | "delete" | undefined>(undefined);
 	const app = useApp.getState;
 	const saved = Boolean(session.sessionPath);
+	const archiveBlocked = !session.archived && session.running;
 	const actions: SessionAction[] = [
 		{ key: "rename", label: t("sessionMenu.rename"), onSelect: () => (pending.current = "rename") },
 		...(session.archived
@@ -125,7 +127,8 @@ export function useSessionActions(session: SessionSummary, onRename: () => void,
 		{
 			key: "archive",
 			label: session.archived ? t("sessionMenu.unarchive") : t("sessionMenu.archive"),
-			disabled: !saved,
+			disabled: !saved || archiveBlocked,
+			title: archiveBlocked ? t("sessionMenu.archiveDisabledRunning") : undefined,
 			separated: true,
 			onSelect: () => void app().setArchived(session, !session.archived),
 		},
@@ -206,6 +209,8 @@ export function SessionMenu({
 							<DropdownMenuItem
 								variant={action.destructive ? "destructive" : "default"}
 								disabled={action.disabled}
+								title={action.title}
+								className={action.disabled && action.title ? "data-disabled:pointer-events-auto" : undefined}
 								onSelect={action.onSelect}
 							>
 								{action.label}
@@ -243,6 +248,8 @@ export function SessionContextMenu({
 						<ContextMenuItem
 							variant={action.destructive ? "destructive" : "default"}
 							disabled={action.disabled}
+							title={action.title}
+							className={action.disabled && action.title ? "data-disabled:pointer-events-auto" : undefined}
 							onSelect={action.onSelect}
 						>
 							{action.label}

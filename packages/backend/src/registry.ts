@@ -717,6 +717,10 @@ export class SessionRegistry {
 	}
 	async setArchived(sessionPath: string, archived: boolean) {
 		await this.requireKnownSession(sessionPath);
+		if (archived) {
+			const running = [...this.sessions.values()].some((s) => s.sessionPath === sessionPath && s.isListedRunning);
+			if (running) throw new RequestError("conflict", "Cannot archive a running session");
+		}
 		await this.prefs.setArchived(sessionPath, archived);
 		this.broadcast({ type: "sessions_changed" });
 	}
