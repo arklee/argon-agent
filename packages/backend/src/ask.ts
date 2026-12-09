@@ -17,11 +17,9 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 					"Ask the user 1-3 focused questions and wait for their answers when blocked by genuine ambiguity, meaningful tradeoffs, or missing external information. Supports single choice, multiple choice, and free-form text; the UI automatically adds an 'Other' option for choice questions and a cancel action.",
 				promptSnippet: "Ask the user for decisions or missing external information",
 				promptGuidelines: [
-					"When to ask: only call ask when blocked by genuine product/architecture ambiguity, multiple valid approaches with meaningful tradeoffs, or missing external information (credentials, environment details, user preference) that cannot be discovered from the codebase or read-only tools.",
-					"When NOT to ask: do not ask questions you can answer by reading files or running read-only checks. Do not ask trivial 'should I proceed?' confirmations or use ask as a substitute for tool approval. If an obvious safe default exists, proceed with it and mention it instead of blocking.",
-					"Question design: group 1-3 related questions into one call. Keep title to a short single sentence. Put longer context, commands, or code snippets in body (Markdown supported, including fenced code blocks so the user can copy them) — never stuff long commands or multi-line text into choice labels.",
-					"Choices vs. free text: provide 2-4 concise, mutually exclusive choices for discrete decisions; put the recommended option first with recommended: true, keep label short (1-5 words), and explain impact or tradeoffs in description (one short sentence). Never include an 'Other' or 'Custom' choice — the UI adds a free-form 'Other' input automatically. Omit choices (and set a helpful placeholder) when asking for open-ended input such as names, paths, or custom rules.",
-					"Do not interpret cancellation as approval or repeatedly ask the same cancelled question.",
+					"Only call ask when blocked by genuine product/architecture ambiguity, approaches with meaningful tradeoffs, or missing external information (credentials, environment details, user preference) that files and read-only checks cannot reveal.",
+					"Never ask what you can find out yourself, trivial 'should I proceed?' confirmations, or as a substitute for tool approval. If a safe default exists, proceed with it and mention it.",
+					"Cancellation is not approval; do not ask a cancelled question again.",
 				],
 				executionMode: "sequential",
 				parameters: Type.Object(
@@ -44,7 +42,8 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 									placeholder: Type.Optional(
 										Type.String({
 											maxLength: 500,
-											description: "Hint shown in the free-text input or the 'Other' input.",
+											description:
+												"Hint shown in the free-text input or the 'Other' input; set one when omitting choices.",
 										}),
 									),
 									multiple: Type.Optional(
@@ -88,7 +87,7 @@ export function createAskExtension(broker: () => InteractionBroker): InlineExten
 							{
 								minItems: 1,
 								maxItems: 20,
-								description: "1-3 focused questions to ask the user.",
+								description: "1-3 related questions, grouped into one call.",
 							},
 						),
 					},

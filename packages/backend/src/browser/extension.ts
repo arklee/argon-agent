@@ -142,15 +142,15 @@ export function createBrowserExtension(
 					"console(limit?), network(limit?, failedOnly?), network_detail(index), " +
 					"route(pattern, status?, body?, contentType?), unroute(pattern?), set_offline(offline), " +
 					"set_color_scheme(scheme), state_save(path), state_load(path), " +
-					"webmcp_list(), webmcp_call(toolName, toolArgs?), close().",
+					"webmcp_list(), webmcp_call(toolName, toolArgs?), close(). " +
+					"Any snapshot node works with click, screenshot, evaluate and snapshot; [cursor=pointer] marks clickable non-semantic elements. " +
+					"Handle native alert/confirm/prompt dialogs with dialog_accept or dialog_dismiss. " +
+					"In CDP mode the active tab follows the browser's foreground tab until select_tab(index) pins one; select_tab(-1) unpins. " +
+					"Downloads are saved automatically and reported in events.",
 				promptSnippet: "Control a browser using ARIA snapshots and element refs",
 				promptGuidelines: [
-					"Prefer snapshot or find(query) to inspect the page and target any snapshot node by its e3 or f1e2 ref rather than guessing selectors.",
-					"Any snapshot node can be used with click, screenshot, evaluate, or snapshot. [cursor=pointer] marks clickable non-semantic elements.",
-					"Refs are bound to nodes; take a new snapshot when a node disappears. Downloads are saved automatically and reported in events.",
-					"In CDP mode, the active tab follows the browser's foreground tab automatically until select_tab(index) pins one; pass select_tab(-1) to unpin.",
-					"If a native alert/confirm/prompt dialog appears, handle it with dialog_accept or dialog_dismiss.",
-					"When encountering a login wall, 2FA, or CAPTCHA, use the ask tool to let the user complete it in the browser window before continuing.",
+					"Inspect pages with snapshot or find(query) and act on element refs rather than guessed selectors; take a new snapshot when a ref's node disappears.",
+					"At a login wall, 2FA or CAPTCHA, stop and ask the user to complete it in the browser window before continuing.",
 				],
 				executionMode: "sequential",
 				parameters: Type.Object(
