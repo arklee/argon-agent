@@ -283,4 +283,83 @@ describe("scoped binding and reset regressions", () => {
 		await engine.dispose();
 		await reset;
 	});
+
+	it("pauses timeout and yield timers while interactions are pending and resumes afterward", async () => {
+		const engine = new VmEngine();
+		try {
+			let releaseCall!: () => void;
+			const runPromise = engine.run({
+				...options,
+				code: "await tools.slow({});",
+				timeoutMs: 90,
+				yieldTimeMs: 45,
+				tools: [{ name: "slow", exposed: "slow", readOnly: true }],
+				callTool: async () => {
+					engine.setTimersPaused(true);
+					await new Promise<void>((resolve) => {
+						releaseCall = resolve;
+					});
+					engine.setTimersPaused(false);
+					return { value: "ok" };
+				},
+			});
+
+			// Wait longer than both yieldTimeMs (45ms) and timeoutMs (90ms) while paused.
+			await new Promise((r) => setTimeout(r, 140));
+			let settled = false;
+			void runPromise.then(() => {
+				settled = true;
+			});
+			await new Promise((r) => setTimeout(r, 10));
+			expect(settled).toBe(false);
+
+			releaseCall();
+			const outcome = await runPromise;
+			expect(outcome.status).toBe("completed");
+		} finally {
+			await engine.dispose();
+		}
+	});
+
+	it("aborts a yielded background cell via abortActive()", async () => {
+		const engine = new VmEngine();
+		try {
+			let callAborted = false;
+			let notifyCallStarted!: () => void;
+			const callStarted = new Promise<void>((resolve) => {
+				notifyCallStarted = resolve;
+			});
+			const runPromise = engine.run({
+				...options,
+				yieldTimeMs: 20,
+				tools: [{ name: "waiter", exposed: "waiter", readOnly: true }],
+				callTool: (_name: string, _args: unknown, signal: AbortSignal) =>
+					new Promise((_resolve, reject) => {
+						signal.addEventListener(
+							"abort",
+							() => {
+								callAborted = true;
+								reject(new Error("aborted"));
+							},
+							{ once: true },
+						);
+						notifyCallStarted();
+					}),
+				code: "await tools.waiter({});",
+			});
+			// Yield may precede worker startup on a busy runner. Wait for the tool's abort listener too.
+			const [first] = await Promise.all([runPromise, callStarted]);
+			expect(first.status).toBe("yielded");
+
+			engine.abortActive("Session aborted");
+			expect(callAborted).toBe(true);
+
+			if (first.status === "yielded") {
+				const after = await engine.wait(first.cellId);
+				expect(after.status).toBe("failed");
+			}
+		} finally {
+			await engine.dispose();
+		}
+	});
 });

@@ -7,7 +7,7 @@ import type { AssistantBlock, FileDiff, SessionEvent, ToolDisplay, TranscriptIte
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { resultDiff } from "./diff-preview.ts";
 import type { SubagentToolDetails } from "./subagent/runner.ts";
-import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
+import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 
 // pi's AgentMessage is a wide union (with declaration-merged custom roles). We read it
 // structurally so this file does not depend on pi-agent-core's module augmentation.
@@ -107,6 +107,38 @@ export function toAssistantBlocks(
  * Convert one pi message into a transcript item. Tool results return `undefined`: they are folded
  * into tool state (see `toolResultOutput`), not shown as standalone items.
  */
+/** A background-subagent notice (`argon.subagent_notice`), live or replayed from history. */
+function subagentNoticeItem(
+	id: string,
+	content: ContentPart[] | string,
+	details: unknown,
+	timestamp: number,
+): TranscriptItem | undefined {
+	const info = (details as { subagent?: unknown } | undefined)?.subagent;
+	if (!info || typeof info !== "object") return undefined;
+	const notice = info as { event?: unknown; subagentIds?: unknown; held?: unknown };
+	if (
+		(notice.event !== "started" && notice.event !== "results") ||
+		!Array.isArray(notice.subagentIds) ||
+		!notice.subagentIds.every((value) => typeof value === "string")
+	)
+		return undefined;
+	const { text } = contentToText(content);
+	return {
+		kind: "notice",
+		id,
+		variant: "subagent",
+		title: "Subagent",
+		text,
+		timestamp,
+		subagent: {
+			event: notice.event,
+			subagentIds: notice.subagentIds as string[],
+			...(notice.held === true ? { held: true } : {}),
+		},
+	};
+}
+
 export function messageToItem(
 	message: AnyMessage,
 	id: string,
@@ -165,6 +197,8 @@ export function messageToItem(
 			};
 		case "custom": {
 			if (message.display === false) return undefined;
+			if (message.customType === "argon.subagent_notice")
+				return subagentNoticeItem(id, message.content, message.details, timestamp);
 			const { text } = contentToText(message.content);
 			return { kind: "notice", id, variant: "custom", title: message.customType ?? "Extension", text, timestamp };
 		}
@@ -263,7 +297,9 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 						imageCount,
 						durationMs: message.durationMs,
 						diffs: resultDiff(message, callArgs.get(message.toolCallId)),
-						display: subagentDisplayFromResult(message),
+						display:
+							agentDisplayFromResult(message.toolName, callArgs.get(message.toolCallId), message) ??
+							subagentDisplayFromResult(message),
 					});
 					for (const record of message.nestedCalls?.calls ?? []) {
 						const diff = (message.details as { argonNestedDiffs?: Record<string, unknown> } | undefined)
@@ -327,6 +363,11 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 				break;
 			}
 			case "custom_message": {
+				if (entry.customType === "argon.subagent_notice") {
+					const item = subagentNoticeItem(entry.id, entry.content as ContentPart[] | string, entry.details, timestamp);
+					if (item) items.push(item);
+					break;
+				}
 				if (entry.customType === "argon.subagent_mention") {
 					const details = entry.details as SubagentMentionDetails;
 					if (!details?.mention || !Array.isArray(details.results)) break;

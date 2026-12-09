@@ -13,9 +13,6 @@ export {
 	serializeAgentMarkdown,
 	toSubagentInfo,
 } from "./agents.ts";
-export { buildParentContext } from "./context.ts";
-export type { CreateSubagentExtensionDeps } from "./extension.ts";
-export { createSubagentExtension, finalizeSubagentResult, subagentParams } from "./extension.ts";
 export type { SubagentPolicy } from "./policy.ts";
 export {
 	isDenyPattern,

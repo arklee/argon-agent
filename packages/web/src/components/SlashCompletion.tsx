@@ -1,16 +1,18 @@
-import type { CompletionItem, SlashCommand } from "@argon/shared";
+import type { CompletionItem, SlashCommand, SubagentInfo } from "@argon/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { t as translate } from "@/i18n";
 import { ARGON_COMMANDS } from "@/lib/builtin-commands";
+import { isActiveSubagent, useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
-import { getClient } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 export interface Suggestion {
 	key: string;
 	label: string;
 	description?: string;
 	badge?: string;
-	kind: "command" | "argument" | "file";
+	kind: "command" | "argument" | "file" | "mention";
 	/** Full composer text after accepting. */
 	apply: string;
 	/** Caret position after accepting (default: end of text). */
@@ -93,6 +95,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 		}, 100);
 		return () => clearTimeout(timer);
 	}, [wantsFiles, sessionId, textBeforeCursor, fileKey]);
+	const mentions = useMentionSuggestions(sessionId, text, cursor);
 	const parsed = parseCommand(text);
 	const typingCommand = parsed !== undefined;
 	const loadedFor = useRef<string | undefined>(undefined);
@@ -126,9 +129,9 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 
 	const suggestions = useMemo<Suggestion[]>(() => {
 		if (wantsFiles) {
-			if (fileResult?.forKey !== fileKey) return [];
+			if (fileResult?.forKey !== fileKey) return mentions;
 			const start = cursor - fileResult.prefix.length;
-			return fileResult.items.map((item) => {
+			const files = fileResult.items.map((item) => {
 				// Like pi's editor: a space after files, none after directories so completion can continue.
 				const inserted = item.value + (item.isDirectory ? "" : " ");
 				const caret = start + (item.isDirectory && item.value.endsWith('"') ? item.value.length - 1 : inserted.length);
@@ -141,6 +144,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 					cursor: caret,
 				};
 			});
+			return [...mentions, ...files];
 		}
 		if (!parsed) return [];
 		if (parsed.args === undefined) {
@@ -163,10 +167,80 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 			kind: "argument" as const,
 			apply: `/${command.name} ${item.value}`,
 		}));
-	}, [parsed, commands, command, argItems, text, wantsFiles, fileResult, fileKey, cursor]);
+	}, [parsed, commands, command, argItems, text, wantsFiles, fileResult, fileKey, cursor, mentions]);
 
 	const open = suggestions.length > 0 && dismissedFor !== fileKey;
 	return { suggestions: open ? suggestions : [], dismiss: () => setDismissedFor(fileKey), extensionNames };
+}
+
+/**
+ * `@name` at the start of the message reaches a subagent (background subagents only): this session's
+ * subagents by name first (active ones before finished), then the agent types a mention can start.
+ */
+function useMentionSuggestions(sessionId: string, text: string, cursor: number): Suggestion[] {
+	const asyncSubagents = useAsyncSubagents();
+	const match = asyncSubagents ? /^@([A-Za-z0-9][\w.-]*)?$/.exec(text.slice(0, cursor)) : null;
+	const query = match ? (match[1] ?? "").toLowerCase() : undefined;
+	const records = useApp((s) => s.sessionStates[sessionId]?.subagents);
+	const cwd = useApp((s) => s.sessionStates[sessionId]?.cwd);
+	const [types, setTypes] = useState<{ cwd: string | undefined; agents: SubagentInfo[] }>();
+	const wanted = query !== undefined;
+	useEffect(() => {
+		if (!wanted) return;
+		let cancelled = false;
+		getClient()
+			.request("subagents.list", { cwd })
+			.then(({ agents }) => {
+				if (!cancelled) setTypes({ cwd, agents });
+			})
+			.catch(() => {
+				if (!cancelled) setTypes({ cwd, agents: [] });
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [wanted, cwd]);
+	return useMemo(() => {
+		if (query === undefined) return [];
+		const rest = text.slice(cursor).replace(/^\S*/, "");
+		const apply = (name: string) => {
+			const head = `@${name} `;
+			return { apply: head + rest.replace(/^\s+/, ""), cursor: head.length };
+		};
+		const matches = (name: string) => name.toLowerCase().startsWith(query);
+		const seen = new Set<string>();
+		const out: Suggestion[] = [];
+		const ordered = [...(records ?? [])].sort(
+			(a, b) => Number(isActiveSubagent(b.status)) - Number(isActiveSubagent(a.status)) || b.createdAt - a.createdAt,
+		);
+		for (const record of ordered) {
+			const key = record.handle.toLowerCase();
+			if (seen.has(key) || !matches(record.handle)) continue;
+			seen.add(key);
+			out.push({
+				key: `subagent:${record.id}`,
+				label: `@${record.handle}`,
+				description: record.description,
+				badge: translate(`subagents.status.${record.status}`),
+				kind: "mention",
+				...apply(record.handle),
+			});
+		}
+		for (const agent of types && types.cwd === cwd ? types.agents : []) {
+			const key = agent.name.toLowerCase();
+			if (seen.has(key) || !matches(agent.name)) continue;
+			seen.add(key);
+			out.push({
+				key: `agent:${agent.name}`,
+				label: `@${agent.name}`,
+				description: agent.description,
+				badge: translate("subagents.newSubagent"),
+				kind: "mention",
+				...apply(agent.name),
+			});
+		}
+		return out.slice(0, 20);
+	}, [query, records, types, cwd, text, cursor]);
 }
 
 export function SlashCompletionMenu({

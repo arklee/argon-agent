@@ -21,9 +21,16 @@ export interface InteractionHost {
 	onUpdated?(interaction: Interaction): void;
 }
 
+interface WaitingSubscriber {
+	filter: (interaction: Interaction) => boolean;
+	listener: (waiting: boolean) => void;
+	lastWaiting: boolean;
+}
+
 export class InteractionBroker {
-	private readonly cancellationListeners = new Set<() => void>();
+	private readonly cancellationListeners = new Map<() => void, boolean>();
 	private readonly pending = new Map<string, PendingInteraction>();
+	private readonly waitingSubscribers = new Set<WaitingSubscriber>();
 
 	constructor(private readonly host: InteractionHost) {}
 
@@ -46,6 +53,7 @@ export class InteractionBroker {
 				if (!this.pending.delete(id)) return;
 				clearTimeout(timer);
 				options.signal?.removeEventListener("abort", onAbort);
+				this.notifyWaiting();
 				this.host.onResolved(id);
 				resolve(response);
 			};
@@ -57,6 +65,7 @@ export class InteractionBroker {
 			options.signal?.addEventListener("abort", onAbort, { once: true });
 			if (options.timeoutMs) timer = setTimeout(() => finish(options.fallback), options.timeoutMs);
 			this.pending.set(id, { interaction, resolve: finish });
+			this.notifyWaiting();
 			this.host.onRequested(interaction);
 		});
 	}
@@ -65,6 +74,7 @@ export class InteractionBroker {
 	requestLive(draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) {
 		const interaction: Interaction = { ...draft, id: randomUUID(), createdAt: Date.now() };
 		this.pending.set(interaction.id, { interaction, resolve: dismiss });
+		this.notifyWaiting();
 		this.host.onRequested(interaction);
 		return interaction.id;
 	}
@@ -79,6 +89,7 @@ export class InteractionBroker {
 	resolveLive(id: string): void {
 		if (this.pending.get(id)?.interaction.kind !== "tui") return;
 		this.pending.delete(id);
+		this.notifyWaiting();
 		this.host.onResolved(id);
 	}
 
@@ -93,19 +104,81 @@ export class InteractionBroker {
 	}
 
 	/** Include custom factories that have not produced a component yet. */
-	onCancel(listener: () => void): () => void {
-		this.cancellationListeners.add(listener);
+	onCancel(listener: () => void, isSubagent = false): () => void {
+		this.cancellationListeners.set(listener, isSubagent);
 		return () => {
 			this.cancellationListeners.delete(listener);
 		};
 	}
 
+	/** Cancel only the parent session's own interactions, leaving background subagent interactions pending. */
+	cancelParent(): void {
+		for (const [listener, isSubagent] of [...this.cancellationListeners]) {
+			if (!isSubagent) listener();
+		}
+		for (const pending of [...this.pending.values()]) {
+			if (!pending.interaction.subagent) pending.resolve({ cancelled: true });
+		}
+	}
+
 	cancelAll(): void {
-		for (const listener of [...this.cancellationListeners]) listener();
+		for (const listener of [...this.cancellationListeners.keys()]) listener();
 		for (const pending of [...this.pending.values()]) pending.resolve({ cancelled: true });
 	}
 
 	list(): Interaction[] {
 		return [...this.pending.values()].map((p) => p.interaction);
 	}
+
+	isWaiting(filter: (interaction: Interaction) => boolean = () => true): boolean {
+		for (const pending of this.pending.values()) {
+			if (filter(pending.interaction)) return true;
+		}
+		return false;
+	}
+
+	/** Notify when whether any matching interaction is pending flips between false and true. */
+	subscribeWaiting(filter: (interaction: Interaction) => boolean, listener: (waiting: boolean) => void): () => void {
+		const sub: WaitingSubscriber = {
+			filter,
+			listener,
+			lastWaiting: this.isWaiting(filter),
+		};
+		this.waitingSubscribers.add(sub);
+		return () => {
+			this.waitingSubscribers.delete(sub);
+		};
+	}
+
+	private notifyWaiting(): void {
+		for (const sub of [...this.waitingSubscribers]) {
+			const next = this.isWaiting(sub.filter);
+			if (next !== sub.lastWaiting) {
+				sub.lastWaiting = next;
+				sub.listener(next);
+			}
+		}
+	}
+}
+
+/** Route child interactions through the parent broker with a stable origin. */
+export function attributedBroker(
+	broker: InteractionBroker,
+	subagent: { id: string; handle: string },
+): InteractionBroker {
+	return new Proxy(broker, {
+		get(target, property) {
+			if (property === "request")
+				return (draft: InteractionDraft, options: Parameters<InteractionBroker["request"]>[1]) =>
+					target.request({ ...draft, subagent }, options);
+			if (property === "requestLive")
+				return (draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) =>
+					target.requestLive({ ...draft, subagent }, dismiss);
+			if (property === "updateLive")
+				return (interaction: Extract<Interaction, { kind: "tui" }>) => target.updateLive({ ...interaction, subagent });
+			if (property === "onCancel") return (listener: () => void) => target.onCancel(listener, true);
+			const value = Reflect.get(target, property, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
 }

@@ -17,6 +17,7 @@
 | [server.md](server.md)                               | 独立 server 模式（草案）                           |          |
 | [process-isolation.md](process-isolation.md)         | 会话进程隔离（草案）                               |          |
 | [sandbox.md](sandbox.md)                             | 沙箱调研（macOS / Windows）                        | D15      |
+| [sandbox-v2-review.md](sandbox-v2-review.md)         | 沙箱第二版审查记录与待修清单                       | D15      |
 | [desktop.md](desktop.md)                             | 桌面开发与打包                                     | D14      |
 | [auto-update.md](auto-update.md)                     | 桌面自动更新与签名                                 |          |
 | [extensions.md](extensions.md)                       | 全局扩展与包管理                                   | D24      |
@@ -25,10 +26,13 @@
 | [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理         | D42      |
 | [git.md](git.md)                                     | Git 与 worktree（P2 起为草案）                     | D26      |
 | [session-tree.md](session-tree.md)                   | 会话树导图与请求检查器                             |          |
+| [subagents.md](subagents.md)                         | 后台子代理：协议、状态、持久化、发件箱与 UI        | D47      |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile（多 Profile 已被 D44 取消） | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                                   | D13、D17 |
 | [prompt-rules.md](prompt-rules.md)                   | 系统提示词 rules 的现状与可编辑设计（草案）        | D46      |
 | [oh-my-pi-comparison.md](oh-my-pi-comparison.md)     | Oh My Pi 模型智能性与防呆机制调研                  |          |
+| [plan-mode.md](plan-mode.md)                         | Plan Mode：可用性、权限层只读、计划文件与审批      | D50      |
+| [plan-mode-comparison.md](plan-mode-comparison.md)   | 各家 Plan Mode 做法调研                            | D50      |
 | [package-size.md](package-size.md)                   | 安装包与运行包体积优化（草案）                     |          |
 
 扩展作者文档随 backend 发布，在 [packages/backend/skills/argon-extension/references/](../packages/backend/skills/argon-extension/references/extension-ui.md)（D28、D36）。

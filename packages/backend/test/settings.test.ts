@@ -25,6 +25,21 @@ describe("suggestRule", () => {
 });
 
 describe("ArgonSettingsStore", () => {
+	it("persists and validates background subagent settings", async () => {
+		const settings = await store();
+		try {
+			await settings.update({ subagents: { maxConcurrent: 32, inheritContext: "always" } });
+			await settings.load();
+			expect(settings.get().subagents).toMatchObject({ maxConcurrent: 32, inheritContext: "always" });
+			for (const maxConcurrent of [0, 33, 1.5])
+				await expect(settings.update({ subagents: { maxConcurrent } })).rejects.toThrow("maxConcurrent");
+			await expect(settings.update({ subagents: { inheritContext: "invalid" as "model" } })).rejects.toThrow(
+				"inheritContext",
+			);
+		} finally {
+			rmSync(settings.argonHome, { recursive: true, force: true });
+		}
+	});
 	it("defaults, persists and validates the transcription source", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "argon-settings-"));
 		try {
@@ -99,13 +114,13 @@ describe("ArgonSettingsStore", () => {
 		const dir = mkdtempSync(join(tmpdir(), "argon-settings-"));
 		const a = new ArgonSettingsStore(dir);
 		await a.load();
-		await a.update({ permissions: { defaultMode: "auto", rules: [] } });
+		await a.update({ permissions: { defaultMode: "full-access", rules: [] } });
 		const b = new ArgonSettingsStore(dir);
 		await b.load();
-		expect(b.defaultPermissionMode).toBe("auto");
-		const c = new ArgonSettingsStore(dir, "ask", { supported: true, mechanism: "seatbelt" });
+		expect(b.defaultPermissionMode).toBe("full-access");
+		const c = new ArgonSettingsStore(dir, "workspace-write", { supported: true, mechanism: "seatbelt" });
 		await c.load();
-		expect(c.defaultPermissionMode).toBe("ask");
+		expect(c.defaultPermissionMode).toBe("workspace-write");
 	});
 });
 
@@ -116,18 +131,19 @@ it("resolves private project defaults by canonical path, replaces maps and remov
 		symlinkSync(home, alias, "dir");
 		const support = { supported: true, mechanism: "seatbelt" } as const;
 		const s = new ArgonSettingsStore(home, undefined, support);
-		await s.update({ permissions: { defaultMode: "auto", rules: [] } });
-		expect(s.permissionModeFor(alias)).toBe("auto");
-		await s.updateProject(alias, { permissionMode: "ask", mcpServers: { a: true, b: false } });
+		await s.update({ permissions: { defaultMode: "full-access", rules: [] } });
+		expect(s.permissionModeFor(alias)).toBe("full-access");
+		await s.updateProject(alias, { permissionMode: "read-only", mcpServers: { a: true, b: false } });
 		await s.updateProject(home, { mcpServers: { c: true } });
 		await s.load();
-		expect(s.getProject(home)).toEqual({ permissionMode: "ask", mcpServers: { c: true } });
-		expect(s.permissionModeFor(home)).toBe("ask");
-		const env = new ArgonSettingsStore(home, "auto", support);
+		expect(s.getProject(home)).toEqual({ permissionMode: "read-only", mcpServers: { c: true } });
+		expect(s.permissionModeFor(home)).toBe("read-only");
+		const env = new ArgonSettingsStore(home, "full-access", support);
 		await env.load();
-		expect(env.permissionModeFor(alias)).toBe("auto");
+		expect(env.permissionModeFor(alias)).toBe("full-access");
 		const unsupported = new ArgonSettingsStore(home, undefined, { supported: false, reason: "unsupported" });
-		await expect(unsupported.updateProject(alias, { permissionMode: "ask" })).rejects.toThrow("unsupported");
+		await unsupported.updateProject(alias, { permissionMode: "read-only" });
+		expect(unsupported.permissionModeFor(alias)).toBe("read-only");
 		await s.updateProject(alias, {}, ["permissionMode", "mcpServers"]);
 		expect(JSON.parse(readFileSync(join(home, "settings.json"), "utf8")).projects).toEqual({});
 	} finally {

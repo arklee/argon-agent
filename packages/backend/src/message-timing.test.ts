@@ -48,7 +48,11 @@ async function loadSession() {
 				getPrompts: () => ({ diagnostics: [] }),
 				getThemes: () => ({ diagnostics: [] }),
 			},
-			extensionRunner: { getCommandDiagnostics: () => [], getShortcutDiagnostics: () => [] },
+			extensionRunner: {
+				getCommandDiagnostics: () => [],
+				getShortcutDiagnostics: () => [],
+				getEntryRenderer: () => undefined,
+			},
 			getAllTools: () => [],
 			getAvailableThinkingLevels: () => ["off"],
 			getContextUsage: () => undefined,
@@ -112,7 +116,7 @@ describe("assistant message timing", () => {
 			now.mockReturnValue(500);
 			emit({ type: "message_end", message: assistant });
 			// Match pi 1.7's ordering: subscribers run before synchronous persistence.
-			expect(sessionManager.getEntries()).toHaveLength(0);
+			expect(sessionManager.getEntries().filter((entry) => entry.type === "message")).toHaveLength(0);
 			const entryId = sessionManager.appendMessage(assistant);
 			// Exercise the identity lookup when other metadata is now the leaf.
 			sessionManager.appendCustomEntry("other", {});

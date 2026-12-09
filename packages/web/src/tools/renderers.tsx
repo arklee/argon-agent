@@ -13,7 +13,11 @@ import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
 import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
+import { SubagentRow } from "@/components/subagents/SubagentRow";
+import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
+import { backgroundSubagents, openSubagent, useSubagent } from "@/lib/subagents";
+import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
@@ -427,6 +431,47 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 
 registerKindRenderer("subagent", {
 	Inline: SubagentRunsInline,
+	Body: ({ view }) => <Output view={view} />,
+});
+
+// `Agent` calls (D47): the card shows the subagent's live record from the parent session's state.
+function AgentInline({ view }: { view: ToolView }) {
+	const { t } = useTranslation();
+	const transcriptSessionId = useTranscriptSessionId();
+	const activeId = useApp((s) => s.activeSessionId);
+	const sessionId = transcriptSessionId ?? activeId;
+	const subagentId = view.display.kind === "agent" ? view.display.subagentId : undefined;
+	const record = useSubagent(sessionId, subagentId, view.toolCallId);
+	if (!record || !sessionId) return null;
+	const foreground = record.mode === "foreground" && record.status === "running";
+	return (
+		<div className="border-t">
+			<SubagentRow
+				record={record}
+				onOpen={() => void openSubagent(record)}
+				className="hover:bg-muted/60"
+				trailing={
+					foreground ? (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							className="shrink-0 text-muted-foreground"
+							title={t("subagents.toBackgroundHint")}
+							onClick={() => void backgroundSubagents(sessionId, record.id)}
+						>
+							{t("subagents.toBackground")}
+						</Button>
+					) : undefined
+				}
+			/>
+		</div>
+	);
+}
+
+registerKindRenderer("agent", {
+	summary: (view) => (view.display.kind === "agent" ? view.display.description : ""),
+	Inline: AgentInline,
 	Body: ({ view }) => <Output view={view} />,
 });
 

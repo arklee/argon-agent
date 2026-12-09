@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { reconcileFeatures } from "./model-features.ts";
 
-const unavailableCore = { subagents: false, todo: false, "plan-mode": false, ask: false, browser: false };
+const unavailableCore = { subagents: false, todo: false, ask: false, browser: false };
 const defaults = {
 	imagegen: true,
 	compact: true,
@@ -46,19 +46,18 @@ it("core auto follows tool registration independently of model scope and tool ow
 		const options = {
 			...defaults,
 			owned,
-			registered: ["subagent", "update_plan", "propose_plan", "ask", "browser"],
+			registered: ["Agent", "update_plan", "ask", "browser"],
 		};
 		expect(reconcileFeatures(options).state).toMatchObject({
 			subagents: true,
 			todo: true,
-			"plan-mode": true,
 			ask: true,
 			browser: true,
 		});
 		expect(
 			reconcileFeatures({
 				...options,
-				overrides: { subagents: false, todo: false, "plan-mode": false, ask: false, browser: false },
+				overrides: { subagents: false, todo: false, ask: false, browser: false },
 			}).state,
 		).toMatchObject(unavailableCore);
 		expect(reconcileFeatures({ ...options, registered: [], overrides: { subagents: true } }).state.subagents).toBe(

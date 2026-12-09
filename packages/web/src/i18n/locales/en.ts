@@ -51,6 +51,8 @@ export const en = {
 		unsandboxedDescription:
 			"Outside the sandbox the command can read and change any of your files and use the network.",
 		unsandboxedQuestion: "Run {{tool}} outside the sandbox?",
+		escalatedQuestion: "Run {{tool}} with {{mode}} permissions?",
+		justification: "Reason: {{reason}}",
 	},
 	attachments: {
 		remove: "Remove {{file}}",
@@ -89,7 +91,14 @@ export const en = {
 		requestFailed: "The request failed",
 		retryStatus: "<emphasis>Retrying ({{attempt, number}}/{{max, number}})…</emphasis> {{error}}",
 		runEverything: "Run everything",
-		sandboxed: "Commands run in a sandbox; read-only tools run freely",
+		readOnly: "Read-only",
+		readOnlyDescription: "Read files freely; writes and commands run read-only and ask before changing anything.",
+		workspaceWrite: "Workspace write",
+		workspaceWriteDescription: "Edit workspace files and run sandboxed commands; ask before leaving the workspace.",
+		fullAccess: "Full access",
+		fullAccessDescription: "Disable the sandbox and approvals. Use only in trusted projects.",
+		sandboxPartial: "Commands run in a write-restricted sandbox (reads and network are not isolated on Windows).",
+		sandboxUnavailableFallback: "No OS sandbox on this system; shell commands will ask before running.",
 		sandboxFailed: "The sandbox could not start: {{reason}}",
 		sandboxUnavailable: "Needs the sandbox, which is not available on this system yet",
 		scrollToBottom: "Scroll to bottom",
@@ -846,16 +855,20 @@ export const en = {
 			title: "Add a model",
 		},
 		permissions: {
-			ask: {
-				description: "Reading files is automatic; commands and edits ask first, and commands run in a sandbox.",
-				label: "Ask before acting (recommended)",
+			"read-only": {
+				label: "Read-only",
+				description: "Reads are automatic; any file edit or write command asks first.",
 			},
-			auto: {
+			"workspace-write": {
+				label: "Workspace write (recommended)",
+				description: "Edits in the workspace and sandboxed commands run automatically; ask when leaving.",
+			},
+			"full-access": {
+				label: "Full access",
 				description: "Runs commands and edits files without asking. Only use with projects you trust.",
-				label: "Run automatically",
 			},
 			sandbox:
-				"In ask mode, commands run in an OS sandbox that limits file writes and network access. Modes managed by extensions are not sandboxed. You can change this per session.",
+				"In read-only and workspace-write modes, commands run in an OS sandbox when available (or ask before running when unavailable). You can change this per session.",
 			subtitle: "Choose how much the agent may do on its own.",
 			title: "Permissions",
 		},
@@ -991,6 +1004,7 @@ export const en = {
 		name: "Session name",
 		rename: "Rename",
 		archive: "Archive",
+		archiveDisabledRunning: "Stop the session before archiving",
 		archivedToast: "Session archived",
 		pin: "Pin",
 		unarchive: "Unarchive",
@@ -1015,6 +1029,17 @@ export const en = {
 			piVersion: "pi version",
 		},
 		subagents: {
+			runTitle: "Running",
+			maxConcurrent: "Background limit",
+			maxConcurrentDesc: "How many background subagents one session runs at once; more wait in a queue.",
+			inheritContext: "Parent conversation",
+			inheritContextDesc:
+				"Whether a subagent starts from a copy of the parent conversation. Copies reuse the parent’s prompt cache.",
+			inheritContextOption: {
+				model: "Agent decides",
+				always: "Always copy",
+				never: "Never copy",
+			},
 			title: "Subagents",
 			description: "Manage subagent presets, prompts, enabled status, and per-agent model or thinking overrides.",
 			unsupported: "This backend does not support subagents yet.",
@@ -1484,10 +1509,10 @@ export const en = {
 			connectProvider: "Connect a provider",
 			conversation: "Conversation",
 			defaultModel: "Default model",
-			defaultModelDescription:
-				"Used by new sessions. The first message of a new session saves its model as the project's default.",
+			defaultModelDescription: "Used by new sessions in every project. Switching models in a session updates it.",
 			defaultThinking: "Default thinking level",
-			defaultThinkingDescription: "For models that support reasoning.",
+			defaultThinkingDescription:
+				"For models you haven't picked a thinking level for yet. Levels picked in a session are remembered per model.",
 			description: "Defaults for new sessions. Open sessions keep their settings until reopened.",
 			english: "English",
 			followUp: "Follow-up messages",
@@ -1691,6 +1716,12 @@ export const en = {
 				upToDate: "Argon {{version}} is up to date.",
 				version: "App version",
 			},
+		},
+		planMode: {
+			title: "Plan Mode",
+			enable: "Plan Mode",
+			enableDescription:
+				"Lets you switch a conversation to read-only planning and approve the plan before changes are made. Applies to new conversations.",
 		},
 		presets: {
 			advancedPrompt: "Advanced: full system prompt replacement",
@@ -2250,10 +2281,13 @@ export const en = {
 		label: "Plan",
 		enableTooltip: "Switch to read-only Plan Mode",
 		disableTooltip: "Exit Plan Mode",
-		proposedPlan: "Proposed Plan",
-		requestChanges: "Request changes",
-		approveCurrent: "Approve & Execute",
-		approveClear: "Clear Context & Execute",
+		proposedPlan: "Proposed plan",
+		openFile: "Open file",
+		keepPlanning: "Keep planning",
+		feedbackPlaceholder: "What should change? (optional)",
+		sendFeedback: "Send",
+		implement: "Implement",
+		implementFresh: "Implement in new conversation",
 	},
 	thinking: {
 		high: "High",
@@ -2262,6 +2296,52 @@ export const en = {
 		minimal: "Minimal",
 		off: "Off",
 		xhigh: "Extra high",
+	},
+	subagents: {
+		status: {
+			queued: "Queued",
+			running: "Running",
+			completed: "Done",
+			failed: "Failed",
+			stopped: "Stopped",
+			interrupted: "Interrupted",
+		},
+		round: "Round {{round, number}}",
+		steerResult: {
+			steered: "Message sent to the subagent",
+			queued: "The subagent will get it when it starts",
+			resumed: "The subagent is continuing",
+		},
+		stopFailed: "Could not stop the subagent: {{error}}",
+		stopOne: "Stop subagent",
+		backgroundFailed: "Could not move the subagent to the background: {{error}}",
+		deliverFailed: "Could not hand the results to the agent: {{error}}",
+		toBackground: "Run in background",
+		toBackgroundHint: "Keep it running and let the main agent continue; its result arrives when it finishes",
+		continue: "Send",
+		newSubagent: "New subagent",
+		continuePlaceholder: "Continue with this subagent…",
+		fromSubagent: "Requested by subagent @{{name}}",
+		delivery: {
+			held: "Waiting",
+		},
+		notice: {
+			started: "You started @{{name}}",
+			results_one: "A subagent finished",
+			results_other: "{{count, number}} subagents finished",
+			held_one: "A subagent finished while the agent was stopped",
+			held_other: "{{count, number}} subagents finished while the agent was stopped",
+		},
+		dock: {
+			summary: "Subagents: {{running, number}} running · {{queued, number}} queued",
+			waitingApproval: "{{count, number}} awaiting approval",
+			stopAll: "Stop all",
+			more_one: "Show {{count, number}} more",
+			more_other: "Show {{count, number}} more",
+			held_one: "1 subagent result is waiting; it is included with your next message",
+			held_other: "{{count, number}} subagent results are waiting; they are included with your next message",
+			deliver: "Hand to agent now",
+		},
 	},
 	tools: {
 		activeVerb: {

@@ -21,6 +21,7 @@ import type {
 	SettingsConfigTarget,
 	SubagentInfo,
 	SubagentPresetInput,
+	ThinkingLevel,
 } from "@argon/shared";
 import {
 	type DefaultProjectTrust,
@@ -54,6 +55,7 @@ import {
 	type SubagentRuntimeOptions,
 } from "./managed-session.ts";
 import { McpConfigStore } from "./mcp-config.ts";
+import { ModelPrefs } from "./model-prefs.ts";
 import { ModelsConfigStore } from "./models-config.ts";
 import { PackageManagement } from "./package-management.ts";
 import {
@@ -204,6 +206,7 @@ export class SessionRegistry {
 	private readonly uploadsGc: UploadsGc;
 	private readonly sessionIndex = new SessionIndex(sessionsDir());
 	private readonly prefs: SessionPrefs;
+	private readonly modelPrefs: ModelPrefs;
 	private trustRevision = 0;
 
 	readonly magpie: MagpieHost;
@@ -269,6 +272,7 @@ export class SessionRegistry {
 			},
 		);
 		this.prefs = new SessionPrefs(options.argonHome);
+		this.modelPrefs = new ModelPrefs(options.argonHome);
 		const sessions = this.sessions;
 		const unloading = this.unloading;
 		this.uploadsGc = new UploadsGc({
@@ -684,32 +688,6 @@ export class SessionRegistry {
 		return this.load({ kind: "new", cwd, ...options });
 	}
 
-	/** Save the first submitted message's choices through the existing project settings. */
-	async saveProjectDefaults(session: ManagedSession): Promise<void> {
-		if (session.isReadOnly) return;
-		const { cwd, model, thinkingLevel } = session.snapshot().state;
-		try {
-			if (this.isProjectTrusted(cwd)) {
-				const project = readProjectSettings(cwd, true);
-				if (project.error) {
-					log.debug("could not save project defaults: invalid project settings", project.error);
-				} else {
-					const set: Partial<ProjectPiSettings> = {};
-					if (
-						model &&
-						(model.provider !== project.values.defaultModel?.provider || model.id !== project.values.defaultModel?.id)
-					)
-						set.defaultModel = { provider: model.provider, id: model.id };
-					if (thinkingLevel !== undefined && thinkingLevel !== project.values.defaultThinkingLevel)
-						set.defaultThinkingLevel = thinkingLevel;
-					if (Object.keys(set).length > 0) writeProjectSettings(cwd, set);
-				}
-			}
-		} catch (error) {
-			log.warn("could not save project model defaults", error);
-		}
-	}
-
 	async open(sessionPath: string): Promise<ManagedSession> {
 		for (const session of this.sessions.values()) {
 			if (session.sessionPath === sessionPath) return session;
@@ -739,14 +717,18 @@ export class SessionRegistry {
 	}
 	async setArchived(sessionPath: string, archived: boolean) {
 		await this.requireKnownSession(sessionPath);
+		if (archived) {
+			const running = [...this.sessions.values()].some((s) => s.sessionPath === sessionPath && s.isListedRunning);
+			if (running) throw new RequestError("conflict", "Cannot archive a running session");
+		}
 		await this.prefs.setArchived(sessionPath, archived);
 		this.broadcast({ type: "sessions_changed" });
 	}
 
-	async unload(sessionId: string): Promise<void> {
-		this.releasableSubagents.delete(sessionId);
+	async unload(sessionId: string, force = false): Promise<void> {
 		const session = this.sessions.get(sessionId);
-		if (!session) return;
+		if (!session || (!force && session.hasActiveSubagents)) return;
+		this.releasableSubagents.delete(sessionId);
 		this.sessions.delete(sessionId);
 		this.unloading.add(session);
 		try {
@@ -763,7 +745,7 @@ export class SessionRegistry {
 		// A new session has no file until its first reply: deleting it only unloads it.
 		const unsaved = [...this.sessions.values()].find((s) => s.sessionPath === sessionPath && !existsSync(sessionPath));
 		if (unsaved) {
-			await this.unload(unsaved.sessionId);
+			await this.unload(unsaved.sessionId, true);
 			this.broadcast({ type: "sessions_changed" });
 			return;
 		}
@@ -772,7 +754,7 @@ export class SessionRegistry {
 		for (const session of [...this.sessions.values()]) {
 			if (session.sessionPath === sessionPath) {
 				if (session.isRunning) await session.abort();
-				await this.unload(session.sessionId);
+				await this.unload(session.sessionId, true);
 			}
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
@@ -898,7 +880,7 @@ export class SessionRegistry {
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
 				loaded: Boolean(loaded),
-				running: loaded?.isRunning ?? false,
+				running: loaded?.isListedRunning ?? false,
 				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),
 				...(loaded?.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: this.prefs.pinnedAt(info.path),
@@ -912,7 +894,7 @@ export class SessionRegistry {
 			if (byId.has(session.sessionId)) continue;
 			const state = session.snapshot().state;
 			if (cwd && state.cwd !== cwd) continue;
-			if (state.items.length === 0 && !session.isRunning) continue;
+			if (state.items.length === 0 && !session.isListedRunning) continue;
 			byId.set(session.sessionId, {
 				sessionId: session.sessionId,
 				sessionPath: session.sessionPath ?? "",
@@ -923,7 +905,7 @@ export class SessionRegistry {
 				createdAt: session.createdAt,
 				modifiedAt: session.createdAt,
 				loaded: true,
-				running: session.isRunning,
+				running: session.isListedRunning,
 				...(session.lastRunOutcome ? { lastRunOutcome: session.lastRunOutcome } : {}),
 				...(session.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: session.sessionPath ? this.prefs.pinnedAt(session.sessionPath) : undefined,
@@ -1065,12 +1047,52 @@ export class SessionRegistry {
 		return { models, scoped, scopeWarnings: diagnostics.map((d) => d.message) };
 	}
 
+	/** A user's pick: it becomes the default model, which blank sessions follow (decisions D49). */
 	async setModel(sessionId: string, model: ModelRef): Promise<void> {
+		const session = this.require(sessionId);
+		await this.applyModel(session, model);
+		this.accounts.setPoolDefault(model.pool ? { provider: model.provider, id: model.id } : undefined);
+		await writePiSettings(this.options.agentDir, { defaultModel: { provider: model.provider, id: model.id } }).catch(
+			(error) => log.warn("could not save default model", error),
+		);
+		for (const blank of this.blankSessions(session))
+			await this.applyModel(blank, model).catch((error) => log.warn("could not update a blank session", error));
+	}
+
+	/** A user's pick: remembered for the session's model, and applied to blank sessions on that model. */
+	async setThinkingLevel(sessionId: string, level: ThinkingLevel): Promise<void> {
+		const session = this.require(sessionId);
+		session.setThinkingLevel(level);
+		const { model, modelPool } = session.snapshot().state;
+		if (!model) return;
+		const provider = baseProviderOf(modelPool ?? model.provider);
+		await this.modelPrefs.setThinkingLevel({ provider, id: model.id }, level);
+		for (const blank of this.blankSessions(session)) {
+			const state = blank.snapshot().state;
+			if (state.model?.id === model.id && baseProviderOf(state.modelPool ?? state.model.provider) === provider)
+				blank.setThinkingLevel(level);
+		}
+	}
+
+	/** Switch a session to `model` (picking an account for a pool) with the level remembered for it. */
+	private async applyModel(session: ManagedSession, model: ModelRef): Promise<void> {
 		const resolved = model.pool
 			? this.accountPool.pick(model.provider, model.id)
 			: { model: { provider: model.provider, id: model.id }, pool: undefined };
-		await this.require(sessionId).setModel(resolved.model, this.modelRuntime, resolved.pool);
-		this.accounts.setPoolDefault(model.pool ? { provider: model.provider, id: model.id } : undefined);
+		await session.setModel(resolved.model, this.modelRuntime, resolved.pool);
+		const level = this.modelPrefs.thinkingLevel(model);
+		if (level) session.setThinkingLevel(level);
+	}
+
+	/**
+	 * Loaded sessions with nothing sent yet, other than `except`. "New session" reuses these, so they follow
+	 * the defaults; subagents and read-only transcripts keep theirs.
+	 */
+	private blankSessions(except: ManagedSession): ManagedSession[] {
+		return [...this.sessions.values()].filter(
+			(s) =>
+				s !== except && !s.isReadOnly && !s.isRunning && !s.snapshot().state.parentSessionId && !s.hasUserMessage(),
+		);
 	}
 
 	async dispose(): Promise<void> {
@@ -1080,6 +1102,7 @@ export class SessionRegistry {
 		this.gitWatcher.dispose();
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();
+		await this.modelPrefs.flush();
 		const sessions = [...this.sessions.values()];
 		await Promise.allSettled(sessions.filter((s) => s.isReadOnly && s.isRunning).map((s) => s.abort()));
 		this.sessions.clear();
@@ -1140,6 +1163,11 @@ export class SessionRegistry {
 				const resolved = this.accountPool.pick(defaultPool.provider, defaultPool.id);
 				await session.setModel(resolved.model, this.modelRuntime, resolved.pool);
 			}
+			if (target.kind === "new" && !target.parentSession && !session.isReadOnly) {
+				const { model, modelPool } = session.snapshot().state;
+				const level = model && this.modelPrefs.thinkingLevel({ provider: modelPool ?? model.provider, id: model.id });
+				if (level) session.setThinkingLevel(level);
+			}
 			// A trust request can land while this session is loading and still absent from the registry.
 			while (revision !== this.trustRevision || extensionRevision !== this.extensionConfig.revision) {
 				const reload = extensionRevision !== this.extensionConfig.revision;
@@ -1167,7 +1195,7 @@ export class SessionRegistry {
 		shutdown: (session) => {
 			if (this.sessions.get(session.sessionId) !== session) return false;
 			log.info(`session ${session.sessionId} requested shutdown`);
-			void this.unload(session.sessionId).catch((error) => log.error("shutdown unload failed", error));
+			void this.unload(session.sessionId, true).catch((error) => log.error("shutdown unload failed", error));
 			return true;
 		},
 		spawnSubagent: async (config: SubagentRuntimeOptions) => {
@@ -1207,6 +1235,7 @@ export class SessionRegistry {
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
 		// Run state and pending interactions affect the session list (status dots, names, message counts).
+		let listedRunning = session.isListedRunning;
 		session.subscribe((envelope) => {
 			const type = envelope.event.type;
 			if (type === "run_settled") {
@@ -1214,15 +1243,18 @@ export class SessionRegistry {
 				if (state.model) this.accountPool.stale(state.model.provider);
 				void this.gitWatcher.turnEnded(state.cwd);
 			}
+			const nextRunning = session.isListedRunning;
 			if (
 				type === "run_started" ||
 				type === "run_settled" ||
 				type === "name_changed" ||
 				type === "interaction_requested" ||
-				type === "interaction_resolved"
+				type === "interaction_resolved" ||
+				nextRunning !== listedRunning
 			) {
 				this.broadcast({ type: "sessions_changed" });
 			}
+			listedRunning = nextRunning;
 		});
 		log.info(`session loaded ${session.sessionId} (${session.snapshot().state.cwd})`);
 		this.broadcast({ type: "sessions_changed" });

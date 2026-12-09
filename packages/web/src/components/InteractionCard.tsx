@@ -4,9 +4,13 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { agentColor, agentColorText } from "@/lib/agent-color";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/stores/app";
 import { useRemoteEnvironmentName } from "@/stores/desktop";
 import { displayFor, rendererFor, type ToolView } from "@/tools";
 import { AskCard } from "./AskCard";
+import { PlanApprovalCard } from "./PlanApprovalCard";
 import { TuiCard } from "./TuiCard";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
@@ -23,6 +27,14 @@ export function InteractionCard({
 	const remoteName = useRemoteEnvironmentName();
 	const { t } = useTranslation();
 	const [text, setText] = useState(interaction.kind === "editor" ? (interaction.prefill ?? "") : "");
+	const subagentRecord = useApp((s) => {
+		const id = interaction.subagent?.id;
+		if (!id) return undefined;
+		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
+		return active?.subagents?.find((r) => r.id === id);
+	});
+	const badgeBg = agentColor(subagentRecord?.agentColor);
+	const sessionCwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
 
 	const secondsLeft = useCountdown(interaction);
 	const frame = (title: string, body: ReactNode, actions: ReactNode) => (
@@ -30,6 +42,18 @@ export function InteractionCard({
 			<div className="mb-2 flex items-center gap-2 text-sm font-medium">
 				<ShieldQuestion className="size-4 text-amber-600 dark:text-amber-400" />
 				<span className="min-w-0 flex-1 whitespace-pre-wrap">{title}</span>
+				{interaction.subagent && (
+					<span
+						className={cn(
+							"shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-normal",
+							!badgeBg && "bg-muted text-muted-foreground",
+						)}
+						style={badgeBg ? { backgroundColor: badgeBg, color: agentColorText(badgeBg) } : undefined}
+						title={t("subagents.fromSubagent", { name: interaction.subagent.handle })}
+					>
+						@{interaction.subagent.handle}
+					</span>
+				)}
 				{secondsLeft !== undefined && (
 					<span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
 						{t("approval.expiresIn", { seconds: secondsLeft })}
@@ -41,7 +65,7 @@ export function InteractionCard({
 		</div>
 	);
 
-	const approvalActions = (toolName: string, rule: PermissionRule | undefined) => (
+	const approvalActions = (toolName: string, rule: PermissionRule | undefined, sessionGrantLabel?: string) => (
 		<>
 			<Button variant="ghost" size="sm" onClick={() => onRespond({ decision: "deny" })}>
 				{t("approval.deny")}
@@ -65,7 +89,7 @@ export function InteractionCard({
 				</Button>
 			)}
 			<Button variant="outline" size="sm" onClick={() => onRespond({ decision: "allow_session" })}>
-				{t("approval.allowSession", { tool: toolName })}
+				{sessionGrantLabel ?? t("approval.allowSession", { tool: toolName })}
 			</Button>
 			<Button size="sm" onClick={() => onRespond({ decision: "allow" })} autoFocus>
 				{t("approval.allow")}
@@ -78,6 +102,8 @@ export function InteractionCard({
 			return <AskCard interaction={interaction} onRespond={onRespond} />;
 		case "tui":
 			return <TuiCard interaction={interaction} />;
+		case "plan_approval":
+			return <PlanApprovalCard interaction={interaction} cwd={sessionCwd} onRespond={onRespond} />;
 		case "tool_approval": {
 			const view: ToolView = {
 				toolCallId: interaction.toolCallId,
@@ -93,15 +119,22 @@ export function InteractionCard({
 			// The path belongs in the question for file changes; other previews show the call themselves.
 			const title = interaction.unsandboxed
 				? t("approval.unsandboxedQuestion", { tool: interaction.toolName })
-				: view.display.kind === "file_change" && summary
-					? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
-					: t("approval.question", { tool: interaction.toolName });
+				: interaction.requestedMode
+					? t("approval.escalatedQuestion", { tool: interaction.toolName, mode: interaction.requestedMode })
+					: view.display.kind === "file_change" && summary
+						? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
+						: t("approval.question", { tool: interaction.toolName });
 			const Preview = renderer.Preview;
 			return frame(
 				title,
 				<>
 					{interaction.unsandboxed && (
 						<p className="mb-2 text-sm text-muted-foreground">{t("approval.unsandboxedDescription")}</p>
+					)}
+					{interaction.justification && (
+						<p className="mb-2 text-sm text-muted-foreground">
+							{t("approval.justification", { reason: interaction.justification })}
+						</p>
 					)}
 					<div className="max-h-80 overflow-auto rounded-md bg-muted p-2">
 						{Preview ? (
@@ -114,7 +147,11 @@ export function InteractionCard({
 					</div>
 				</>,
 				// A saved rule never covers running unsandboxed, so do not offer one.
-				approvalActions(interaction.toolName, interaction.unsandboxed ? undefined : interaction.suggestedRule),
+				approvalActions(
+					interaction.toolName,
+					interaction.unsandboxed ? undefined : interaction.suggestedRule,
+					interaction.sessionGrantLabel,
+				),
 			);
 		}
 		case "network_access": {

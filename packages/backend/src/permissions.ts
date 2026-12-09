@@ -18,7 +18,6 @@ export interface ToolCallCheck {
 export type ToolCallDecision = { allow: true } | { allow: false; reason: string };
 
 export interface PermissionHost {
-	previewNestedCall?(check: ToolCallCheck): Promise<void>;
 	checkToolCall(check: ToolCallCheck): Promise<ToolCallDecision>;
 }
 
@@ -31,11 +30,6 @@ export function createPermissionExtension(host: PermissionHost): InlineExtension
 				input: event.input,
 				signal: ctx.signal,
 			};
-			// Nested calls share the parent approval, except requests to leave the OS sandbox.
-			if (event.parentToolCallId && !isUnsandboxedBash(check)) {
-				await host.previewNestedCall?.(check);
-				return;
-			}
 			const decision = await host.checkToolCall(check);
 			if (decision.allow) return undefined;
 			return { block: true, reason: decision.reason };
@@ -44,9 +38,14 @@ export function createPermissionExtension(host: PermissionHost): InlineExtension
 	return { name: "argon-permissions", factory, hidden: true };
 }
 
-export function isUnsandboxedBash(check: Pick<ToolCallCheck, "toolName" | "input">): boolean {
+export function isEscalatedBash(check: Pick<ToolCallCheck, "toolName" | "input">): boolean {
+	if (check.toolName !== "bash") return false;
+	const input = check.input as { sandboxPermissions?: unknown; dangerouslyDisableSandbox?: unknown } | undefined;
 	return (
-		check.toolName === "bash" &&
-		(check.input as { dangerouslyDisableSandbox?: unknown } | undefined)?.dangerouslyDisableSandbox === true
+		input?.sandboxPermissions === "workspace-write" ||
+		input?.sandboxPermissions === "full-access" ||
+		input?.dangerouslyDisableSandbox === true
 	);
 }
+
+export const isUnsandboxedBash = isEscalatedBash;

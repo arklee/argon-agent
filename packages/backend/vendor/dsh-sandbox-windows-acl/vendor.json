@@ -1,0 +1,18 @@
+{
+	"source": "github:deepseek-ai/deepseek-harness",
+	"ref": "main",
+	"version": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+	"license": "LICENSE",
+	"files": {
+		"src/acl.ts": "packages/sandbox/sandbox-windows-acl/src/acl.ts",
+		"src/ffi.ts": "packages/sandbox/sandbox-windows-acl/src/ffi.ts",
+		"src/grant.ts": "packages/sandbox/sandbox-windows-acl/src/grant.ts",
+		"src/index.ts": "packages/sandbox/sandbox-windows-acl/src/index.ts",
+		"src/path-boundary.ts": "packages/sandbox/sandbox-windows-acl/src/path-boundary.ts",
+		"src/spawn.ts": "packages/sandbox/sandbox-windows-acl/src/spawn.ts",
+		"src/token.ts": "packages/sandbox/sandbox-windows-acl/src/token.ts",
+		"src/win32-abi.ts": "packages/sandbox/sandbox-windows-acl/src/win32-abi.ts",
+		"src/workspace-sid.ts": "packages/sandbox/sandbox-windows-acl/src/workspace-sid.ts"
+	},
+	"notes": "Vendored Windows ACL restricted-token sandbox (D18). Omitted acl-skill.ts and runner.ts; redirected @deepseek-ai/dsh-win32-process and @deepseek-ai/dsh-lazy-require imports to ../dsh-win32-process."
+}

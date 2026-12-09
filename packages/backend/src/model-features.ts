@@ -27,13 +27,20 @@ export const MODEL_FEATURES: readonly ModelFeatureInfo[] = [
 	},
 	...(
 		[
-			["subagents", "Subagents", "subagent"],
+			["subagents", "Subagents", "Agent"],
 			["todo", "Task tracking", "update_plan"],
-			["plan-mode", "Plan mode", "propose_plan"],
 			["ask", "Ask the user", "ask"],
 			["browser", "Browser", "browser"],
 		] as const
-	).map(([id, label, tool]): ModelFeatureInfo => ({ id, label, category: "core", kind: "capability", tools: [tool] })),
+	).map(
+		([id, label, tool]): ModelFeatureInfo => ({
+			id,
+			label,
+			category: "core",
+			kind: "capability",
+			tools: id === "subagents" ? [tool, "get_subagent_result", "steer_subagent", "stop_subagent"] : [tool],
+		}),
+	),
 ];
 export const EDIT_TOOLS = ["edit", "write", "apply_patch"] as const;
 export function toolFeature(name: string): string | undefined {

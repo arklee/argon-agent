@@ -81,7 +81,7 @@ export function createAuthoringSkillExtensions(getSubagentSettings: () => Subage
 							.getAllTools()
 							.some(
 								(tool) =>
-									tool.name === "subagent" &&
+									tool.name === "Agent" &&
 									tool.sourceInfo.source === "builtin" &&
 									tool.sourceInfo.path === "builtin:subagent",
 							))

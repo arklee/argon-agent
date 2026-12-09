@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
 	AgentModeInfo,
@@ -31,6 +31,7 @@ import {
 	type McpAction,
 	type McpExposure,
 	type ModelRef,
+	normalizePermissionMode,
 	type PermissionMode,
 	type SessionDiagnostic,
 	type SessionEvent,
@@ -62,10 +63,9 @@ import {
 	SettingsManager,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { patchedPaths, patchFileDiffs, planPatch } from "./apply-patch.ts";
+import { patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
 import { generateTitle, titleModel } from "./auto-title.ts";
-import { isReadOnlyBrowserCall } from "./browser/index.ts";
 import {
 	createBuiltinExtensions,
 	createPreApprovalExtensions,
@@ -78,7 +78,7 @@ import { displayHints, ExtensionRenderer } from "./extension-render.ts";
 import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
-import { InteractionBroker } from "./interactions.ts";
+import { attributedBroker, InteractionBroker } from "./interactions.ts";
 import { createLogger } from "./log.ts";
 
 const log = createLogger("session");
@@ -90,34 +90,26 @@ import { activeToolNames } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
-import {
-	createPermissionExtension,
-	isUnsandboxedBash,
-	READ_ONLY_TOOLS,
-	type ToolCallCheck,
-	type ToolCallDecision,
-} from "./permissions.ts";
-import { buildImplementationPrompt, createPlanModeExtension } from "./plan-mode.ts";
+import { createPermissionExtension, type ToolCallCheck, type ToolCallDecision } from "./permissions.ts";
+import { createPlanModeExtension, PLAN_MODE_AVAILABLE_ENTRY, PLAN_MODE_ENTRY, planInstructions } from "./plan-mode.ts";
 import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
-import { effectiveMode, SandboxPolicy } from "./sandbox-policy.ts";
+import { effectiveMode } from "./sandbox-policy.ts";
 import { projectSessionTree } from "./session-tree.ts";
-import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
-import { discoverAgents, effectiveSubagentSettings } from "./subagent/agents.ts";
-import type { CreateSubagentExtensionDeps } from "./subagent/extension.ts";
-import { finalizeSubagentResult } from "./subagent/extension.ts";
-import {
-	type ChildSessionHandle,
-	createSubagentExtension,
-	type SpawnChildSessionOptions,
-	subagentBoundaryViolation,
-} from "./subagent/index.ts";
-import { resolveMentionTarget } from "./subagent/mention.ts";
-import { runSubagent, type SingleSubagentResult } from "./subagent/runner.ts";
-import { describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
+import type { ArgonSettingsStore } from "./settings.ts";
+import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled } from "./subagent/agents.ts";
+import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
+import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
+import { foldSubagentEntries, SubagentManager } from "./subagent/manager.ts";
+import { subagentPermissionMode } from "./subagent/policy.ts";
+import { isSubagentSessionPath } from "./subagent/runner.ts";
+import type { CreateSubagentExtensionDeps } from "./subagent/tools.ts";
+import { createAsyncSubagentExtension } from "./subagent/tools.ts";
+import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
+import { type EscalationMode, evaluateToolCall, mergeEscalationMode } from "./tool-policy.ts";
 import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
 import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
@@ -127,13 +119,12 @@ import {
 	type MessageTiming,
 	messageToItem,
 	projectHistory,
-	type SubagentMentionDetails,
-	subagentMentionItems,
 	toolResultOutput,
 	toUsage,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
+import type { VmCodemodeControls, VmCodemodeHooks } from "./vm-codemode/index.ts";
 import { webSearchAvailability } from "./web-search/index.ts";
 import { createWriteDiffExtension } from "./write-diff.ts";
 
@@ -166,6 +157,16 @@ const UNDELIVERED_NOTIFICATION_TTL_MS = 60_000;
 const IDEMPOTENCY_CACHE_SIZE = 200;
 const MAX_PENDING_WRITE_DIFFS = 100;
 const MAX_DIAGNOSTICS = 100;
+
+/**
+ * Argon has one default model and thinking level, the global ones (decisions D49): pi would let a project's
+ * settings file override them, which made a choice saved from the picker look ignored in that project.
+ */
+export function globalModelDefaults(settings: SettingsManager): void {
+	settings.getDefaultProvider = () => settings.getGlobalSettings().defaultProvider;
+	settings.getDefaultModel = () => settings.getGlobalSettings().defaultModel;
+	settings.getDefaultThinkingLevel = () => settings.getGlobalSettings().defaultThinkingLevel;
+}
 
 function extractImages(content: unknown): ImageData[] {
 	if (!Array.isArray(content)) return [];
@@ -216,6 +217,10 @@ export interface ExtensionSessionHost {
 		options: SpawnChildSessionOptions & {
 			parentBroker: InteractionBroker;
 			parentAllowedDomains: Set<string>;
+			getParentPermissionMode?: () => PermissionMode;
+			getParentPromptPermissionMode?: () => PermissionMode;
+			getParentPlanMode?: () => { active: boolean; planPath: string } | undefined;
+			parentPlanAvailable?: boolean;
 		},
 	): Promise<ChildSessionHandle>;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
@@ -225,6 +230,10 @@ export interface ExtensionSessionHost {
 export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
 	parentBroker: InteractionBroker;
 	parentAllowedDomains: Set<string>;
+	getParentPermissionMode?: () => PermissionMode;
+	getParentPromptPermissionMode?: () => PermissionMode;
+	getParentPlanMode?: () => { active: boolean; planPath: string } | undefined;
+	parentPlanAvailable?: boolean;
 };
 
 /** What a new session should be created from (see ManagedSession.load). */
@@ -263,9 +272,11 @@ export class ManagedSession {
 	readonly createdAt: number;
 	private tuiHost?: TuiHost;
 	private readonly broker: InteractionBroker;
+	private readonly childInteractions = new Map<string, string>();
 	private readonly promptResults = new Map<string, Promise<PromptDisposition>>();
-	private unsandboxedBashAllowed = false;
+	private sessionEscalationMode: EscalationMode | undefined;
 	private readonly networkAllowedDomains = new Set<string>();
+	private readonly sessionWritableRoots = new Set<string>();
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
 	/** A newer global config waiting for the turn to finish; `appliedConfig` stays what this turn runs with. */
@@ -298,13 +309,33 @@ export class ManagedSession {
 	private readonly trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust };
 	private readonly subagentConfig?: SubagentRuntimeOptions;
 	private readonly readOnly: boolean;
+	private planSender?: (text: string) => void;
 	private subagentDeps?: CreateSubagentExtensionDeps;
-	private mentionController?: AbortController;
-	private mentionWork?: Promise<void>;
-	private readonly mentionQueue: Array<{ text: string; start: () => void }> = [];
+	subagentManager?: SubagentManager;
+	private readonly subagentSteerIds = new Map<string, Promise<import("@argon/shared").SubagentSteerDisposition>>();
+	steerManagedSubagent(target: string, text: string, id: string) {
+		const existing = this.subagentSteerIds.get(id);
+		if (existing) return existing;
+		const result = this.requireSubagentManager().steer(target, text);
+		this.subagentSteerIds.set(id, result);
+		void result.catch(() => this.subagentSteerIds.delete(id));
+		if (this.subagentSteerIds.size > 256) this.subagentSteerIds.delete(this.subagentSteerIds.keys().next().value!);
+		return result;
+	}
+	requireSubagentManager(): SubagentManager {
+		if (!this.subagentManager) throw new Error("Subagents unavailable");
+		return this.subagentManager;
+	}
+	private readonly mentionResults = new Map<
+		string,
+		Promise<{ disposition: "started" | import("@argon/shared").SubagentSteerDisposition; subagentId: string }>
+	>();
 	private readonly extensionIds: Map<string, string>;
 	private readonly traceStore: SessionTraceStore;
 	private pendingTrace: RawTraceCapture | undefined;
+	private lastRequestContext?: unknown[];
+	private activeRunFirstUserTimestamp?: number;
+	private abortVmActive?: (reason?: string) => void;
 
 	private constructor(
 		private readonly runtime: AgentSessionRuntime,
@@ -340,11 +371,25 @@ export class ManagedSession {
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
 		this.createdAt = Number.isNaN(created) ? Date.now() : created;
-		for (const entry of session.sessionManager.getEntries()) {
+		const allEntries = session.sessionManager.getEntries();
+		const forkMarkerIndex = options.subagent
+			? allEntries.findLastIndex((entry) => entry.type === "custom" && entry.customType === "argon.subagent_fork")
+			: -1;
+		const allowEntries = forkMarkerIndex >= 0 ? allEntries.slice(forkMarkerIndex + 1) : allEntries;
+		for (const entry of allowEntries) {
 			if (entry.type !== "custom" || entry.customType !== SESSION_ALLOW_ENTRY) continue;
-			const data = entry.data as { tool?: unknown; unsandboxed?: unknown } | undefined;
-			if (data?.tool === "bash" && data.unsandboxed === true) this.unsandboxedBashAllowed = true;
-			else if (typeof data?.tool === "string") this.sessionAllowedTools.add(data.tool);
+			const data = entry.data as
+				| { tool?: unknown; unsandboxed?: unknown; writableDir?: unknown; escalationMode?: unknown }
+				| undefined;
+			if (typeof data?.writableDir === "string") {
+				this.sessionWritableRoots.add(data.writableDir);
+			} else if (data?.escalationMode === "workspace-write" || data?.escalationMode === "full-access") {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, data.escalationMode);
+			} else if (data?.tool === "bash" && data.unsandboxed === true) {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, "full-access");
+			} else if (typeof data?.tool === "string") {
+				this.sessionAllowedTools.add(data.tool);
+			}
 		}
 		this.state = createEmptySessionState({
 			sessionId: session.sessionId,
@@ -356,6 +401,7 @@ export class ManagedSession {
 			this.state.parentSessionId = options.subagent.parentSessionId;
 			this.state.subagent = {
 				agent: options.subagent.agent.name,
+				...options.subagent.identity,
 				task: options.subagent.task,
 				...(options.subagent.batchIndex === undefined ? {} : { batchIndex: options.subagent.batchIndex }),
 			};
@@ -366,8 +412,20 @@ export class ManagedSession {
 		this.state.mcp = mcp.status;
 		this.broker = new InteractionBroker({
 			onUpdated: (interaction) => this.emit({ type: "interaction_updated", interaction }),
-			onRequested: (interaction) => this.emit({ type: "interaction_requested", interaction }),
-			onResolved: (interactionId) => this.emit({ type: "interaction_resolved", interactionId }),
+			onRequested: (interaction) => {
+				if (interaction.subagent) {
+					this.childInteractions.set(interaction.id, interaction.subagent.id);
+					this.subagentManager?.setWaiting(interaction.subagent.id, true);
+				}
+				this.emit({ type: "interaction_requested", interaction });
+			},
+			onResolved: (interactionId) => {
+				const subagentId = this.childInteractions.get(interactionId);
+				this.childInteractions.delete(interactionId);
+				if (subagentId && ![...this.childInteractions.values()].includes(subagentId))
+					this.subagentManager?.setWaiting(subagentId, false);
+				this.emit({ type: "interaction_resolved", interactionId });
+			},
 		});
 	}
 
@@ -378,9 +436,6 @@ export class ManagedSession {
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
 		const permissionExtension = createPermissionExtension({
-			previewNestedCall: async (check) => {
-				await self?.previewNestedCall(check);
-			},
 			checkToolCall: (check) =>
 				self ? self.checkToolCall(check) : Promise.resolve({ allow: false, reason: "Session not ready" }),
 		});
@@ -411,9 +466,55 @@ export class ManagedSession {
 			else trustErrors.push(message);
 		};
 
+		let vmControls: VmCodemodeControls | undefined;
+		let vmUnsubscribe: (() => void) | undefined;
+		const bindVmControls = () => {
+			vmUnsubscribe?.();
+			vmUnsubscribe = undefined;
+			if (!vmControls) return;
+			const waitingBroker = target.kind === "subagent" ? target.config.parentBroker : self?.broker;
+			if (!waitingBroker) return;
+			const filter =
+				target.kind === "subagent"
+					? target.config.identity
+						? (interaction: Interaction) => interaction.subagent?.id === target.config.identity!.id
+						: () => true
+					: (interaction: Interaction) => !interaction.subagent;
+			vmControls.setTimersPaused(waitingBroker.isWaiting(filter));
+			vmUnsubscribe = waitingBroker.subscribeWaiting(filter, (waiting) => vmControls?.setTimersPaused(waiting));
+			if (self) self.abortVmActive = (reason) => vmControls?.abortActive(reason);
+		};
+		const vmCodemodeHooks: VmCodemodeHooks = {
+			onEngineReady(controls) {
+				vmControls = controls;
+				bindVmControls();
+				return () => {
+					vmUnsubscribe?.();
+					vmUnsubscribe = undefined;
+					if (vmControls === controls) vmControls = undefined;
+					if (self) self.abortVmActive = undefined;
+				};
+			},
+		};
+
 		let subagentDeps: CreateSubagentExtensionDeps | undefined;
-		const subagentConfig = target.kind === "subagent" ? target.config : undefined;
+		const subagentConfig =
+			target.kind === "subagent"
+				? {
+						...target.config,
+						parentBroker: target.config.identity
+							? attributedBroker(target.config.parentBroker, target.config.identity)
+							: target.config.parentBroker,
+					}
+				: undefined;
 		const isReadOnlyTarget = Boolean(subagentConfig || (target.kind === "open" && target.readOnly));
+		const fork = subagentConfig?.fork;
+		let restoreForkPrefix = Boolean(fork && subagentConfig && !subagentConfig.resumeSessionPath);
+		const forkUserPrompt =
+			fork && subagentConfig && !subagentConfig.resumeSessionPath
+				? forkPrompt(subagentConfig.agent, subagentConfig.policy, subagentConfig.task)
+				: undefined;
+		let pendingForkPrompt = forkUserPrompt;
 
 		const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 			cwd,
@@ -424,6 +525,7 @@ export class ManagedSession {
 			const settingsManager = SettingsManager.create(cwd, agentDir, {
 				projectTrusted: subagentConfig ? subagentConfig.projectTrusted : false,
 			});
+			globalModelDefaults(settingsManager);
 			await configureSessionPackageManager(
 				settingsManager,
 				agentDir,
@@ -449,49 +551,53 @@ export class ManagedSession {
 				return projectTrust.trusted;
 			};
 
-			const subagentExtensionFilter = subagentConfig
-				? (resource: { path: string; enabled: boolean }) => {
-						const lower = resource.path.toLowerCase();
-						if (lower === "builtin:ask" || lower === "builtin:todo" || lower === "builtin:plan-mode") {
-							return false;
+			const subagentExtensionFilter =
+				subagentConfig && !fork
+					? (resource: { path: string; enabled: boolean }) => {
+							const lower = resource.path.toLowerCase();
+							if (lower === "builtin:ask" || lower === "builtin:todo") {
+								return false;
+							}
+							if (subagentConfig.enableExtensions === false) return false;
+							if (Array.isArray(subagentConfig.enableExtensions)) {
+								const allow = subagentConfig.enableExtensions.map((s) => s.toLowerCase());
+								const matched = allow.some(
+									(name) =>
+										lower === `builtin:${name}` ||
+										lower.endsWith(`/${name}.ts`) ||
+										lower.endsWith(`/${name}.js`) ||
+										lower.includes(`/${name}/`),
+								);
+								if (!matched) return false;
+							}
+							return deps.extensionConfig
+								? deps.extensionConfig.filter(resource as never)
+								: defaultEnabled(extensionId(resource as never), resource.enabled);
 						}
-						if (subagentConfig.enableExtensions === false) return false;
-						if (Array.isArray(subagentConfig.enableExtensions)) {
-							const allow = subagentConfig.enableExtensions.map((s) => s.toLowerCase());
-							const matched = allow.some(
-								(name) =>
-									lower === `builtin:${name}` ||
-									lower.endsWith(`/${name}.ts`) ||
-									lower.endsWith(`/${name}.js`) ||
-									lower.includes(`/${name}/`),
-							);
-							if (!matched) return false;
-						}
-						return deps.extensionConfig
-							? deps.extensionConfig.filter(resource as never)
-							: defaultEnabled(extensionId(resource as never), resource.enabled);
-					}
-				: deps.extensionConfig?.filter;
+					: deps.extensionConfig?.filter;
 
-			const builtinFactories = subagentConfig
-				? createBuiltinExtensions(
-						deps.settings,
-						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
-						sessionMcpOptions(agentDir, sessionManager, deps.settings),
-						(id) => self?.featureState[id] ?? false,
-						() => (self?.appliedConfig ?? initialConfig).mode,
-					).filter((ext) => {
-						if (ext.name === "todo") return false;
-						if (ext.name === "mcp") return subagentConfig.enableMcp;
-						return true;
-					})
-				: createBuiltinExtensions(
-						deps.settings,
-						() => (self?.appliedConfig ?? initialConfig).codemodeMode,
-						sessionMcpOptions(agentDir, sessionManager, deps.settings),
-						(id) => self?.featureState[id] ?? false,
-						() => (self?.appliedConfig ?? initialConfig).mode,
-					);
+			const builtinFactories =
+				subagentConfig && !fork
+					? createBuiltinExtensions(
+							deps.settings,
+							() => (self?.appliedConfig ?? initialConfig).codemodeMode,
+							sessionMcpOptions(agentDir, sessionManager, deps.settings),
+							(id) => self?.featureState[id] ?? false,
+							() => (self?.appliedConfig ?? initialConfig).mode,
+							vmCodemodeHooks,
+						).filter((ext) => {
+							if (ext.name === "todo") return false;
+							if (ext.name === "mcp") return subagentConfig.enableMcp;
+							return true;
+						})
+					: createBuiltinExtensions(
+							deps.settings,
+							() => (self?.appliedConfig ?? initialConfig).codemodeMode,
+							sessionMcpOptions(agentDir, sessionManager, deps.settings, fork?.mcpState),
+							(id) => self?.featureState[id] ?? false,
+							() => (self?.appliedConfig ?? initialConfig).mode,
+							vmCodemodeHooks,
+						);
 
 			subagentDeps = deps.sessionHost?.spawnSubagent
 				? {
@@ -499,7 +605,7 @@ export class ManagedSession {
 						argonHome: deps.settings.argonHome,
 						modelRuntime: deps.modelRuntime,
 						getSubagentSettings: () => deps.settings.get().subagents ?? {},
-						getParentPermissionMode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
+						getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
 						getParentSessionId: () => self?.state.sessionId ?? "",
 						spawnChildSession: (opts) => {
 							if (!self || !deps.sessionHost?.spawnSubagent) throw new Error("Subagent host unavailable");
@@ -507,9 +613,83 @@ export class ManagedSession {
 								...opts,
 								parentBroker: subagentConfig?.parentBroker ?? self.broker,
 								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
+								getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
+								getParentPromptPermissionMode: () =>
+									self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
+								getParentPlanMode: () => self?.currentPlanMode(),
+								parentPlanAvailable: Boolean(self?.state.planMode),
 							});
 						},
 						releaseChildSession: (childId) => deps.sessionHost?.releaseSubagent?.(childId),
+						captureFork: (input) => {
+							if (!self) throw new Error("Parent session unavailable");
+							const session = self.session;
+							const options = session as unknown as {
+								_runSystemPromptOptions?: unknown;
+								_baseSystemPromptOptions?: unknown;
+							};
+							const promptOptions = options._runSystemPromptOptions ?? options._baseSystemPromptOptions;
+							if (!promptOptions) throw new Error("Cannot capture parent prompt configuration");
+							const mcpEntry = session.sessionManager
+								.getEntries()
+								.findLast((entry) => entry.type === "custom" && entry.customType === "argon.mcp_servers");
+							const mcpData =
+								mcpEntry?.type === "custom"
+									? (mcpEntry.data as { servers?: Record<string, boolean> } | undefined)
+									: undefined;
+							const request = input.toolCallId && self.isRunning ? self.lastRequestContext : undefined;
+							const runStartTimestamp = self.activeRunFirstUserTimestamp;
+							const firstUser =
+								runStartTimestamp === undefined
+									? -1
+									: (request?.findIndex(
+											(message) =>
+												(message as { role?: string; timestamp?: number })?.role === "user" &&
+												(message as { timestamp?: number }).timestamp === runStartTimestamp,
+										) ?? -1);
+							const lastUser =
+								firstUser >= 0
+									? firstUser
+									: (request?.findLastIndex((message) => (message as { role?: string })?.role === "user") ?? -1);
+							return {
+								...(lastUser >= 0 ? { providerPrefix: structuredClone(request!.slice(0, lastUser)) } : {}),
+								...(session.agent.sessionId ? { cacheSessionId: session.agent.sessionId } : {}),
+								entries: completedForkBranch(
+									input.parentBranch,
+									input.toolCallId,
+									self.isRunning,
+									self.activeRunFirstUserTimestamp,
+								),
+								promptOptions: structuredClone(promptOptions),
+								activeTools: session.getActiveToolNames(),
+								toolSchemas: JSON.parse(
+									JSON.stringify(
+										session.agent.state.tools.map((tool) => ({ name: tool.name, parameters: tool.parameters })),
+									),
+								) as Array<{ name: string; parameters: unknown }>,
+								thinkingLevel: session.thinkingLevel as ThinkingLevel,
+								config: structuredClone(self.appliedConfig),
+								...(mcpData?.servers ? { mcpServers: structuredClone(mcpData.servers) } : {}),
+								...(self.mcp.status
+									? {
+											mcpState: Object.fromEntries(
+												self.mcp.status.servers.map((server) => [
+													server.name,
+													{ enabled: server.enabled, exposure: server.exposure },
+												]),
+											),
+										}
+									: {}),
+								...((input.parentModel ?? session.model)
+									? {
+											modelRef: {
+												provider: (input.parentModel ?? session.model)!.provider,
+												id: (input.parentModel ?? session.model)!.id,
+											},
+										}
+									: {}),
+							};
+						},
 						confirmProjectAgents: async (names, signal) => {
 							if (!self) return false;
 							const response = await (subagentConfig?.parentBroker ?? self.broker).request(
@@ -524,7 +704,13 @@ export class ManagedSession {
 						},
 					}
 				: undefined;
-			const parentSubagentExtension = subagentDeps ? createSubagentExtension(subagentDeps) : undefined;
+			const parentSubagentExtension =
+				subagentDeps && (!isReadOnlyTarget || fork)
+					? createAsyncSubagentExtension(subagentDeps, () => {
+							if (!self) throw new Error("Session unavailable");
+							return self.requireSubagentManager();
+						})
+					: undefined;
 
 			const services = await createAgentSessionServices({
 				cwd,
@@ -536,9 +722,9 @@ export class ManagedSession {
 				},
 				// The permission gate goes first so its tool_call handler runs before any other extension's.
 				resourceLoaderOptions: {
-					...(subagentConfig && subagentConfig.enableExtensions === false ? { noExtensions: true } : {}),
-					...(subagentConfig && subagentConfig.enableSkills === false ? { noSkills: true } : {}),
-					...(subagentConfig && Array.isArray(subagentConfig.enableSkills)
+					...(subagentConfig && !fork && subagentConfig.enableExtensions === false ? { noExtensions: true } : {}),
+					...(subagentConfig && !fork && subagentConfig.enableSkills === false ? { noSkills: true } : {}),
+					...(subagentConfig && !fork && Array.isArray(subagentConfig.enableSkills)
 						? {
 								skillsOverride: (base) => {
 									const allow = new Set((subagentConfig.enableSkills as string[]).map((s) => s.toLowerCase()));
@@ -549,7 +735,7 @@ export class ManagedSession {
 								},
 							}
 						: {}),
-					...(subagentConfig
+					...(subagentConfig && !fork
 						? {
 								noPromptTemplates: true,
 								appendSystemPromptOverride: (base) => [...subagentConfig.systemPromptAppendices, ...base],
@@ -557,6 +743,7 @@ export class ManagedSession {
 						: {}),
 					extensionFilter: (resource) => {
 						extensionIds.set(resource.path, extensionId(resource));
+						if (resource.path === "builtin:argon-plan-mode") return true;
 						return subagentExtensionFilter?.(resource) ?? defaultEnabled(extensionId(resource), resource.enabled);
 					},
 					extensionFactories: [
@@ -565,50 +752,54 @@ export class ManagedSession {
 						...createPreApprovalExtensions(),
 						permissionExtension,
 						createPresetExtension({
-							isEnabled: () => !subagentConfig && deps.settings.get().presetsEnabled !== false,
+							isEnabled: () => (!subagentConfig || Boolean(fork)) && deps.settings.get().presetsEnabled !== false,
 							getPreset: () => self?.appliedConfig ?? initialConfig,
 							modes: modeRegistry,
 						}),
-						...(!subagentConfig
+						...(!subagentConfig || fork
 							? [
 									createFileLinkPromptExtension(),
 									createAskExtension(() => {
 										if (!self) throw new Error("Session not ready");
-										return self.broker;
+										return self.subagentConfig?.parentBroker ?? self.broker;
 									}),
+								]
+							: []),
+						...(planAvailable || (fork && subagentConfig?.parentPlanAvailable)
+							? [
 									createPlanModeExtension(() => {
 										if (!self) throw new Error("Session not ready");
 										const current = self;
 										return {
-											async promptCurrent(text: string) {
-												await current.prompt({
-													clientMessageId: randomUUID(),
-													text,
-													streamingBehavior: "followUp",
-												});
+											state: () => current.state.planMode,
+											isStreaming: () => current.session.isStreaming,
+											setActive: (active) => current.setPlanMode(active),
+											sync: (inject) => current.syncPlanMode(inject),
+											installSender: (sender) => {
+												current.planSender = sender;
 											},
-											async startFreshWithPlan(plan, note) {
+											approve: (toolCallId, plan, planPath, title, signal) =>
+												current.broker.request(
+													{ kind: "plan_approval", toolCallId, plan, planPath, ...(title ? { title } : {}) },
+													{ signal, fallback: { cancelled: true } },
+												),
+											startFresh: async (plan, planPath, title) => {
 												const host = current.requireHost();
 												const target = await host.createSession(current.state.cwd, {
 													parentSession: current.sessionPath,
 												});
 												const snap = current.state;
-												if (snap.model) {
-													await target.setModel(snap.model, deps.modelRuntime).catch(() => {});
-												}
-												if (snap.thinkingLevel) {
-													target.setThinkingLevel(snap.thinkingLevel);
-												}
+												if (snap.model) await target.setModel(snap.model, deps.modelRuntime).catch(() => {});
+												if (snap.thinkingLevel) target.setThinkingLevel(snap.thinkingLevel);
 												target.setPermissionMode(snap.permissionMode);
 												host.announce(current, target);
 												await target.prompt({
 													clientMessageId: randomUUID(),
-													text: buildImplementationPrompt(plan, note),
+													text: `Implement the approved plan${title ? `: ${title}` : ""}.\nPlan file: ${planPath}\n\n${plan}`,
 												});
-												return { sessionId: target.snapshot().state.sessionId };
 											},
 										};
-									}),
+									}, Boolean(fork)),
 								]
 							: []),
 						...(parentSubagentExtension ? [parentSubagentExtension] : []),
@@ -617,7 +808,8 @@ export class ManagedSession {
 							settings: deps.settings,
 							shellPath: settingsManager.getShellPath(),
 							commandPrefix: settingsManager.getShellCommandPrefix(),
-							mode: () => self?.state.permissionMode ?? deps.settings.permissionModeFor(cwd),
+							mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
+							promptMode: () => self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
 							session: () => {
 								if (!self) throw new Error("Session not ready");
 								return {
@@ -625,15 +817,65 @@ export class ManagedSession {
 									cwd: self.state.cwd,
 									broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
 									allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
-									extraWritableRoots: subagentConfig?.extraWritableRoots,
+									extraWritableRoots: [
+										...(subagentConfig?.extraWritableRoots ?? []),
+										...(self ? self.sessionWritableRoots : []),
+									],
 								};
 							},
 						}),
 						writeDiffExtension,
 						nestedDiffExtension,
+						...(fork
+							? [
+									{
+										name: "argon-fork-prompt",
+										hidden: true,
+										factory(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) {
+											pi.on("input", () => {
+												if (pendingForkPrompt === undefined) return;
+												const text = pendingForkPrompt;
+												pendingForkPrompt = undefined;
+												return { action: "transform", text };
+											});
+											pi.on("context_with_system", (event) => {
+												if (!restoreForkPrefix || forkUserPrompt === undefined) return;
+												restoreForkPrefix = false;
+												const lastUser = event.messages.findLastIndex((message) => message.role === "user");
+												const original = self?.session.agent.state.messages.findLast(
+													(message) =>
+														message.role === "user" && contentToText(message.content).text === forkUserPrompt,
+												);
+												const user = original ?? {
+													role: "user" as const,
+													content: [{ type: "text" as const, text: forkUserPrompt }],
+													timestamp: Date.now(),
+												};
+												const prefix = fork.providerPrefix ?? event.messages.slice(0, Math.max(0, lastUser));
+												const hidden = (fork.promptOptions as { hiddenTools?: string[] }).hiddenTools ?? [];
+												if (self)
+													(self.session as unknown as { _hiddenDeclarations: Set<string> })._hiddenDeclarations =
+														new Set(hidden);
+												return {
+													messages: [
+														...(structuredClone(prefix) as typeof event.messages),
+														user,
+														...(lastUser < 0 ? [] : event.messages.slice(lastUser + 1)),
+													],
+												};
+											});
+											pi.on("before_agent_start", (event) => {
+												const target = event.systemPromptOptions as unknown as Record<string, unknown>;
+												for (const key of Object.keys(target)) delete target[key];
+												Object.assign(target, structuredClone(fork.promptOptions));
+											});
+										},
+									},
+								]
+							: []),
 						traceCaptureExtension,
 						...builtinFactories,
-						...(!subagentConfig || subagentConfig.enableMcp ? [mcp.extension] : []),
+						...(!subagentConfig || fork || subagentConfig.enableMcp ? [mcp.extension] : []),
 					],
 				},
 			});
@@ -674,15 +916,50 @@ export class ManagedSession {
 						? SessionManager.open(target.config.resumeSessionPath, target.config.sessionDir)
 						: SessionManager.create(target.config.cwd, target.config.sessionDir)
 					: SessionManager.open(target.sessionPath, dirname(target.sessionPath));
+		if (target.kind === "new")
+			sessionManager.appendCustomEntry(PLAN_MODE_AVAILABLE_ENTRY, {
+				available: deps.settings.get().planMode?.enabled ?? true,
+			});
+		const availabilityEntry = sessionManager
+			.getEntries()
+			.findLast((entry) => entry.type === "custom" && entry.customType === PLAN_MODE_AVAILABLE_ENTRY);
+		const recordedAvailability =
+			availabilityEntry?.type === "custom"
+				? (availabilityEntry.data as { available?: unknown } | undefined)?.available
+				: undefined;
+		const planAvailable =
+			target.kind !== "subagent" &&
+			!(target.kind === "open" && isSubagentSessionPath(target.sessionPath, deps.agentDir)) &&
+			(typeof recordedAvailability === "boolean"
+				? recordedAvailability
+				: (deps.settings.get().planMode?.enabled ?? true));
+		if (fork && target.kind === "subagent" && !target.config.resumeSessionPath && fork.entries.length) {
+			const path = sessionManager.getSessionFile();
+			const header = sessionManager.getHeader();
+			if (!path || !header) throw new Error("Cannot create forked session");
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, `${[header, ...fork.entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`, {
+				flag: "wx",
+				mode: 0o600,
+			});
+			sessionManager.setSessionFile(path);
+		}
+		if (fork && target.kind === "subagent" && !target.config.resumeSessionPath) {
+			if (fork.mcpServers) sessionManager.appendCustomEntry("argon.mcp_servers", { servers: fork.mcpServers });
+			const { entries: _entries, providerPrefix: _providerPrefix, ...snapshot } = fork;
+			sessionManager.appendCustomEntry("argon.subagent_fork", snapshot);
+		}
 		if (target.kind === "new" && target.setup) await target.setup(sessionManager);
 		const runtime = await createAgentSessionRuntime(createRuntime, {
 			cwd: sessionManager.getCwd(),
 			agentDir: deps.agentDir,
 			sessionManager,
 		});
-		const initialConfig = deps.agentConfigStore
-			? deps.agentConfigStore.get(modeRegistry.list())
-			: resolveAgentConfig(defaultAgentConfig(), modeRegistry.list());
+		const initialConfig = fork
+			? (fork.config as ResolvedAgentConfig)
+			: deps.agentConfigStore
+				? deps.agentConfigStore.get(modeRegistry.list())
+				: resolveAgentConfig(defaultAgentConfig(), modeRegistry.list());
 		const managed = new ManagedSession(
 			runtime,
 			mcp,
@@ -708,13 +985,72 @@ export class ManagedSession {
 				tracesDir: deps.tracesDir,
 			},
 		);
+		if (planAvailable)
+			managed.state.planMode = {
+				active: false,
+				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
+			};
 		self = managed;
+		bindVmControls();
 		managed.subagentDeps = subagentDeps;
+		if (!isReadOnlyTarget) managed.state.subagents = [];
+		if (subagentDeps && !isReadOnlyTarget) {
+			const restoreDeps = subagentDeps;
+			managed.subagentManager = new SubagentManager(
+				subagentDeps,
+				{
+					isRunning: () => managed.isRunning,
+					lastRunOutcome: () => (managed.lastRunOutcome === "error" ? "error" : managed.lastRunOutcome),
+					clearHeldNotices: () => managed.clearPendingHeldNotices(),
+					sendNotice: (content, details, opts) => {
+						void managed.session
+							.sendCustomMessage({ customType: "argon.subagent_notice", content, display: true, details }, opts)
+							.catch((error) => log.error("Could not send subagent notice", error));
+					},
+				},
+				(record) => managed.emit({ type: "subagent_changed", subagent: record }),
+				(record, result) => managed.persistSubagent(record, result),
+				async (record) => {
+					const settings = effectiveSubagentSettings(restoreDeps.getSubagentSettings());
+					const projectTrusted = managed.appliedProjectTrust === true;
+					const agents = await discoverAgents(managed.state.cwd, {
+						agentDir: restoreDeps.agentDir,
+						projectTrusted,
+						customize: settings.customize,
+					});
+					const agent = findAgent(agents, record.agent, settings.disabled);
+					if (agent.enabled === false || isAgentDisabled(agent.name, settings.disabled))
+						throw new Error(`Subagent "${agent.name}" is disabled`);
+					if (agent.source === "project" && !(await restoreDeps.confirmProjectAgents([agent.name])))
+						throw new Error("Project subagent definition was not approved");
+					return {
+						parentSessionId: managed.sessionId,
+						parentBranch: managed.session.sessionManager.getBranch(),
+						agent,
+						task: record.prompt,
+						cwd: managed.state.cwd,
+						projectTrusted,
+						parentModel: managed.session.model,
+						description: record.description,
+						origin: record.origin,
+						name: record.handle,
+						maxTurnsOverride: record.maxTurns,
+						background: true,
+					};
+				},
+				(record) => {
+					if (!managed.state.subagents?.some((item) => item.id === record.id && item.round === record.round))
+						managed.emit({ type: "reset", state: managed.state });
+				},
+			);
+		}
 		for (const message of trustErrors) managed.appendDiagnostic({ level: "error", source: "extension", message });
+		// A fork shares the parent's provider session id so its requests hit the parent's prompt cache.
+		if (fork?.cacheSessionId) managed.session.agent.sessionId = fork.cacheSessionId;
 		await managed.bind();
 		managed.applyToolSet(initialConfig);
 		// With the preset system off Argon stays out of the way, so it does not activate modes either.
-		if (!subagentConfig && deps.settings.get().presetsEnabled !== false) {
+		if ((!subagentConfig || fork) && deps.settings.get().presetsEnabled !== false) {
 			const mode = modeRegistry.get(initialConfig.mode ?? "classic");
 			const ctx = managed.session.extensionRunner?.createCommandContext?.();
 			if (mode?.activate && ctx) {
@@ -725,7 +1061,25 @@ export class ManagedSession {
 				}
 			}
 		}
-		if (subagentConfig) {
+		if (fork) {
+			managed.session.setActiveToolsByName([]);
+			managed.session.setActiveToolsByName(fork.activeTools);
+			const active = managed.session.getActiveToolNames();
+			if (JSON.stringify(active) !== JSON.stringify(fork.activeTools)) {
+				await managed.dispose();
+				throw new Error("Cannot reproduce the parent tool set in the forked session");
+			}
+			if (
+				fork.toolSchemas &&
+				JSON.stringify(
+					managed.session.agent.state.tools.map((tool) => ({ name: tool.name, parameters: tool.parameters })),
+				) !== JSON.stringify(fork.toolSchemas)
+			) {
+				await managed.dispose();
+				throw new Error("Cannot reproduce the parent tool schemas in the forked session");
+			}
+		}
+		if (subagentConfig && !fork) {
 			if (subagentConfig.agent.tools) {
 				const allowed = new Set(subagentConfig.agent.tools);
 				const reconciled = new Set(managed.session.getActiveToolNames());
@@ -770,6 +1124,14 @@ export class ManagedSession {
 		return this.state.status === "running";
 	}
 
+	get hasActiveSubagents(): boolean {
+		return this.subagentManager?.hasActive ?? false;
+	}
+
+	get isListedRunning(): boolean {
+		return this.isRunning || this.hasActiveSubagents;
+	}
+
 	get lastRunOutcome(): SessionRunOutcome | undefined {
 		return this.state.lastRunOutcome;
 	}
@@ -804,24 +1166,34 @@ export class ManagedSession {
 				session.setSessionName(name);
 				this.emit({ type: "name_changed", name });
 			},
-			runPrompt: (text: string, options: { maxTurns: number; onTokens?: (tokens: number) => void }) =>
-				this.runSubagentPrompt(text, options),
+			runPrompt: (text, options) => this.runSubagentPrompt(text, options),
+			steer: async (text: string) => {
+				await session.steer(text);
+			},
 			abort: () => this.abort(),
 		};
 	}
 
 	private async runSubagentPrompt(
 		text: string,
-		options: { maxTurns: number; onTokens?: (tokens: number) => void },
+		options: {
+			maxTurns: number;
+			onTokens?: (tokens: number) => void;
+			onActivity?: (update: { turns?: number; toolUses?: number; activity?: string }) => void;
+		},
 	): Promise<{
 		content: string;
 		stopReason?: string;
 		errorMessage?: string;
 		tokens: number;
 		branch: SessionEntry[];
+		turnLimitReached?: boolean;
 	}> {
 		let turns = 0;
 		let wrapUpSent = false;
+		let turnLimitReached = false;
+		let toolUses = 0;
+		const activeTools = new Map<string, string>();
 		let peakTokens = 0;
 		let sumInputOutput = 0;
 		let settled = false;
@@ -840,14 +1212,27 @@ export class ManagedSession {
 				const currentTokens = peakTokens > 0 ? peakTokens : sumInputOutput;
 				if (currentTokens > 0) options.onTokens?.(currentTokens);
 			}
+			if (event.type === "tool_execution_start") {
+				toolUses++;
+				const display = describeToolCall(event.toolName, event.args);
+				const activity = `${event.toolName}: ${display.summary ?? ""}`.trimEnd();
+				activeTools.set(event.toolCallId, activity);
+				options.onActivity?.({ toolUses, activity });
+			}
+			if (event.type === "tool_execution_end") {
+				activeTools.delete(event.toolCallId);
+				options.onActivity?.({ activity: [...activeTools.values()].at(-1) });
+			}
 			if (event.type === "turn_end") {
 				turns++;
-				if (options.maxTurns > 1 && turns === options.maxTurns - 1 && !wrapUpSent) {
+				options.onActivity?.({ turns });
+				if (turns === options.maxTurns && !wrapUpSent) {
 					wrapUpSent = true;
 					void this.session
-						.steer("You have reached your turn limit. Wrap up immediately and provide your final report now.")
+						.steer("You have reached the turn limit. Stop starting new work, wrap up and give your final report now.")
 						.catch(() => undefined);
-				} else if (turns >= options.maxTurns) {
+				} else if (turns >= options.maxTurns + 3) {
+					turnLimitReached = true;
 					void this.abort().catch(() => undefined);
 				}
 			}
@@ -857,8 +1242,17 @@ export class ManagedSession {
 			}
 		});
 
+		const startIndex = this.session.sessionManager.getBranch().length;
+
 		try {
-			await this.session.prompt(text, { expandPromptTemplates: false });
+			let handled = false;
+			await this.session.prompt(text, {
+				expandPromptTemplates: false,
+				preflightResult: (disposition) => {
+					handled = disposition === "handled";
+				},
+			});
+			if (handled) throw new Error("Subagent input was handled by an extension before a run started");
 			if (!settled) await settledPromise;
 		} finally {
 			unsubscribe();
@@ -878,7 +1272,8 @@ export class ManagedSession {
 			stopReason: lastAssistant?.stopReason,
 			errorMessage: lastAssistant?.errorMessage,
 			tokens: peakTokens > 0 ? peakTokens : sumInputOutput,
-			branch: this.session.sessionManager.getBranch(),
+			branch: this.session.sessionManager.getBranch().slice(startIndex),
+			turnLimitReached,
 		};
 	}
 
@@ -1043,22 +1438,6 @@ export class ManagedSession {
 		const existing = this.promptResults.get(params.clientMessageId);
 		if (existing) return existing;
 
-		if (this.mentionController) {
-			this.mentionQueue.push({
-				text: params.text,
-				start: () => {
-					this.promptResults.delete(params.clientMessageId);
-					void this.prompt(params).catch((error: unknown) =>
-						this.emit({ type: "notification", level: "error", message: String(error) }),
-					);
-				},
-			});
-			this.emit({ type: "queue_updated", steering: [], followUp: this.mentionQueue.map((p) => p.text) });
-			const queued = Promise.resolve("queued" as const);
-			this.cachePromptResult(params.clientMessageId, queued);
-			return queued;
-		}
-
 		return this.startPromptRun(params.clientMessageId, (preflightResult) =>
 			this.session.prompt(params.text, {
 				source: "rpc",
@@ -1112,26 +1491,23 @@ export class ManagedSession {
 		return result;
 	}
 
-	/** Execute directly, without starting a parent model turn or saving project defaults. */
-	mentionSubagent(params: { clientMessageId: string; target: string; text: string }): Promise<PromptDisposition> {
-		const existing = this.promptResults.get(params.clientMessageId);
+	/** Start or steer a delegation directly from a user mention. */
+	mentionSubagent(params: {
+		clientMessageId: string;
+		target: string;
+		text: string;
+	}): Promise<{ disposition: "started" | import("@argon/shared").SubagentSteerDisposition; subagentId: string }> {
+		const existing = this.mentionResults.get(params.clientMessageId);
 		if (existing) return existing;
 		if (!params.clientMessageId || !params.target?.trim() || !params.text?.trim())
 			return Promise.reject(new RequestError("bad_request", "clientMessageId, target and text are required"));
-		if (
-			this.isRunning ||
-			this.session.isStreaming ||
-			this.mentionController ||
-			this.promptPreflights ||
-			this.state.compacting
-		)
-			return Promise.reject(new RequestError("conflict", "Parent session is busy"));
-		const deps = this.subagentDeps;
-		if (!deps) return Promise.reject(new RequestError("bad_request", "Subagent host unavailable"));
-		const controller = new AbortController();
-		this.mentionController = controller;
-		const result = (async (): Promise<PromptDisposition> => {
+		const result = (async () => {
 			await this.applyPendingProjectTrust();
+			const manager = this.requireSubagentManager();
+			const record = manager.resolve(params.target);
+			if (record) return { disposition: await manager.steer(params.target, params.text), subagentId: record.id };
+			const deps = this.subagentDeps;
+			if (!deps) throw new RequestError("bad_request", "Subagent host unavailable");
 			const projectTrusted = this.appliedProjectTrust === true;
 			const settings = effectiveSubagentSettings(deps.getSubagentSettings());
 			const agents = await discoverAgents(this.state.cwd, {
@@ -1139,131 +1515,38 @@ export class ManagedSession {
 				projectTrusted,
 				customize: settings.customize,
 			});
-			const branch = this.session.sessionManager.getBranch();
-			const target = resolveMentionTarget(branch, agents, params.target, settings.disabled);
-			const id = randomUUID();
-			const mention = {
-				id,
-				target: params.target,
-				text: params.text,
-				timestamp: Date.now(),
-				...(target.resume ? { resume: target.resume } : {}),
-			};
-			const initial: SingleSubagentResult = {
-				agent: target.agent.name,
-				agentDisplayName: target.agent.displayName,
-				agentColor: target.agent.color,
-				runName: target.name,
+			const agent = findAgent(agents, params.target, settings.disabled);
+			if (agent.enabled === false || isAgentDisabled(agent.name, settings.disabled))
+				throw new Error(`Subagent "${agent.name}" is disabled`);
+			if (agent.source === "project" && !(await deps.confirmProjectAgents([agent.name])))
+				throw new Error("Project subagent definition was not approved");
+			const run = manager.start({
+				parentSessionId: this.sessionId,
+				parentBranch: this.session.sessionManager.getBranch(),
+				agent,
 				task: params.text,
-				status: "running",
-				tokens: 0,
-				durationMs: 0,
-			};
-			const details: SubagentMentionDetails = { mode: "single", results: [initial], mention };
-			this.emit({ type: "run_started" });
-			for (const item of subagentMentionItems(details)) this.emit({ type: "item_added", item });
-			this.emit({
-				type: "tool_started",
-				toolCallId: id,
-				name: "subagent",
-				args: { agent: target.agent.name, task: params.text, ...(target.resume ? { resume: target.resume } : {}) },
+				cwd: this.state.cwd,
+				projectTrusted,
+				parentModel: this.session.model,
+				description: params.text.trim().split(/\s+/).slice(0, 5).join(" "),
+				origin: "mention",
+				background: true,
 			});
-			this.emit({ type: "tool_updated", toolCallId: id, output: "", display: subagentDisplayFromResult({ details }) });
-			this.mentionWork = (async () => {
-				let outcome = initial;
-				try {
-					if (
-						target.agent.source === "project" &&
-						!(await deps.confirmProjectAgents([target.agent.name], controller.signal))
-					)
-						throw new Error("Project subagent definition was not approved");
-					outcome = await runSubagent(deps, {
-						parentSessionId: this.sessionId,
-						parentBranch: branch,
-						agent: target.agent,
-						task: params.text,
-						cwd: this.state.cwd,
-						projectTrusted,
-						parentModel: this.session.model,
-						resume: target.resume,
-						name: target.name,
-						signal: controller.signal,
-						onProgress: (progress) => {
-							this.emit({
-								type: "tool_updated",
-								toolCallId: id,
-								output: progress.content ?? "",
-								display: subagentDisplayFromResult({ details: { mode: "single", results: [progress] } }),
-							});
-						},
-					});
-				} catch (error) {
-					outcome = {
-						...initial,
-						status: controller.signal.aborted ? "aborted" : "failed",
-						error: error instanceof Error ? error.message : String(error),
-					};
-				}
-				try {
-					const final = finalizeSubagentResult("single", [outcome]);
-					const finalDetails: SubagentMentionDetails = { ...final.details!, mention };
-					const { output } = toolResultOutput(final);
-					for (const item of subagentMentionItems(finalDetails))
-						if (item.kind === "assistant") this.emit({ type: "item_replaced", item });
-					await this.session.sendCustomMessage(
-						{
-							customType: "argon.subagent_mention",
-							content: `User ran @${params.target} with: ${params.text}\n\n${output}`,
-							display: true,
-							details: finalDetails,
-						},
-						{ triggerTurn: false },
-					);
-					this.emit({
-						type: "tool_ended",
-						toolCallId: id,
-						isError: outcome.status !== "done",
-						output: `User ran @${params.target} with: ${params.text}\n\n${output}`,
-						imageCount: 0,
-						display: subagentDisplayFromResult({ details: finalDetails }),
-					});
-				} catch (error) {
-					this.emit({ type: "tool_ended", toolCallId: id, isError: true, output: String(error), imageCount: 0 });
-				} finally {
-					this.mentionController = undefined;
-					this.mentionWork = undefined;
-					this.emit({
-						type: "run_settled",
-						aborted: controller.signal.aborted,
-						outcome: outcome.status === "done" ? "completed" : "error",
-					});
-					const queued = this.mentionQueue.splice(0);
-					this.emit({ type: "queue_updated", steering: [], followUp: [] });
-					for (const prompt of queued) prompt.start();
-					this.resumePendingChanges();
-				}
-			})();
-			return "started";
+			await this.session.sendCustomMessage(
+				{
+					customType: "argon.subagent_notice",
+					content: `User started @${run.record.handle}: ${params.text}`,
+					display: true,
+					details: { subagent: { event: "started", subagentIds: [run.record.id] } },
+				},
+				{ triggerTurn: false },
+			);
+			return { disposition: "started" as const, subagentId: run.record.id };
 		})();
-		this.cachePromptResult(params.clientMessageId, result);
-		void result.catch(() => {
-			this.mentionController = undefined;
-			this.promptResults.delete(params.clientMessageId);
-			const queued = this.mentionQueue.splice(0);
-			if (queued.length) this.emit({ type: "queue_updated", steering: [], followUp: [] });
-			for (const prompt of queued) prompt.start();
-		});
-		return result;
-	}
-
-	async steerSubagent(text: string, clientMessageId: string): Promise<PromptDisposition> {
-		const existing = this.promptResults.get(clientMessageId);
-		if (existing) return existing;
-		if (!this.subagentConfig || !this.session.isStreaming)
-			throw new RequestError("bad_request", "Only a running subagent can be steered");
-		const result = this.session.steer(text).then(() => "queued" as const);
-		this.cachePromptResult(clientMessageId, result);
-		void result.catch(() => this.promptResults.delete(clientMessageId));
+		this.mentionResults.set(params.clientMessageId, result);
+		if (this.mentionResults.size > IDEMPOTENCY_CACHE_SIZE)
+			this.mentionResults.delete(this.mentionResults.keys().next().value!);
+		void result.catch(() => this.mentionResults.delete(params.clientMessageId));
 		return result;
 	}
 
@@ -1506,8 +1789,33 @@ export class ManagedSession {
 		this.emit({ type: "branches_changed", userBranches: next });
 	}
 
+	/** Drop held subagent notices from pi's pending next-turn queue. */
+	private clearPendingHeldNotices(): void {
+		const queued = (
+			this.session as unknown as {
+				_pendingNextTurnMessages?: Array<{
+					customType?: string;
+					details?: { subagent?: { event?: string; held?: boolean } };
+				}>;
+			}
+		)._pendingNextTurnMessages;
+		if (!queued) return;
+		for (let i = queued.length - 1; i >= 0; i--) {
+			const message = queued[i];
+			if (
+				message?.customType === "argon.subagent_notice" &&
+				message.details?.subagent?.event === "results" &&
+				message.details.subagent.held
+			)
+				queued.splice(i, 1);
+		}
+	}
+
 	/** After the session's history changed underneath (tree navigation): send everyone a fresh state. */
 	private rebuildState(): void {
+		// pi queues nextTurn custom messages outside the session tree. Drop held results from the old
+		// branch before restoring the selected branch, or they would leak across navigation.
+		this.clearPendingHeldNotices();
 		this.resetFromSession();
 		this.emit({ type: "reset", state: this.state });
 	}
@@ -1570,18 +1878,12 @@ export class ManagedSession {
 	clearQueue(): { steering: string[]; followUp: string[] } {
 		// pi emits queue_update, which reaches clients as queue_updated.
 		const { steering, followUp } = this.session.clearQueue();
-		const mentions = this.mentionQueue.splice(0).map((prompt) => prompt.text);
-		if (mentions.length) this.emit({ type: "queue_updated", steering: [...steering], followUp: [] });
-		return { steering: [...steering], followUp: [...followUp, ...mentions] };
+		return { steering: [...steering], followUp: [...followUp] };
 	}
 
 	async abort(): Promise<void> {
-		this.mentionController?.abort();
-		this.broker.cancelAll();
-		if (this.mentionWork) {
-			await this.mentionWork;
-			return;
-		}
+		this.broker.cancelParent();
+		this.abortVmActive?.("Session aborted");
 		await this.session.abort();
 	}
 
@@ -1800,12 +2102,46 @@ export class ManagedSession {
 		return this.modeRegistry.list();
 	}
 
+	private currentPlanMode(): { active: boolean; planPath: string } | undefined {
+		return this.subagentConfig?.getParentPlanMode?.() ?? this.state.planMode;
+	}
+
+	private syncPlanMode(inject = false): void {
+		if (!this.state.planMode) return;
+		const entry = this.session.sessionManager
+			.getBranch()
+			.findLast((item) => item.type === "custom" && item.customType === PLAN_MODE_ENTRY);
+		const active = entry?.type === "custom" && (entry.data as { active?: unknown } | undefined)?.active === true;
+		if (this.state.planMode.active !== active) {
+			this.emit({ type: "plan_mode_changed", planMode: { ...this.state.planMode, active } });
+			if (inject)
+				this.planSender?.(
+					active
+						? planInstructions(this.state.planMode!.planPath)
+						: "Plan Mode is off. The earlier read-only restrictions no longer apply.",
+				);
+		}
+	}
+
+	setPlanMode(active: boolean): void {
+		if (this.readOnly || !this.state.planMode) throw new Error("Plan Mode is unavailable in this session.");
+		if (typeof active !== "boolean") throw new Error("Invalid Plan Mode state.");
+		if (this.state.planMode.active === active) return;
+		this.session.sessionManager.appendCustomEntry(PLAN_MODE_ENTRY, { active });
+		this.emit({ type: "plan_mode_changed", planMode: { ...this.state.planMode, active } });
+		this.planSender?.(
+			active
+				? planInstructions(this.state.planMode!.planPath)
+				: "Plan Mode is off. The earlier read-only restrictions no longer apply.",
+		);
+	}
+
 	setPermissionMode(mode: PermissionMode): void {
-		if (mode !== effectiveMode(mode, this.settings?.support))
-			throw new Error("The sandbox is not available on this platform");
-		this.emit({ type: "permission_mode_changed", mode });
+		const normalized = normalizePermissionMode(mode);
+		if (!normalized) throw new Error(`Invalid permissionMode: "${String(mode)}"`);
+		this.emit({ type: "permission_mode_changed", mode: normalized });
 		// Stored in the session file, so reopening the session restores it.
-		this.session.sessionManager.appendCustomEntry(PERMISSION_ENTRY, { mode });
+		this.session.sessionManager.appendCustomEntry(PERMISSION_ENTRY, { mode: normalized });
 	}
 
 	/** The permission mode last chosen in this session, if any (see setPermissionMode). */
@@ -1814,7 +2150,7 @@ export class ManagedSession {
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i] as { type?: string; customType?: string; data?: { mode?: unknown } };
 			if (entry.type === "custom" && entry.customType === PERMISSION_ENTRY) {
-				return entry.data?.mode === "auto" ? "auto" : entry.data?.mode === "ask" ? "ask" : undefined;
+				return normalizePermissionMode(entry.data?.mode);
 			}
 		}
 		return undefined;
@@ -1929,9 +2265,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
-		this.mentionQueue.splice(0);
-		this.mentionController?.abort();
-		await this.mentionWork;
+		await this.subagentManager?.dispose();
 		this.clearDisplayCache();
 		if (this.settings) sandboxFor(this.settings).attribution.forget(this.state.sessionId);
 		this.broker.cancelAll();
@@ -1966,7 +2300,7 @@ export class ManagedSession {
 		this.extensionUi.onEvent((event) => this.emit(event));
 		this.mcp.onStatus((mcp) => this.emit({ type: "mcp_changed", mcp }));
 		this.resetFromSession();
-		const ui = createUIBridge(this.broker, (event) => this.emit(event));
+		const ui = createUIBridge(this.subagentConfig?.parentBroker ?? this.broker, (event) => this.emit(event));
 		this.disposeWidgets = ui.disposeWidgets;
 		this.updateEditorText = ui.setReportedEditorText;
 		this.tuiHost = ui.tuiHost;
@@ -2053,7 +2387,7 @@ export class ManagedSession {
 			this.clearDisplayCache();
 			const previousState = this.state;
 			const previousDisplay = JSON.stringify([this.state.items, this.state.tools]);
-			this.resetFromSession();
+			this.resetFromSession(false);
 			if (previousDisplay !== JSON.stringify([this.state.items, this.state.tools]))
 				this.emit({ type: "reset", state: this.state });
 			else this.state = previousState;
@@ -2340,8 +2674,27 @@ export class ManagedSession {
 		return (name) => sources.get(name);
 	}
 
+	/** pi defers creating a file until a user/assistant message; a direct @mention also needs durability. */
+	private persistSubagent(
+		record: import("@argon/shared").SubagentRecord,
+		result?: import("./subagent/manager.ts").PersistedResult,
+	): void {
+		const manager = this.session.sessionManager;
+		manager.appendCustomEntry("argon.subagent", { record, ...(result ? { result } : {}) });
+		const path = manager.getSessionFile();
+		const header = manager.getHeader();
+		if (!path || !manager.isPersisted() || !header || existsSync(path)) return;
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, `${[header, ...manager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n")}\n`, {
+			flag: "wx",
+			mode: 0o600,
+		});
+		// Reopen through pi's public API so future appendCustomEntry calls append normally.
+		manager.setSessionFile(path);
+	}
+
 	/** Rebuild the full state from the session tree (on load). */
-	private resetFromSession(): void {
+	private resetFromSession(rebuildSubagents = true): void {
 		const session = this.session;
 		for (const row of this.toolViews.values()) {
 			for (const timer of Object.values(row.timers)) clearTimeout(timer);
@@ -2349,6 +2702,7 @@ export class ManagedSession {
 		}
 		const entries = session.sessionManager.getBranch();
 		const history = this.projectDisplayHistory(entries);
+		const subagents = rebuildSubagents ? this.subagentManager?.rebuild(foldSubagentEntries(entries)) : undefined;
 		const next: SessionState = {
 			...this.state,
 			sessionId: session.sessionId,
@@ -2361,6 +2715,7 @@ export class ManagedSession {
 			items: [],
 			tools: {},
 			pendingInteractions: this.broker.list(),
+			...(subagents ? { subagents } : {}),
 		};
 		let state = next;
 		for (const item of history.items) state = applySessionEvent(state, { type: "item_added", item });
@@ -2483,11 +2838,6 @@ export class ManagedSession {
 		return diff;
 	}
 
-	private async previewNestedCall(check: ToolCallCheck) {
-		const diff = await this.previewToolCall(check);
-		if (check.toolName === "write" && diff) this.rememberWriteDiff(check.toolCallId, diff);
-	}
-
 	private rememberWriteDiff(toolCallId: string, diff: FileDiff[]) {
 		this.writeDiffs.set(toolCallId, diff);
 		// Results that never arrive (aborted runs) must not accumulate.
@@ -2511,79 +2861,60 @@ export class ManagedSession {
 		return decision.allow ? { allow: true } : { allow: false, reason: decision.reason };
 	}
 
+	private effectivePermissionMode(): PermissionMode {
+		if (this.currentPlanMode()?.active) return "read-only";
+		if (this.subagentConfig?.getParentPermissionMode) {
+			const capped = subagentPermissionMode(
+				this.subagentConfig.getParentPermissionMode(),
+				this.subagentConfig.agent.permissionMode,
+			);
+			return effectiveMode(capped, this.settings?.support);
+		}
+		return this.state.permissionMode;
+	}
+
+	private promptPermissionMode(): PermissionMode {
+		const parent = this.subagentConfig?.getParentPromptPermissionMode?.();
+		return parent && this.subagentConfig
+			? effectiveMode(subagentPermissionMode(parent, this.subagentConfig.agent.permissionMode), this.settings?.support)
+			: this.state.permissionMode;
+	}
+
 	private async decideToolCall(
 		check: ToolCallCheck,
 		diff: FileDiff[] | undefined,
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
-		if (this.subagentConfig) {
-			const violation = subagentBoundaryViolation(this.subagentConfig.policy, check.toolName, check.input);
-			if (violation) {
-				return {
-					allow: false,
-					reason: `Subagent boundary violation (${violation}). Do not rephrase and retry; report the blocker.`,
-				};
-			}
-		}
-		if (this.state.permissionMode === "auto") return { allow: true, waited: false };
-		// Only the built-in implementations are exempt; a replacement is not trusted by name.
-		const builtinAutoAllowExtension: Record<string, string> = {
-			ask: "builtin:ask",
-			subagent: "builtin:subagent",
-			update_plan: "builtin:todo",
-			propose_plan: "builtin:plan-mode",
-		};
-		const expectedBuiltinPath = builtinAutoAllowExtension[check.toolName];
-		if (
-			expectedBuiltinPath &&
-			this.session
-				.getAllTools()
-				.some(
-					(tool) =>
-						tool.name === check.toolName &&
-						tool.sourceInfo.source === "builtin" &&
-						tool.sourceInfo.path === expectedBuiltinPath,
-				)
-		)
-			return { allow: true, waited: false };
-		const unsandboxed = isUnsandboxedBash(check);
-		const policy = new SandboxPolicy(
-			this.state.cwd,
-			this.settings?.argonHome ?? this.agentDir,
-			undefined,
-			undefined,
-			this.subagentConfig?.extraWritableRoots,
-		);
-		const path = (check.input as { path?: unknown } | undefined)?.path;
-		const safePath = typeof path === "string" ? path : ".";
-		const patchPaths =
-			check.toolName === "apply_patch" ? patchedPaths((check.input as { input?: string })?.input ?? "") : undefined;
-		const safeBuiltin =
-			check.toolName === "apply_patch"
-				? Boolean(
-						patchPaths?.length &&
-							patchPaths.every(
-								(file) => policy.canWrite(file.path) && (!file.movePath || policy.canWrite(file.movePath)),
-							),
-					)
-				: check.toolName === "bash"
-					? !unsandboxed
-					: READ_ONLY_TOOLS.has(check.toolName)
-						? policy.canRead(safePath, check.toolName === "grep" || check.toolName === "find")
-						: isReadOnlyBrowserCall(check.toolName, check.input)
-							? true
-							: (check.toolName === "write" || check.toolName === "edit" || check.toolName === "codex_imagegen") &&
-								typeof path === "string" &&
-								policy.canWrite(path);
-		if (safeBuiltin || (unsandboxed ? this.unsandboxedBashAllowed : this.sessionAllowedTools.has(check.toolName))) {
-			return { allow: true, waited: false };
-		}
-		if (!unsandboxed && this.settings?.allows(check.toolName, check.input, this.state.cwd))
-			return { allow: true, waited: false };
-		const suggestedRule = unsandboxed ? undefined : suggestRule(check.toolName, check.input);
+		const currentPlan = this.currentPlanMode();
+		const result = evaluateToolCall({
+			check,
+			planMode: currentPlan?.active ? { planPath: currentPlan.planPath } : undefined,
+			permissionMode: this.effectivePermissionMode(),
+			cwd: this.state.cwd,
+			argonHome: this.settings?.argonHome ?? this.agentDir,
+			sandboxSupported: this.settings?.support.supported ?? false,
+			subagentPolicy: this.subagentConfig?.policy,
+			extraWritableRoots: this.subagentConfig?.extraWritableRoots,
+			sessionWritableRoots: this.sessionWritableRoots,
+			sessionEscalationMode: this.sessionEscalationMode,
+			sessionAllowedTools: this.sessionAllowedTools,
+			settings: this.settings,
+			isVerifiedBuiltin: (toolName, expectedPath) =>
+				this.session
+					.getAllTools()
+					.some(
+						(tool) =>
+							tool.name === toolName && tool.sourceInfo.source === "builtin" && tool.sourceInfo.path === expectedPath,
+					),
+		});
+
+		if (result.kind === "allow") return { allow: true, waited: false };
+		if (result.kind === "deny") return { allow: false, reason: result.reason };
+
 		const approvalBroker = this.subagentConfig ? this.subagentConfig.parentBroker : this.broker;
-		const subagentTag = this.subagentConfig
-			? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
-			: "";
+		const subagentTag =
+			this.subagentConfig && !this.subagentConfig.identity
+				? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
+				: "";
 		const response = await approvalBroker.request(
 			{
 				kind: "tool_approval",
@@ -2591,22 +2922,41 @@ export class ManagedSession {
 				toolName: `${subagentTag}${check.toolName}`,
 				args: check.input,
 				diffs: diff,
-				suggestedRule,
-				unsandboxed: unsandboxed || undefined,
+				suggestedRule: result.suggestedRule,
+				unsandboxed: result.unsandboxed || undefined,
+				requestedMode: result.requestedMode,
+				justification: result.justification,
+				sessionGrantLabel: result.sessionGrantLabel,
 			},
 			{ signal: check.signal, fallback: { decision: "deny", reason: "Cancelled" } },
 		);
 		const decision = "decision" in response ? response.decision : "deny";
-		if (decision === "allow_session") {
-			if (unsandboxed) this.unsandboxedBashAllowed = true;
-			else this.sessionAllowedTools.add(check.toolName);
-			this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, {
-				tool: check.toolName,
-				...(unsandboxed ? { unsandboxed: true } : {}),
-			});
+		// A pending approval may outlive a switch into Plan Mode. Recheck against the live overlay
+		// before allowing a call or persisting a grant obtained under the previous policy.
+		if (!currentPlan?.active && this.currentPlanMode()?.active && decision !== "deny") {
+			return this.decideToolCall(check, diff);
 		}
-		if (decision === "allow_always" && !unsandboxed) {
-			const rule = ("rule" in response && response.rule) || suggestedRule;
+		if (decision === "allow_session" && !this.currentPlanMode()?.active && !currentPlan?.active) {
+			const grant = result.sessionGrant;
+			if (grant?.kind === "writable_dir") {
+				this.sessionWritableRoots.add(grant.dir);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { writableDir: grant.dir });
+			} else if (grant?.kind === "escalation") {
+				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, grant.mode);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { escalationMode: grant.mode });
+			} else {
+				const toolName = grant?.kind === "tool" ? grant.toolName : check.toolName;
+				this.sessionAllowedTools.add(toolName);
+				this.session.sessionManager.appendCustomEntry(SESSION_ALLOW_ENTRY, { tool: toolName });
+			}
+		}
+		if (
+			decision === "allow_always" &&
+			!this.currentPlanMode()?.active &&
+			!currentPlan?.active &&
+			result.requestedMode !== "full-access"
+		) {
+			const rule = ("rule" in response && response.rule) || result.suggestedRule;
 			if (rule) await this.settings?.addRule(rule).catch((e) => log.warn(`could not save permission rule: ${e}`));
 		}
 		if (decision === "allow" || decision === "allow_session" || decision === "allow_always") {
@@ -2620,6 +2970,7 @@ export class ManagedSession {
 	}
 
 	captureContextWithSystem(messages: unknown[]): void {
+		this.lastRequestContext = messages;
 		this.pendingTrace = { contextMessages: messages, timestamp: Date.now() };
 	}
 
@@ -2707,7 +3058,14 @@ export class ManagedSession {
 		)
 			return;
 		switch (event.type) {
+			case "turn_end": {
+				const stopReason = (event.message as { stopReason?: string } | undefined)?.stopReason;
+				this.subagentManager?.outbox.onTurnEnd(stopReason);
+				return;
+			}
 			case "agent_start":
+				this.activeRunFirstUserTimestamp = undefined;
+				this.subagentManager?.outbox.onRunStart();
 				this.currentRunAssistantError = false;
 				if (this.state.status !== "running") this.emit({ type: "run_started" });
 				return;
@@ -2718,6 +3076,7 @@ export class ManagedSession {
 				const outcome: SessionRunOutcome = event.aborted || this.currentRunAssistantError ? "error" : "completed";
 				this.currentRunAssistantError = false;
 				this.emit({ type: "run_settled", aborted: event.aborted, outcome });
+				this.subagentManager?.outbox.onSettled();
 				this.emitContextUsage();
 				this.emitBranches();
 				this.resumePendingChanges();
@@ -2725,7 +3084,9 @@ export class ManagedSession {
 				return;
 			}
 			case "message_start": {
-				const message = event.message as { role: string };
+				const message = event.message as { role: string; timestamp?: number };
+				if (message.role === "user" && this.activeRunFirstUserTimestamp === undefined)
+					this.activeRunFirstUserTimestamp = message.timestamp;
 				if (message.role === "toolResult") return;
 				const id = this.nextItemId();
 				const item = this.decorateMessage(messageToItem(message, id, message.role === "assistant"), event.message);
@@ -2848,7 +3209,9 @@ export class ManagedSession {
 					this.scheduleToolView(event.toolCallId, "result");
 				}
 				const { output } = toolResultOutput(event.partialResult);
-				const display = subagentDisplayFromResult(event.partialResult);
+				const display =
+					agentDisplayFromResult(event.toolName, this.state.tools[event.toolCallId]?.args, event.partialResult) ??
+					subagentDisplayFromResult(event.partialResult);
 				this.emit({
 					type: "tool_updated",
 					toolCallId: event.toolCallId,
@@ -2878,7 +3241,9 @@ export class ManagedSession {
 						if (oldest !== undefined) this.nestedImages.delete(oldest);
 					}
 				}
-				const display = subagentDisplayFromResult(event.result);
+				const display =
+					agentDisplayFromResult(event.toolName, this.state.tools[event.toolCallId]?.args, event.result) ??
+					subagentDisplayFromResult(event.result);
 				this.emit({
 					type: "tool_ended",
 					toolCallId: event.toolCallId,
@@ -2900,6 +3265,7 @@ export class ManagedSession {
 			case "compaction_end":
 				this.emit({ type: "compaction_ended", errorMessage: event.errorMessage });
 				if (event.result) {
+					if (this.state.planMode?.active) this.planSender?.(planInstructions(this.state.planMode.planPath));
 					// pi (still in 1.7.0) appends compaction entries without an entry_appended event; item ids are entry
 					// ids, so a later entry_appended for the same entry only replaces this item.
 					const entry = this.session.sessionManager.getBranch().findLast((e) => e.type === "compaction");

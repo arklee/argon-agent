@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { describeToolCall } from "../src/tool-display.ts";
 
 describe("describeToolCall", () => {
+	it("describes Agent calls without changing legacy subagent displays", () => {
+		expect(describeToolCall("Agent", { subagent_type: "Explore", description: "Trace request flow" })).toEqual({
+			kind: "agent",
+			title: "Agent",
+			agent: "Explore",
+			description: "Trace request flow",
+			summary: "Trace request flow",
+		});
+	});
 	it.each(["bash", "powershell"])("describes %s with the first command line", (name) => {
 		const command = "pwd\r\nls";
 		expect(describeToolCall(name, { command, timeout: 10, cwd: "/ignored" })).toStrictEqual({
@@ -166,4 +175,15 @@ it("summarizes web_search and url_context calls", () => {
 		title: "url_context",
 		summary: "summarize",
 	});
+});
+
+it("links an Agent result to its record", async () => {
+	const { agentDisplayFromResult } = await import("../src/tool-display.ts");
+	expect(
+		agentDisplayFromResult(
+			"Agent",
+			{ subagent_type: "Explore", description: "Trace flow" },
+			{ details: { subagentId: "abc123" } },
+		),
+	).toMatchObject({ kind: "agent", subagentId: "abc123", agent: "Explore", description: "Trace flow" });
 });

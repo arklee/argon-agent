@@ -10,6 +10,7 @@
 import type {
 	ExtensionToolView,
 	FileDiff,
+	SubagentRecord,
 	ToolCallState,
 	ToolDisplay,
 	TranscriptItem,
@@ -22,8 +23,8 @@ import type {
  * older peer would misread bumps PROTOCOL_VERSION, and MIN_PROTOCOL_VERSION moves only when this build
  * drops support for the older protocol. Peers connect when their [min, version] ranges overlap.
  */
-export const PROTOCOL_VERSION = 3;
-export const MIN_PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
+export const MIN_PROTOCOL_VERSION = 4;
 
 /**
  * Optional features a backend announces in `welcome`. Clients enable a feature only when the backend
@@ -56,6 +57,12 @@ export const MIN_PROTOCOL_VERSION = 3;
  * - "subagents.steer": `sessions.prompt { streamingBehavior: "steer" }` is accepted on a read-only subagent
  *   session while its run is in progress (it redirects the child after its current tool).
  * - "subagents.mention": `subagents.mention` (a leading `@agent` in the composer runs that agent directly).
+ * - "subagents.async": background subagents (D47, docs/subagents.md): `SessionState.subagents`, the
+ *   `subagent_changed` event, `subagents.steer` / `stop` / `background` / `deliver`, `Interaction.subagent`,
+ *   `SubagentSettings.maxConcurrent` / `inheritContext`, and the extended `subagents.mention` dispositions.
+ *   Backends with it no longer declare "subagents.steer" (a child session's composer uses `subagents.steer`).
+ * - "planMode": Plan Mode (decisions D50, docs/plan-mode.md): `SessionState.planMode`, the `plan_mode_changed`
+ *   event, `sessions.setPlanMode`, `plan_approval` interactions, and `ArgonSettings.planMode`.
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
@@ -114,6 +121,8 @@ export type Capability =
 	| "subagents.customize"
 	| "subagents.steer"
 	| "subagents.mention"
+	| "subagents.async"
+	| "planMode"
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
@@ -215,7 +224,9 @@ export interface ProxyStatus {
  */
 export interface SandboxSupport {
 	supported: boolean;
-	mechanism?: "seatbelt";
+	mechanism?: "seatbelt" | "bwrap" | "windows-acl";
+	enforcement?: "full" | "partial";
+	networkIsolation?: boolean;
 	reason?: string;
 }
 
@@ -240,12 +251,30 @@ export interface ModelInfo extends ModelRef {
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {});
 
 /**
- * "ask": shell commands run in the OS sandbox without asking; file writes inside the writable roots
- * are allowed; anything that leaves the sandbox (writes elsewhere, unlisted network hosts, running a
- * command unsandboxed, other tools) asks. Only available where `EnvironmentInfo.sandbox.supported`.
- * "auto": no sandbox, nothing asks.
+ * "read-only": reading files (outside read-deny) is automatic; file writes and shell commands run
+ * in a read-only OS sandbox (or ask when no OS sandbox is available).
+ * "workspace-write": file writes inside writable roots and sandboxed shell commands run without
+ * asking; anything leaving the sandbox asks.
+ * "full-access": no sandbox, nothing asks.
  */
-export type PermissionMode = "ask" | "auto";
+export type PermissionMode = "read-only" | "workspace-write" | "full-access";
+
+export function normalizePermissionMode(value: unknown): PermissionMode | undefined {
+	switch (value) {
+		case "read-only":
+			return "read-only";
+		case "workspace-write":
+		case "ask":
+		case "default":
+			return "workspace-write";
+		case "full-access":
+		case "auto":
+		case "fullAccess":
+			return "full-access";
+		default:
+			return undefined;
+	}
+}
 
 export interface SessionSummary {
 	sessionId: string;
@@ -304,11 +333,14 @@ export type InteractionKind =
 	| "oauth"
 	| "network_access"
 	| "ask"
-	| "tui";
+	| "tui"
+	| "plan_approval";
 
 export interface InteractionBase {
 	id: string;
 	createdAt: number;
+	/** Raised by this subagent of the session ("subagents.async"). */
+	subagent?: { id: string; handle: string };
 	/** Absolute deadline (ms epoch) after which the backend resolves it with a default. */
 	expiresAt?: number;
 }
@@ -335,6 +367,12 @@ export type Interaction =
 			suggestedRule?: PermissionRule;
 			/** The model asked to run this shell command outside the sandbox. */
 			unsandboxed?: boolean;
+			/** Escalated sandbox mode requested for this call. */
+			requestedMode?: "workspace-write" | "full-access";
+			/** Model-supplied reason for requesting wider permissions. */
+			justification?: string;
+			/** Human-readable description of what "Allow for this session" will grant. */
+			sessionGrantLabel?: string;
 	  })
 	/**
 	 * A sandboxed command tried to reach a host that is not in `ArgonSettings.sandbox.allowedDomains`.
@@ -342,6 +380,20 @@ export type Interaction =
 	 * settings), deny.
 	 */
 	| (InteractionBase & { kind: "network_access"; host: string; port?: number; toolCallId?: string })
+	/**
+	 * `exit_plan_mode` asks the user to approve the plan ("planMode", decisions D50). Answered with a
+	 * `plan` response; cancelling counts as `revise` without feedback.
+	 */
+	| (InteractionBase & {
+			kind: "plan_approval";
+			toolCallId: string;
+			/** Optional title the model gave. */
+			title?: string;
+			/** The plan file's content when the tool was called. */
+			plan: string;
+			/** Backend path of the plan file (opaque to the client; open it through fs.* only). */
+			planPath: string;
+	  })
 	/**
 	 * A live extension TUI component (pi's ctx.ui.custom(), decisions D27). Unlike other kinds it is
 	 * updated in place (`interaction_updated`) and driven with interactions.tuiAction; it ends when the
@@ -441,7 +493,12 @@ export type InteractionResponse =
 	| { value: string }
 	| { confirmed: boolean }
 	/** allow_always: also save a rule (`rule`, or the suggestion in the request) to Argon settings. */
-	| { decision: "allow" | "allow_session" | "allow_always" | "deny"; reason?: string; rule?: PermissionRule };
+	| { decision: "allow" | "allow_session" | "allow_always" | "deny"; reason?: string; rule?: PermissionRule }
+	/**
+	 * Answer to `plan_approval`: implement here (leaves Plan Mode), implement in a fresh session (leaves
+	 * Plan Mode here and starts a new session seeded with the plan), or keep planning with `feedback`.
+	 */
+	| { plan: "implement" | "implement_fresh" | "revise"; feedback?: string };
 
 // --- MCP (per session: each session loads its own MCP servers, including the project's mcp.json) ---
 
@@ -1044,8 +1101,11 @@ export interface PiSettings {
 	defaultProjectTrust: string;
 }
 
-/** The pi settings a project may override (everything but backend-wide choices such as project trust). */
-export type ProjectPiSettings = Omit<PiSettings, "defaultProjectTrust">;
+/**
+ * The pi settings a project may override: not backend-wide choices such as project trust, nor the default
+ * model and thinking level, which are global only (decisions D49).
+ */
+export type ProjectPiSettings = Omit<PiSettings, "defaultProjectTrust" | "defaultModel" | "defaultThinkingLevel">;
 
 export interface ProjectSettingsInfo {
 	cwd: string;
@@ -1287,7 +1347,17 @@ export interface SubagentSettings {
 	thinking?: Record<string, ThinkingLevel>;
 	/** Disabled agent names (case-insensitive). */
 	disabled?: string[];
+	/** Background subagents running at once per parent session; more are queued (default 8). */
+	maxConcurrent?: number;
+	/**
+	 * Who decides whether a subagent starts from a fork of the parent's history: `model` (default; the
+	 * Agent call's `inherit_context`, then the agent definition, else no), `always`, or `never`.
+	 */
+	inheritContext?: "model" | "always" | "never";
 }
+
+/** What `subagents.steer` / `steer_subagent` did: steered a running round, kept the text for a queued one, or resumed a finished one. */
+export type SubagentSteerDisposition = "steered" | "queued" | "resumed";
 
 export interface SubagentInfo {
 	name: string;
@@ -1447,6 +1517,21 @@ export interface ArgonSettings {
 	transcriptionCustom?: CustomTranscriptionSettings;
 	/** Built-in image generation settings (`codex_imagegen` tool). */
 	imageGen?: ImageGenSettings;
+	/** Plan Mode ("planMode", decisions D50). Read when a session is created; existing sessions keep their value. */
+	planMode?: PlanModeSettings;
+}
+
+export interface PlanModeSettings {
+	/** Whether new sessions get Plan Mode. Default true. */
+	enabled: boolean;
+}
+
+/** Plan Mode state of a session ("planMode", decisions D50). Absent when the session has no Plan Mode. */
+export interface PlanModeState {
+	/** Whether Plan Mode is on: the session is read-only except for its plan file. */
+	active: boolean;
+	/** Backend path of the session's plan file (opaque to the client; open it through fs.* only). */
+	planPath: string;
 }
 
 export type ImageGenProvider = "auto" | "openai-codex" | "openai";
@@ -1716,7 +1801,17 @@ export interface SessionState {
 	/** Parent session id when this session was spawned as a subagent. */
 	parentSessionId?: string;
 	/** Subagent run metadata when this session is a subagent transcript. */
-	subagent?: { agent: string; task: string; batchIndex?: number };
+	subagent?: {
+		agent: string;
+		task: string;
+		batchIndex?: number /** Record id in the parent ("subagents.async"). */;
+		id?: string;
+		handle?: string;
+	};
+	/** Subagents owned by this session on its current branch, in creation order ("subagents.async"). */
+	subagents?: SubagentRecord[];
+	/** Absent when Plan Mode is not available in this session (feature off at creation, subagent, older backend). */
+	planMode?: PlanModeState;
 }
 
 export interface SessionSnapshot {
@@ -1790,6 +1885,8 @@ export type SessionEvent =
 			availableLevels?: ThinkingLevel[];
 	  }
 	| { type: "permission_mode_changed"; mode: PermissionMode }
+	/** Replaces `state.planMode` ("planMode"). */
+	| { type: "plan_mode_changed"; planMode: PlanModeState }
 	| { type: "project_trust_changed"; trust: ProjectTrustInfo }
 	| { type: "diagnostics_changed"; diagnostics: SessionDiagnostic[] }
 	| { type: "interaction_requested"; interaction: Interaction }
@@ -1815,6 +1912,8 @@ export type SessionEvent =
 	| { type: "extensions_loaded"; ids: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
 	| { type: "branches_changed"; userBranches: (BranchPoint | null)[] }
+	/** Insert or replace `state.subagents` entry by id ("subagents.async"). */
+	| { type: "subagent_changed"; subagent: SubagentRecord }
 	/** Replace the whole state (used after operations that rebuild history, e.g. compaction). */
 	| { type: "reset"; state: SessionState };
 
@@ -2182,8 +2281,27 @@ export interface Methods {
 	 */
 	"subagents.mention": {
 		params: { sessionId: string; clientMessageId: string; target: string; text: string };
-		result: { disposition: "started" };
+		/** "subagents.async" backends: `@type` starts a background subagent, `@handle` acts like subagents.steer. */
+		result: { disposition: "started" | SubagentSteerDisposition; subagentId?: string };
 	};
+	/**
+	 * Message a subagent of `sessionId` ("subagents.async"): steer it while running, keep the text for its
+	 * start while queued, or start a new round when it has finished. `target` is its id or handle.
+	 * Idempotent by `clientMessageId`.
+	 */
+	"subagents.steer": {
+		params: { sessionId: string; target: string; text: string; clientMessageId: string };
+		result: { disposition: SubagentSteerDisposition };
+	};
+	/** Stop one subagent's current round, or every active one when `target` is omitted ("subagents.async"). */
+	"subagents.stop": { params: { sessionId: string; target?: string }; result: { stopped: number } };
+	/** Move foreground runs to the background: one, or all when `target` is omitted ("subagents.async"). */
+	"subagents.background": { params: { sessionId: string; target?: string }; result: { moved: number } };
+	/**
+	 * Send held results to the model now and start a turn ("subagents.async"). Rejected with "conflict" while
+	 * the session is running.
+	 */
+	"subagents.deliver": { params: { sessionId: string }; result: { delivered: number } };
 	"subagents.save": {
 		params: { preset: SubagentPresetInput; cwd?: string };
 		result: { agent: SubagentInfo; agents: SubagentInfo[] };
@@ -2481,6 +2599,11 @@ export interface Methods {
 		params: { sessionId: string; mode: PermissionMode };
 		result: Record<string, never>;
 	};
+	/** Turn Plan Mode on or off ("planMode"). Fails when the session has no Plan Mode or is read-only. */
+	"sessions.setPlanMode": {
+		params: { sessionId: string; active: boolean };
+		result: Record<string, never>;
+	};
 	/** Global agent configuration, built-in presets, registered modes, available tools, and global switch (D44). */
 	"presets.get": {
 		params: { sessionId?: string };
@@ -2534,7 +2657,7 @@ export interface Methods {
 		params: { sessionId: string; textBeforeCursor: string };
 		result: { prefix: string; items: (CompletionItem & { isDirectory: boolean })[] } | null;
 	};
-	/** Archive or restore a session (listed sessions only). Archiving does not unload it. */
+	/** Archive or restore a session (listed sessions only). Running sessions cannot be archived. */
 	/** Archiving also unpins. */
 	"sessions.setArchived": { params: { sessionPath: string; archived: boolean }; result: Record<string, never> };
 	"sessions.setPinned": { params: { sessionPath: string; pinned: boolean }; result: Record<string, never> };

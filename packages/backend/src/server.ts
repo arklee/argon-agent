@@ -17,6 +17,7 @@ import {
 	type MethodParams,
 	type MethodResult,
 	MIN_PROTOCOL_VERSION,
+	normalizePermissionMode,
 	PROTOCOL_VERSION,
 	type ProtocolError,
 	protocolMismatch,
@@ -94,6 +95,10 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"subagents.list": "free",
 	"subagents.setCustomize": "free",
 	"subagents.mention": "free",
+	"subagents.steer": "free",
+	"subagents.stop": "free",
+	"subagents.background": "free",
+	"subagents.deliver": "free",
 	"subagents.save": "free",
 	"subagents.delete": "free",
 	"sessions.create": "exclusive",
@@ -137,6 +142,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.setModel": "exclusive",
 	"sessions.setThinkingLevel": "exclusive",
 	"sessions.setPermissionMode": "exclusive",
+	"sessions.setPlanMode": "exclusive",
 	"sessions.rename": "exclusive",
 	"sessions.mcpAction": "exclusive",
 	"sessions.compact": "exclusive",
@@ -479,10 +485,21 @@ export function createHandlers(
 		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd) }),
 		"subagents.list": async (params) =>
 			registry.subagentListing(typeof params?.cwd === "string" ? params.cwd : undefined),
+		"subagents.steer": async (p) => ({
+			disposition: await requireWritable(p.sessionId).steerManagedSubagent(p.target, p.text, p.clientMessageId),
+		}),
+		"subagents.stop": async (p) => ({ stopped: requireWritable(p.sessionId).requireSubagentManager().stop(p.target) }),
+		"subagents.background": async (p) => ({
+			moved: requireWritable(p.sessionId).requireSubagentManager().background(p.target),
+		}),
+		"subagents.deliver": async (p) => {
+			const session = requireWritable(p.sessionId);
+			if (session.isRunning) throw new RequestError("conflict", "Parent session is running");
+			return { delivered: session.requireSubagentManager().outbox.deliverHeld() };
+		},
 		"subagents.setCustomize": async (params) => registry.setSubagentCustomize(params.enabled, params.cwd),
 		"subagents.mention": async (params) => {
-			await requireWritable(params.sessionId).mentionSubagent(params);
-			return { disposition: "started" };
+			return requireWritable(params.sessionId).mentionSubagent(params);
 		},
 		"subagents.save": async (params) =>
 			registry.saveSubagent(params.preset, typeof params?.cwd === "string" ? params.cwd : undefined),
@@ -520,19 +537,8 @@ export function createHandlers(
 		"sessions.prompt": async (params) => {
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
 			const session = registry.require(params.sessionId);
-			if (session.isReadOnly) {
-				if (params.streamingBehavior !== "steer" || params.images?.length)
-					throw new RequestError(
-						"bad_request",
-						"Session is read-only; subagents only accept text steering while running",
-					);
-				return { disposition: await session.steerSubagent(params.text, params.clientMessageId) };
-			}
-			const firstMessage = !session.hasUserMessage();
-			const disposition = await session.prompt(params);
-			if (firstMessage && (disposition === "started" || disposition === "queued"))
-				await registry.saveProjectDefaults(session);
-			return { disposition };
+			if (session.isReadOnly) throw new RequestError("bad_request", "Session is read-only (subagent transcript)");
+			return { disposition: await session.prompt(params) };
 		},
 		"sessions.abort": async (params) => {
 			await registry.require(params.sessionId).abort();
@@ -544,7 +550,8 @@ export function createHandlers(
 			return empty;
 		},
 		"sessions.setThinkingLevel": async (params) => {
-			requireWritable(params.sessionId).setThinkingLevel(params.level);
+			requireWritable(params.sessionId);
+			await registry.setThinkingLevel(params.sessionId, params.level);
 			return empty;
 		},
 		"presets.get": async (params) => registry.getPresets(params.sessionId),
@@ -552,10 +559,15 @@ export function createHandlers(
 		"presets.apply": async (params) => registry.applyPreset(params),
 		"onboarding.get": async () => registry.onboarding.get(),
 		"onboarding.update": async (params) => registry.onboarding.update(params),
+		"sessions.setPlanMode": async (params) => {
+			if (typeof params.active !== "boolean") throw new RequestError("bad_request", "Invalid Plan Mode state");
+			requireWritable(params.sessionId).setPlanMode(params.active);
+			return empty;
+		},
 		"sessions.setPermissionMode": async (params) => {
-			if (params.mode === "ask" && !config.environment.sandbox.supported)
-				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
-			requireWritable(params.sessionId).setPermissionMode(params.mode);
+			const mode = normalizePermissionMode(params.mode);
+			if (!mode) throw new RequestError("bad_request", `Invalid permissionMode: "${String(params.mode)}"`);
+			requireWritable(params.sessionId).setPermissionMode(mode);
 			return empty;
 		},
 		"sessions.rename": async (params) => {
@@ -750,8 +762,14 @@ export function createHandlers(
 			return empty;
 		},
 		"settings.update": async (params) => {
-			if (params.argon?.permissions?.defaultMode === "ask" && !config.environment.sandbox.supported)
-				throw new RequestError("bad_request", config.environment.sandbox.reason ?? "Sandbox unavailable");
+			if (
+				params.argon?.permissions?.defaultMode !== undefined &&
+				!normalizePermissionMode(params.argon.permissions.defaultMode)
+			)
+				throw new RequestError(
+					"bad_request",
+					`Invalid permissionMode: "${String(params.argon.permissions.defaultMode)}"`,
+				);
 			await registry.updateSettings(params);
 			return empty;
 		},
@@ -940,7 +958,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents",
 						"subagents.manage",
 						"subagents.customize",
-						"subagents.steer",
+						"subagents.async",
+						"planMode",
 						"subagents.mention",
 						"providers.account",
 						"providers.multiAccount",

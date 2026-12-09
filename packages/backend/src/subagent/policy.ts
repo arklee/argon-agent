@@ -1,7 +1,10 @@
 import type { PermissionMode } from "@argon/shared";
+import { CODEMODE_WRAPPER_TOOLS } from "../codemode-registry.ts";
 
 export interface SubagentPolicy {
 	deny: readonly string[];
+	/** Forked sessions declare the parent tools for cache parity but must not delegate. */
+	blockSubagents?: boolean;
 	permissionMode?: PermissionMode;
 	/** Tool allowlist from the agent definition; when set, nested/direct calls outside it (except `codemode`) are blocked. */
 	allowedTools?: readonly string[];
@@ -12,9 +15,16 @@ export function isDenyPattern(value: unknown): value is string {
 	return typeof value === "string" && /^[\w-]+(?:: [^\r\n]+)?$/.test(value);
 }
 
+const MODE_RANK: Record<PermissionMode, number> = {
+	"read-only": 0,
+	"workspace-write": 1,
+	"full-access": 2,
+};
+
 /** Subagents can never escalate beyond the parent's permission mode. */
 export function subagentPermissionMode(parent: PermissionMode, declared?: PermissionMode): PermissionMode {
-	return parent === "ask" ? "ask" : (declared ?? "auto");
+	if (!declared) return parent;
+	return MODE_RANK[declared] < MODE_RANK[parent] ? declared : parent;
 }
 
 function globToRegExp(glob: string): RegExp {
@@ -54,9 +64,12 @@ export function subagentBoundaryViolation(
 	toolName: string,
 	input: unknown,
 ): string | undefined {
+	if (policy.blockSubagents && ["Agent", "get_subagent_result", "steer_subagent", "stop_subagent"].includes(toolName)) {
+		return `subagent nesting is not allowed: ${toolName}`;
+	}
 	if (
 		policy.allowedTools &&
-		toolName !== "codemode" &&
+		!CODEMODE_WRAPPER_TOOLS.has(toolName) &&
 		!policy.allowedTools.includes(toolName) &&
 		!(
 			["edit", "write", "apply_patch"].includes(toolName) &&

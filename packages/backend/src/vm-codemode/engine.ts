@@ -26,6 +26,68 @@ type WorkerOutbound =
 	| { runId: number; kind: "error"; error: string; bindings: VmBindingSummary[] }
 	| { kind: "reset_done" };
 
+class PausableTimer {
+	private remainingMs: number;
+	private startedAt: number | undefined;
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private paused: boolean;
+	private cleared = false;
+
+	constructor(
+		delayMs: number,
+		private readonly onFire: () => void,
+		initiallyPaused: boolean,
+	) {
+		this.remainingMs = Math.max(0, delayMs);
+		this.paused = initiallyPaused;
+		if (!this.paused) this.schedule();
+	}
+
+	private schedule(): void {
+		if (this.cleared || this.paused) return;
+		this.startedAt = Date.now();
+		this.timer = setTimeout(
+			() => {
+				if (this.cleared || this.paused) return;
+				this.cleared = true;
+				this.timer = undefined;
+				this.startedAt = undefined;
+				this.onFire();
+			},
+			Math.max(0, this.remainingMs),
+		);
+	}
+
+	pause(): void {
+		if (this.cleared || this.paused) return;
+		this.paused = true;
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = undefined;
+		}
+		if (this.startedAt !== undefined) {
+			this.remainingMs = Math.max(0, this.remainingMs - (Date.now() - this.startedAt));
+			this.startedAt = undefined;
+		}
+	}
+
+	resume(): void {
+		if (this.cleared || !this.paused) return;
+		this.paused = false;
+		this.schedule();
+	}
+
+	clear(): void {
+		this.cleared = true;
+		this.paused = false;
+		this.startedAt = undefined;
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = undefined;
+		}
+	}
+}
+
 interface ActiveRun {
 	runId: number;
 	cellId: string;
@@ -45,10 +107,10 @@ interface ActiveRun {
 	settledOutcome?: Exclude<VmRunOutcome, { status: "yielded" }>;
 	waiter?: {
 		resolve: (outcome: VmRunOutcome) => void;
-		timer?: ReturnType<typeof setTimeout>;
+		timer?: PausableTimer;
 		cleanupSignal?: () => void;
 	};
-	timeoutTimer?: ReturnType<typeof setTimeout>;
+	timeoutTimer?: PausableTimer;
 	cleanupCallerSignal?: () => void;
 }
 
@@ -64,6 +126,7 @@ export class VmEngine {
 	private knownBindings: string[] = [];
 	private pendingResetWaiter: (() => void) | undefined;
 	private resetPromise: Promise<void> | undefined;
+	private timersPaused = false;
 	private disposed = false;
 
 	constructor(private readonly resetTimeoutMs = DEFAULT_RESET_TIMEOUT_MS) {}
@@ -202,10 +265,14 @@ export class VmEngine {
 
 		const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 		if (timeoutMs > 0) {
-			active.timeoutTimer = setTimeout(() => {
-				if (active.settled) return;
-				this.abortAndTerminate(active, "timeout", `Execution timed out after ${timeoutMs}ms`);
-			}, timeoutMs);
+			active.timeoutTimer = new PausableTimer(
+				timeoutMs,
+				() => {
+					if (active.settled) return;
+					this.abortAndTerminate(active, "timeout", `Execution timed out after ${timeoutMs}ms`);
+				},
+				this.timersPaused,
+			);
 		}
 
 		if (options.signal) {
@@ -303,6 +370,30 @@ export class VmEngine {
 		}
 	}
 
+	setTimersPaused(paused: boolean): void {
+		if (this.timersPaused === paused) return;
+		this.timersPaused = paused;
+		const active = this.active;
+		if (!active || active.settled) return;
+		if (paused) {
+			active.timeoutTimer?.pause();
+			active.waiter?.timer?.pause();
+		} else {
+			active.timeoutTimer?.resume();
+			active.waiter?.timer?.resume();
+		}
+	}
+
+	abortActive(reason = "Execution aborted"): void {
+		const active = this.active;
+		if (!active || active.settled) return;
+		const hasWaiter = Boolean(active.waiter);
+		this.abortAndTerminate(active, "abort", reason);
+		if (!hasWaiter && this.active === active) {
+			this.active = undefined;
+		}
+	}
+
 	async dispose(): Promise<void> {
 		this.disposed = true;
 		if (this.active && !this.active.settled) {
@@ -314,11 +405,11 @@ export class VmEngine {
 
 	private awaitRunOrYield(active: ActiveRun, yieldTimeMs?: number, waitSignal?: AbortSignal): Promise<VmRunOutcome> {
 		return new Promise<VmRunOutcome>((resolve) => {
-			let timer: ReturnType<typeof setTimeout> | undefined;
+			let timer: PausableTimer | undefined;
 			let cleanupSignal: (() => void) | undefined;
 
 			const cleanup = () => {
-				if (timer) clearTimeout(timer);
+				timer?.clear();
 				cleanupSignal?.();
 				if (active.waiter?.resolve === finishWaiter) {
 					active.waiter = undefined;
@@ -331,20 +422,24 @@ export class VmEngine {
 			};
 
 			if (yieldTimeMs !== undefined && yieldTimeMs >= 0) {
-				timer = setTimeout(() => {
-					if (active.settled) return;
-					const drained = active.output.splice(0, active.output.length);
-					const truncated = active.outputTruncated;
-					active.outputTruncated = false;
-					active.outputChars = 0;
-					finishWaiter({
-						status: "yielded",
-						cellId: active.cellId,
-						output: drained,
-						outputTruncated: truncated,
-						durationMs: Date.now() - active.startedAt,
-					});
-				}, yieldTimeMs);
+				timer = new PausableTimer(
+					yieldTimeMs,
+					() => {
+						if (active.settled) return;
+						const drained = active.output.splice(0, active.output.length);
+						const truncated = active.outputTruncated;
+						active.outputTruncated = false;
+						active.outputChars = 0;
+						finishWaiter({
+							status: "yielded",
+							cellId: active.cellId,
+							output: drained,
+							outputTruncated: truncated,
+							durationMs: Date.now() - active.startedAt,
+						});
+					},
+					this.timersPaused,
+				);
 			}
 
 			if (waitSignal && waitSignal !== active.options.signal) {
@@ -384,7 +479,8 @@ export class VmEngine {
 	private finishRun(active: ActiveRun, outcome: Exclude<VmRunOutcome, { status: "yielded" }>): void {
 		if (active.settled) return;
 		active.settled = true;
-		if (active.timeoutTimer) clearTimeout(active.timeoutTimer);
+		active.timeoutTimer?.clear();
+		active.waiter?.timer?.clear();
 		active.cleanupCallerSignal?.();
 		active.waitQueue.length = 0;
 

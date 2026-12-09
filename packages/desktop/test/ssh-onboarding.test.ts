@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { MIN_PROTOCOL_VERSION, PROTOCOL_VERSION } from "@argon/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRuntimeTransport } from "../src/runtime/transport.ts";
 import { createSsh } from "../src/ssh.ts";
@@ -248,7 +249,7 @@ try {
     encoding: "utf8",
   }).trim();
   if (answer === process.env.EXPECTED_PASSWORD) {
-    process.stdout.write(JSON.stringify({ ok: true, token: "t1", protocolVersion: 3, minProtocolVersion: 3, persistent: true, version: "1.0.0", installedVersion: "1.0.0" }));
+    process.stdout.write(JSON.stringify({ ok: true, token: "t1", protocolVersion: ${PROTOCOL_VERSION}, minProtocolVersion: ${MIN_PROTOCOL_VERSION}, persistent: true, version: "1.0.0", installedVersion: "1.0.0" }));
     process.exit(0);
   }
 } catch {}

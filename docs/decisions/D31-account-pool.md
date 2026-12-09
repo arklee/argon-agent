@@ -17,3 +17,5 @@
 - **协议**：能力 `providers.accountPool`；`ProviderInfo.pool`（基础供应商上）；方法 `accounts.setPool`；`ModelRef.pool`；`SessionState.modelPool`。全部是新增，不升 `PROTOCOL_VERSION`。
 
 **暂不做**：额度用完时会话中途换账号（要先确认能从 pi 的错误和重试事件里可靠识别"额度用完"）；magpie 的其他策略；设置里"默认模型"选号池。
+
+**2026-12-10 修订**：会话里切换模型时，backend 会把所选模型（号池模型按基础 provider）写成全局默认，见 D49。

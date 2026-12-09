@@ -24,6 +24,11 @@ function readSummary(path: string, offset: number | undefined, limit: number | u
 
 function describeKnownTool(title: string, args: Record<string, unknown>): ToolDisplay | undefined {
 	switch (title) {
+		case "Agent": {
+			const agent = stringArg(args.subagent_type) || DEFAULT_AGENT;
+			const description = stringArg(args.description) || "";
+			return { kind: "agent", title, agent, description, summary: description };
+		}
 		case "bash":
 		case "powershell": {
 			// Both tools take the working directory from the SDK context.
@@ -178,7 +183,7 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 				: "";
 			return { kind: "generic", title, summary: summary.slice(0, 160) };
 		}
-		case "propose_plan": {
+		case "exit_plan_mode": {
 			const planTitle = stringArg(args.title);
 			return { kind: "generic", title, summary: planTitle ? planTitle.slice(0, 160) : "" };
 		}
@@ -253,6 +258,15 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			break;
 		}
 	}
+}
+
+/** Combine an Agent result's id with the call's display fields. */
+export function agentDisplayFromResult(name: string, args: unknown, result: unknown): ToolDisplay | undefined {
+	if (name !== "Agent") return undefined;
+	const id = (result as { details?: { subagentId?: unknown } } | undefined)?.details?.subagentId;
+	if (typeof id !== "string") return undefined;
+	const display = describeToolCall(name, args);
+	return display.kind === "agent" ? { ...display, subagentId: id } : undefined;
 }
 
 const SUBAGENT_STATUSES = new Set<SubagentRunStatus>(["queued", "running", "done", "failed", "aborted"]);

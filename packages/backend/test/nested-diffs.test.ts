@@ -17,13 +17,12 @@ function load(extension: InlineExtension, name: string) {
 	return handler;
 }
 
-it("previews nested calls under the parent's approval", async () => {
-	const host = { previewNestedCall: vi.fn(), checkToolCall: vi.fn() };
+it("checks nested calls through the permission gate", async () => {
+	const host = { checkToolCall: vi.fn(async () => ({ allow: true as const })) };
 	const call = load(createPermissionExtension(host), "tool_call");
 	const check = { toolName: "write", toolCallId: "p/1", input: { path: "a" }, signal: new AbortController().signal };
 	expect(await call({ ...check, parentToolCallId: "p" }, { signal: check.signal })).toBeUndefined();
-	expect(host.previewNestedCall).toHaveBeenCalledWith(check);
-	expect(host.checkToolCall).not.toHaveBeenCalled();
+	expect(host.checkToolCall).toHaveBeenCalledWith(check);
 });
 
 it("persists capped child diffs only on eligible parent results", () => {

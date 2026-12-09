@@ -56,6 +56,7 @@ export class ExtensionConfigStore {
 		if (!existsSync(this.path)) return {};
 		const data: unknown = JSON.parse(readFileSync(this.path, "utf8"));
 		if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid extension policy");
+		delete (data as Record<string, unknown>)["builtin:plan-mode"];
 		for (const entry of Object.values(data)) {
 			if (
 				!entry ||

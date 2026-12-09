@@ -14,7 +14,7 @@ function makeState(sessionId: string, overrides: Partial<SessionState> = {}): Se
 		status: "idle",
 		thinkingLevel: "off",
 		availableThinkingLevels: ["off"],
-		permissionMode: "ask",
+		permissionMode: "workspace-write",
 		diagnostics: [],
 		items: [],
 		tools: {},

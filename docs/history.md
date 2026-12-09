@@ -71,6 +71,7 @@
 - [x] 每个会话的模型、思考级别、权限模式，重新打开会话时恢复（模型和思考级别由 pi 从会话文件恢复，权限模式存为 `argon.permission_mode` 自定义条目；恢复失败时作为 model 诊断显示；`npm run smoke` 覆盖）
 - [x] 模型选择器支持输入搜索模型和 provider
 - [x] 模型选择器两层浏览：不搜索时先选供应商 / 账号，右侧显示其模型（悬停 120ms 切换，← → 键在两栏间移动）；输入文字仍是扁平搜索
+- [x] 默认模型和思考级别只保留全局一份（D49）：去掉项目级默认和首条消息自动写入；会话里切换模型即保存为全局默认；思考级别按模型记住（`model-prefs.json`）
 
 ### pi 能力接入
 
@@ -97,6 +98,7 @@
 - [x] `SessionMirror` 测试：缺口、重复事件、重连、后端重启
 - [x] 带真实会话的端到端冒烟脚本：`npm run smoke`（自带 backend，默认 openai/gpt-6-luna，可用 `ARGON_SMOKE_MODEL=provider/id` 换模型；覆盖发消息、幂等、bash 审批、sinceSeq 重连、重新打开后设置恢复）。注意：冒烟读取 `ARGON_HOME` 的全部配置，装了改变工具集的第三方包时 bash 审批一步会失败，可另建只含 `agent/auth.json` 和 `environment.json` 的 `ARGON_HOME` 来跑
 - [x] CI：typecheck、test、lint
+- [x] 修复 CI / 发版前置检查：Ubuntu Runner 显式安装搜索测试依赖 ripgrep；VM 后台 cell 中止测试等待工具注册 abort 监听，消除 Worker 启动耗时引发的竞态。
 - [x] i18n（中文 / 英文）：内置简体中文和英文，可在通用设置中即时切换。
 
 ## 阶段 2：Electron 桌面壳
@@ -212,6 +214,7 @@
 - [x] 联网搜索：vendor `@howaboua/pi-codex-web-run` 0.0.14 的请求、认证和 HTTP 核心（D18），工具 `web_run`；复用 Argon ModelRegistry 的 Codex 登录，支持其他聊天模型调用。由系统设置 → 常规 → 工具的“OpenAI 专属功能”统一控制；来源卡片提供可点击链接和完整检索内容，沿用工具输出保存历史。离线测试覆盖认证路由、开关、取消、失败和历史投影；真实账号搜索及服务端 ref_id 跨重启有效期尚未实测。
 - [x] OpenAI 专属功能统一配置：生图、联网搜索、服务端压缩共用“强制关闭 / 强制开启 / 仅 OpenAI”三态，默认仅 OpenAI（精确匹配 `openai` / `openai-codex`）。模型切换和设置修改即时生效，各会话独立判断；移除原来的三个布尔开关，旧配置缺少新字段时采用新默认值。
 - [x] VM codemode（2026-12-09）：内置 inline extension `vm-codemode`，用 `worker_threads` + `node:vm` 跑持久的 JS/TS 上下文（顶层绑定跨调用保留，堆上限 256 MiB，超时 / 中止时终止 worker 并清空状态）。两种模式：`codex_vm`（Codex 风格的 `exec` / `wait`，可 yield 后续跑，MCP 服务器折叠成一个 `tools.mcp__<server>` 入口）和 `ptc`（单一 `run_code` 入口，生成 SDK 声明，只读调用可并发、写调用串行）。`codex` 预设可选 `codex_vm`。VM 不是隔离边界；审批暂沿用"嵌套调用随父调用"，改法见 roadmap 沙箱一节
+- [x] Codemode 统一沙箱权限与审批计时器暂停（2026-12-10，[D48](decisions/D48-codemode-sandbox-permissions.md)）：`codemode` / `exec` / `wait` / `run_code` 收入 `codemode-registry.ts`，校验内置 `sourceInfo` 后入口自动放行；移除 `permissions.ts` 嵌套调用旁路，所有嵌套调用逐个走 `evaluateToolCall`；等待归属会话交互弹窗期间暂停 VM 超时与 `yield_time_ms` 计时；`ManagedSession.abort()` 同步终止 yielded cell；`WindowsAclHost` 按 `sessionId` 串行排队
 
 - [x] 通用设置的生图模型固定列表补充 Image 2.5 / 2.6（flare、sunburst 及反代的 `gpt-image-2.6` 别名），供 OpenAI API Key 通道选择；默认仍为 `gpt-image-2`，Codex OAuth 通道仍固定使用 `gpt-image-2`。
 
@@ -234,6 +237,7 @@
 - [x] 10. 会话加载时对初始模式调用 `activate`（D29 修订第 7 条）
 - [x] 顶栏的预设切换器和设置页在接管模式下注明编辑工具、上下文压缩已交给扩展（D29 修订第 6 条）；关闭预设系统时不调用初始模式的 `activate`
 - [x] 取消“OpenAI 专属”范围（D20 2026-12-09 修订）：编辑工具只看预设，`auto` 按 edit；生图按凭证自动开启；Codex `web_run` 成为联网搜索来源 `webSearch.mode = "codex"`，与 `web_search` / `url_context` 二选一；远程压缩按模型 API 自动开启；扩展页去掉 OpenAI 分组和“生效范围”
+- [x] D47 子代理重做：默认后台运行、`Agent` / `get_subagent_result` / `steer_subagent` / `stop_subagent` 工具、结果发件箱（停止后暂存、手动交付）、状态存进父会话并可恢复、分叉继承上下文（复用父会话 prompt cache）、输入框上方运行条与 `@` 补全
 - [x] D33 子代理：自定义开关、新 frontmatter 字段（display_name / color / disallowed_tools / memory / enabled）、持久记忆、运行名、插话、`@agent` direct 提及、宽松模型名
 
 ## 对话界面打磨（设计见 decisions D21）
@@ -320,6 +324,7 @@
 
 - [x] 子代理（subagent）的可视化（内置 `builtin:subagent` 扩展、单任务/有界并行、`general-purpose`/`Explore`/`Plan` 预置角色、自定义 Markdown、上下文继承、`resume` 续聊、实时卡片与只读检视、设置页配置）
 - [x] 放宽子代理额外权限：Explore/Plan 支持只读 bash；移除子代理专属 Git/状态路径硬拦截；不再硬禁嵌套委派，改用提示词约束，保留角色工具范围、显式 deny 与正常审批/沙箱
+- [x] Plan Mode 重做（D50，2026-12-10）：从默认关闭的 `builtin:plan-mode` 扩展改为核心功能，全局开关 `planMode.enabled` 只在会话创建时读取；只读由 `evaluateToolCall` 在所有放行规则之前强制（压过 `full-access`、会话授权和已保存规则；bash 走只读沙箱；子代理继承父会话的限制）；计划写进 `$ARGON_HOME/plans/<sessionId>.md`；`exit_plan_mode` 经 `InteractionBroker` 的 `plan_approval` 审批（实施 / 新会话实施 / 继续规划附反馈）；进出 Plan 用隐藏消息注入，不改系统提示词。浏览器实测：完全访问下 bash 和 apply_patch 被拦，计划写入、反馈修改、打开文件、批准实施都正常
 
 ## Profile 与首次启动引导（设计见 decisions D35，细节见 onboarding-profiles.md）
 

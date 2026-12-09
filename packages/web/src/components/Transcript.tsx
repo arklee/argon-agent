@@ -31,6 +31,7 @@ import {
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { buildSegments } from "@/lib/transcript/build";
 import { liveStatus, transcriptRows } from "@/lib/transcript/rows";
+import { TranscriptSessionContext } from "@/lib/transcript/session-context";
 import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -457,73 +458,75 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				ref={scroller}
 				className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
 			>
-				<Virtualizer
-					cache={cache}
-					data={{ length: count }}
-					ref={list}
-					bufferSize={1000}
-					onResize={follow}
-					onScroll={(offset: number) => {
-						const handle = list.current;
-						if (!handle) return;
-						const distance = handle.scrollSize - offset - handle.viewportSize;
-						// Moving up away from the bottom (e.g. dragging the scrollbar) unpins; the content shrinking under
-						// a pinned view also moves up, but leaves it at the bottom. Moving down near the bottom pins again.
-						if (smoothScrollingToBottom.current) {
-							// Moving up during the smooth scroll can only be the user (e.g. dragging the scrollbar).
-							if (offset < lastOffset.current && distance > 1) unpin();
-							else if (distance <= 2) clearSmoothScroll();
-						} else if (offset < lastOffset.current && distance > 1) {
-							unpin();
-						} else if (offset > lastOffset.current && distance < SCROLL_TO_BOTTOM_THRESHOLD) {
-							pinned.current = true;
-						}
-						lastOffset.current = offset;
-						syncScrollToBottom(distance);
+				<TranscriptSessionContext.Provider value={session.sessionId}>
+					<Virtualizer
+						cache={cache}
+						data={{ length: count }}
+						ref={list}
+						bufferSize={1000}
+						onResize={follow}
+						onScroll={(offset: number) => {
+							const handle = list.current;
+							if (!handle) return;
+							const distance = handle.scrollSize - offset - handle.viewportSize;
+							// Moving up away from the bottom (e.g. dragging the scrollbar) unpins; the content shrinking under
+							// a pinned view also moves up, but leaves it at the bottom. Moving down near the bottom pins again.
+							if (smoothScrollingToBottom.current) {
+								// Moving up during the smooth scroll can only be the user (e.g. dragging the scrollbar).
+								if (offset < lastOffset.current && distance > 1) unpin();
+								else if (distance <= 2) clearSmoothScroll();
+							} else if (offset < lastOffset.current && distance > 1) {
+								unpin();
+							} else if (offset > lastOffset.current && distance < SCROLL_TO_BOTTOM_THRESHOLD) {
+								pinned.current = true;
+							}
+							lastOffset.current = offset;
+							syncScrollToBottom(distance);
 
-						if (scrollSyncTimerRef.current === undefined) {
-							scrollSyncTimerRef.current = window.setTimeout(() => {
-								scrollSyncTimerRef.current = undefined;
-								if (performance.now() < suppressTreeSyncUntilRef.current) return;
-								const treeState = useTreeView.getState();
-								if (!treeState.syncWithChat) return;
-								const panelState = useSidePanel.getState();
-								if (!(panelState.open && panelState.tab === "tree")) return;
-								const currentHandle = list.current;
-								if (!currentHandle) return;
-								const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
-								const entryId = rowEntryId(rowsRef.current, idx);
-								if (!entryId) return;
-								const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
-								const current = treeState.scrollHighlight;
-								if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
-									treeState.setScrollHighlight(session.sessionId, node.id);
-									treeState.requestFocusNode(session.sessionId, node.id);
-								}
-							}, 100);
-						}
-					}}
-				>
-					{(_: unknown, index: number) => {
-						const row = rows[index];
-						if (!row) return <div key={`missing-${index}`} />;
-						return (
-							<div
-								key={row.key}
-								data-row-key={row.key}
-								data-kind={row.kind}
-								style={{ paddingTop: rowGap(row, rows[index - 1]) }}
-								className={cn(
-									"mx-auto flow-root w-full max-w-3xl",
-									compact ? "px-3" : "px-6",
-									index === count - 1 && (compact ? "pb-6" : "pb-10"),
-								)}
-							>
-								{renderRow(row)}
-							</div>
-						);
-					}}
-				</Virtualizer>
+							if (scrollSyncTimerRef.current === undefined) {
+								scrollSyncTimerRef.current = window.setTimeout(() => {
+									scrollSyncTimerRef.current = undefined;
+									if (performance.now() < suppressTreeSyncUntilRef.current) return;
+									const treeState = useTreeView.getState();
+									if (!treeState.syncWithChat) return;
+									const panelState = useSidePanel.getState();
+									if (!(panelState.open && panelState.tab === "tree")) return;
+									const currentHandle = list.current;
+									if (!currentHandle) return;
+									const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
+									const entryId = rowEntryId(rowsRef.current, idx);
+									if (!entryId) return;
+									const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
+									const current = treeState.scrollHighlight;
+									if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
+										treeState.setScrollHighlight(session.sessionId, node.id);
+										treeState.requestFocusNode(session.sessionId, node.id);
+									}
+								}, 100);
+							}
+						}}
+					>
+						{(_: unknown, index: number) => {
+							const row = rows[index];
+							if (!row) return <div key={`missing-${index}`} />;
+							return (
+								<div
+									key={row.key}
+									data-row-key={row.key}
+									data-kind={row.kind}
+									style={{ paddingTop: rowGap(row, rows[index - 1]) }}
+									className={cn(
+										"mx-auto flow-root w-full max-w-3xl",
+										compact ? "px-3" : "px-6",
+										index === count - 1 && (compact ? "pb-6" : "pb-10"),
+									)}
+								>
+									{renderRow(row)}
+								</div>
+							);
+						}}
+					</Virtualizer>
+				</TranscriptSessionContext.Provider>
 				<Dialog open={confirmRegenerate && regenerate !== undefined} onOpenChange={setConfirmRegenerate}>
 					<DialogContent className="sm:max-w-md">
 						<DialogHeader>

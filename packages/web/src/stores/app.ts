@@ -157,6 +157,8 @@ interface AppState {
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
+	/** Plan Mode on/off for the active session ("planMode", decisions D50). */
+	setPlanMode(active: boolean): Promise<void>;
 	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
 }
@@ -183,8 +185,17 @@ async function routeMention(
 	if (!match) return { kind: "prompt", text };
 	const token = match[1]!;
 	if (token.toLowerCase() === "main") return { kind: "prompt", text: match[2]! };
-	if (streamingBehavior || imageCount > 0 || state.status !== "idle") return { kind: "prompt", text };
 	const key = token.toLowerCase();
+	if (c.hasCapability("subagents.async")) {
+		// Background subagents: `@handle` reaches one of this session's subagents and `@type` starts one, even
+		// while the main agent runs (nothing waits on the parent).
+		if (imageCount > 0) return { kind: "prompt", text };
+		if (state.subagents?.some((record) => record.handle.toLowerCase() === key || record.id === token)) {
+			return { kind: "mention", target: token };
+		}
+	} else if (streamingBehavior || imageCount > 0 || state.status !== "idle") {
+		return { kind: "prompt", text };
+	}
 	for (const item of state.items) {
 		if (item.kind !== "assistant") continue;
 		for (const block of item.blocks) {
@@ -1131,12 +1142,14 @@ export const useApp = create<AppState>((set, get) => ({
 	async setModel(model) {
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
+		// The backend also saves it as the default for new sessions (decisions D49).
 		await client.request("sessions.setModel", { sessionId, model }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async setThinkingLevel(level) {
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
+		// The backend remembers it for the session's model (decisions D49).
 		await client.request("sessions.setThinkingLevel", { sessionId, level }).catch((e) => toast.error(errorMessage(e)));
 	},
 
@@ -1144,6 +1157,12 @@ export const useApp = create<AppState>((set, get) => ({
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
 		await client.request("sessions.setPermissionMode", { sessionId, mode }).catch((e) => toast.error(errorMessage(e)));
+	},
+
+	async setPlanMode(active) {
+		const sessionId = await activeLoadedSessionId();
+		if (!client || !sessionId) return;
+		await client.request("sessions.setPlanMode", { sessionId, active }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async mcpAction(server, action, exposure) {

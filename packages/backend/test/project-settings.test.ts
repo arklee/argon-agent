@@ -37,7 +37,6 @@ describe("project settings", () => {
 			retry: true,
 			imageAutoResize: false,
 			blockImages: true,
-			defaultModel: { provider: "test-provider", id: "test-model" },
 		};
 		writeProjectSettings(cwd, values);
 		expect(disk()).toEqual({
@@ -45,22 +44,18 @@ describe("project settings", () => {
 			compaction: { reserveTokens: 4096, enabled: false },
 			retry: { enabled: true },
 			images: { custom: "keep", autoResize: false, blockImages: true },
-			defaultProvider: "test-provider",
-			defaultModel: "test-model",
 		});
 		expect(readProjectSettings(cwd, true)).toEqual({ cwd, path: projectSettingsPath(cwd), trusted: true, values });
 	});
 
-	it("unsets model keys and prunes empty parents while retaining nonempty parents", () => {
+	it("unsets keys and prunes empty parents while retaining nonempty parents", () => {
 		seed({
-			defaultProvider: "p",
-			defaultModel: "m",
 			compaction: { enabled: true, reserveTokens: 10 },
 			retry: { enabled: true },
 			images: { autoResize: true, blockImages: false },
 			custom: 42,
 		});
-		writeProjectSettings(cwd, {}, ["defaultModel", "compaction", "retry", "imageAutoResize"]);
+		writeProjectSettings(cwd, {}, ["compaction", "retry", "imageAutoResize"]);
 		expect(disk()).toEqual({ compaction: { reserveTokens: 10 }, images: { blockImages: false }, custom: 42 });
 		writeProjectSettings(cwd, {}, ["blockImages"]);
 		expect(disk()).toEqual({ compaction: { reserveTokens: 10 }, custom: 42 });
@@ -75,17 +70,12 @@ describe("project settings", () => {
 		["enableSkillCommands", "false"],
 		["shellPath", 12],
 		["shellCommandPrefix", false],
-		["defaultThinkingLevel", 1],
 		["enabledModels", "model"],
 		["enabledModels", [1]],
 		["steeringMode", "invalid"],
 		["followUpMode", "invalid"],
 		["unknownSetting", true],
-		["defaultModel", { provider: "p" }],
-		["defaultModel", { provider: 42, id: "m" }],
-		["defaultModel", { provider: "p", id: true }],
-		["defaultModel", { provider: "", id: "m" }],
-		["defaultModel", { provider: "p", id: "" }],
+		["defaultModel", { provider: "p", id: "m" }],
 	])("rejects invalid %s value %j without changing existing contents", (key, value) => {
 		seed({ custom: "keep" });
 		const before = readFileSync(projectSettingsPath(cwd), "utf8");

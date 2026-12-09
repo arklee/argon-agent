@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type {
+	McpExposure,
 	ModelRef,
 	PermissionMode,
 	SubagentRunItem,
@@ -13,7 +14,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { canonicalPath } from "../sandbox-policy.ts";
 import { agentFileSlug, DEFAULT_MAX_TURNS, effectiveSubagentSettings, type SubagentDefinition } from "./agents.ts";
-import { buildParentContext } from "./context.ts";
+import { forkPrompt } from "./fork.ts";
 import { type SubagentPolicy, subagentPermissionMode } from "./policy.ts";
 import { buildSubagentCore, describeBoundaries, REPORT_GUIDE } from "./prompt.ts";
 import { type SubagentRunSummary, summarizeSubagentRun } from "./summary.ts";
@@ -39,6 +40,7 @@ export interface SingleSubagentResult {
 	content?: string;
 	error?: string;
 	summary?: SubagentRunSummary;
+	turnLimitReached?: boolean;
 }
 
 export interface SubagentToolDetails {
@@ -54,23 +56,48 @@ export interface ChildSessionHandle {
 	setSessionName(name: string): void;
 	runPrompt(
 		text: string,
-		options: { maxTurns: number; onTokens?: (tokens: number) => void },
+		options: {
+			maxTurns: number;
+			onTokens?: (tokens: number) => void;
+			onActivity?: (update: { turns?: number; toolUses?: number; activity?: string }) => void;
+		},
 	): Promise<{
 		content: string;
 		stopReason?: string;
 		errorMessage?: string;
 		tokens: number;
 		branch: SessionEntry[];
+		turnLimitReached?: boolean;
 	}>;
+	steer(text: string): Promise<void>;
 	abort(): Promise<void>;
 }
 
+export interface ForkSnapshot {
+	entries: SessionEntry[];
+	providerPrefix?: unknown[];
+	/**
+	 * The parent's provider session id. Providers key their prompt cache on it (OpenAI's `prompt_cache_key`
+	 * and session-affinity headers), so the fork sends it too or its first request misses the parent's cache.
+	 */
+	cacheSessionId?: string;
+	promptOptions: unknown;
+	activeTools: string[];
+	toolSchemas?: Array<{ name: string; parameters: unknown }>;
+	thinkingLevel: ThinkingLevel;
+	config: unknown;
+	modelRef?: ModelRef;
+	mcpServers?: Record<string, boolean>;
+	mcpState?: Record<string, { enabled: boolean; exposure: McpExposure }>;
+}
 export interface SpawnChildSessionOptions {
 	cwd: string;
 	sessionDir: string;
 	/** When set, reopen this persisted subagent transcript instead of creating a new one. */
 	resumeSessionPath?: string;
+	fork?: ForkSnapshot;
 	parentSessionId: string;
+	identity?: { id: string; handle: string };
 	agent: SubagentDefinition;
 	task: string;
 	batchIndex?: number;
@@ -94,11 +121,13 @@ export interface RunSubagentDeps {
 	getParentPermissionMode: () => PermissionMode;
 	spawnChildSession: (options: SpawnChildSessionOptions) => Promise<ChildSessionHandle>;
 	releaseChildSession: (sessionId: string) => void;
+	captureFork?: (input: RunSubagentInput) => ForkSnapshot;
 }
 
 export interface RunSubagentInput {
 	parentSessionId: string;
 	parentBranch: readonly SessionEntry[];
+	toolCallId?: string;
 	agent: SubagentDefinition;
 	task: string;
 	cwd: string;
@@ -114,6 +143,10 @@ export interface RunSubagentInput {
 	name?: string;
 	signal?: AbortSignal;
 	onProgress?: (result: SingleSubagentResult) => void;
+	onChild?: (child: ChildSessionHandle) => void;
+	identity?: { id: string; handle: string };
+	onActivity?: (update: { turns?: number; toolUses?: number; activity?: string }) => void;
+	fork?: ForkSnapshot;
 }
 
 /** Root directory for persisted subagent transcripts (physically isolated from main sessions). */
@@ -264,21 +297,65 @@ export function toSubagentRunItem(result: SingleSubagentResult): SubagentRunItem
 	};
 }
 
+/** Fork runtime settings are kept with the child so a later continuation uses the same loadout. */
+async function readForkSnapshot(path: string): Promise<ForkSnapshot | undefined> {
+	try {
+		const lines = (await readFile(path, "utf8")).split(/\r?\n/);
+		for (const line of lines) {
+			if (!line) continue;
+			const entry = JSON.parse(line) as { type?: string; customType?: string; data?: Partial<ForkSnapshot> };
+			if (entry.type !== "custom" || entry.customType !== "argon.subagent_fork") continue;
+			const data = entry.data;
+			if (!data?.promptOptions || !Array.isArray(data.activeTools) || !data.thinkingLevel || !data.config)
+				return undefined;
+			return {
+				entries: [],
+				promptOptions: data.promptOptions,
+				activeTools: data.activeTools,
+				toolSchemas: data.toolSchemas,
+				thinkingLevel: data.thinkingLevel,
+				config: data.config,
+				modelRef: data.modelRef,
+				mcpServers: data.mcpServers,
+				mcpState: data.mcpState,
+			};
+		}
+	} catch {
+		/* Treat older child sessions as lacking a stored snapshot. */
+	}
+	return undefined;
+}
+
 /** Run one isolated subagent session and return its final report plus machine-derived facts. */
 export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput): Promise<SingleSubagentResult> {
 	const startedAt = Date.now();
 	const settings = effectiveSubagentSettings(deps.getSubagentSettings());
+	const resumeSessionPath = input.resume ? await findSubagentSessionFile(deps.agentDir, input.resume) : undefined;
+	const fork = resumeSessionPath && input.fork ? await readForkSnapshot(resumeSessionPath) : input.fork;
+	if (resumeSessionPath && input.fork && !fork)
+		throw new Error("Cannot restore fork configuration from the child session");
 	const prefModel = settings.models?.[input.agent.name];
 	const prefThinking = settings.thinking?.[input.agent.name];
 
 	// Priority: call override > settings per-agent override > frontmatter > parent model
 	const modelSpec = input.modelOverride ?? prefModel ?? input.agent.model;
-	const model = await resolveModelSpec(deps.modelRuntime, modelSpec, input.parentModel);
-	const thinkingLevel = resolveThinkingLevel(input.thinkingOverride, prefThinking, input.agent.thinking);
+	const model =
+		fork && !resumeSessionPath && input.parentModel
+			? input.parentModel
+			: fork?.modelRef
+				? deps.modelRuntime.getModel(fork.modelRef.provider, fork.modelRef.id)
+				: fork
+					? input.parentModel
+					: await resolveModelSpec(deps.modelRuntime, modelSpec, input.parentModel);
+	if (fork?.modelRef && !model)
+		throw new Error(`Fork model ${fork.modelRef.provider}/${fork.modelRef.id} is no longer available`);
+	const thinkingLevel =
+		fork?.thinkingLevel ?? resolveThinkingLevel(input.thinkingOverride, prefThinking, input.agent.thinking);
 
 	const permissionMode = subagentPermissionMode(deps.getParentPermissionMode(), input.agent.permissionMode);
 	const policy: SubagentPolicy = {
 		deny: input.agent.deny ?? [],
+		...(fork ? { blockSubagents: true } : {}),
 		permissionMode: input.agent.permissionMode,
 		...(input.agent.tools ? { allowedTools: input.agent.tools } : {}),
 	};
@@ -286,21 +363,8 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	const enableExtensions = input.agent.extensions ?? settings.enableExtensions ?? true;
 	const enableMcp = input.agent.mcp ?? settings.enableMcp ?? true;
 	const enableSkills = input.agent.skills ?? settings.enableSkills ?? true;
-	if (input.resume && input.inheritContextOverride === true) {
-		throw new Error('Cannot combine "resume" with "inherit_context: true"');
-	}
-	const resumeSessionPath = input.resume
-		? await findSubagentSessionFile(
-				deps.agentDir,
-				findEarlierRun(input.parentBranch, input.resume)?.sessionId ?? input.resume,
-			)
-		: undefined;
-	const inheritContext = resumeSessionPath
-		? false
-		: (input.inheritContextOverride ?? input.agent.inheritContext ?? false);
 	const maxTurns = input.maxTurnsOverride ?? input.agent.maxTurns ?? DEFAULT_MAX_TURNS;
-
-	const promptText = inheritContext ? `${buildParentContext(input.parentBranch)}${input.task}` : input.task;
+	const promptText = fork && !resumeSessionPath ? forkPrompt(input.agent, policy, input.task) : input.task;
 
 	const WRITABLE_TOOLS = new Set(["write", "edit", "apply_patch"]);
 	const isReadOnly =
@@ -315,14 +379,16 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		REPORT_GUIDE,
 	].filter(Boolean);
 
-	const memory = await buildMemoryAppendix(deps.agentDir, input.cwd, input.agent, input.projectTrusted);
+	const memory = fork ? {} : await buildMemoryAppendix(deps.agentDir, input.cwd, input.agent, input.projectTrusted);
 	if (memory.appendix) systemPromptAppendices.push(memory.appendix);
 	const child = await deps.spawnChildSession({
 		extraWritableRoots: memory.writableRoots,
 		cwd: input.cwd,
 		sessionDir: subagentSessionDir(deps.agentDir, input.cwd),
 		...(resumeSessionPath ? { resumeSessionPath } : {}),
+		...(fork ? { fork } : {}),
 		parentSessionId: input.parentSessionId,
+		identity: input.identity,
 		agent: input.agent,
 		task: input.task,
 		batchIndex: input.batchIndex,
@@ -343,7 +409,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		agentDefinition: input.agent,
 		agentDisplayName: input.agent.displayName,
 		agentColor: input.agent.color,
-		runName: input.name ?? (input.resume ? findEarlierRun(input.parentBranch, input.resume)?.runName : undefined),
+		runName: input.name,
 		task: input.task,
 		status: "running",
 		sessionId: child.sessionId,
@@ -372,8 +438,9 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 		input.onProgress?.({ ...result });
 
 		if (!aborted) {
-			const outcome = await child.runPrompt(promptText, {
+			const running = child.runPrompt(promptText, {
 				maxTurns,
+				onActivity: input.onActivity,
 				onTokens: (tokens) => {
 					if (tokens !== result.tokens) {
 						result.tokens = tokens;
@@ -382,10 +449,15 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 					}
 				},
 			});
+			input.onChild?.(child);
+			const outcome = await running;
 			result.content = [memory.warning, outcome.content].filter(Boolean).join("\n\n");
 			result.tokens = outcome.tokens;
+			result.turnLimitReached = outcome.turnLimitReached;
 			result.summary = summarizeSubagentRun(outcome.branch, Date.now() - startedAt);
-			if (aborted || input.signal?.aborted || outcome.stopReason === "aborted") {
+			if (outcome.turnLimitReached && !aborted && !input.signal?.aborted) {
+				result.status = "done";
+			} else if (aborted || input.signal?.aborted || outcome.stopReason === "aborted") {
 				result.status = "aborted";
 			} else if (outcome.stopReason === "error") {
 				result.status = "failed";
@@ -411,25 +483,6 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	}
 
 	return result;
-}
-
-/** Search only this parent's active branch; most recent matching run wins. */
-export function findEarlierRun(branch: readonly SessionEntry[], target: string): SingleSubagentResult | undefined {
-	for (const entry of [...branch].reverse()) {
-		const details =
-			entry.type === "message" && entry.message.role === "toolResult"
-				? entry.message.details
-				: entry.type === "custom_message" && entry.customType === "argon.subagent_mention"
-					? entry.details
-					: undefined;
-		const results = (details as SubagentToolDetails | undefined)?.results;
-		if (!Array.isArray(results)) continue;
-		const found = [...results]
-			.reverse()
-			.find((run) => run.sessionId && (run.sessionId === target || run.runName === target));
-		if (found) return found;
-	}
-	return undefined;
 }
 
 export async function buildMemoryAppendix(

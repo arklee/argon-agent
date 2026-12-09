@@ -34,7 +34,7 @@
 - [ ] Codex 风格模式的预设（Structured、Code、TS Notebook、VM Code）：先按 [tool-modes-comparison.md](tool-modes-comparison.md) 做对比；做时把旧会话里的 `exec` / `wait` 在 presenter 里映射成 `script`
 - [ ] GPT 专用提示词：等工具模式对比做完再定
 - [ ] 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）；agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；接管模式下的行为（D29 修订末尾"待定"）
-- [ ] 子代理后续（D33 暂不做）：后台运行与 `get_subagent_result`、嵌套子代理、worktree 隔离、`@` 提及的 model 模式与自动补全、`prompt_mode: append`、pi 包自带 agent
+- [ ] 子代理后续（D47 未做）：嵌套子代理、worktree 隔离、`@` 提及的 model 模式、`prompt_mode: append`、pi 包自带 agent；`@类型` 与同名已有子代理冲突时总是发给已有的那个（想新开得让模型派），考虑让 `@类型` 总是新开
 - [ ] 预设和用户可编辑 rules（D46，[prompt-rules.md](prompt-rules.md)）：解析器统一供 `<rules>`、VM dialect 和 `{{rules}}` 使用；设置页规则编辑区
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 - [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
@@ -77,13 +77,13 @@
 
 设计见 D15，调研见 [sandbox.md](sandbox.md)。
 
+- [ ] 修复第二版沙箱审查发现的 10 个问题（Linux 无网络隔离、会话目录授权绕过 readDeny 等），清单见 [sandbox-v2-review.md](sandbox-v2-review.md)
 - [ ] 沙箱命令卡片显示"沙箱内 / 沙箱外"；设置页手动添加允许的域名
 - [ ] 按路径放开写权限（目前写工作区外只能单次批准 write / edit，或让命令在沙箱外运行）
 - [ ] 已知限制写进用户文档：MCP 服务器和扩展自启的子进程不受约束、domain fronting、Unix socket
 - [ ] Windows：可用性探测和分档（MXC → srt Windows 后端 → 不隔离），首次安装 srt 后端的 UAC 引导，UI 显示当前隔离级别
 - [ ] Windows 实机验证：MXC 的系统 build 要求、Git Bash 与 powershell 工具、Schannel 工具（`Invoke-WebRequest`）在沙箱内失败
 - [ ] Linux（bubblewrap + seccomp，sandbox-runtime 已支持）：暂缓
-- [ ] VM codemode（`exec` / `wait` / `run_code`）的审批改成和 Codex 一致：入口按内置实现（`sourceInfo`）放行，嵌套调用逐个走 `decideToolCall`（沙箱策略内放行，越界才问），子代理边界也对嵌套调用生效。现状是入口每次都问，"本会话允许"后嵌套调用整体继承（`permissions.ts` 只排除关沙箱的 bash），工作区外的写也不再询问；`subagent/policy.ts` 的 allowlist 只豁免了 `codemode`。`codemode` 是否一起改另定，改时写 decision，并注明 VM 不是隔离边界（worker 在 backend 进程内，不在 OS 沙箱里）。和其他沙箱改动一起做
 
 ## 桌面
 
@@ -131,7 +131,7 @@
 
 ## 技术债与已知问题
 
-- [ ] VM codemode 里 yield 之后的 cell 生命周期：cell 仍用原 `exec` 调用的 signal，之后用户中止新一轮不会停掉它（只有 120s 超时、`wait(terminate)`、切换模式、`session_shutdown` 能停）；yield 之后的嵌套调用 pi 仍会正常执行和发事件，但 pi 在父调用出结果时就收走了嵌套记录，之后的调用和用量挂不到父结果上，嵌套 id 也可能重复。改法：cell 改为会话级生命周期，中止 / dispose 时终止；嵌套记录的归属需要改 pi 的记录方式（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
+- [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
 - [ ] 本地桌面冒烟偶发在剪贴板检查前未获得焦点（`Document is not focused`）；应等待页面实际获得焦点，而不是固定 200ms 延迟

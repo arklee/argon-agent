@@ -148,7 +148,7 @@ async function modelSmoke(client: WebSocketAgentClient, sessionId: string, ref: 
 	const environment = await client.request("environment.info", {});
 	await client.request("sessions.setPermissionMode", {
 		sessionId,
-		mode: environment.sandbox.supported ? "ask" : "auto",
+		mode: environment.sandbox.supported ? "workspace-write" : "full-access",
 	});
 	let reply = "";
 	const unsubscribe = client.onSessionEvent(({ sessionId: id, event }) => {

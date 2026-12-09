@@ -2,16 +2,36 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PermissionMode, SandboxSupport } from "@argon/shared";
+import { normalizePermissionMode, type PermissionMode, type SandboxSupport } from "@argon/shared";
+import { probeBwrap } from "./sandbox-linux.ts";
+import { probeSeatbelt } from "./sandbox-macos.ts";
 
-export function sandboxSupport(platform: string = process.platform): SandboxSupport {
-	return platform === "darwin"
-		? { supported: true, mechanism: "seatbelt" }
-		: { supported: false, reason: `The sandbox is not available on ${platform === "win32" ? "Windows" : "Linux"} yet` };
+export interface SandboxProbes {
+	seatbelt?: () => { ok: boolean; reason?: string };
+	bwrap?: () => { ok: boolean; reason?: string };
 }
 
-export function effectiveMode(mode: PermissionMode, support = sandboxSupport()): PermissionMode {
-	return support.supported ? mode : "auto";
+export function sandboxSupport(platform: string = process.platform, probes?: SandboxProbes): SandboxSupport {
+	if (platform === "darwin") {
+		const res = probes?.seatbelt ? probes.seatbelt() : platform === process.platform ? probeSeatbelt() : { ok: true };
+		return res.ok
+			? { supported: true, mechanism: "seatbelt", enforcement: "full", networkIsolation: true }
+			: { supported: false, reason: res.reason ?? "macOS Seatbelt (/usr/bin/sandbox-exec) is not available" };
+	}
+	if (platform === "linux") {
+		const res = probes?.bwrap ? probes.bwrap() : platform === process.platform ? probeBwrap() : { ok: true };
+		return res.ok
+			? { supported: true, mechanism: "bwrap", enforcement: "full", networkIsolation: true }
+			: { supported: false, reason: res.reason ?? "Bubblewrap (bwrap) is not available" };
+	}
+	if (platform === "win32") {
+		return { supported: true, mechanism: "windows-acl", enforcement: "partial", networkIsolation: false };
+	}
+	return { supported: false, reason: `The sandbox is not available on ${platform} yet` };
+}
+
+export function effectiveMode(mode: PermissionMode, _support = sandboxSupport()): PermissionMode {
+	return normalizePermissionMode(mode) ?? "workspace-write";
 }
 
 /** Resolve even new files against their nearest existing ancestor. Broken symlinks fail closed. */
@@ -49,6 +69,8 @@ export function resolveToolPath(path: string, cwd: string, home = homedir()): st
 }
 
 export class SandboxPolicy {
+	private readonly plansRoot: string;
+	private readonly plansRootAlias: string;
 	readonly writableRoots: string[];
 	readonly readDeny: string[];
 	readonly writeDeny: string[];
@@ -60,6 +82,8 @@ export class SandboxPolicy {
 		temps = [tmpdir(), "/tmp", "/private/tmp"],
 		readonly extraWritableRoots: readonly string[] = [],
 	) {
+		this.plansRootAlias = resolve(argonHome, "plans");
+		this.plansRoot = canonicalPath(this.plansRootAlias);
 		this.writableRoots = [...new Set([cwd, ...temps, ...extraWritableRoots].map((p) => canonicalPath(resolve(p))))];
 		const aliases = (paths: string[]) => [...new Set(paths.flatMap((p) => [p, canonicalPath(p)]))];
 		this.readDeny = aliases([
@@ -110,6 +134,11 @@ export class SandboxPolicy {
 			];
 			return candidates.every((candidate) => {
 				const real = canonicalPath(candidate);
+				if (
+					(within(candidate, this.plansRootAlias) || within(candidate, this.plansRoot)) &&
+					within(real, this.plansRoot)
+				)
+					return true;
 				if (this.extraWritableRoots.some((root) => within(real, canonicalPath(root)))) return true;
 				return !this.readDeny.some(
 					(deny) => within(candidate, deny) || within(real, deny) || (recursive && within(deny, real)),

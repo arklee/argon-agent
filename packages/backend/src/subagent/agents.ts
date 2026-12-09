@@ -1,13 +1,14 @@
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-	PermissionMode,
-	SubagentInfo,
-	SubagentMemoryScope,
-	SubagentPresetInput,
-	SubagentSettings,
-	ThinkingLevel,
+import {
+	normalizePermissionMode,
+	type PermissionMode,
+	type SubagentInfo,
+	type SubagentMemoryScope,
+	type SubagentPresetInput,
+	type SubagentSettings,
+	type ThinkingLevel,
 } from "@argon/shared";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { RequestError } from "../request-error.ts";
@@ -16,7 +17,7 @@ import { isDenyPattern } from "./policy.ts";
 export type AgentSource = "builtin" | "user" | "project";
 
 export const DEFAULT_AGENT = "general-purpose";
-export const DEFAULT_MAX_TURNS = 30;
+export const DEFAULT_MAX_TURNS = 60;
 export const READ_ONLY_AGENT_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
 
 const VALID_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
@@ -69,6 +70,7 @@ export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 		description:
 			"Fast read-only codebase explorer for broad or multi-location searches (tracing flows, locating files by pattern, finding symbol usages across modules) without polluting the main context. Specify thoroughness in the task: quick, medium, or thorough. Do NOT use for known single-file reads/greps, code review, or full-file audits.",
 		tools: [...READ_ONLY_AGENT_TOOLS],
+		permissionMode: "read-only",
 		systemPrompt: [
 			"# CRITICAL: READ-ONLY MODE - NO FILE MODIFICATIONS",
 			"You are Explore, a read-only codebase search specialist.",
@@ -92,7 +94,14 @@ export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 
 export function effectiveSubagentSettings(settings: SubagentSettings): SubagentSettings {
 	return settings.customize !== true
-		? { customize: false, enableExtensions: true, enableMcp: true, enableSkills: true }
+		? {
+				customize: false,
+				enableExtensions: true,
+				enableMcp: true,
+				enableSkills: true,
+				...(settings.maxConcurrent === undefined ? {} : { maxConcurrent: settings.maxConcurrent }),
+				...(settings.inheritContext === undefined ? {} : { inheritContext: settings.inheritContext }),
+			}
 		: settings;
 }
 
@@ -210,9 +219,8 @@ export function parseAgentMarkdown(
 				: "";
 	let permissionMode: PermissionMode | undefined;
 	if (rawMode) {
-		if (rawMode === "ask" || rawMode === "auto") permissionMode = rawMode;
-		else if (rawMode === "default") permissionMode = "ask";
-		else if (rawMode === "fullAccess") permissionMode = "auto";
+		const normalized = normalizePermissionMode(rawMode);
+		if (normalized) permissionMode = normalized;
 		else warnings.push(`Invalid permissionMode: "${rawMode}"`);
 	}
 
@@ -510,10 +518,11 @@ function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPres
 
 	let permissionMode: PermissionMode | undefined;
 	if (preset.permissionMode !== undefined) {
-		if (preset.permissionMode !== "ask" && preset.permissionMode !== "auto") {
+		const normalized = normalizePermissionMode(preset.permissionMode);
+		if (!normalized) {
 			throw new RequestError("bad_request", `Invalid permissionMode: "${String(preset.permissionMode)}"`);
 		}
-		permissionMode = preset.permissionMode;
+		permissionMode = normalized;
 	}
 
 	let maxTurns: number | undefined;

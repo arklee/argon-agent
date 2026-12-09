@@ -25,7 +25,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_EXTENSION_NAMES } from "../src/builtin-extensions.ts";
 import { ExtensionConfigStore, extensionId } from "../src/extension-config.ts";
 import { ManagedSession } from "../src/managed-session.ts";
-import { createPlanModeExtension } from "../src/plan-mode.ts";
 import { resolveProjectTrustWithExtensions } from "../src/project-trust.ts";
 import type { SessionRegistry } from "../src/registry.ts";
 import { createHandlers } from "../src/server.ts";
@@ -355,24 +354,6 @@ describe("global extension configuration", () => {
 		await store.change(item.id, { enabled: true });
 		await loader.reload();
 		expect(loader.getExtensions().errors.some((error) => error.error.includes("SHOULD_NOT_EXECUTE"))).toBe(true);
-	});
-
-	it("loads plan mode only after explicit enablement", async () => {
-		const loader = new DefaultResourceLoader({
-			cwd,
-			agentDir,
-			extensionFilter: store.filter,
-			extensionFactories: [
-				createPlanModeExtension(() => {
-					throw new Error("unused");
-				}),
-			],
-		});
-		await loader.reload();
-		expect(loader.getExtensions().extensions.some((extension) => extension.path === "builtin:plan-mode")).toBe(false);
-		await store.change("builtin:plan-mode", { enabled: true });
-		await loader.reload();
-		expect(loader.getExtensions().extensions.some((extension) => extension.path === "builtin:plan-mode")).toBe(true);
 	});
 
 	it("global builtin denial wins over an explicit project enable, and takes effect on reload", async () => {

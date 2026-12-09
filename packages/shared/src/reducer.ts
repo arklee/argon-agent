@@ -17,7 +17,7 @@ export function createEmptySessionState(init: { sessionId: string; cwd: string; 
 		status: "idle",
 		thinkingLevel: "off",
 		availableThinkingLevels: [],
-		permissionMode: "ask",
+		permissionMode: "workspace-write",
 		diagnostics: [],
 		items: [],
 		tools: {},
@@ -262,6 +262,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				: { ...state, thinkingLevel: event.level };
 		case "permission_mode_changed":
 			return { ...state, permissionMode: event.mode };
+		case "plan_mode_changed":
+			return { ...state, planMode: { ...event.planMode } };
 		case "project_trust_changed":
 			return { ...state, projectTrust: event.trust };
 		case "diagnostics_changed":
@@ -327,6 +329,12 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 					writable: true,
 				});
 			return { ...state, extensionStates };
+		}
+		case "subagent_changed": {
+			const list = state.subagents ?? [];
+			const index = list.findIndex((record) => record.id === event.subagent.id);
+			const subagents = index === -1 ? [...list, event.subagent] : list.with(index, event.subagent);
+			return { ...state, subagents };
 		}
 		case "extension_event":
 		case "notification":

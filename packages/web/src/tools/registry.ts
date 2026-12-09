@@ -204,6 +204,11 @@ function inferStreamingDisplay(name: string, args: unknown, argsText?: string): 
 			const cellId = argField(args, argsText, ["cell_id"]) ?? "";
 			return { kind: "generic", title: name, summary: cellId };
 		}
+		case "Agent": {
+			const description = argField(args, argsText, ["description"]) ?? "";
+			const agent = argField(args, argsText, ["subagent_type"]) || "general-purpose";
+			return { kind: "agent", title: name, agent, description, summary: description };
+		}
 		case "subagent": {
 			const task = argField(args, argsText, ["task"], true) ?? "";
 			const agent = argField(args, argsText, ["agent"]) || "worker";

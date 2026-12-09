@@ -106,8 +106,7 @@ function discover(getSettings: () => SubagentSettings, subagentEnabled = true, s
 			on: (_event: string, callback: typeof handler) => {
 				handler = callback;
 			},
-			getAllTools: () =>
-				subagentEnabled ? [{ name: "subagent", sourceInfo: { source, path: "builtin:subagent" } }] : [],
+			getAllTools: () => (subagentEnabled ? [{ name: "Agent", sourceInfo: { source, path: "builtin:subagent" } }] : []),
 		} as unknown as ExtensionAPI);
 		return { extension, run: () => handler?.() };
 	});
@@ -173,12 +172,11 @@ it("resolves real unpacked desktop and remote paths from entries and chunks; war
 	}
 });
 
-it("defaults optional builtins off and enables plan mode through policy", async () => {
+it("defaults optional builtins off", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "argon-builtin-defaults-"));
 	try {
 		const config = new ExtensionConfigStore(agentDir);
 		for (const name of [
-			"plan-mode",
 			"bash-interceptor",
 			"edit-fuzzy",
 			"edit-guard",
@@ -190,9 +188,7 @@ it("defaults optional builtins off and enables plan mode through policy", async 
 			expect((await config.list()).items.find((item) => item.id === id)?.enabled).toBe(false);
 			expect(config.allowsLoaded(id)).toBe(false);
 		}
-		await config.change("builtin:plan-mode", { enabled: true });
-		expect((await config.list()).items.find((item) => item.id === "builtin:plan-mode")?.enabled).toBe(true);
-		expect(config.allowsLoaded("builtin:plan-mode")).toBe(true);
+		expect((await config.list()).items.some((item) => item.id === "builtin:plan-mode")).toBe(false);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

@@ -11,6 +11,7 @@
  * specifiers). If a pi upgrade moves it, Argon logs a warning and runs without it.
  */
 
+import type { McpExposure } from "@argon/shared";
 import {
 	createCodemodeExtension,
 	createMcpExtension,
@@ -37,7 +38,7 @@ import type { ArgonSettingsStore } from "./settings.ts";
 import { createTodoExtension } from "./todo.ts";
 import type { ResolvedAgentConfig } from "./tool-presets.ts";
 import { createTurnRecoveryExtension } from "./turn-recovery.ts";
-import { createVmCodemodeExtension } from "./vm-codemode/index.ts";
+import { createVmCodemodeExtension, type VmCodemodeHooks } from "./vm-codemode/index.ts";
 import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
@@ -58,7 +59,6 @@ const llamaExtension = await loadLlamaExtension();
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
 	"todo",
-	"plan-mode",
 	"browser",
 	"web-search",
 	"subagent",
@@ -83,7 +83,6 @@ export const BUILTIN_EXTENSION_NAMES = [
 ];
 
 export const DEFAULT_DISABLED_BUILTINS: readonly string[] = [
-	"plan-mode",
 	"bash-interceptor",
 	"edit-fuzzy",
 	"edit-guard",
@@ -118,7 +117,12 @@ function sessionServers(manager: Pick<SessionManager, "getEntries">): Record<str
  * `loadConfig` / `updateConfig`; servers extensions register go through the two hooks Argon's patch adds
  * (pi has no file to save their changes to).
  */
-export function sessionMcpOptions(agentDir: string, manager: SessionManager, settings: ArgonSettingsStore) {
+export function sessionMcpOptions(
+	agentDir: string,
+	manager: SessionManager,
+	settings: ArgonSettingsStore,
+	forkState?: Record<string, { enabled: boolean; exposure: McpExposure }>,
+) {
 	const overrides = (cwd: string) => ({ ...settings.getProject(cwd).mcpServers, ...sessionServers(manager) });
 	const remember = (name: string, enabled: boolean) =>
 		manager.appendCustomEntry(MCP_ENTRY, { servers: { ...sessionServers(manager), [name]: enabled } });
@@ -126,8 +130,10 @@ export function sessionMcpOptions(agentDir: string, manager: SessionManager, set
 		loadConfig(ctx: Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "sessionManager">) {
 			const config = piMcp().loadMcpConfig({ agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 			const enabled = overrides(ctx.cwd);
-			for (const { name, config: server } of config.servers)
+			for (const { name, config: server } of config.servers) {
 				if (Object.hasOwn(enabled, name)) server.enabled = enabled[name];
+				if (forkState?.[name]) Object.assign(server, forkState[name]);
+			}
 			return config;
 		},
 		updateConfig(entry, patch) {
@@ -142,7 +148,8 @@ export function sessionMcpOptions(agentDir: string, manager: SessionManager, set
 		},
 		registeredServerConfig(name, config) {
 			const enabled = overrides(manager.getCwd());
-			return Object.hasOwn(enabled, name) ? { ...config, enabled: enabled[name] } : config;
+			const configured = Object.hasOwn(enabled, name) ? { ...config, enabled: enabled[name] } : config;
+			return forkState?.[name] ? { ...configured, ...forkState[name] } : configured;
 		},
 		updateRegisteredConfig(entry, patch) {
 			// Exposure changes of registered servers last for this runtime, as in pi.
@@ -156,6 +163,7 @@ export function createBuiltinExtensions(
 	mcpOptions: Parameters<typeof createMcpExtension>[0] = {},
 	featureEnabled: (id: string) => boolean = () => false,
 	agentMode: () => string = () => "classic",
+	vmCodemodeHooks?: VmCodemodeHooks,
 ): InlineExtension[] {
 	return [
 		...createAuthoringSkillExtensions(() => settings.get().subagents ?? {}),
@@ -200,7 +208,7 @@ export function createBuiltinExtensions(
 			replaceable: true,
 			builtin: true,
 		},
-		createVmCodemodeExtension(agentMode),
+		createVmCodemodeExtension(agentMode, vmCodemodeHooks),
 		{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
 		// Never open a browser on the backend machine (it may be remote): sign-in URLs go to the client
 		// as an `oauth` interaction (see mcp-bridge.ts).

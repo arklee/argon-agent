@@ -1,0 +1,16 @@
+{
+	"source": "github:deepseek-ai/deepseek-harness",
+	"ref": "main",
+	"version": "da0d9842537f4ce472691d53ad9467eaa5a0b0a8",
+	"license": "LICENSE",
+	"files": {
+		"src/abi.ts": "packages/subprocess/win32-process/src/abi.ts",
+		"src/control-stdio.ts": "packages/subprocess/win32-process/src/control-stdio.ts",
+		"src/errors.ts": "packages/subprocess/win32-process/src/errors.ts",
+		"src/ffi.ts": "packages/subprocess/win32-process/src/ffi.ts",
+		"src/index.ts": "packages/subprocess/win32-process/src/index.ts",
+		"src/koffi.ts": "packages/subprocess/win32-process/src/koffi.ts",
+		"src/process.ts": "packages/subprocess/win32-process/src/process.ts"
+	},
+	"notes": "Vendored Win32 process primitives (D18). Added local lazy-require.ts and harness-error.ts shims and updated two imports in errors.ts and koffi.ts."
+}

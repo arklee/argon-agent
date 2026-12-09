@@ -1,28 +1,24 @@
+import type { SessionState } from "@argon/shared";
 import { Compass } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { callExtension, useExtensionState } from "@/slots/extension";
+import { useApp } from "@/stores/app";
 
-interface PlanModeState {
-	active: boolean;
-}
-
-export function PlanModeToggle() {
+/** Composer toggle for Plan Mode (decisions D50). Hidden when the session has no Plan Mode. */
+export function PlanModeToggle({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
-	const state = useExtensionState<PlanModeState>("builtin:plan-mode");
+	const setPlanMode = useApp((s) => s.setPlanMode);
 	const [pending, setPending] = useState(false);
-	const active = state?.active === true;
+	if (!session.planMode || session.readOnly) return null;
+	const active = session.planMode.active;
 
 	const toggle = async () => {
 		if (pending) return;
 		setPending(true);
 		try {
-			await callExtension("builtin:plan-mode", "setActive", { active: !active });
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : String(error));
+			await setPlanMode(!active);
 		} finally {
 			setPending(false);
 		}

@@ -30,6 +30,7 @@ import type {
 	ThinkingLevel,
 	WebSearchSettings,
 } from "@argon/shared";
+import { normalizePermissionMode } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { configVersion } from "./models-config.ts";
@@ -121,8 +122,6 @@ export async function writePiSettings(agentDir: string, patch: Partial<PiSetting
  * project setters for resource lists, so Argon edits the file itself, under the same lock pi uses.
  */
 const PROJECT_KEYS: { [K in keyof ProjectPiSettings]-?: readonly string[] } = {
-	defaultModel: ["defaultModel"],
-	defaultThinkingLevel: ["defaultThinkingLevel"],
 	enabledModels: ["enabledModels"],
 	steeringMode: ["steeringMode"],
 	followUpMode: ["followUpMode"],
@@ -184,7 +183,7 @@ function parseSettingsFile(text: string | undefined): Json {
 	return data as Json;
 }
 
-/** The keys the project file sets, as Argon values (`defaultModel` needs both provider and model). */
+/** The keys the project file sets, as Argon values. */
 export function readProjectSettings(cwd: string, trusted: boolean): ProjectSettingsInfo {
 	const path = projectSettingsPath(cwd);
 	const info: ProjectSettingsInfo = { cwd, path, values: {}, trusted };
@@ -196,12 +195,6 @@ export function readProjectSettings(cwd: string, trusted: boolean): ProjectSetti
 	}
 	const values: Partial<ProjectPiSettings> = {};
 	for (const key of PROJECT_SETTING_KEYS) {
-		if (key === "defaultModel") {
-			const provider = data.defaultProvider;
-			const id = data.defaultModel;
-			if (typeof provider === "string" && typeof id === "string") values.defaultModel = { provider, id };
-			continue;
-		}
 		const value = getPath(data, PROJECT_KEYS[key]);
 		if (value !== undefined) (values as Record<string, unknown>)[key] = value;
 	}
@@ -262,24 +255,11 @@ export function writeProjectSettings(
 	const unknown = [...Object.keys(set), ...unset].filter((key) => !(key in PROJECT_KEYS));
 	if (unknown.length > 0) throw new Error(`Not a project setting: ${unknown.join(", ")}`);
 	withProjectFile(cwd, (data) => {
-		for (const key of unset) {
-			if (key === "defaultModel") {
-				delete data.defaultProvider;
-				delete data.defaultModel;
-			} else unsetPath(data, PROJECT_KEYS[key]);
-		}
+		for (const key of unset) unsetPath(data, PROJECT_KEYS[key]);
 		for (const [key, value] of Object.entries(set) as [keyof ProjectPiSettings, unknown][]) {
 			if (value === undefined) continue;
-			if (key === "defaultModel") {
-				const model = value as PiSettings["defaultModel"];
-				if (typeof model?.provider !== "string" || !model.provider || typeof model.id !== "string" || !model.id)
-					throw new Error("defaultModel needs a provider and an id");
-				data.defaultProvider = model.provider;
-				data.defaultModel = model.id;
-			} else {
-				checkProjectValue(key, value);
-				setPath(data, PROJECT_KEYS[key], value);
-			}
+			checkProjectValue(key, value);
+			setPath(data, PROJECT_KEYS[key], value);
 		}
 	});
 }
@@ -399,12 +379,13 @@ export function writeAuthText(agentDir: string, text: string, version: string): 
 // ---------------------------------------------------------------------------
 
 const DEFAULT_ARGON: ArgonSettings = {
+	planMode: { enabled: true },
 	shellEnvironment: { mode: "login" },
 	proxy: { ...DEFAULT_PROXY_SETTING },
 	presetsEnabled: true,
 	gptApplyPatch: true,
 	openaiFeatures: "openai",
-	permissions: { defaultMode: "ask", rules: [] },
+	permissions: { defaultMode: "workspace-write", rules: [] },
 	sandbox: { allowedDomains: [] },
 	subagents: { enableExtensions: true, enableMcp: true, enableSkills: true },
 	autoCheckin: false,
@@ -419,6 +400,15 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 	if (typeof obj.enableExtensions === "boolean") base.enableExtensions = obj.enableExtensions;
 	if (typeof obj.enableMcp === "boolean") base.enableMcp = obj.enableMcp;
 	if (typeof obj.enableSkills === "boolean") base.enableSkills = obj.enableSkills;
+	if (
+		typeof obj.maxConcurrent === "number" &&
+		Number.isInteger(obj.maxConcurrent) &&
+		obj.maxConcurrent >= 1 &&
+		obj.maxConcurrent <= 32
+	)
+		base.maxConcurrent = obj.maxConcurrent;
+	if (obj.inheritContext === "model" || obj.inheritContext === "always" || obj.inheritContext === "never")
+		base.inheritContext = obj.inheritContext;
 	if (obj.models && typeof obj.models === "object" && !Array.isArray(obj.models)) {
 		const models: Record<string, ModelRef> = {};
 		for (const [name, ref] of Object.entries(obj.models as Record<string, unknown>)) {
@@ -467,7 +457,8 @@ function validatePermissionRules(value: unknown): value is PermissionRule[] {
 
 function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings {
 	const result: ArgonProjectSettings = {};
-	if (value?.permissionMode === "auto" || value?.permissionMode === "ask") result.permissionMode = value.permissionMode;
+	const mode = normalizePermissionMode(value?.permissionMode);
+	if (mode) result.permissionMode = mode;
 	if (value?.mcpServers && typeof value.mcpServers === "object" && !Array.isArray(value.mcpServers)) {
 		const entries = Object.entries(value.mcpServers).filter(([, enabled]) => typeof enabled === "boolean");
 		if (entries.length) result.mcpServers = Object.fromEntries(entries);
@@ -545,7 +536,7 @@ export class ArgonSettingsStore {
 		this.path = join(argonHome, "settings.json");
 		this.current = {
 			...DEFAULT_ARGON,
-			permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("ask", support) },
+			permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("workspace-write", support) },
 		};
 	}
 
@@ -567,6 +558,7 @@ export class ArgonSettingsStore {
 					? data.defaultToolPreset.trim()
 					: undefined;
 			this.current = {
+				planMode: { enabled: typeof data.planMode?.enabled === "boolean" ? data.planMode.enabled : true },
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
 				presetsEnabled: typeof data.presetsEnabled === "boolean" ? data.presetsEnabled : true,
@@ -576,7 +568,10 @@ export class ArgonSettingsStore {
 					allowedDomains: validateAllowedDomains(data.sandbox?.allowedDomains) ? data.sandbox.allowedDomains : [],
 				},
 				permissions: {
-					defaultMode: effectiveMode(permissions.defaultMode === "auto" ? "auto" : "ask", this.support),
+					defaultMode: effectiveMode(
+						normalizePermissionMode(permissions.defaultMode) ?? "workspace-write",
+						this.support,
+					),
 					rules: Array.isArray(permissions.rules) ? permissions.rules.filter(isPermissionRule) : [],
 				},
 				subagents: sanitizeSubagentSettings(data.subagents),
@@ -590,7 +585,7 @@ export class ArgonSettingsStore {
 		} catch {
 			this.current = {
 				...DEFAULT_ARGON,
-				permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("ask", this.support) },
+				permissions: { ...DEFAULT_ARGON.permissions, defaultMode: effectiveMode("workspace-write", this.support) },
 			};
 		}
 		if (this.current.subagents?.customize === undefined) {
@@ -623,6 +618,20 @@ export class ArgonSettingsStore {
 	}
 
 	async update(patch: Partial<ArgonSettings>): Promise<void> {
+		if (patch.planMode !== undefined && (!patch.planMode || typeof patch.planMode.enabled !== "boolean"))
+			throw new RequestError("bad_request", "Invalid planMode setting");
+		if (
+			patch.subagents?.maxConcurrent !== undefined &&
+			(!Number.isInteger(patch.subagents.maxConcurrent) ||
+				patch.subagents.maxConcurrent < 1 ||
+				patch.subagents.maxConcurrent > 32)
+		)
+			throw new RequestError("bad_request", "Invalid subagents maxConcurrent");
+		if (
+			patch.subagents?.inheritContext !== undefined &&
+			!["model", "always", "never"].includes(patch.subagents.inheritContext)
+		)
+			throw new RequestError("bad_request", "Invalid subagents inheritContext");
 		const shellEnvironment =
 			patch.shellEnvironment === undefined
 				? this.current.shellEnvironment
@@ -637,7 +646,8 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid gptApplyPatch");
 		if (patch.presetsEnabled !== undefined && typeof patch.presetsEnabled !== "boolean")
 			throw new Error("Invalid presetsEnabled");
-		if (patch.permissions?.defaultMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
+		if (patch.permissions?.defaultMode !== undefined && !normalizePermissionMode(patch.permissions.defaultMode))
+			throw new RequestError("bad_request", "Invalid permissions defaultMode");
 		if (patch.permissions?.rules !== undefined && !validatePermissionRules(patch.permissions.rules))
 			throw new Error("Invalid permissions rules");
 		if (patch.sandbox && !validateAllowedDomains(patch.sandbox.allowedDomains))
@@ -727,7 +737,7 @@ export class ArgonSettingsStore {
 
 	async updateProject(cwd: string, set: ArgonProjectSettings = {}, unset: (keyof ArgonProjectSettings)[] = []) {
 		if (!cwd?.trim()) throw new Error("cwd is required");
-		if (set.permissionMode !== undefined && set.permissionMode !== "auto" && set.permissionMode !== "ask")
+		if (set.permissionMode !== undefined && !normalizePermissionMode(set.permissionMode))
 			throw new Error("Invalid permissionMode");
 		if (
 			set.mcpServers !== undefined &&
@@ -741,7 +751,6 @@ export class ArgonSettingsStore {
 			throw new Error("Invalid permissionRules");
 		if (set.allowedDomains !== undefined && !validateAllowedDomains(set.allowedDomains))
 			throw new Error("Invalid sandbox allowedDomains");
-		if (set.permissionMode === "ask" && !this.support.supported) throw new Error(this.support.reason);
 		const key = canonicalProjectPath(cwd);
 		const existing = this.getProject(key);
 		for (const field of unset) delete existing[field];
