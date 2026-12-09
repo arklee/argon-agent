@@ -183,8 +183,17 @@ async function routeMention(
 	if (!match) return { kind: "prompt", text };
 	const token = match[1]!;
 	if (token.toLowerCase() === "main") return { kind: "prompt", text: match[2]! };
-	if (streamingBehavior || imageCount > 0 || state.status !== "idle") return { kind: "prompt", text };
 	const key = token.toLowerCase();
+	if (c.hasCapability("subagents.async")) {
+		// Background subagents: `@handle` reaches one of this session's subagents and `@type` starts one, even
+		// while the main agent runs (nothing waits on the parent).
+		if (imageCount > 0) return { kind: "prompt", text };
+		if (state.subagents?.some((record) => record.handle.toLowerCase() === key || record.id === token)) {
+			return { kind: "mention", target: token };
+		}
+	} else if (streamingBehavior || imageCount > 0 || state.status !== "idle") {
+		return { kind: "prompt", text };
+	}
 	for (const item of state.items) {
 		if (item.kind !== "assistant") continue;
 		for (const block of item.blocks) {

@@ -1,8 +1,9 @@
-import { ChevronRight, Info, Layers, TerminalSquare } from "lucide-react";
+import { Bot, ChevronRight, Info, Layers, TerminalSquare } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Collapse } from "@/components/Collapse";
+import { SubagentNotice } from "@/components/subagents/SubagentNotice";
 import type { NoticeItem } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 
@@ -13,9 +14,16 @@ const NOTICE_ICON = {
 	custom: Info,
 	error: Info,
 	info: Info,
+	subagent: Bot,
 } as const;
 
 export function Notice({ item }: { item: NoticeItem }) {
+	if (item.variant === "subagent" && item.subagent)
+		return <SubagentNotice info={item.subagent} fallbackTitle={item.title} />;
+	return <PlainNotice item={item} />;
+}
+
+function PlainNotice({ item }: { item: NoticeItem }) {
 	const { t } = useTranslation();
 	// An extension's renderer drew it: shown open, the way pi's TUI shows it.
 	const lines = item.lines?.length ? item.lines : undefined;

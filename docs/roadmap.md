@@ -34,7 +34,7 @@
 - [ ] Codex 风格模式的预设（Structured、Code、TS Notebook、VM Code）：先按 [tool-modes-comparison.md](tool-modes-comparison.md) 做对比；做时把旧会话里的 `exec` / `wait` 在 presenter 里映射成 `script`
 - [ ] GPT 专用提示词：等工具模式对比做完再定
 - [ ] 子代理预设与主预设合并成同一套 schema（支持 `mode: "inherit"`）；agent 定义引用预设、提示词也继承；白名单作为调和输入而不是事后裁剪；接管模式下的行为（D29 修订末尾"待定"）
-- [ ] 子代理后续（D33 暂不做）：后台运行与 `get_subagent_result`、嵌套子代理、worktree 隔离、`@` 提及的 model 模式与自动补全、`prompt_mode: append`、pi 包自带 agent
+- [ ] 子代理后续（D47 未做）：嵌套子代理、worktree 隔离、`@` 提及的 model 模式、`prompt_mode: append`、pi 包自带 agent；`@类型` 与同名已有子代理冲突时总是发给已有的那个（想新开得让模型派），考虑让 `@类型` 总是新开
 - [ ] 预设和用户可编辑 rules（D46，[prompt-rules.md](prompt-rules.md)）：解析器统一供 `<rules>`、VM dialect 和 `{{rules}}` 使用；设置页规则编辑区
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 - [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
@@ -84,7 +84,7 @@
 - [ ] Windows：可用性探测和分档（MXC → srt Windows 后端 → 不隔离），首次安装 srt 后端的 UAC 引导，UI 显示当前隔离级别
 - [ ] Windows 实机验证：MXC 的系统 build 要求、Git Bash 与 powershell 工具、Schannel 工具（`Invoke-WebRequest`）在沙箱内失败
 - [ ] Linux（bubblewrap + seccomp，sandbox-runtime 已支持）：暂缓
-- [ ] VM codemode（`exec` / `wait` / `run_code`）的审批改成和 Codex 一致：入口按内置实现（`sourceInfo`）放行，嵌套调用逐个走 `decideToolCall`（沙箱策略内放行，越界才问），子代理边界也对嵌套调用生效。现状是入口每次都问，"本会话允许"后嵌套调用整体继承（`permissions.ts` 只排除关沙箱的 bash），工作区外的写也不再询问；`subagent/policy.ts` 的 allowlist 只豁免了 `codemode`。`codemode` 是否一起改另定，改时写 decision，并注明 VM 不是隔离边界（worker 在 backend 进程内，不在 OS 沙箱里）。和其他沙箱改动一起做
+- [ ] VM codemode（`exec` / `wait` / `run_code`）的审批改成和 Codex 一致：入口按内置实现（`sourceInfo`）放行，嵌套调用逐个走 `decideToolCall`（沙箱策略内放行，越界才问），子代理边界也对嵌套调用生效。现状是入口每次都问，"本会话允许"后嵌套调用整体继承（`permissions.ts` 只排除关沙箱的 bash），工作区外的写也不再询问；`subagent/policy.ts` 的 allowlist 已豁免 `codemode` 和 VM 包装工具，嵌套调用逐个按 allowlist 检查。`codemode` 是否一起改另定，改时写 decision，并注明 VM 不是隔离边界（worker 在 backend 进程内，不在 OS 沙箱里）。和其他沙箱改动一起做
 
 ## 桌面
 

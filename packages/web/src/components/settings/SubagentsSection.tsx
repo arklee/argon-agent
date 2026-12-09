@@ -28,6 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_COLOR_NAMES, agentColor } from "@/lib/agent-color";
 import { thinkingLevelLabel } from "@/lib/format";
+import { useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
@@ -84,6 +85,7 @@ export function SubagentsSection() {
 	const customizeCapable = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.customize"),
 	);
+	const asyncSubagents = useAsyncSubagents();
 	const customize = useSettings((s) => s.subagentsCustomize);
 	const agentsDir = useSettings((s) => s.subagentsDir);
 	const setCustomize = useSettings((s) => s.setSubagentsCustomize);
@@ -121,6 +123,11 @@ export function SubagentsSection() {
 
 	const patchSubagents = (patch: Partial<SubagentSettings>) => {
 		void updateArgon({ subagents: { ...current, ...patch } });
+	};
+	// Run settings apply whether or not customization is on, so they patch the stored settings directly.
+	const runSettings: SubagentSettings = settings.argon.subagents ?? {};
+	const patchRun = (patch: Partial<SubagentSettings>) => {
+		void updateArgon({ subagents: { ...runSettings, ...patch } });
 	};
 
 	const setAgentEnabled = (agentName: string, enabled: boolean) => {
@@ -180,6 +187,42 @@ export function SubagentsSection() {
 							<p className="text-xs text-muted-foreground">{t("settings.subagents.customizeDirHint")}</p>
 						</div>
 					)}
+				</Group>
+			)}
+
+			{asyncSubagents && (
+				<Group title={t("settings.subagents.runTitle")}>
+					<Row label={t("settings.subagents.maxConcurrent")} description={t("settings.subagents.maxConcurrentDesc")}>
+						<Input
+							type="number"
+							min={1}
+							max={32}
+							step={1}
+							className="h-8 w-20 text-right tabular-nums"
+							aria-label={t("settings.subagents.maxConcurrent")}
+							defaultValue={runSettings.maxConcurrent ?? 8}
+							key={runSettings.maxConcurrent ?? 8}
+							onBlur={(e) => {
+								const value = Math.round(Number(e.currentTarget.value));
+								if (!Number.isFinite(value) || value < 1 || value > 32) {
+									e.currentTarget.value = String(runSettings.maxConcurrent ?? 8);
+									return;
+								}
+								if (value !== (runSettings.maxConcurrent ?? 8)) patchRun({ maxConcurrent: value });
+							}}
+						/>
+					</Row>
+					<Row label={t("settings.subagents.inheritContext")} description={t("settings.subagents.inheritContextDesc")}>
+						<Choice
+							value={runSettings.inheritContext ?? "model"}
+							onChange={(value) => patchRun({ inheritContext: value })}
+							ariaLabel={t("settings.subagents.inheritContext")}
+							options={(["model", "always", "never"] as const).map((value) => ({
+								value,
+								label: t(`settings.subagents.inheritContextOption.${value}`),
+							}))}
+						/>
+					</Row>
 				</Group>
 			)}
 

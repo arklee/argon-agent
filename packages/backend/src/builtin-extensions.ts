@@ -11,6 +11,7 @@
  * specifiers). If a pi upgrade moves it, Argon logs a warning and runs without it.
  */
 
+import type { McpExposure } from "@argon/shared";
 import {
 	createCodemodeExtension,
 	createMcpExtension,
@@ -118,7 +119,12 @@ function sessionServers(manager: Pick<SessionManager, "getEntries">): Record<str
  * `loadConfig` / `updateConfig`; servers extensions register go through the two hooks Argon's patch adds
  * (pi has no file to save their changes to).
  */
-export function sessionMcpOptions(agentDir: string, manager: SessionManager, settings: ArgonSettingsStore) {
+export function sessionMcpOptions(
+	agentDir: string,
+	manager: SessionManager,
+	settings: ArgonSettingsStore,
+	forkState?: Record<string, { enabled: boolean; exposure: McpExposure }>,
+) {
 	const overrides = (cwd: string) => ({ ...settings.getProject(cwd).mcpServers, ...sessionServers(manager) });
 	const remember = (name: string, enabled: boolean) =>
 		manager.appendCustomEntry(MCP_ENTRY, { servers: { ...sessionServers(manager), [name]: enabled } });
@@ -126,8 +132,10 @@ export function sessionMcpOptions(agentDir: string, manager: SessionManager, set
 		loadConfig(ctx: Pick<ExtensionContext, "cwd" | "isProjectTrusted" | "sessionManager">) {
 			const config = piMcp().loadMcpConfig({ agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 			const enabled = overrides(ctx.cwd);
-			for (const { name, config: server } of config.servers)
+			for (const { name, config: server } of config.servers) {
 				if (Object.hasOwn(enabled, name)) server.enabled = enabled[name];
+				if (forkState?.[name]) Object.assign(server, forkState[name]);
+			}
 			return config;
 		},
 		updateConfig(entry, patch) {
@@ -142,7 +150,8 @@ export function sessionMcpOptions(agentDir: string, manager: SessionManager, set
 		},
 		registeredServerConfig(name, config) {
 			const enabled = overrides(manager.getCwd());
-			return Object.hasOwn(enabled, name) ? { ...config, enabled: enabled[name] } : config;
+			const configured = Object.hasOwn(enabled, name) ? { ...config, enabled: enabled[name] } : config;
+			return forkState?.[name] ? { ...configured, ...forkState[name] } : configured;
 		},
 		updateRegisteredConfig(entry, patch) {
 			// Exposure changes of registered servers last for this runtime, as in pi.

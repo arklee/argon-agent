@@ -328,6 +328,12 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				});
 			return { ...state, extensionStates };
 		}
+		case "subagent_changed": {
+			const list = state.subagents ?? [];
+			const index = list.findIndex((record) => record.id === event.subagent.id);
+			const subagents = index === -1 ? [...list, event.subagent] : list.with(index, event.subagent);
+			return { ...state, subagents };
+		}
 		case "extension_event":
 		case "notification":
 		case "editor_text":

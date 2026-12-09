@@ -21,6 +21,85 @@ export interface UsageInfo {
 
 export type SubagentRunStatus = "queued" | "running" | "done" | "failed" | "aborted";
 
+/** Lifecycle of a background-capable subagent (docs/subagents.md). */
+export type SubagentStatus = "queued" | "running" | "completed" | "failed" | "stopped" | "interrupted";
+
+/**
+ * Where a finished round's result stands with the parent's model: `pending` waits in the outbox, `held`
+ * waits for the next turn because the parent's last run was stopped or failed, `delivered` was sent as a
+ * notice, `read` was fetched with get_subagent_result first, `inline` was a foreground tool result.
+ */
+export type SubagentDelivery = "pending" | "held" | "delivered" | "read" | "inline";
+
+/** One delegation owned by a parent session (`SessionState.subagents`). */
+export interface SubagentRecord {
+	/** Short id, unique within the parent session. */
+	id: string;
+	/** Name the user and the model address it by: the caller's `name`, otherwise the type numbered (`explore-2`). */
+	handle: string;
+	/** Agent type (definition name). */
+	agent: string;
+	agentDisplayName?: string;
+	/** Badge color from the agent definition: a named color or `#rrggbb`. */
+	agentColor?: string;
+	/** 3-5 word label given by the caller (or derived from the text for `@` mentions). */
+	description: string;
+	/** The first task text. */
+	prompt: string;
+	/** `tool`: started by the model's Agent call; `mention`: started by the user with `@type`. */
+	origin: "tool" | "mention";
+	/** Agent tool call that started it, in the parent transcript. */
+	toolCallId?: string;
+	/** Current (or last) round's mode. Foreground can only move to background. */
+	mode: "foreground" | "background";
+	status: SubagentStatus;
+	/** 1-based; each continuation starts a new round in the same child session. */
+	round: number;
+	/** Child session was forked from the parent's history. */
+	inheritContext: boolean;
+	/** Loaded child session id while it is loaded. */
+	sessionId?: string;
+	/** Opaque backend path of the child session file (for sessions.open). */
+	sessionPath?: string;
+	/** "provider/id" label. */
+	model?: string;
+	thinkingLevel?: string;
+	createdAt: number;
+	/** Current round's start. */
+	startedAt?: number;
+	/** Current round's end. */
+	endedAt?: number;
+	/** Totals across rounds. */
+	tokens?: number;
+	toolUses?: number;
+	/** Turns in the current round, and its limit. */
+	turns?: number;
+	maxTurns?: number;
+	/** One line on what it is doing now (running only), e.g. "bash: npm test". */
+	activity?: string;
+	/** It has a pending interaction (tool approval etc.) in the parent's queue. */
+	waitingApproval?: boolean;
+	/** Start of the last round's final report; the full text comes from get_subagent_result. */
+	resultPreview?: string;
+	error?: string;
+	/** Files changed in the last round. */
+	changedFiles?: { path: string; added: number; removed: number }[];
+	failedCommands?: number;
+	/** Set once a round has finished. */
+	delivery?: SubagentDelivery;
+	/** Notes for the caller, e.g. "stopped at the turn limit", "agent model ignored when forking". */
+	notes?: string[];
+}
+
+/** `notice` items with variant "subagent". */
+export interface SubagentNoticeInfo {
+	/** `started`: the user started or steered one with `@`; `results`: finished rounds were sent to the model. */
+	event: "started" | "results";
+	subagentIds: string[];
+	/** Results queued for the next turn instead of starting one (the parent's last run was stopped or failed). */
+	held?: boolean;
+}
+
 /** One subagent run inside a `subagent` tool call, rendered as a live status card. */
 export interface SubagentRunItem {
 	/** 1-based slot index when running multiple tasks in parallel. */
@@ -64,7 +143,10 @@ export type ToolDisplay = ToolDisplayBase &
 		/** Code that calls other tools (codemode). Its nested calls are shown under it. */
 		| { kind: "script"; language: string; source: string }
 		/** One or more isolated subagent runs launched by the `subagent` tool. */
+		/** Legacy synchronous `subagent` tool (sessions recorded before D47). */
 		| { kind: "subagent"; mode: "single" | "parallel"; runs: SubagentRunItem[] }
+		/** `Agent` tool call (D47): live data comes from `SessionState.subagents` by id. */
+		| { kind: "agent"; subagentId?: string; agent: string; description: string }
 		| { kind: "generic" }
 	);
 
@@ -161,7 +243,9 @@ export type TranscriptItem =
 			/** Non-chat entries such as compaction summaries, user bash runs, extension messages. */
 			kind: "notice";
 			id: string;
-			variant: "compaction" | "branchSummary" | "bash" | "custom" | "error" | "info";
+			variant: "compaction" | "branchSummary" | "bash" | "custom" | "error" | "info" | "subagent";
+			/** subagent only. */
+			subagent?: SubagentNoticeInfo;
 			title: string;
 			text?: string;
 			/** compaction only: the older history is an opaque server checkpoint, with no readable summary. */

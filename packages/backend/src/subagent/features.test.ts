@@ -16,8 +16,7 @@ import {
 	serializeAgentMarkdown,
 	toSubagentInfo,
 } from "./agents.ts";
-import { resolveMentionTarget } from "./mention.ts";
-import { buildMemoryAppendix, findEarlierRun, resolveModelSpec, runSubagent } from "./runner.ts";
+import { buildMemoryAppendix, resolveModelSpec, runSubagent } from "./runner.ts";
 
 const dirs: string[] = [];
 async function temp() {
@@ -154,34 +153,6 @@ const run = {
 	tokens: 2,
 	durationMs: 3,
 };
-function earlierBranch(): SessionEntry[] {
-	return [
-		{ type: "message", message: { role: "toolResult", details: { mode: "single", results: [run] } } },
-	] as unknown as SessionEntry[];
-}
-it("finds the latest named run in tool results and mentions and resolves mention targets", () => {
-	const branch = earlierBranch();
-	expect(findEarlierRun(branch, "auth-audit")).toEqual(run);
-	expect(resolveMentionTarget(branch, BUILTIN_AGENTS, "auth-audit")).toMatchObject({
-		agent: { name: "Explore" },
-		resume: "child",
-		name: "auth-audit",
-	});
-	expect(resolveMentionTarget(branch, BUILTIN_AGENTS, "child").resume).toBe("child");
-	expect(resolveMentionTarget([], BUILTIN_AGENTS, "explore").agent.name).toBe("Explore");
-	expect(() => resolveMentionTarget([], BUILTIN_AGENTS, "Explore", ["Explore"])).toThrow("Available agents:");
-	expect(() => resolveMentionTarget([], BUILTIN_AGENTS, "missing")).toThrow("Available agents:");
-	const mentions = [
-		{
-			type: "custom_message",
-			customType: "argon.subagent_mention",
-			details: { results: [{ ...run, sessionId: "new-child" }] },
-		},
-	] as unknown as SessionEntry[];
-	expect(findEarlierRun([...branch, ...mentions], "auth-audit")?.sessionId).toBe("new-child");
-	expect(findEarlierRun([], "auth-audit")).toBeUndefined();
-});
-
 it("matches model punctuation and dates and falls back to another provider, preferring exact ids", async () => {
 	const models = [
 		{ provider: "other", id: "claude-sonnet-4-5-20250514" },
@@ -210,6 +181,7 @@ it("runs with effective defaults while off and carries run appearance/name throu
 		thinkingLevel: "off",
 		setSessionName: vi.fn(),
 		runPrompt: async () => ({ content: "ok", tokens: 1, branch: [] }),
+		steer: vi.fn(),
 		abort: vi.fn(),
 	}));
 	const result = await runSubagent(

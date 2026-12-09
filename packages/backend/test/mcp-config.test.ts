@@ -174,3 +174,22 @@ it("keeps session choices for servers extensions register", async () => {
 	// Nothing is written to any file for them.
 	expect(store.getText(global).text).toBe("");
 });
+
+it("uses captured MCP enablement and exposure for forked sessions", async () => {
+	const manager = SessionManager.inMemory(dir);
+	const settings = new ArgonSettingsStore(dir);
+	writeFileSync(
+		join(dir, "mcp.json"),
+		JSON.stringify({ mcpServers: { server: { command: "example", enabled: true, exposure: "codemode" } } }),
+	);
+	const options = sessionMcpOptions(dir, manager, settings, {
+		server: { enabled: false, exposure: "direct" },
+		registered: { enabled: true, exposure: "deferred" },
+	});
+	const config = options.loadConfig({ cwd: dir, sessionManager: manager, isProjectTrusted: () => false });
+	expect(config.servers[0]?.config).toMatchObject({ enabled: false, exposure: "direct" });
+	expect(options.registeredServerConfig("registered", { url: "https://example.com" })).toMatchObject({
+		enabled: true,
+		exposure: "deferred",
+	});
+});

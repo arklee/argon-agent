@@ -25,6 +25,21 @@ describe("suggestRule", () => {
 });
 
 describe("ArgonSettingsStore", () => {
+	it("persists and validates background subagent settings", async () => {
+		const settings = await store();
+		try {
+			await settings.update({ subagents: { maxConcurrent: 32, inheritContext: "always" } });
+			await settings.load();
+			expect(settings.get().subagents).toMatchObject({ maxConcurrent: 32, inheritContext: "always" });
+			for (const maxConcurrent of [0, 33, 1.5])
+				await expect(settings.update({ subagents: { maxConcurrent } })).rejects.toThrow("maxConcurrent");
+			await expect(settings.update({ subagents: { inheritContext: "invalid" as "model" } })).rejects.toThrow(
+				"inheritContext",
+			);
+		} finally {
+			rmSync(settings.argonHome, { recursive: true, force: true });
+		}
+	});
 	it("defaults, persists and validates the transcription source", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "argon-settings-"));
 		try {

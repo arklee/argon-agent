@@ -17,7 +17,7 @@ import { isDenyPattern } from "./policy.ts";
 export type AgentSource = "builtin" | "user" | "project";
 
 export const DEFAULT_AGENT = "general-purpose";
-export const DEFAULT_MAX_TURNS = 30;
+export const DEFAULT_MAX_TURNS = 60;
 export const READ_ONLY_AGENT_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
 
 const VALID_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
@@ -93,7 +93,14 @@ export const BUILTIN_AGENTS: readonly SubagentDefinition[] = [
 
 export function effectiveSubagentSettings(settings: SubagentSettings): SubagentSettings {
 	return settings.customize !== true
-		? { customize: false, enableExtensions: true, enableMcp: true, enableSkills: true }
+		? {
+				customize: false,
+				enableExtensions: true,
+				enableMcp: true,
+				enableSkills: true,
+				...(settings.maxConcurrent === undefined ? {} : { maxConcurrent: settings.maxConcurrent }),
+				...(settings.inheritContext === undefined ? {} : { inheritContext: settings.inheritContext }),
+			}
 		: settings;
 }
 

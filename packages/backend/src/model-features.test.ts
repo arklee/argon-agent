@@ -46,7 +46,7 @@ it("core auto follows tool registration independently of model scope and tool ow
 		const options = {
 			...defaults,
 			owned,
-			registered: ["subagent", "update_plan", "propose_plan", "ask", "browser"],
+			registered: ["Agent", "update_plan", "propose_plan", "ask", "browser"],
 		};
 		expect(reconcileFeatures(options).state).toMatchObject({
 			subagents: true,

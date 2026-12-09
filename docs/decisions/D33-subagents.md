@@ -1,6 +1,6 @@
 # D33. 子代理：自定义开关，以及向 tintinweb/pi-subagents 看齐的部分
 
-**日期与状态**：2026-12-05，已实现。
+**日期与状态**：2026-12-05，已实现。执行模型、`subagent` 工具、上下文继承和 `@` 提及已由 [D47](D47-async-subagents.md) 取代；自定义开关和 frontmatter 字段仍有效。
 
 **背景**：参照 `@tintinweb/pi-subagents` 补齐子代理的体验。其中嵌套子代理、worktree 隔离、后台运行（以及依赖它的 `get_subagent_result`）、脚本化工作流、定时触发暂不做：前三项牵涉父会话“何时算结束”、backend 重启后的中断语义、汇总审批、沙箱与文件面板的多根目录，需要单独设计。
 

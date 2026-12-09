@@ -1,7 +1,10 @@
 import type { PermissionMode } from "@argon/shared";
+import { VM_CODEMODE_TOOLS } from "../vm-codemode/index.ts";
 
 export interface SubagentPolicy {
 	deny: readonly string[];
+	/** Forked sessions declare the parent tools for cache parity but must not delegate. */
+	blockSubagents?: boolean;
 	permissionMode?: PermissionMode;
 	/** Tool allowlist from the agent definition; when set, nested/direct calls outside it (except `codemode`) are blocked. */
 	allowedTools?: readonly string[];
@@ -56,14 +59,20 @@ function extractTargetText(toolName: string, input: unknown): string | null {
  * Explicit user deny rules enforced regardless of permission mode.
  * Returns a violation reason if blocked, or undefined if allowed.
  */
+/** Code-mode wrappers run nothing themselves; the tools they call are checked one by one (nested calls). */
+const CODEMODE_WRAPPERS = new Set<string>(["codemode", ...VM_CODEMODE_TOOLS]);
+
 export function subagentBoundaryViolation(
 	policy: SubagentPolicy,
 	toolName: string,
 	input: unknown,
 ): string | undefined {
+	if (policy.blockSubagents && ["Agent", "get_subagent_result", "steer_subagent", "stop_subagent"].includes(toolName)) {
+		return `subagent nesting is not allowed: ${toolName}`;
+	}
 	if (
 		policy.allowedTools &&
-		toolName !== "codemode" &&
+		!CODEMODE_WRAPPERS.has(toolName) &&
 		!policy.allowedTools.includes(toolName) &&
 		!(
 			["edit", "write", "apply_patch"].includes(toolName) &&

@@ -106,8 +106,7 @@ function discover(getSettings: () => SubagentSettings, subagentEnabled = true, s
 			on: (_event: string, callback: typeof handler) => {
 				handler = callback;
 			},
-			getAllTools: () =>
-				subagentEnabled ? [{ name: "subagent", sourceInfo: { source, path: "builtin:subagent" } }] : [],
+			getAllTools: () => (subagentEnabled ? [{ name: "Agent", sourceInfo: { source, path: "builtin:subagent" } }] : []),
 		} as unknown as ExtensionAPI);
 		return { extension, run: () => handler?.() };
 	});

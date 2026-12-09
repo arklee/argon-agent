@@ -743,10 +743,10 @@ export class SessionRegistry {
 		this.broadcast({ type: "sessions_changed" });
 	}
 
-	async unload(sessionId: string): Promise<void> {
-		this.releasableSubagents.delete(sessionId);
+	async unload(sessionId: string, force = false): Promise<void> {
 		const session = this.sessions.get(sessionId);
-		if (!session) return;
+		if (!session || (!force && session.hasActiveSubagents)) return;
+		this.releasableSubagents.delete(sessionId);
 		this.sessions.delete(sessionId);
 		this.unloading.add(session);
 		try {
@@ -763,7 +763,7 @@ export class SessionRegistry {
 		// A new session has no file until its first reply: deleting it only unloads it.
 		const unsaved = [...this.sessions.values()].find((s) => s.sessionPath === sessionPath && !existsSync(sessionPath));
 		if (unsaved) {
-			await this.unload(unsaved.sessionId);
+			await this.unload(unsaved.sessionId, true);
 			this.broadcast({ type: "sessions_changed" });
 			return;
 		}
@@ -772,7 +772,7 @@ export class SessionRegistry {
 		for (const session of [...this.sessions.values()]) {
 			if (session.sessionPath === sessionPath) {
 				if (session.isRunning) await session.abort();
-				await this.unload(session.sessionId);
+				await this.unload(session.sessionId, true);
 			}
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
@@ -898,7 +898,7 @@ export class SessionRegistry {
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
 				loaded: Boolean(loaded),
-				running: loaded?.isRunning ?? false,
+				running: loaded?.isListedRunning ?? false,
 				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),
 				pinnedAt: this.prefs.pinnedAt(info.path),
 				...(this.prefs.isArchived(info.path) ? { archived: true } : {}),
@@ -911,7 +911,7 @@ export class SessionRegistry {
 			if (byId.has(session.sessionId)) continue;
 			const state = session.snapshot().state;
 			if (cwd && state.cwd !== cwd) continue;
-			if (state.items.length === 0 && !session.isRunning) continue;
+			if (state.items.length === 0 && !session.isListedRunning) continue;
 			byId.set(session.sessionId, {
 				sessionId: session.sessionId,
 				sessionPath: session.sessionPath ?? "",
@@ -922,7 +922,7 @@ export class SessionRegistry {
 				createdAt: session.createdAt,
 				modifiedAt: session.createdAt,
 				loaded: true,
-				running: session.isRunning,
+				running: session.isListedRunning,
 				...(session.lastRunOutcome ? { lastRunOutcome: session.lastRunOutcome } : {}),
 				pinnedAt: session.sessionPath ? this.prefs.pinnedAt(session.sessionPath) : undefined,
 				...(session.sessionPath && this.prefs.isArchived(session.sessionPath) ? { archived: true } : {}),
@@ -1205,6 +1205,7 @@ export class SessionRegistry {
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
 		// Run state changes affect the session list (running dot, names, message counts).
+		let listedRunning = session.isListedRunning;
 		session.subscribe((envelope) => {
 			const type = envelope.event.type;
 			if (type === "run_settled") {
@@ -1212,9 +1213,16 @@ export class SessionRegistry {
 				if (state.model) this.accountPool.stale(state.model.provider);
 				void this.gitWatcher.turnEnded(state.cwd);
 			}
-			if (type === "run_started" || type === "run_settled" || type === "name_changed") {
+			const nextRunning = session.isListedRunning;
+			if (
+				type === "run_started" ||
+				type === "run_settled" ||
+				type === "name_changed" ||
+				nextRunning !== listedRunning
+			) {
 				this.broadcast({ type: "sessions_changed" });
 			}
+			listedRunning = nextRunning;
 		});
 		log.info(`session loaded ${session.sessionId} (${session.snapshot().state.cwd})`);
 		this.broadcast({ type: "sessions_changed" });

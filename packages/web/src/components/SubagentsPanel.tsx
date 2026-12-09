@@ -1,4 +1,4 @@
-import type { SessionState, SubagentRunItem } from "@argon/shared";
+import type { SessionState, SubagentRecord, SubagentRunItem } from "@argon/shared";
 import {
 	AlertCircle,
 	CheckCircle2,
@@ -16,10 +16,11 @@ import { useTranslation } from "react-i18next";
 import { SubagentRunBadge } from "@/components/AgentBadge";
 import { ContextMeter } from "@/components/ContextMeter";
 import { InteractionCard } from "@/components/InteractionCard";
-import { SubagentSteer } from "@/components/SubagentSteer";
+import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
+import { stopSubagents, subagentParentOf, useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import {
@@ -37,8 +38,47 @@ interface SessionSubagentEntry {
 	run: SubagentRunItem;
 }
 
+const RECORD_STATUS: Record<SubagentRecord["status"], SubagentRunItem["status"]> = {
+	queued: "queued",
+	running: "running",
+	completed: "done",
+	failed: "failed",
+	stopped: "aborted",
+	interrupted: "aborted",
+};
+
+/** Records are replaced on change, so the view of one keeps its identity until the record changes. */
+const recordRuns = new WeakMap<SubagentRecord, SubagentRunItem>();
+
+function runOfRecord(record: SubagentRecord): SubagentRunItem {
+	let run = recordRuns.get(record);
+	if (!run) {
+		run = {
+			agent: record.agent,
+			agentDisplayName: record.agentDisplayName,
+			agentColor: record.agentColor,
+			runName: record.handle.toLowerCase() === record.agent.toLowerCase() ? undefined : record.handle,
+			task: record.description,
+			status: RECORD_STATUS[record.status],
+			sessionId: record.sessionId,
+			sessionPath: record.sessionPath,
+			model: record.model,
+			thinkingLevel: record.thinkingLevel,
+			tokens: record.tokens,
+			durationMs: record.startedAt ? (record.endedAt ?? Date.now()) - record.startedAt : undefined,
+			changedFileCount: record.changedFiles?.length,
+			failedCommandCount: record.failedCommands,
+			error: record.error,
+		};
+		recordRuns.set(record, run);
+	}
+	return run;
+}
+
 function collectSessionSubagents(session: SessionState | undefined): SessionSubagentEntry[] {
 	if (!session) return [];
+	// Background subagents (D47): the session keeps its own list.
+	if (session.subagents) return session.subagents.map((record) => ({ key: record.id, run: runOfRecord(record) }));
 	const entries: SessionSubagentEntry[] = [];
 	const seenToolIds = new Set<string>();
 
@@ -371,9 +411,7 @@ function SubagentDetailPane({
 	const writable = useApp(
 		(s) => Boolean(session) && s.connection?.status === "connected" && !s.syncingSessions[session?.sessionId ?? ""],
 	);
-	const canSteer = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.steer"),
-	);
+	const asyncSubagents = useAsyncSubagents();
 
 	const taskTitle = entry
 		? (entry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
@@ -482,14 +520,18 @@ function SubagentDetailPane({
 									variant="destructive"
 									size="xs"
 									className="shrink-0"
-									onClick={() => void abort(session.sessionId)}
+									onClick={() => {
+										const parent = asyncSubagents ? subagentParentOf(session) : undefined;
+										if (parent) void stopSubagents(parent.parentSessionId, parent.id);
+										else void abort(session.sessionId);
+									}}
 								>
 									<Square className="mr-1 size-2.5 fill-current" />
 									{t("tools.subagent.stop")}
 								</Button>
 							)}
 						</div>
-						{canSteer && session.status === "running" && <SubagentSteer sessionId={session.sessionId} compact />}
+						<PanelSteer session={session} />
 					</div>
 				</>
 			)}
@@ -692,4 +734,9 @@ export function SubagentsTab(_props: { cwd: string }) {
 			</div>
 		</div>
 	);
+}
+
+function PanelSteer({ session }: { session: SessionState }) {
+	const canSteer = useCanSteerSubagent(session);
+	return canSteer ? <SubagentSteer session={session} compact /> : null;
 }

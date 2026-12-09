@@ -15,10 +15,12 @@ import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
-import { SubagentSteer } from "@/components/SubagentSteer";
+import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
+import { SubagentDock } from "@/components/subagents/SubagentDock";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
+import { stopSubagents, subagentParentOf, useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { getClient, useApp } from "@/stores/app";
@@ -41,9 +43,8 @@ export function ChatView({ session }: { session: SessionState }) {
 	const abort = useApp((s) => s.abort);
 	const returnToParent = useApp((s) => s.returnToParent);
 	const hasParent = useApp((s) => Boolean(s.subagentParents[session.sessionId] || session.parentSessionId));
-	const canSteer = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents.steer"),
-	);
+	const canSteer = useCanSteerSubagent(session);
+	const asyncSubagents = useAsyncSubagents();
 	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
@@ -219,7 +220,16 @@ export function ChatView({ session }: { session: SessionState }) {
 								</div>
 								<div className="flex shrink-0 items-center gap-2">
 									{session.status === "running" && (
-										<Button type="button" variant="destructive" size="sm" onClick={() => void abort(session.sessionId)}>
+										<Button
+											type="button"
+											variant="destructive"
+											size="sm"
+											onClick={() => {
+												const parent = asyncSubagents ? subagentParentOf(session) : undefined;
+												if (parent) void stopSubagents(parent.parentSessionId, parent.id);
+												else void abort(session.sessionId);
+											}}
+										>
 											<Square className="mr-1.5 size-3 fill-current" />
 											{t("tools.subagent.stop")}
 										</Button>
@@ -236,10 +246,13 @@ export function ChatView({ session }: { session: SessionState }) {
 										</Button>
 									)}
 								</div>
-								{canSteer && session.status === "running" && <SubagentSteer sessionId={session.sessionId} />}
+								{canSteer && <SubagentSteer session={session} />}
 							</div>
 						) : (
-							<Composer key={`composer:${session.sessionId}`} session={session} />
+							<>
+								<SubagentDock session={session} />
+								<Composer key={`composer:${session.sessionId}`} session={session} />
+							</>
 						)}
 					</>
 				)}

@@ -420,6 +420,15 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 	if (typeof obj.enableExtensions === "boolean") base.enableExtensions = obj.enableExtensions;
 	if (typeof obj.enableMcp === "boolean") base.enableMcp = obj.enableMcp;
 	if (typeof obj.enableSkills === "boolean") base.enableSkills = obj.enableSkills;
+	if (
+		typeof obj.maxConcurrent === "number" &&
+		Number.isInteger(obj.maxConcurrent) &&
+		obj.maxConcurrent >= 1 &&
+		obj.maxConcurrent <= 32
+	)
+		base.maxConcurrent = obj.maxConcurrent;
+	if (obj.inheritContext === "model" || obj.inheritContext === "always" || obj.inheritContext === "never")
+		base.inheritContext = obj.inheritContext;
 	if (obj.models && typeof obj.models === "object" && !Array.isArray(obj.models)) {
 		const models: Record<string, ModelRef> = {};
 		for (const [name, ref] of Object.entries(obj.models as Record<string, unknown>)) {
@@ -628,6 +637,18 @@ export class ArgonSettingsStore {
 	}
 
 	async update(patch: Partial<ArgonSettings>): Promise<void> {
+		if (
+			patch.subagents?.maxConcurrent !== undefined &&
+			(!Number.isInteger(patch.subagents.maxConcurrent) ||
+				patch.subagents.maxConcurrent < 1 ||
+				patch.subagents.maxConcurrent > 32)
+		)
+			throw new RequestError("bad_request", "Invalid subagents maxConcurrent");
+		if (
+			patch.subagents?.inheritContext !== undefined &&
+			!["model", "always", "never"].includes(patch.subagents.inheritContext)
+		)
+			throw new RequestError("bad_request", "Invalid subagents inheritContext");
 		const shellEnvironment =
 			patch.shellEnvironment === undefined
 				? this.current.shellEnvironment

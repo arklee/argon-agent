@@ -3,6 +3,40 @@ import { contentToText, messageToItem, projectHistory, toolResultOutput, toUsage
 
 const image = { type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" };
 
+it("projects subagent notices and hides persisted subagent records", () => {
+	const history = projectHistory([
+		{
+			type: "custom",
+			id: "r",
+			parentId: null,
+			timestamp: "2026-01-01T00:00:00Z",
+			customType: "argon.subagent",
+			data: {},
+		},
+		{
+			type: "custom_message",
+			id: "n",
+			parentId: "r",
+			timestamp: "2026-01-01T00:00:00Z",
+			customType: "argon.subagent_notice",
+			display: true,
+			content: "Finished",
+			details: { subagent: { event: "results", subagentIds: ["abc123"], held: true } },
+		},
+	]);
+	expect(history.items).toEqual([
+		{
+			kind: "notice",
+			id: "n",
+			variant: "subagent",
+			title: "Subagent",
+			text: "Finished",
+			timestamp: Date.parse("2026-01-01T00:00:00Z"),
+			subagent: { event: "results", subagentIds: ["abc123"], held: true },
+		},
+	]);
+});
+
 describe("pi message translation", () => {
 	it("joins user text parts and counts image attachments without retaining image data", () => {
 		expect(
@@ -349,4 +383,49 @@ it("hides remote checkpoint continuation messages in history and live translatio
 		]).items,
 	).toEqual([]);
 	expect(messageToItem({ role: "custom", customType, content: "continue", display: false }, "hidden")).toBeUndefined();
+});
+
+it("projects the Agent result id alongside its call description", () => {
+	const timestamp = "2026-01-01T00:00:00Z";
+	const entries = [
+		{
+			type: "message",
+			id: "a",
+			parentId: null,
+			timestamp,
+			message: {
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "call",
+						name: "Agent",
+						arguments: { subagent_type: "Explore", description: "Trace flow" },
+					},
+				],
+				timestamp: 0,
+			},
+		},
+		{
+			type: "message",
+			id: "b",
+			parentId: "a",
+			timestamp,
+			message: {
+				role: "toolResult",
+				toolCallId: "call",
+				toolName: "Agent",
+				content: [{ type: "text", text: "launched" }],
+				details: { subagentId: "abc123" },
+				isError: false,
+				timestamp: 0,
+			},
+		},
+	] as unknown as Parameters<typeof projectHistory>[0];
+	expect(projectHistory(entries).toolResults[0]?.display).toMatchObject({
+		kind: "agent",
+		subagentId: "abc123",
+		agent: "Explore",
+		description: "Trace flow",
+	});
 });

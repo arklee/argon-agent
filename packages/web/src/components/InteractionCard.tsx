@@ -30,6 +30,14 @@ export function InteractionCard({
 			<div className="mb-2 flex items-center gap-2 text-sm font-medium">
 				<ShieldQuestion className="size-4 text-amber-600 dark:text-amber-400" />
 				<span className="min-w-0 flex-1 whitespace-pre-wrap">{title}</span>
+				{interaction.subagent && (
+					<span
+						className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground"
+						title={t("subagents.fromSubagent", { name: interaction.subagent.handle })}
+					>
+						@{interaction.subagent.handle}
+					</span>
+				)}
 				{secondsLeft !== undefined && (
 					<span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
 						{t("approval.expiresIn", { seconds: secondsLeft })}

@@ -149,6 +149,7 @@ it("leaves blank new sessions out of the list until something happens in them", 
 	const fake = (sessionId: string, items: unknown[], isRunning = false) => ({
 		sessionId,
 		isRunning,
+		isListedRunning: isRunning,
 		createdAt: 1,
 		snapshot: () => ({ state: { cwd: home, items } }),
 	});
@@ -331,4 +332,69 @@ it("migrates legacy Codex web search configuration once without overriding choic
 	).toBe("codex");
 	await r.migrateLegacyWebSearch();
 	expect(r.agentConfig.get().features).toEqual({ "web-search": false });
+});
+
+it("keeps parents with active subagents loaded and stops them on deletion", async () => {
+	await setup();
+	let active = true;
+	const dispose = vi.fn(async () => {
+		active = false;
+	});
+	const parent = {
+		sessionId: "parent",
+		sessionPath: join(home, "unsaved.jsonl"),
+		isReadOnly: false,
+		isRunning: false,
+		get hasActiveSubagents() {
+			return active;
+		},
+		get isListedRunning() {
+			return active;
+		},
+		createdAt: 1,
+		snapshot: () => ({ state: { cwd: home, items: [] } }),
+		dispose,
+	};
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	sessions.set(parent.sessionId, parent);
+	expect((await registry!.list()).find((item) => item.sessionId === "parent")?.running).toBe(true);
+	await registry!.unload(parent.sessionId);
+	expect(dispose).not.toHaveBeenCalled();
+	expect(sessions.has("parent")).toBe(true);
+	await registry!.delete(parent.sessionPath);
+	expect(dispose).toHaveBeenCalledOnce();
+	expect(active).toBe(false);
+	expect(sessions.has("parent")).toBe(false);
+});
+
+it("broadcasts session-list changes when subagent activity flips", async () => {
+	await setup();
+	const events = vi.fn();
+	registry!.onGlobalEvent(events);
+	let active = false;
+	let listener!: (event: { event: { type: string } }) => void;
+	const parent = {
+		sessionId: "parent-events",
+		isReadOnly: false,
+		sessionPath: undefined,
+		get isListedRunning() {
+			return active;
+		},
+		subscribe: (handler: typeof listener) => {
+			listener = handler;
+		},
+		resumeAfterRegister: () => {},
+		snapshot: () => ({ state: { cwd: home } }),
+	};
+	(registry as unknown as { register: (session: unknown) => void }).register(parent);
+	events.mockClear();
+	active = true;
+	listener({ event: { type: "subagent_changed" } });
+	listener({ event: { type: "subagent_changed" } });
+	expect(events).toHaveBeenCalledTimes(1);
+	expect(events).toHaveBeenCalledWith({ type: "sessions_changed" });
+	active = false;
+	listener({ event: { type: "subagent_changed" } });
+	expect(events).toHaveBeenCalledTimes(2);
+	(registry as unknown as { sessions: Map<string, unknown> }).sessions.delete(parent.sessionId);
 });

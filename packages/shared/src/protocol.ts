@@ -10,6 +10,7 @@
 import type {
 	ExtensionToolView,
 	FileDiff,
+	SubagentRecord,
 	ToolCallState,
 	ToolDisplay,
 	TranscriptItem,
@@ -56,6 +57,10 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "subagents.steer": `sessions.prompt { streamingBehavior: "steer" }` is accepted on a read-only subagent
  *   session while its run is in progress (it redirects the child after its current tool).
  * - "subagents.mention": `subagents.mention` (a leading `@agent` in the composer runs that agent directly).
+ * - "subagents.async": background subagents (D47, docs/subagents.md): `SessionState.subagents`, the
+ *   `subagent_changed` event, `subagents.steer` / `stop` / `background` / `deliver`, `Interaction.subagent`,
+ *   `SubagentSettings.maxConcurrent` / `inheritContext`, and the extended `subagents.mention` dispositions.
+ *   Backends with it no longer declare "subagents.steer" (a child session's composer uses `subagents.steer`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
@@ -114,6 +119,7 @@ export type Capability =
 	| "subagents.customize"
 	| "subagents.steer"
 	| "subagents.mention"
+	| "subagents.async"
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
@@ -327,6 +333,8 @@ export type InteractionKind =
 export interface InteractionBase {
 	id: string;
 	createdAt: number;
+	/** Raised by this subagent of the session ("subagents.async"). */
+	subagent?: { id: string; handle: string };
 	/** Absolute deadline (ms epoch) after which the backend resolves it with a default. */
 	expiresAt?: number;
 }
@@ -1311,7 +1319,17 @@ export interface SubagentSettings {
 	thinking?: Record<string, ThinkingLevel>;
 	/** Disabled agent names (case-insensitive). */
 	disabled?: string[];
+	/** Background subagents running at once per parent session; more are queued (default 8). */
+	maxConcurrent?: number;
+	/**
+	 * Who decides whether a subagent starts from a fork of the parent's history: `model` (default; the
+	 * Agent call's `inherit_context`, then the agent definition, else no), `always`, or `never`.
+	 */
+	inheritContext?: "model" | "always" | "never";
 }
+
+/** What `subagents.steer` / `steer_subagent` did: steered a running round, kept the text for a queued one, or resumed a finished one. */
+export type SubagentSteerDisposition = "steered" | "queued" | "resumed";
 
 export interface SubagentInfo {
 	name: string;
@@ -1740,7 +1758,15 @@ export interface SessionState {
 	/** Parent session id when this session was spawned as a subagent. */
 	parentSessionId?: string;
 	/** Subagent run metadata when this session is a subagent transcript. */
-	subagent?: { agent: string; task: string; batchIndex?: number };
+	subagent?: {
+		agent: string;
+		task: string;
+		batchIndex?: number /** Record id in the parent ("subagents.async"). */;
+		id?: string;
+		handle?: string;
+	};
+	/** Subagents owned by this session on its current branch, in creation order ("subagents.async"). */
+	subagents?: SubagentRecord[];
 }
 
 export interface SessionSnapshot {
@@ -1839,6 +1865,8 @@ export type SessionEvent =
 	| { type: "extensions_loaded"; ids: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
 	| { type: "branches_changed"; userBranches: (BranchPoint | null)[] }
+	/** Insert or replace `state.subagents` entry by id ("subagents.async"). */
+	| { type: "subagent_changed"; subagent: SubagentRecord }
 	/** Replace the whole state (used after operations that rebuild history, e.g. compaction). */
 	| { type: "reset"; state: SessionState };
 
@@ -2206,8 +2234,27 @@ export interface Methods {
 	 */
 	"subagents.mention": {
 		params: { sessionId: string; clientMessageId: string; target: string; text: string };
-		result: { disposition: "started" };
+		/** "subagents.async" backends: `@type` starts a background subagent, `@handle` acts like subagents.steer. */
+		result: { disposition: "started" | SubagentSteerDisposition; subagentId?: string };
 	};
+	/**
+	 * Message a subagent of `sessionId` ("subagents.async"): steer it while running, keep the text for its
+	 * start while queued, or start a new round when it has finished. `target` is its id or handle.
+	 * Idempotent by `clientMessageId`.
+	 */
+	"subagents.steer": {
+		params: { sessionId: string; target: string; text: string; clientMessageId: string };
+		result: { disposition: SubagentSteerDisposition };
+	};
+	/** Stop one subagent's current round, or every active one when `target` is omitted ("subagents.async"). */
+	"subagents.stop": { params: { sessionId: string; target?: string }; result: { stopped: number } };
+	/** Move foreground runs to the background: one, or all when `target` is omitted ("subagents.async"). */
+	"subagents.background": { params: { sessionId: string; target?: string }; result: { moved: number } };
+	/**
+	 * Send held results to the model now and start a turn ("subagents.async"). Rejected with "conflict" while
+	 * the session is running.
+	 */
+	"subagents.deliver": { params: { sessionId: string }; result: { delivered: number } };
 	"subagents.save": {
 		params: { preset: SubagentPresetInput; cwd?: string };
 		result: { agent: SubagentInfo; agents: SubagentInfo[] };

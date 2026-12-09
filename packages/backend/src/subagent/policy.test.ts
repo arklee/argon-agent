@@ -31,6 +31,8 @@ describe("subagent policy", () => {
 		const policy = { deny: [], allowedTools: ["read", "grep", "find", "ls"] };
 		expect(subagentBoundaryViolation(policy, "read", { path: "a.ts" })).toBeUndefined();
 		expect(subagentBoundaryViolation(policy, "codemode", { code: "return 1" })).toBeUndefined();
+		for (const wrapper of ["exec", "wait", "run_code"])
+			expect(subagentBoundaryViolation(policy, wrapper, { code: "return 1" })).toBeUndefined();
 		expect(subagentBoundaryViolation(policy, "write", { path: "a.ts" })).toContain("not in allowed tools");
 		expect(subagentBoundaryViolation(policy, "mcp__github__create_issue", {})).toContain("not in allowed tools");
 	});

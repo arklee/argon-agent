@@ -47,7 +47,7 @@
 | [D30](D30-multi-account.md)                  | 同一供应商多账号                                    | 实现中                             |                                         |
 | [D31](D31-account-pool.md)                   | 号池：新会话自动挑账号                              | 实现中                             | 依赖 D30                                |
 | [D32](D32-first-message-project-settings.md) | 新会话的第一条消息把模型和预设写进项目设置          | 已实施                             | 预设部分被 D44 移除                     |
-| [D33](D33-subagents.md)                      | 子代理：自定义开关与新字段                          | 已实施                             |                                         |
+| [D33](D33-subagents.md)                      | 子代理：自定义开关与新字段                          | 已实施                             | 执行模型与工具被 D47 取代               |
 | [D34](D34-no-pty-tools.md)                   | 撤掉 agent 的交互式 PTY 工具                        | 已实施                             |                                         |
 | [D35](D35-profiles-onboarding.md)            | Profile、模板与首次启动引导                         | 实现中                             | 修订 D29；多 Profile 部分被 D44 取消    |
 | [D36](D36-authoring-skill.md)                | 让 agent 为 Argon 改造自己：内置的扩展编写 skill    | 部分实施                           |                                         |
@@ -61,3 +61,4 @@
 | [D44](D44-single-config-presets.md)          | 取消多 Profile，改为内置预设 + 全局单一配置         | 已实施                             | 修订 D29、D32、D35                      |
 | [D45](D45-transcript-reading-model.md)       | 对话记录的阅读模型：文本分组、三层展开、两处状态    | 已实施                             | 取代 D21 第 1–3 条                      |
 | [D46](D46-editable-rules.md)                 | 系统提示词的 rules 可由预设和用户修改               | 未实施                             | 扩充 D29、D44 的提示词部分              |
+| [D47](D47-async-subagents.md)                | 子代理重做：后台运行、Claude Code 式工具            | 已实施                             | 取代 D33 的执行模型与工具               |

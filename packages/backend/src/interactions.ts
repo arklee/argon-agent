@@ -109,3 +109,24 @@ export class InteractionBroker {
 		return [...this.pending.values()].map((p) => p.interaction);
 	}
 }
+
+/** Route child interactions through the parent broker with a stable origin. */
+export function attributedBroker(
+	broker: InteractionBroker,
+	subagent: { id: string; handle: string },
+): InteractionBroker {
+	return new Proxy(broker, {
+		get(target, property) {
+			if (property === "request")
+				return (draft: InteractionDraft, options: Parameters<InteractionBroker["request"]>[1]) =>
+					target.request({ ...draft, subagent }, options);
+			if (property === "requestLive")
+				return (draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) =>
+					target.requestLive({ ...draft, subagent }, dismiss);
+			if (property === "updateLive")
+				return (interaction: Extract<Interaction, { kind: "tui" }>) => target.updateLive({ ...interaction, subagent });
+			const value = Reflect.get(target, property, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}

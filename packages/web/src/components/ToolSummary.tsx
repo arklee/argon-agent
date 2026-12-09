@@ -83,6 +83,7 @@ function verbKeyOf(display: ToolDisplay, name: string): VerbKey | undefined {
 		case "script":
 			return "script";
 		case "subagent":
+		case "agent":
 			return "subagent";
 		case "generic":
 			if (name === "web_run" || name === "web_search" || name === "url_context") return "web_search";
@@ -122,6 +123,7 @@ function iconForDisplay(display?: ToolDisplay, name?: string): LucideIcon {
 		case "script":
 			return Code;
 		case "subagent":
+		case "agent":
 			return Bot;
 		case "generic":
 			if (name === "web_run" || name === "web_search" || name === "url_context") return Globe;

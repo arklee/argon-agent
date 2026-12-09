@@ -95,6 +95,10 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"subagents.list": "free",
 	"subagents.setCustomize": "free",
 	"subagents.mention": "free",
+	"subagents.steer": "free",
+	"subagents.stop": "free",
+	"subagents.background": "free",
+	"subagents.deliver": "free",
 	"subagents.save": "free",
 	"subagents.delete": "free",
 	"sessions.create": "exclusive",
@@ -480,10 +484,21 @@ export function createHandlers(
 		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd) }),
 		"subagents.list": async (params) =>
 			registry.subagentListing(typeof params?.cwd === "string" ? params.cwd : undefined),
+		"subagents.steer": async (p) => ({
+			disposition: await requireWritable(p.sessionId).steerManagedSubagent(p.target, p.text, p.clientMessageId),
+		}),
+		"subagents.stop": async (p) => ({ stopped: requireWritable(p.sessionId).requireSubagentManager().stop(p.target) }),
+		"subagents.background": async (p) => ({
+			moved: requireWritable(p.sessionId).requireSubagentManager().background(p.target),
+		}),
+		"subagents.deliver": async (p) => {
+			const session = requireWritable(p.sessionId);
+			if (session.isRunning) throw new RequestError("conflict", "Parent session is running");
+			return { delivered: session.requireSubagentManager().outbox.deliverHeld() };
+		},
 		"subagents.setCustomize": async (params) => registry.setSubagentCustomize(params.enabled, params.cwd),
 		"subagents.mention": async (params) => {
-			await requireWritable(params.sessionId).mentionSubagent(params);
-			return { disposition: "started" };
+			return requireWritable(params.sessionId).mentionSubagent(params);
 		},
 		"subagents.save": async (params) =>
 			registry.saveSubagent(params.preset, typeof params?.cwd === "string" ? params.cwd : undefined),
@@ -521,14 +536,7 @@ export function createHandlers(
 		"sessions.prompt": async (params) => {
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
 			const session = registry.require(params.sessionId);
-			if (session.isReadOnly) {
-				if (params.streamingBehavior !== "steer" || params.images?.length)
-					throw new RequestError(
-						"bad_request",
-						"Session is read-only; subagents only accept text steering while running",
-					);
-				return { disposition: await session.steerSubagent(params.text, params.clientMessageId) };
-			}
+			if (session.isReadOnly) throw new RequestError("bad_request", "Session is read-only (subagent transcript)");
 			const firstMessage = !session.hasUserMessage();
 			const disposition = await session.prompt(params);
 			if (firstMessage && (disposition === "started" || disposition === "queued"))
@@ -947,7 +955,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"subagents",
 						"subagents.manage",
 						"subagents.customize",
-						"subagents.steer",
+						"subagents.async",
 						"subagents.mention",
 						"providers.account",
 						"providers.multiAccount",

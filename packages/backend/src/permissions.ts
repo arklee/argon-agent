@@ -19,6 +19,7 @@ export type ToolCallDecision = { allow: true } | { allow: false; reason: string 
 
 export interface PermissionHost {
 	previewNestedCall?(check: ToolCallCheck): Promise<void>;
+	checkNestedBoundary?(check: ToolCallCheck): string | undefined;
 	checkToolCall(check: ToolCallCheck): Promise<ToolCallDecision>;
 }
 
@@ -33,6 +34,12 @@ export function createPermissionExtension(host: PermissionHost): InlineExtension
 			};
 			// Nested calls share the parent approval, except requests to escalate sandbox permissions.
 			if (event.parentToolCallId && !isEscalatedBash(check)) {
+				const violation = host.checkNestedBoundary?.(check);
+				if (violation)
+					return {
+						block: true,
+						reason: `Subagent boundary violation (${violation}). Do not rephrase and retry; report the blocker.`,
+					};
 				await host.previewNestedCall?.(check);
 				return;
 			}

@@ -154,7 +154,7 @@ it("folds core tool include/exclude, with explicit feature choices winning", () 
 	expect(
 		sanitizeAgentConfig({
 			mode: "classic",
-			tools: { include: ["subagent", "update_plan", "ask"], exclude: ["propose_plan", "browser"] },
+			tools: { include: ["Agent", "update_plan", "ask"], exclude: ["propose_plan", "browser"] },
 			features: { ask: false },
 		}),
 	).toEqual({
@@ -177,7 +177,7 @@ it("applies preset and config controls to a real session and reloads on change",
 	expect(registry.getPresets().features.find((feature) => feature.id === "subagents")?.category).toBe("core");
 	const managed = await registry.create(path);
 	const session = (managed as unknown as { session: AgentSession }).session;
-	for (const name of ["bash", "powershell", "edit", "write", "apply_patch", "subagent", "update_plan", "propose_plan"])
+	for (const name of ["bash", "powershell", "edit", "write", "apply_patch", "Agent", "update_plan", "propose_plan"])
 		expect(session.getActiveToolNames()).not.toContain(name);
 	const host = registry as unknown as { load(target: SessionTarget): Promise<ManagedSession> };
 	const child = await host.load({
@@ -188,7 +188,7 @@ it("applies preset and config controls to a real session and reloads on change",
 			parentSessionId: managed.sessionId,
 			agent: {
 				...BUILTIN_AGENTS[0]!,
-				tools: ["read", "edit", "write", "apply_patch", "bash", "powershell", "subagent"],
+				tools: ["read", "edit", "write", "apply_patch", "bash", "powershell", "Agent"],
 			},
 			task: "Inspect",
 			projectTrusted: false,
@@ -203,19 +203,19 @@ it("applies preset and config controls to a real session and reloads on change",
 		},
 	});
 	const childSession = (child as unknown as { session: AgentSession }).session;
-	for (const name of ["edit", "write", "apply_patch", "bash", "powershell", "subagent"])
+	for (const name of ["edit", "write", "apply_patch", "bash", "powershell", "Agent"])
 		expect(childSession.getActiveToolNames()).not.toContain(name);
 	managed.refreshToolSet();
 	expect(session.getActiveToolNames()).not.toContain("bash");
 	await registry.applyPreset({ presetId: "standard" });
 	expect(session.getActiveToolNames()).toContain("bash");
-	expect(session.getActiveToolNames()).toContain("subagent");
+	expect(session.getActiveToolNames()).toContain("Agent");
 	expect(session.getActiveToolNames()).toContain("edit");
 	await registry.applyPreset({ presetId: "minimal" });
 	for (const name of ["bash", "edit", "write", "read"]) expect(session.getActiveToolNames()).toContain(name);
-	for (const name of ["subagent", "update_plan", "propose_plan", "ask", "browser"])
+	for (const name of ["Agent", "update_plan", "propose_plan", "ask", "browser"])
 		expect(session.getActiveToolNames()).not.toContain(name);
-	expect(managed.getAvailableTools().find((tool) => tool.name === "subagent")?.feature).toBe("subagents");
+	expect(managed.getAvailableTools().find((tool) => tool.name === "Agent")?.feature).toBe("subagents");
 });
 
 it("persists first-run progress, deduplicates concurrent updates, finishes and resets without remigrating", async () => {
