@@ -1076,8 +1076,11 @@ export interface PiSettings {
 	defaultProjectTrust: string;
 }
 
-/** The pi settings a project may override (everything but backend-wide choices such as project trust). */
-export type ProjectPiSettings = Omit<PiSettings, "defaultProjectTrust">;
+/**
+ * The pi settings a project may override: not backend-wide choices such as project trust, nor the default
+ * model and thinking level, which are global only (decisions D49).
+ */
+export type ProjectPiSettings = Omit<PiSettings, "defaultProjectTrust" | "defaultModel" | "defaultThinkingLevel">;
 
 export interface ProjectSettingsInfo {
 	cwd: string;

@@ -537,11 +537,7 @@ export function createHandlers(
 			if (!params.clientMessageId) throw new RequestError("bad_request", "clientMessageId is required");
 			const session = registry.require(params.sessionId);
 			if (session.isReadOnly) throw new RequestError("bad_request", "Session is read-only (subagent transcript)");
-			const firstMessage = !session.hasUserMessage();
-			const disposition = await session.prompt(params);
-			if (firstMessage && (disposition === "started" || disposition === "queued"))
-				await registry.saveProjectDefaults(session);
-			return { disposition };
+			return { disposition: await session.prompt(params) };
 		},
 		"sessions.abort": async (params) => {
 			await registry.require(params.sessionId).abort();
@@ -553,7 +549,8 @@ export function createHandlers(
 			return empty;
 		},
 		"sessions.setThinkingLevel": async (params) => {
-			requireWritable(params.sessionId).setThinkingLevel(params.level);
+			requireWritable(params.sessionId);
+			await registry.setThinkingLevel(params.sessionId, params.level);
 			return empty;
 		},
 		"presets.get": async (params) => registry.getPresets(params.sessionId),

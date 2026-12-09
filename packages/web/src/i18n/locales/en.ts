@@ -1508,10 +1508,10 @@ export const en = {
 			connectProvider: "Connect a provider",
 			conversation: "Conversation",
 			defaultModel: "Default model",
-			defaultModelDescription:
-				"Used by new sessions. The first message of a new session saves its model as the project's default.",
+			defaultModelDescription: "Used by new sessions in every project. Switching models in a session updates it.",
 			defaultThinking: "Default thinking level",
-			defaultThinkingDescription: "For models that support reasoning.",
+			defaultThinkingDescription:
+				"For models you haven't picked a thinking level for yet. Levels picked in a session are remembered per model.",
 			description: "Defaults for new sessions. Open sessions keep their settings until reopened.",
 			english: "English",
 			followUp: "Follow-up messages",

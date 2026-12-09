@@ -122,8 +122,6 @@ export async function writePiSettings(agentDir: string, patch: Partial<PiSetting
  * project setters for resource lists, so Argon edits the file itself, under the same lock pi uses.
  */
 const PROJECT_KEYS: { [K in keyof ProjectPiSettings]-?: readonly string[] } = {
-	defaultModel: ["defaultModel"],
-	defaultThinkingLevel: ["defaultThinkingLevel"],
 	enabledModels: ["enabledModels"],
 	steeringMode: ["steeringMode"],
 	followUpMode: ["followUpMode"],
@@ -185,7 +183,7 @@ function parseSettingsFile(text: string | undefined): Json {
 	return data as Json;
 }
 
-/** The keys the project file sets, as Argon values (`defaultModel` needs both provider and model). */
+/** The keys the project file sets, as Argon values. */
 export function readProjectSettings(cwd: string, trusted: boolean): ProjectSettingsInfo {
 	const path = projectSettingsPath(cwd);
 	const info: ProjectSettingsInfo = { cwd, path, values: {}, trusted };
@@ -197,12 +195,6 @@ export function readProjectSettings(cwd: string, trusted: boolean): ProjectSetti
 	}
 	const values: Partial<ProjectPiSettings> = {};
 	for (const key of PROJECT_SETTING_KEYS) {
-		if (key === "defaultModel") {
-			const provider = data.defaultProvider;
-			const id = data.defaultModel;
-			if (typeof provider === "string" && typeof id === "string") values.defaultModel = { provider, id };
-			continue;
-		}
 		const value = getPath(data, PROJECT_KEYS[key]);
 		if (value !== undefined) (values as Record<string, unknown>)[key] = value;
 	}
@@ -263,24 +255,11 @@ export function writeProjectSettings(
 	const unknown = [...Object.keys(set), ...unset].filter((key) => !(key in PROJECT_KEYS));
 	if (unknown.length > 0) throw new Error(`Not a project setting: ${unknown.join(", ")}`);
 	withProjectFile(cwd, (data) => {
-		for (const key of unset) {
-			if (key === "defaultModel") {
-				delete data.defaultProvider;
-				delete data.defaultModel;
-			} else unsetPath(data, PROJECT_KEYS[key]);
-		}
+		for (const key of unset) unsetPath(data, PROJECT_KEYS[key]);
 		for (const [key, value] of Object.entries(set) as [keyof ProjectPiSettings, unknown][]) {
 			if (value === undefined) continue;
-			if (key === "defaultModel") {
-				const model = value as PiSettings["defaultModel"];
-				if (typeof model?.provider !== "string" || !model.provider || typeof model.id !== "string" || !model.id)
-					throw new Error("defaultModel needs a provider and an id");
-				data.defaultProvider = model.provider;
-				data.defaultModel = model.id;
-			} else {
-				checkProjectValue(key, value);
-				setPath(data, PROJECT_KEYS[key], value);
-			}
+			checkProjectValue(key, value);
+			setPath(data, PROJECT_KEYS[key], value);
 		}
 	});
 }

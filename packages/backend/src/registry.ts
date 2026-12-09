@@ -21,6 +21,7 @@ import type {
 	SettingsConfigTarget,
 	SubagentInfo,
 	SubagentPresetInput,
+	ThinkingLevel,
 } from "@argon/shared";
 import {
 	type DefaultProjectTrust,
@@ -54,6 +55,7 @@ import {
 	type SubagentRuntimeOptions,
 } from "./managed-session.ts";
 import { McpConfigStore } from "./mcp-config.ts";
+import { ModelPrefs } from "./model-prefs.ts";
 import { ModelsConfigStore } from "./models-config.ts";
 import { PackageManagement } from "./package-management.ts";
 import {
@@ -204,6 +206,7 @@ export class SessionRegistry {
 	private readonly uploadsGc: UploadsGc;
 	private readonly sessionIndex = new SessionIndex(sessionsDir());
 	private readonly prefs: SessionPrefs;
+	private readonly modelPrefs: ModelPrefs;
 	private trustRevision = 0;
 
 	readonly magpie: MagpieHost;
@@ -269,6 +272,7 @@ export class SessionRegistry {
 			},
 		);
 		this.prefs = new SessionPrefs(options.argonHome);
+		this.modelPrefs = new ModelPrefs(options.argonHome);
 		const sessions = this.sessions;
 		const unloading = this.unloading;
 		this.uploadsGc = new UploadsGc({
@@ -684,32 +688,6 @@ export class SessionRegistry {
 		return this.load({ kind: "new", cwd, ...options });
 	}
 
-	/** Save the first submitted message's choices through the existing project settings. */
-	async saveProjectDefaults(session: ManagedSession): Promise<void> {
-		if (session.isReadOnly) return;
-		const { cwd, model, thinkingLevel } = session.snapshot().state;
-		try {
-			if (this.isProjectTrusted(cwd)) {
-				const project = readProjectSettings(cwd, true);
-				if (project.error) {
-					log.debug("could not save project defaults: invalid project settings", project.error);
-				} else {
-					const set: Partial<ProjectPiSettings> = {};
-					if (
-						model &&
-						(model.provider !== project.values.defaultModel?.provider || model.id !== project.values.defaultModel?.id)
-					)
-						set.defaultModel = { provider: model.provider, id: model.id };
-					if (thinkingLevel !== undefined && thinkingLevel !== project.values.defaultThinkingLevel)
-						set.defaultThinkingLevel = thinkingLevel;
-					if (Object.keys(set).length > 0) writeProjectSettings(cwd, set);
-				}
-			}
-		} catch (error) {
-			log.warn("could not save project model defaults", error);
-		}
-	}
-
 	async open(sessionPath: string): Promise<ManagedSession> {
 		for (const session of this.sessions.values()) {
 			if (session.sessionPath === sessionPath) return session;
@@ -1063,12 +1041,52 @@ export class SessionRegistry {
 		return { models, scoped, scopeWarnings: diagnostics.map((d) => d.message) };
 	}
 
+	/** A user's pick: it becomes the default model, which blank sessions follow (decisions D49). */
 	async setModel(sessionId: string, model: ModelRef): Promise<void> {
+		const session = this.require(sessionId);
+		await this.applyModel(session, model);
+		this.accounts.setPoolDefault(model.pool ? { provider: model.provider, id: model.id } : undefined);
+		await writePiSettings(this.options.agentDir, { defaultModel: { provider: model.provider, id: model.id } }).catch(
+			(error) => log.warn("could not save default model", error),
+		);
+		for (const blank of this.blankSessions(session))
+			await this.applyModel(blank, model).catch((error) => log.warn("could not update a blank session", error));
+	}
+
+	/** A user's pick: remembered for the session's model, and applied to blank sessions on that model. */
+	async setThinkingLevel(sessionId: string, level: ThinkingLevel): Promise<void> {
+		const session = this.require(sessionId);
+		session.setThinkingLevel(level);
+		const { model, modelPool } = session.snapshot().state;
+		if (!model) return;
+		const provider = baseProviderOf(modelPool ?? model.provider);
+		await this.modelPrefs.setThinkingLevel({ provider, id: model.id }, level);
+		for (const blank of this.blankSessions(session)) {
+			const state = blank.snapshot().state;
+			if (state.model?.id === model.id && baseProviderOf(state.modelPool ?? state.model.provider) === provider)
+				blank.setThinkingLevel(level);
+		}
+	}
+
+	/** Switch a session to `model` (picking an account for a pool) with the level remembered for it. */
+	private async applyModel(session: ManagedSession, model: ModelRef): Promise<void> {
 		const resolved = model.pool
 			? this.accountPool.pick(model.provider, model.id)
 			: { model: { provider: model.provider, id: model.id }, pool: undefined };
-		await this.require(sessionId).setModel(resolved.model, this.modelRuntime, resolved.pool);
-		this.accounts.setPoolDefault(model.pool ? { provider: model.provider, id: model.id } : undefined);
+		await session.setModel(resolved.model, this.modelRuntime, resolved.pool);
+		const level = this.modelPrefs.thinkingLevel(model);
+		if (level) session.setThinkingLevel(level);
+	}
+
+	/**
+	 * Loaded sessions with nothing sent yet, other than `except`. "New session" reuses these, so they follow
+	 * the defaults; subagents and read-only transcripts keep theirs.
+	 */
+	private blankSessions(except: ManagedSession): ManagedSession[] {
+		return [...this.sessions.values()].filter(
+			(s) =>
+				s !== except && !s.isReadOnly && !s.isRunning && !s.snapshot().state.parentSessionId && !s.hasUserMessage(),
+		);
 	}
 
 	async dispose(): Promise<void> {
@@ -1078,6 +1096,7 @@ export class SessionRegistry {
 		this.gitWatcher.dispose();
 		await this.uploadsGc.dispose();
 		await this.prefs.flush();
+		await this.modelPrefs.flush();
 		const sessions = [...this.sessions.values()];
 		await Promise.allSettled(sessions.filter((s) => s.isReadOnly && s.isRunning).map((s) => s.abort()));
 		this.sessions.clear();
@@ -1137,6 +1156,11 @@ export class SessionRegistry {
 			) {
 				const resolved = this.accountPool.pick(defaultPool.provider, defaultPool.id);
 				await session.setModel(resolved.model, this.modelRuntime, resolved.pool);
+			}
+			if (target.kind === "new" && !target.parentSession && !session.isReadOnly) {
+				const { model, modelPool } = session.snapshot().state;
+				const level = model && this.modelPrefs.thinkingLevel({ provider: modelPool ?? model.provider, id: model.id });
+				if (level) session.setThinkingLevel(level);
 			}
 			// A trust request can land while this session is loading and still absent from the registry.
 			while (revision !== this.trustRevision || extensionRevision !== this.extensionConfig.revision) {

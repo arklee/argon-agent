@@ -355,7 +355,8 @@ const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 function DefaultModel() {
 	const { t } = useTranslation();
 	const models = useApp((s) => s.models);
-	const { values, update } = useScopedPi();
+	const value = useSettings((s) => s.settings?.pi.defaultModel);
+	const updatePi = useSettings((s) => s.updatePi);
 	const show = useSettings((s) => s.setSection);
 	if (models.length === 0) {
 		return (
@@ -366,9 +367,9 @@ function DefaultModel() {
 	}
 	return (
 		<ModelCombobox
-			value={values?.defaultModel}
+			value={value}
 			placeholder={t("settings.general.notSet")}
-			onChange={(defaultModel) => void update({ defaultModel })}
+			onChange={(defaultModel) => void updatePi({ defaultModel })}
 			manageProviders={false}
 			className="max-w-64 border shadow-xs"
 		/>
@@ -628,25 +629,25 @@ function GeneralDefaults() {
 	return (
 		<>
 			<Group title={t("settings.general.model")}>
-				<ScopedRow
-					settingKey="defaultModel"
-					label={t("settings.general.defaultModel")}
-					description={t("settings.general.defaultModelDescription")}
-				>
-					<DefaultModel />
-				</ScopedRow>
-				<ScopedRow
-					settingKey="defaultThinkingLevel"
-					label={t("settings.general.defaultThinking")}
-					description={t("settings.general.defaultThinkingDescription")}
-				>
-					<Choice
-						value={pi.defaultThinkingLevel}
-						placeholder={t("settings.general.notSet")}
-						options={THINKING.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) }))}
-						onChange={(defaultThinkingLevel) => void update({ defaultThinkingLevel })}
-					/>
-				</ScopedRow>
+				{/* Global only (decisions D49). */}
+				{global && (
+					<>
+						<Row label={t("settings.general.defaultModel")} description={t("settings.general.defaultModelDescription")}>
+							<DefaultModel />
+						</Row>
+						<Row
+							label={t("settings.general.defaultThinking")}
+							description={t("settings.general.defaultThinkingDescription")}
+						>
+							<Choice
+								value={pi.defaultThinkingLevel}
+								placeholder={t("settings.general.notSet")}
+								options={THINKING.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) }))}
+								onChange={(defaultThinkingLevel) => void updatePi({ defaultThinkingLevel })}
+							/>
+						</Row>
+					</>
+				)}
 				<ScopedRow
 					settingKey="enabledModels"
 					label={t("settings.general.enabledModels")}

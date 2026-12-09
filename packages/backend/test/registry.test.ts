@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRef } from "@argon/shared";
@@ -8,7 +8,6 @@ import { ManagedSession, type SessionTarget } from "../src/managed-session.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { SessionIndex } from "../src/session-index.ts";
 import { SessionPrefs } from "../src/session-prefs.ts";
-import * as settingsFiles from "../src/settings.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { listSessionFiles, UploadsGc } from "../src/uploads-gc.ts";
 
@@ -258,66 +257,6 @@ it("refreshes tool sets for search and preset changes but ignores the migrated l
 	}
 });
 
-it.each(["trusted", "untrusted", "unchanged", "modelOnly", "thinkingOnly", "invalid", "readOnly", "writeError"])(
-	"saves first-message choices through project settings: %s",
-	async (scenario) => {
-		await setup();
-		const r = registry!;
-		const state = {
-			cwd: home,
-			model: { provider: "base@account", id: "chosen" },
-			thinkingLevel: "high",
-		};
-		const path = join(home, ".argon", "settings.json");
-		if (["unchanged", "modelOnly", "thinkingOnly", "invalid"].includes(scenario)) {
-			mkdirSync(join(home, ".argon"));
-			writeFileSync(
-				path,
-				scenario === "invalid"
-					? "{broken"
-					: JSON.stringify({
-							defaultProvider: state.model.provider,
-							defaultModel: scenario === "modelOnly" ? "old" : state.model.id,
-							defaultThinkingLevel: scenario === "thinkingOnly" ? "low" : "high",
-							customKey: "preserved",
-						}),
-			);
-		}
-		vi.spyOn(r as unknown as { isProjectTrusted(cwd: string): boolean }, "isProjectTrusted").mockReturnValue(
-			scenario !== "untrusted",
-		);
-		const write = vi.spyOn(settingsFiles, "writeProjectSettings");
-		if (scenario === "writeError")
-			write.mockImplementation(() => {
-				throw new Error("denied");
-			});
-		const snapshot = vi.fn(() => ({ state }));
-		await expect(
-			r.saveProjectDefaults({ isReadOnly: scenario === "readOnly", snapshot } as unknown as ManagedSession),
-		).resolves.toBeUndefined();
-		if (scenario === "readOnly") expect(snapshot).not.toHaveBeenCalled();
-		if (["untrusted", "unchanged", "invalid", "readOnly"].includes(scenario)) expect(write).not.toHaveBeenCalled();
-		else {
-			expect(write).toHaveBeenCalledOnce();
-			expect(write).toHaveBeenCalledWith(
-				home,
-				scenario === "modelOnly"
-					? { defaultModel: state.model }
-					: scenario === "thinkingOnly"
-						? { defaultThinkingLevel: "high" }
-						: { defaultModel: state.model, defaultThinkingLevel: "high" },
-			);
-			if (scenario !== "writeError")
-				expect(settingsFiles.readProjectSettings(home, true).values).toMatchObject({
-					defaultModel: state.model,
-					defaultThinkingLevel: "high",
-				});
-		}
-		if (scenario === "untrusted") expect(existsSync(path)).toBe(false);
-		if (scenario === "invalid") expect(readFileSync(path, "utf8")).toBe("{broken");
-	},
-);
-
 it("migrates legacy Codex web search configuration once without overriding choices", async () => {
 	await setup();
 	const r = registry! as unknown as {
@@ -397,4 +336,86 @@ it("broadcasts session-list changes when subagent activity flips", async () => {
 	listener({ event: { type: "subagent_changed" } });
 	expect(events).toHaveBeenCalledTimes(2);
 	(registry as unknown as { sessions: Map<string, unknown> }).sessions.delete(parent.sessionId);
+});
+
+it("remembers current model thinking and restores it on selection while saving the global model", async () => {
+	const { settings } = await setup();
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	const session = {
+		setModel: vi.fn(),
+		setThinkingLevel: vi.fn(),
+		snapshot: () => ({ state: { model: { provider: "base@a", id: "m" }, modelPool: "base" } }),
+	};
+	sessions.set("test", session);
+	try {
+		await registry!.setThinkingLevel("test", "high");
+		await registry!.setModel("test", { provider: "base@b", id: "m" });
+		expect(session.setThinkingLevel).toHaveBeenCalledTimes(2);
+		expect(session.setThinkingLevel).toHaveBeenLastCalledWith("high");
+		expect(settings.getGlobalSettings().defaultProvider).toBe("base@b");
+		expect(settings.getGlobalSettings().defaultModel).toBe("m");
+		// writePiSettings opens its own SettingsManager: fail every instance's write.
+		const write = vi.spyOn(SettingsManager.prototype, "setDefaultModelAndProvider").mockImplementation(() => {
+			throw new Error("write failed");
+		});
+		await expect(registry!.setModel("test", { provider: "base", id: "m" })).resolves.toBeUndefined();
+		expect(write).toHaveBeenCalled();
+		write.mockRestore();
+	} finally {
+		sessions.clear();
+	}
+});
+
+it("moves blank sessions to a picked model and thinking level, but not used, running or subagent ones", async () => {
+	await setup();
+	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
+	const fake = (opts: { used?: boolean; running?: boolean; parent?: string; readOnly?: boolean }) => ({
+		setModel: vi.fn(),
+		setThinkingLevel: vi.fn(),
+		hasUserMessage: () => opts.used ?? false,
+		isRunning: opts.running ?? false,
+		isReadOnly: opts.readOnly ?? false,
+		snapshot: () => ({ state: { model: { provider: "p@a", id: "m" }, parentSessionId: opts.parent } }),
+	});
+	const active = fake({ used: true });
+	const blank = fake({});
+	const others = [fake({ used: true }), fake({ running: true }), fake({ parent: "x" }), fake({ readOnly: true })];
+	sessions.set("active", active);
+	sessions.set("blank", blank);
+	for (const [i, s] of others.entries()) sessions.set(`other${i}`, s);
+	try {
+		await registry!.setModel("active", { provider: "p", id: "n" });
+		expect(blank.setModel).toHaveBeenCalledWith({ provider: "p", id: "n" }, expect.anything(), undefined);
+		await registry!.setThinkingLevel("active", "low");
+		expect(blank.setThinkingLevel).toHaveBeenCalledWith("low");
+		for (const other of others) {
+			expect(other.setModel).not.toHaveBeenCalled();
+			expect(other.setThinkingLevel).not.toHaveBeenCalled();
+		}
+	} finally {
+		sessions.clear();
+	}
+});
+
+it("applies remembered thinking only to new ordinary sessions", async () => {
+	await setup();
+	const prefs = (registry as unknown as { modelPrefs: import("../src/model-prefs.ts").ModelPrefs }).modelPrefs;
+	await prefs.setThinkingLevel({ provider: "base", id: "m" }, "high");
+	const session = {
+		snapshot: () => ({ state: { model: { provider: "base@a", id: "m" } } }),
+		setThinkingLevel: vi.fn(),
+		isReadOnly: false,
+	} as unknown as ManagedSession;
+	vi.spyOn(ManagedSession, "load").mockResolvedValue(session);
+	const internal = registry as unknown as {
+		loadWithResources(target: SessionTarget): Promise<ManagedSession>;
+		register(session: ManagedSession): void;
+	};
+	vi.spyOn(internal, "register").mockImplementation(() => {});
+	await internal.loadWithResources({ kind: "new", cwd: home });
+	await internal.loadWithResources({ kind: "new", cwd: home, parentSession: "parent" });
+	await internal.loadWithResources({ kind: "open", sessionPath: "/session" });
+	await internal.loadWithResources({ kind: "subagent", config: {} as never });
+	expect(session.setThinkingLevel).toHaveBeenCalledOnce();
+	expect(session.setThinkingLevel).toHaveBeenCalledWith("high");
 });

@@ -157,6 +157,16 @@ const IDEMPOTENCY_CACHE_SIZE = 200;
 const MAX_PENDING_WRITE_DIFFS = 100;
 const MAX_DIAGNOSTICS = 100;
 
+/**
+ * Argon has one default model and thinking level, the global ones (decisions D49): pi would let a project's
+ * settings file override them, which made a choice saved from the picker look ignored in that project.
+ */
+export function globalModelDefaults(settings: SettingsManager): void {
+	settings.getDefaultProvider = () => settings.getGlobalSettings().defaultProvider;
+	settings.getDefaultModel = () => settings.getGlobalSettings().defaultModel;
+	settings.getDefaultThinkingLevel = () => settings.getGlobalSettings().defaultThinkingLevel;
+}
+
 function extractImages(content: unknown): ImageData[] {
 	if (!Array.isArray(content)) return [];
 	return content.flatMap((part: { type?: string; data?: unknown; mimeType?: unknown }) =>
@@ -507,6 +517,7 @@ export class ManagedSession {
 			const settingsManager = SettingsManager.create(cwd, agentDir, {
 				projectTrusted: subagentConfig ? subagentConfig.projectTrusted : false,
 			});
+			globalModelDefaults(settingsManager);
 			await configureSessionPackageManager(
 				settingsManager,
 				agentDir,

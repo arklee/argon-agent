@@ -1140,12 +1140,14 @@ export const useApp = create<AppState>((set, get) => ({
 	async setModel(model) {
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
+		// The backend also saves it as the default for new sessions (decisions D49).
 		await client.request("sessions.setModel", { sessionId, model }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async setThinkingLevel(level) {
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
+		// The backend remembers it for the session's model (decisions D49).
 		await client.request("sessions.setThinkingLevel", { sessionId, level }).catch((e) => toast.error(errorMessage(e)));
 	},
 

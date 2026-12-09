@@ -133,51 +133,6 @@ it("negotiates ranges after authentication and answers application pings", async
 	}
 });
 
-it.each(["started", "queued"] as const)(
-	"saves defaults only for the first successful prompt: %s",
-	async (disposition) => {
-		const entries: { type: string; message?: { role: string } }[] = [];
-		const session = {
-			isReadOnly: false,
-			hasUserMessage: () => entries.some((entry) => entry.type === "message" && entry.message?.role === "user"),
-			prompt: vi.fn(async () => {
-				entries.push({ type: "message", message: { role: "user" } });
-				return disposition;
-			}),
-		};
-		const saveProjectDefaults = vi.fn();
-		const registry = { require: () => session, saveProjectDefaults } as unknown as SessionRegistry;
-		const handler = createHandlers(registry, {} as never, {} as never)["sessions.prompt"];
-		const params = { sessionId: "s", clientMessageId: "first", text: "hello" };
-		expect(await handler(params, {} as never)).toEqual({ disposition });
-		expect(saveProjectDefaults).toHaveBeenCalledWith(session);
-		// An idempotent retry and a second message both see the persisted user entry.
-		await handler(params, {} as never);
-		await handler({ ...params, clientMessageId: "second" }, {} as never);
-		expect(saveProjectDefaults).toHaveBeenCalledOnce();
-	},
-);
-
-it("does not save defaults for handled/failed prompts, edits or read-only sessions", async () => {
-	const session = {
-		isReadOnly: false,
-		hasUserMessage: () => false,
-		prompt: vi.fn().mockResolvedValue("handled"),
-		editMessage: vi.fn().mockResolvedValue("started"),
-	};
-	const saveProjectDefaults = vi.fn();
-	const registry = { require: () => session, saveProjectDefaults } as unknown as SessionRegistry;
-	const handlers = createHandlers(registry, {} as never, {} as never);
-	const params = { sessionId: "s", clientMessageId: "first", text: "hello", itemId: "entry" };
-	await handlers["sessions.prompt"](params, {} as never);
-	session.prompt.mockRejectedValueOnce(new Error("failed"));
-	await expect(handlers["sessions.prompt"](params, {} as never)).rejects.toThrow("failed");
-	await handlers["sessions.editMessage"](params, {} as never);
-	session.isReadOnly = true;
-	await expect(handlers["sessions.prompt"](params, {} as never)).rejects.toThrow("read-only");
-	expect(saveProjectDefaults).not.toHaveBeenCalled();
-});
-
 it("reports editor text to the requested session and propagates unknown-session errors", async () => {
 	const setReportedEditorText = vi.fn();
 	const missing = new Error("Session not found");
