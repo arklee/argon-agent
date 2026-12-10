@@ -74,3 +74,37 @@ describe("collapsedSessions", () => {
 		expect(collapsedSessions(list, 2, "a").map((s) => s.sessionId)).toEqual(["a", "b"]);
 	});
 });
+
+describe("ordering by the user's last prompt", () => {
+	const at = (
+		sessionId: string,
+		cwd: string,
+		lastPromptAt: number,
+		extra?: Partial<SessionSummary>,
+	): SessionSummary => ({
+		...session(sessionId),
+		sessionPath: `${cwd}/${sessionId}.jsonl`,
+		cwd,
+		lastPromptAt,
+		modifiedAt: 1000 - lastPromptAt,
+		...extra,
+	});
+
+	it("orders sessions by lastPromptAt, not by the agent's later replies", () => {
+		const groups = groupByProject([at("old", "/a", 1), at("new", "/a", 5)], [], "");
+		expect(groups[0]?.sessions.map((s) => s.sessionId)).toEqual(["new", "old"]);
+	});
+	it("falls back to modifiedAt and breaks ties by id", () => {
+		const legacy = (id: string, modifiedAt: number) => ({ ...session(id), modifiedAt });
+		const groups = groupByProject([legacy("b", 3), legacy("c", 4), legacy("a", 3)], [], "");
+		expect(groups[0]?.sessions.map((s) => s.sessionId)).toEqual(["c", "a", "b"]);
+	});
+	it("keeps a project in place when its newest session is archived or pinned", () => {
+		const base = [at("a1", "/a", 10), at("a2", "/a", 2), at("b1", "/b", 5)];
+		expect(groupByProject(base, [], "").map((g) => g.cwd)).toEqual(["/a", "/b"]);
+		const archived = [at("a1", "/a", 10, { archived: true }), ...base.slice(1)];
+		expect(groupByProject(archived, [], "").map((g) => g.cwd)).toEqual(["/a", "/b"]);
+		const pinned = [at("a1", "/a", 10, { pinnedAt: 1 }), ...base.slice(1)];
+		expect(groupByProject(pinned, [], "").map((g) => g.cwd)).toEqual(["/a", "/b"]);
+	});
+});

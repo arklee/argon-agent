@@ -1,5 +1,15 @@
 import type { ProjectPrefs, SessionSummary } from "@argon/shared";
 
+/** When the user last sent something in the session: only their own sends move it in the list. */
+export function sessionRecency(session: SessionSummary): number {
+	return session.lastPromptAt ?? session.modifiedAt;
+}
+
+/** Most recently prompted first; ties by id so the order never shuffles. */
+export function compareSessions(a: SessionSummary, b: SessionSummary): number {
+	return sessionRecency(b) - sessionRecency(a) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
+}
+
 interface ProjectGroup extends ProjectPrefs {
 	sessions: SessionSummary[];
 	latest: number;
@@ -14,12 +24,21 @@ export function groupByProject(
 	const groups = new Map<string, ProjectGroup>();
 	const prefs = new Map(projects.map((p) => [p.cwd, p]));
 	const query = search.trim().toLowerCase();
+	// A project's place comes from all its sessions, archived and pinned ones included, so archiving,
+	// pinning or searching never moves it; only a new prompt in it does.
+	const recency = new Map<string, number>();
+	for (const session of sessions)
+		recency.set(session.cwd, Math.max(recency.get(session.cwd) ?? 0, sessionRecency(session)));
 	// Added projects are listed even before their first session (while searching: when the path or alias matches).
 	for (const project of projects) {
 		const projectMatches =
 			!query || project.cwd.toLowerCase().includes(query) || Boolean(project.name?.toLowerCase().includes(query));
 		if (options?.archived || !project.addedAt || !projectMatches) continue;
-		groups.set(project.cwd, { ...project, sessions: [], latest: project.addedAt });
+		groups.set(project.cwd, {
+			...project,
+			sessions: [],
+			latest: Math.max(project.addedAt, recency.get(project.cwd) ?? 0),
+		});
 	}
 	for (const session of sessions) {
 		if (!!session.archived !== !!options?.archived) continue;
@@ -27,12 +46,20 @@ export function groupByProject(
 		if (!options?.archived && session.pinnedAt !== undefined) continue;
 		const pref = prefs.get(session.cwd);
 		if (!matches(session, query, pref?.name)) continue;
-		const group = groups.get(session.cwd) ?? { cwd: session.cwd, ...pref, sessions: [], latest: 0 };
+		const group = groups.get(session.cwd) ?? {
+			cwd: session.cwd,
+			...pref,
+			sessions: [],
+			latest: recency.get(session.cwd) ?? 0,
+		};
 		group.sessions.push(session);
-		group.latest = Math.max(group.latest, session.modifiedAt);
 		groups.set(session.cwd, group);
 	}
-	return [...groups.values()].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.latest - a.latest);
+	for (const group of groups.values()) group.sessions.sort(compareSessions);
+	return [...groups.values()].sort(
+		(a, b) =>
+			Number(!!b.pinned) - Number(!!a.pinned) || b.latest - a.latest || (a.cwd < b.cwd ? -1 : a.cwd > b.cwd ? 1 : 0),
+	);
 }
 
 function matches(session: SessionSummary, query: string, projectName?: string): boolean {

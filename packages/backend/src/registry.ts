@@ -866,6 +866,7 @@ export class SessionRegistry {
 	async list(cwd?: string): Promise<SessionSummary[]> {
 		const all = await this.sessionIndex.list();
 		const infos = cwd ? all.filter((info) => info.cwd === cwd) : all;
+		const prompts = await this.sessionIndex.lastPromptTimes(all.map((info) => info.path));
 		const byId = new Map<string, SessionSummary>();
 		for (const info of infos) {
 			const loaded = this.sessions.get(info.id);
@@ -879,6 +880,7 @@ export class SessionRegistry {
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
+				...withLastPrompt(prompts.get(info.path)),
 				loaded: Boolean(loaded),
 				running: loaded?.isListedRunning ?? false,
 				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),
@@ -904,6 +906,8 @@ export class SessionRegistry {
 				messageCount: 0,
 				createdAt: session.createdAt,
 				modifiedAt: session.createdAt,
+				// No file until the first reply: the session was just started by a prompt.
+				lastPromptAt: session.createdAt,
 				loaded: true,
 				running: session.isListedRunning,
 				...(session.lastRunOutcome ? { lastRunOutcome: session.lastRunOutcome } : {}),
@@ -912,7 +916,11 @@ export class SessionRegistry {
 				...(session.sessionPath && this.prefs.isArchived(session.sessionPath) ? { archived: true } : {}),
 			});
 		}
-		return [...byId.values()].sort((a, b) => b.modifiedAt - a.modifiedAt);
+		// Only the user's own sends move a session (not the agent's replies); ties by id keep the order stable.
+		const recency = (summary: SessionSummary) => summary.lastPromptAt ?? summary.modifiedAt;
+		return [...byId.values()].sort(
+			(a, b) => recency(b) - recency(a) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0),
+		);
 	}
 
 	async listSubagents(cwd?: string): Promise<SubagentInfo[]> {
@@ -1273,4 +1281,8 @@ function firstUserText(session: ManagedSession): string | undefined {
 
 export class NotFoundError extends Error {
 	override name = "NotFoundError";
+}
+
+function withLastPrompt(at: number | undefined): { lastPromptAt?: number } {
+	return at === undefined ? {} : { lastPromptAt: at };
 }

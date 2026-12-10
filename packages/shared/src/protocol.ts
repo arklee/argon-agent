@@ -286,6 +286,11 @@ export interface SessionSummary {
 	messageCount: number;
 	createdAt: number;
 	modifiedAt: number;
+	/**
+	 * When the user last sent a message in the session (epoch ms). The list's ordering key: only the
+	 * user's own sends move a session, not the agent's replies. Absent (older backends): use modifiedAt.
+	 */
+	lastPromptAt?: number;
 	/** True when the session is currently loaded in the backend. */
 	loaded: boolean;
 	running: boolean;
