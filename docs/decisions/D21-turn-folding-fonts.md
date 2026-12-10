@@ -1,6 +1,6 @@
 # D21. 对话按"轮"折叠，字体分三种
 
-> 第 1–3 条及其修订已被 [D45](D45-transcript-reading-model.md) 取代，第 4、5 条仍然有效。
+> 第 1–3 条及其修订已被 [D45](D45-transcript-reading-model.md) 取代（其中"小 diff 默认展开"等又被 [D51](D51-steady-transcript.md) 取代），第 4、5 条仍然有效。
 
 **背景**：多轮对话里，中间的思考、说明和工具调用让记录拉得很长，翻回以前的回答要滚很久。Codex 和 Claude Code 的做法是：最终回答开始输出时，把这一轮前面的过程折叠成一行。
 

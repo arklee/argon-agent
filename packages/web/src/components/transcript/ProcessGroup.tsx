@@ -33,61 +33,49 @@ function leadingCall(steps: readonly Step[]): CallRef | undefined {
 	return undefined;
 }
 
-/** What a live group says it is doing: plain strings, so a rebuilt but equal one is no change. */
-type LiveTitle =
-	| { type: "call"; label: string; target: string; mono: boolean; full?: string }
-	| { type: "thinking"; label: string; detail?: string };
-
-const sameLiveTitle = (a: LiveTitle | undefined, b: LiveTitle | undefined) =>
-	a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
-
-function GroupTitle({ group }: { group: Group }) {
+/**
+ * A group's title. While live it says what the group has done so far, in the same words its finished title
+ * will use ("Read files, searched code…"), or that the model is thinking before any call: the words change
+ * only when a new kind of step appears, never for each call (docs/transcript-redesign.md). The current
+ * call is in the open group, not the title. A call waiting for approval is the exception: said at once.
+ */
+function GroupTitle({ group, pending }: { group: Group; pending: ReadonlySet<string> }) {
 	const { t } = useTranslation();
 	const phrase = usePhrase();
 	const verb = useToolVerb();
-	const { counts, active, failed } = group.summary;
-	const live: LiveTitle | undefined = !group.live
-		? undefined
-		: active?.type === "call"
-			? (() => {
-					const target = rowTarget(active.call.display, active.call.display.summary ?? "", t);
-					return {
-						type: "call" as const,
-						label: verb(active.call.display, active.call.name, true),
-						target: target.text,
-						mono: target.mono,
-						...(target.full ? { full: target.full } : {}),
-					};
-				})()
-			: {
-					type: "thinking",
-					label: counts.length ? t("chat.nextStep", { done: phrase(counts) }) : t("chat.thinkingInProgress"),
-					...(active?.title ? { detail: active.title } : {}),
-				};
-	// Calls and thoughts can come several times a second; the title changes at a readable pace. Once the
-	// group has ended its summary shows at once.
-	const shown = useSteady(live, { same: sameLiveTitle, immediate: !group.live });
-	if (shown?.type === "call")
+	const { counts, failed } = group.summary;
+	const waiting = group.steps.find((step) => step.type === "call" && pending.has(step.call.toolCallId));
+	const label = counts.length
+		? group.live
+			? `${phrase(counts)}…`
+			: phrase(counts)
+		: !group.live
+			? t("chat.thought")
+			: group.steps.some((step) => step.type !== "thought")
+				? t("chat.working")
+				: t("chat.thinkingInProgress");
+	const shown = useSteady(label, { immediate: !group.live });
+	if (waiting?.type === "call") {
+		const target = rowTarget(waiting.call.display, waiting.call.display.summary ?? "", t);
 		return (
 			<>
-				<CallIcon state="running" />
-				<span className="argon-shimmer shrink-0">{shown.label}</span>
-				{shown.target && (
-					<span
-						title={shown.full}
-						className={cn("min-w-0 truncate text-foreground/85", shown.mono && "font-mono fs-code")}
-					>
-						{shown.target}
-					</span>
-				)}
+				<CallIcon state="approval" />
+				<span className="shrink-0 text-amber-600 dark:text-amber-400">{t("tools.waitingApproval")}</span>
+				<span
+					title={target.full}
+					className={cn("min-w-0 truncate text-foreground/85", target.mono && "font-mono fs-code")}
+				>
+					{verb(waiting.call.display, waiting.call.name, true)} {target.text}
+				</span>
 			</>
 		);
-	if (shown)
+	}
+	if (group.live)
 		return (
 			<>
-				<Brain className="size-3.5 shrink-0 animate-pulse" />
-				<span className="argon-shimmer min-w-0 truncate">{shown.label}</span>
-				{shown.detail && <span className="min-w-0 truncate text-muted-foreground/75">· {shown.detail}</span>}
+				{counts.length ? <CallIcon state="running" /> : <Brain className="size-3.5 shrink-0 animate-pulse" />}
+				<span className="argon-shimmer min-w-0 truncate">{shown}</span>
+				{failed > 0 && <span className="shrink-0 text-destructive">· {t("tools.failedCount", { count: failed })}</span>}
 			</>
 		);
 	if (!counts.length)
@@ -215,9 +203,12 @@ function StepsScroller({ live, steps, children }: { live: boolean; steps: readon
 	);
 }
 
-/** Show the step without a header: there is only one. */
+/**
+ * Show the step without a header: there is only one and the group has ended. A live group keeps its header
+ * even for one step, so its line does not switch between a step's wording and a group's as calls arrive.
+ */
 function flat(group: Group): boolean {
-	return group.steps.length === 1;
+	return group.steps.length === 1 && !group.live;
 }
 
 interface ProcessGroupProps {
@@ -239,7 +230,7 @@ function ProcessGroupView({ group, open, onToggle, tools, pending }: ProcessGrou
 				aria-expanded={open}
 				className={cn("group/head", PROCESS_ROW, PROCESS_ROW_HOVER)}
 			>
-				<GroupTitle group={group} />
+				<GroupTitle group={group} pending={pending} />
 				<ChevronRight
 					className={cn(
 						"size-3.5 shrink-0 transition-transform",

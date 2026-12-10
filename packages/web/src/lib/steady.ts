@@ -5,7 +5,7 @@
  * that ended) shows at once.
  */
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 
 export const STEADY_MS = 800;
 
@@ -74,4 +74,21 @@ export function useSteady<T>(
 	useEffect(() => () => window.clearTimeout(timer.current), []);
 
 	return state.current.shown;
+}
+
+/**
+ * `value`, but a change to false waits `ms`: a session that goes idle and starts again a moment later (an
+ * extension continuing the run) never looks idle in between.
+ */
+export function useLinger(value: boolean, ms = 400): boolean {
+	const [shown, setShown] = useState(value);
+	useEffect(() => {
+		if (value) {
+			setShown(true);
+			return;
+		}
+		const id = window.setTimeout(() => setShown(false), ms);
+		return () => window.clearTimeout(id);
+	}, [value, ms]);
+	return value || shown;
 }

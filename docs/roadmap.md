@@ -6,7 +6,7 @@
 
 ## 会话与对话
 
-- [ ] 对话界面重设计（[transcript-redesign.md](transcript-redesign.md)，草案）：展开状态统一、状态文字节流、行格式、错误显示；P0–P3 和整轮折叠动画已完成，下一步 P4 错误显示
+- [ ] 对话过程行展开后的详情里加"在会话树中查看"，直达对应节点（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）
 - [ ] 会话树上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
 - [ ] 会话树后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、Trace 多 Provider 实测与磁盘保留/清理策略、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点（[session-tree.md](session-tree.md)）
 - [ ] 语义色 token（`--warning` / `--success` / `--info`），替换组件里写死的 amber / emerald / red / sky（约 35 个文件），并让每个方案给出协调的值

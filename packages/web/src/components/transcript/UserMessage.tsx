@@ -58,7 +58,7 @@ export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; i
 				</div>
 			)}
 			{body && (
-				<div className="max-w-[82%] select-text rounded-[20px] border border-border/40 bg-muted/80 px-4 py-2.5 leading-relaxed whitespace-pre-wrap wrap-break-word">
+				<div className="max-w-[82%] select-text rounded-[20px] border border-border/40 bg-muted/80 px-4 py-2.5 leading-relaxed whitespace-pre-wrap wrap-anywhere">
 					{body}
 				</div>
 			)}

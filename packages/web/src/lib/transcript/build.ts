@@ -185,8 +185,13 @@ function summarizeGroup(steps: readonly Step[], tools: Tools, live: boolean): Gr
 		.filter((call) => !tools[call.toolCallId] || tools[call.toolCallId]?.status === "pending")
 		.at(-1);
 	const tail = steps.at(-1);
+	// A script still running may yet be replaced by the calls it makes: counting it would name it, then them.
+	const counted = calls.filter(
+		(call) =>
+			call.display.kind !== "script" || !["running", "pending", undefined].includes(tools[call.toolCallId]?.status),
+	);
 	return {
-		counts: summarizeCalls(calls),
+		counts: summarizeCalls(counted),
 		failed,
 		...(live && (running || pending)
 			? { active: { type: "call" as const, call: running ?? pending! } }
@@ -218,7 +223,10 @@ export function categoryOf(display: ToolDisplay): ToolCategory {
 	}
 }
 
-/** Counts calls and ranks the largest categories first, preserving first-seen ties. */
+/**
+ * Counts calls by category, in the order each category first appeared. Not ranked by count: a live group's
+ * title would reorder its words as counts change (docs/transcript-redesign.md).
+ */
 export function summarizeCalls(calls: readonly CallRef[]): CategoryCount[] {
 	const counts = new Map<string, CategoryCount>();
 	for (const call of calls) {
@@ -230,10 +238,7 @@ export function summarizeCalls(calls: readonly CallRef[]): CategoryCount[] {
 		if (old) old.count += count;
 		else counts.set(key, { category, ...(title ? { title } : {}), count });
 	}
-	return [...counts.values()]
-		.map((value, order) => ({ value, order }))
-		.sort((a, b) => b.value.count - a.value.count || a.order - b.order)
-		.map(({ value }) => value);
+	return [...counts.values()];
 }
 
 /** Returns every call represented in a turn, including pinned entries. */

@@ -1,6 +1,7 @@
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2, RotateCw, Sparkles } from "lucide-react";
 import { useEffect, useReducer } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
+import { humanizeError } from "@/lib/errors";
 import { formatElapsed } from "@/lib/format";
 import { useSteady } from "@/lib/steady";
 import type { LiveStatus } from "@/lib/transcript/types";
@@ -25,38 +26,43 @@ export function StatusLine({ status, startedAt }: { status: LiveStatus; startedA
 	const now = useTicker(startedAt !== undefined);
 	// Extensions may set their working message often (a browser step at a time): readable pace.
 	const message = useSteady(status.type === "working" ? status.message : undefined);
-	if (status.type === "retry")
+	if (status.type === "retry") {
+		// One plain line like the others: what is being retried and why, in words (P4).
+		const error = humanizeError(status.errorMessage);
+		const reason = [error.kind ? t(`chat.errorKind.${error.kind}`) : undefined, error.message]
+			.filter(Boolean)
+			.join(" · ");
 		return (
-			<div
-				role="status"
-				className="rounded-lg bg-amber-500/15 px-3 py-2 text-[0.93em] text-amber-800 dark:text-amber-300"
-			>
-				<Trans
-					t={t}
-					i18nKey="chat.retryStatus"
-					shouldUnescape
-					tOptions={{ interpolation: { escapeValue: true } }}
-					values={{
-						attempt: status.attempt,
-						max: status.maxAttempts,
-						error: status.errorMessage.split("\n")[0],
-					}}
-					components={{ emphasis: <strong /> }}
-				/>
+			<div className="flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.9em] text-muted-foreground">
+				<RotateCw className="size-3.5 shrink-0 animate-spin text-amber-600 [animation-duration:2s] dark:text-amber-400" />
+				<span role="status" className="shrink-0">
+					{t("chat.retrying", { attempt: status.attempt, max: status.maxAttempts })}
+				</span>
+				<span className="min-w-0 truncate" title={error.raw}>
+					· {reason}
+				</span>
 			</div>
 		);
+	}
 	const elapsed = startedAt !== undefined ? Math.max(0, now - startedAt) : undefined;
+	const timed = elapsed !== undefined && elapsed >= 1000;
+	// What the turn is doing is said by its group's title; here only the time, unless something outside any
+	// group needs words (compacting, an extension's message, or the first second before there is a time).
+	const text =
+		status.type === "compacting" ? t("chat.compacting") : (message ?? (timed ? undefined : t("chat.working")));
 	return (
-		<div className="flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.9em] text-muted-foreground">
+		<div
+			role="status"
+			aria-label={text ?? t("chat.working")}
+			className="flex max-w-full min-w-0 items-center gap-2 py-0.5 text-[0.9em] text-muted-foreground"
+		>
 			{status.type === "compacting" ? (
 				<Loader2 className="size-3.5 shrink-0 animate-spin" />
 			) : (
 				<Sparkles className="size-3.5 shrink-0 animate-pulse text-muted-foreground/80" />
 			)}
-			<span role="status" className="argon-shimmer min-w-0 truncate">
-				{status.type === "compacting" ? t("chat.compacting") : (message ?? t("chat.working"))}
-			</span>
-			{elapsed !== undefined && elapsed >= 1000 && (
+			{text && <span className="argon-shimmer min-w-0 truncate">{text}</span>}
+			{timed && (
 				<span className="shrink-0 font-mono fs-code tabular-nums text-muted-foreground/70">
 					{formatElapsed(elapsed)}
 				</span>

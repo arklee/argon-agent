@@ -217,6 +217,16 @@ body {
 		opacity: 0.7;
 	}
 }
+/*
+ * Long URLs and paths in prose break instead of widening the column (docs/transcript-redesign.md). Code blocks
+ * keep their lines and scroll sideways; table cells keep whole words, or every column would shrink to a letter.
+ */
+.argon-markdown {
+	overflow-wrap: anywhere;
+}
+.argon-markdown table {
+	overflow-wrap: normal;
+}
 /* Reply headings stay close to the body size, as in chat apps (not document-sized). */
 .argon-markdown > :first-child {
 	margin-top: 0;

@@ -30,7 +30,9 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
+import { useLinger } from "@/lib/steady";
 import { buildSegments } from "@/lib/transcript/build";
+import { resetItems } from "@/lib/transcript/disclosure";
 import { useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { liveStatus, transcriptRows } from "@/lib/transcript/rows";
 import { TranscriptSessionContext } from "@/lib/transcript/session-context";
@@ -140,7 +142,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	);
 	// Manual compaction runs while idle, so it gets the status line too.
 	const idle = session.status === "idle" && !session.compacting;
-	const running = session.status === "running";
+	// For drawing only: a run that ends and is continued right away (an extension resuming it) stays one run
+	// on screen, and a real end swaps the status line for the footer in one step. Actions use `idle`.
+	const running = useLinger(session.status === "running");
 
 	const [choicesVersion, bumpChoices] = useReducer((n: number) => n + 1, 0);
 	const choices = useMemo(() => {
@@ -161,14 +165,14 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		() =>
 			liveStatus(
 				{
-					status: session.status,
+					status: running ? "running" : session.status,
 					compacting: session.compacting,
 					retry: session.retry,
 					workingMessage: session.workingMessage,
 				},
 				sendingNow,
 			),
-		[session.status, session.compacting, session.retry, session.workingMessage, sendingNow],
+		[running, session.status, session.compacting, session.retry, session.workingMessage, sendingNow],
 	);
 	const startedAt =
 		sendingItem?.timestamp ?? (running ? session.items.findLast((item) => item.kind === "user")?.timestamp : undefined);
@@ -224,8 +228,23 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		pinned.current = false;
 		anchor(rowKey);
 		choices.turns.set(turn.id, !open);
-		// Closing a turn resets what was opened inside it.
-		if (open) for (const entry of turn.entries) if (entry.type === "group") choices.groups.delete(entry.group.key);
+		// Closing a turn resets what was opened inside it: its groups, and the calls and thoughts in them.
+		if (open) {
+			const items: string[] = [];
+			for (const entry of turn.entries) {
+				if (entry.type !== "group") continue;
+				choices.groups.delete(entry.group.key);
+				for (const step of entry.group.steps)
+					items.push(
+						step.type === "thought"
+							? `thought:${step.key}`
+							: step.type === "script"
+								? `script:${step.call.toolCallId}`
+								: `call:${step.call.toolCallId}`,
+					);
+			}
+			resetItems(session.sessionId, items);
+		}
 		bumpChoices();
 	};
 	const toggleGroup = (groupKey: string, rowKey: string, open: boolean) => {

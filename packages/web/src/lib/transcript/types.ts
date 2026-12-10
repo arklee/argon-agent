@@ -49,7 +49,7 @@ export interface CategoryCount {
 }
 
 export interface GroupSummary {
-	/** Calls by category: most first, ties in first-seen order. Edits count files; script steps count nothing. */
+	/** Calls by category, in first-seen order. Edits count files; script steps count nothing. */
 	counts: CategoryCount[];
 	/**
 	 * What the group is doing now, only while it is live: the latest running (else pending) call, else a

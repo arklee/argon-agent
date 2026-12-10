@@ -11,11 +11,13 @@ import {
 } from "lucide-react";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Collapse } from "@/components/Collapse";
 import { DiffStat, DiffView, diffsStats } from "@/components/DiffView";
 import { OpenFileButton, openFileInPanel } from "@/components/FileLink";
 import { CopyButton, IconAction, RotateCcw } from "@/components/MessageActions";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { humanizeError } from "@/lib/errors";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
 import { turnChanges } from "@/lib/transcript/build";
 import { foldable } from "@/lib/transcript/rows";
@@ -24,6 +26,10 @@ import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useTreeView } from "@/stores/tree-view";
 
+/**
+ * A failed request as one line in plain words ("Request failed: Rate limited · <provider's message>"), with
+ * Continue / Regenerate beside it; the raw text is one click away (docs/transcript-redesign.md, P4).
+ */
 function RequestFailure({
 	message,
 	retry,
@@ -34,24 +40,41 @@ function RequestFailure({
 	continueTurn?: () => void;
 }) {
 	const { t } = useTranslation();
-	const detail = <pre className="mt-1 font-mono fs-code whitespace-pre-wrap break-all">{message}</pre>;
+	const [details, setDetails] = useState(false);
+	const error = message ? humanizeError(message) : undefined;
+	const showRaw = error !== undefined && error.raw.trim() !== error.message;
 	return (
-		<div className="mt-2 space-y-2 select-text rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[0.93em]">
-			<div className="flex items-center gap-2 font-medium">
-				<CircleAlert className="size-4 text-destructive" />
-				{t("chat.requestFailed")}
+		<div className="mt-2 select-text text-[0.93em]">
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<CircleAlert className="size-4 shrink-0 text-destructive" />
+				<span className="font-medium">{t("chat.requestFailed")}</span>
+				{error?.kind && <span>· {t(`chat.errorKind.${error.kind}`)}</span>}
+				{error?.message && (
+					<span className="min-w-0 truncate text-muted-foreground" title={error.message}>
+						{error.kind ? `· ${error.message}` : error.message}
+					</span>
+				)}
+				{showRaw && (
+					<button
+						type="button"
+						onClick={() => setDetails(!details)}
+						aria-expanded={details}
+						className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+					>
+						{t("chat.errorDetails")}
+						<ChevronRight className={cn("size-3.5 transition-transform", details && "rotate-90")} />
+					</button>
+				)}
 			</div>
-			{message &&
-				(message.length > 160 || message.split("\n").length > 2 ? (
-					<details>
-						<summary className="cursor-pointer">{t("chat.errorDetails")}</summary>
-						{detail}
-					</details>
-				) : (
-					detail
-				))}
+			{showRaw && (
+				<Collapse open={details}>
+					<pre className="mt-1.5 max-h-60 overflow-auto rounded-md bg-muted/40 px-3 py-2 font-mono fs-code whitespace-pre-wrap break-all">
+						{error.raw}
+					</pre>
+				</Collapse>
+			)}
 			{(continueTurn || retry) && (
-				<div className="flex flex-wrap gap-2">
+				<div className="mt-2 flex flex-wrap gap-2">
 					{continueTurn && (
 						<Button variant="outline" size="sm" title={t("chat.continueHint")} onClick={continueTurn}>
 							<StepForward />
