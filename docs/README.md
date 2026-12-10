@@ -14,6 +14,7 @@
 | ---------------------------------------------------- | -------------------------------------------------- | -------- |
 | [remote.md](remote.md)                               | 远程 backend：连接、运行时、运行包、版本兼容       | D25      |
 | [ssh-onboarding.md](ssh-onboarding.md)               | SSH 新增主机、密码与指纹交互                       | D25      |
+| [remote-lifecycle.md](remote-lifecycle.md)           | 远端运行时的状态诊断、修复流程与统一界面           | D52      |
 | [server.md](server.md)                               | 独立 server 模式（草案）                           |          |
 | [process-isolation.md](process-isolation.md)         | 会话进程隔离（草案）                               |          |
 | [sandbox.md](sandbox.md)                             | 沙箱调研（macOS / Windows）                        | D15      |

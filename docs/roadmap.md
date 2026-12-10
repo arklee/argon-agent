@@ -102,6 +102,7 @@
 
 设计见 D25，细节见 [remote.md](remote.md)、[ssh-onboarding.md](ssh-onboarding.md)；独立 server 模式的草案见 [server.md](server.md)，待逐项讨论。
 
+- [ ] 远端状态统一诊断与修复（D52，[remote-lifecycle.md](remote-lifecycle.md)）：main 的 `diagnose` / `fix` 流程与 CLI `stop --force`、同版本重装；界面合并为中间卡片 + 顶部横幅，删除旧的四处按钮
 - [ ] 操作回执查询；过期/缺失回执不等于未执行，不自动重放
 - [ ] 多客户端控制租约、接管、只读旁观及旧连接 fencing
 - [ ] 多环境同时在线、混合侧栏与后台通知
