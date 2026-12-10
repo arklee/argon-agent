@@ -268,6 +268,7 @@ ipcMain.handle("argon:connections:switch", (event, id: unknown) => {
 		userIntent.add(id);
 		activeId = id;
 		link = undefined;
+		remoteStatus = undefined;
 		// Do not await navigation: it destroys the frame awaiting this IPC reply.
 		void loadWindow().catch(() => console.error("Could not load environment window"));
 	});

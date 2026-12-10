@@ -250,7 +250,11 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 					try {
 						process.kill(-service.pid, "SIGKILL");
 					} catch {
-						process.kill(service.pid, "SIGKILL");
+						try {
+							process.kill(service.pid, "SIGKILL");
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+						}
 					}
 				}
 				const forcedDeadline = Date.now() + 10_000;

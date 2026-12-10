@@ -80,9 +80,17 @@ export function plannedSteps(
 }
 
 /** Which consents a remedy needs; the button that runs it is the user's one confirmation. */
-export function consentFor(remedy: DesktopRemedy, status: DesktopRemoteStatus | undefined): DesktopFixConsent {
+export function consentFor(
+	remedy: DesktopRemedy,
+	status: DesktopRemoteStatus | undefined,
+	runtime?: DesktopRuntimeInfo,
+): DesktopFixConsent {
+	const needsDownload =
+		status?.remedy === remedy || !status?.remedy
+			? !!status?.download
+			: remedyInstalls(remedy, runtime) && !!runtime?.available;
 	return {
-		...(status?.download ? { download: true } : {}),
+		...(needsDownload ? { download: true } : {}),
 		...(remedy === "update_restart" || remedy === "restart" || remedy === "force_restart" || remedy === "repair"
 			? { interrupt: true }
 			: {}),
@@ -267,12 +275,13 @@ export function FixConfirmDialog({
 	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
 	const connected = useApp((s) => s.connection?.status === "connected");
 	if (!remedy) return null;
-	const consent = consentFor(remedy, status);
+	const consent = consentFor(remedy, status, runtime);
+	const download = status?.download ?? (consent.download ? runtime?.available : undefined);
 	const version = runtime?.available?.version ?? "";
 	const lines = [
 		t(`remote.confirm.${remedy as "restart"}`, { name, version }),
-		consent.download && status?.download
-			? t("remote.confirm.download", { version: status.download.version, size: formatBytes(status.download.size) })
+		consent.download && download
+			? t("remote.confirm.download", { version: download.version, size: formatBytes(download.size) })
 			: undefined,
 		consent.interrupt
 			? connected
@@ -381,7 +390,7 @@ export function RemoteStatusCard() {
 
 	const start = (next: DesktopRemedy) => {
 		setPlan({ remedy: next, steps: plannedSteps(next, runtime, !!status.download) });
-		void fix(next, consentFor(next, status));
+		void fix(next, consentFor(next, status, runtime));
 	};
 
 	return (

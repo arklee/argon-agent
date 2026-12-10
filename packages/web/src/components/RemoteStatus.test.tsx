@@ -114,5 +114,16 @@ describe("remedy plans", () => {
 		expect(consentFor("install", { ...status, download: { version: "1", size: 1 } })).toEqual({ download: true });
 		expect(consentFor("update_restart", status)).toEqual({ interrupt: true });
 		expect(consentFor("force_restart", status)).toEqual({ interrupt: true, force: true });
+		expect(
+			consentFor(
+				"repair",
+				{ ...status, remedy: "force_restart" },
+				{
+					status: "up_to_date",
+					updateAvailable: false,
+					available: { version: "0.2.0", size: 10 },
+				},
+			),
+		).toEqual({ download: true, interrupt: true, force: true });
 	});
 });
