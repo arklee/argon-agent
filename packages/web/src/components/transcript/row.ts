@@ -9,6 +9,9 @@ export const PROCESS_ROW =
 /** Added when the row opens something. */
 export const PROCESS_ROW_HOVER = "hover:bg-muted/45 hover:text-foreground";
 
-/** The panel an opened row shows: bounded, scrolling inside itself. */
+/**
+ * The panel an opened row shows: bounded, and the only thing in it that scrolls. `argon-detail` lifts the
+ * height caps of the blocks inside (code, output, diffs), so a detail never nests one scroller in another.
+ */
 export const PROCESS_DETAIL =
-	"mt-1 mb-1.5 max-h-[min(400px,50vh)] space-y-2 overflow-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2";
+	"argon-detail argon-scroll-fade mt-1 mb-1.5 max-h-[min(400px,50vh)] space-y-2 overflow-auto rounded-lg border border-border/60 bg-muted/20 px-3 py-2";

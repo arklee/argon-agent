@@ -418,6 +418,61 @@ body {
 :root:not([data-platform="mac"]) ::-webkit-scrollbar-thumb:hover {
 	background-color: var(--scrollbar-thumb-hover);
 }
+/* Boxes inside the transcript show their thumb only while the pointer is over them, like overlay scrollbars. */
+:root:not([data-platform="mac"]) .argon-chat :not(:hover)::-webkit-scrollbar-thumb {
+	background-color: transparent;
+}
+
+/*
+ * Inside a process detail panel only the panel scrolls (docs/transcript-redesign.md): blocks that cap their own
+ * height elsewhere (code, output, diffs) grow to full height here. Unlayered, so it wins over the max-h utilities.
+ */
+.argon-detail * {
+	max-height: none;
+}
+
+/*
+ * A scrolling box fades out at an edge that has more content past it, instead of relying on the scrollbar to say
+ * so. Driven by the box's own scroll position; a box that does not scroll has an inactive timeline and no fade.
+ */
+@property --argon-fade-top {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --argon-fade-bottom {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@keyframes argon-scroll-fade {
+	0% {
+		--argon-fade-top: 0px;
+		--argon-fade-bottom: 20px;
+	}
+	8%,
+	92% {
+		--argon-fade-top: 20px;
+		--argon-fade-bottom: 20px;
+	}
+	100% {
+		--argon-fade-top: 20px;
+		--argon-fade-bottom: 0px;
+	}
+}
+@supports (animation-timeline: scroll()) {
+	.argon-scroll-fade {
+		mask-image: linear-gradient(
+			to bottom,
+			transparent 0,
+			#000 var(--argon-fade-top),
+			#000 calc(100% - var(--argon-fade-bottom)),
+			transparent 100%
+		);
+		animation: argon-scroll-fade linear both;
+		animation-timeline: scroll(self);
+	}
+}
 
 /* Desktop window controls overlay the app's existing 48px header row. */
 /* Keep Linux window buttons usable while trying window chrome in onboarding. */
