@@ -6,7 +6,7 @@
 
 ## 会话与对话
 
-- [ ] 轨迹二期：时间线、子代理内联展开、搜索；分支选择器（一期只显示分支数）、对话侧定位后的闪烁高亮、长会话列表虚拟化；后端轨迹投影不再借用 `projectSessionTree` 取请求元数据（目前每次请求都投影整棵树）
+- [ ] 轨迹二期：时间线、子代理内联展开、搜索；分支选择器（一期只显示分支数）、对话侧定位后的闪烁高亮、长会话列表虚拟化
 - [ ] 轨迹三期：对话过程行"在轨迹中查看"（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）、键盘操作
 - [ ] 请求上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
 - [ ] 轨迹后续：带总结切换分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）
@@ -134,6 +134,7 @@
 
 ## 技术债与已知问题
 
+- [ ] 旧的 `sessions.getTree`（`projectSessionTree`）仍递归遍历，长会话会栈溢出；只有旧前端调用，删除该方法时一并去掉
 - [ ] `$ARGON_HOME/scratch/` 没有任何清理
 - [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 

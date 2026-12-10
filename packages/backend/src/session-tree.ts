@@ -346,22 +346,12 @@ function sumUsage(steps: SessionTreeStep[]): UsageInfo | undefined {
  * - Folds linear user -> assistant/toolResult chains into Turn nodes
  * - Always splits at branch points (children.length > 1) and labeled entries
  */
-export function projectSessionTree(
-	roots: PiSessionTreeNode[],
-	activeLeafId: string | null,
-	sessionId: string,
-): SessionTreeSnapshot {
-	const entries: SessionEntry[] = [];
-	const collect = (node: PiSessionTreeNode) => {
-		entries.push(node.entry);
-		node.children.forEach(collect);
-	};
-	roots.forEach(collect);
-	const byId = new Map(entries.map((entry) => [entry.id, entry]));
-	const metadata = new Map<
-		string,
-		{ hasTrace?: boolean; headerChange?: "initial" | "changed"; generationMs?: number }
-	>();
+/** Per-assistant-entry request metadata read from the request record and message timing entries. */
+export function requestMetadata(
+	entries: readonly SessionEntry[],
+	byId: ReadonlyMap<string, SessionEntry>,
+): Map<string, RequestMetadata> {
+	const metadata = new Map<string, RequestMetadata>();
 	for (const entry of entries) {
 		if (entry.type !== "custom") continue;
 		if (entry.customType === REQUEST_ENTRY) {
@@ -388,6 +378,28 @@ export function projectSessionTree(
 				});
 		}
 	}
+	return metadata;
+}
+
+export interface RequestMetadata {
+	hasTrace?: boolean;
+	headerChange?: "initial" | "changed";
+	generationMs?: number;
+}
+
+export function projectSessionTree(
+	roots: PiSessionTreeNode[],
+	activeLeafId: string | null,
+	sessionId: string,
+): SessionTreeSnapshot {
+	const entries: SessionEntry[] = [];
+	const collect = (node: PiSessionTreeNode) => {
+		entries.push(node.entry);
+		node.children.forEach(collect);
+	};
+	roots.forEach(collect);
+	const byId = new Map(entries.map((entry) => [entry.id, entry]));
+	const metadata = requestMetadata(entries, byId);
 	const visibleRoots = roots.flatMap(flattenVisible).sort((a, b) => a.entry.timestamp.localeCompare(b.entry.timestamp));
 	const { activeVisibleIds, activeVisibleLeafId } = findActivePath(roots, activeLeafId);
 

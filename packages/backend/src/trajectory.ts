@@ -16,7 +16,7 @@ import {
 	entryToStep,
 	isVisibleEntry,
 	parseTimestamp,
-	projectSessionTree,
+	requestMetadata,
 } from "./session-tree.ts";
 import { contentToText } from "./translate.ts";
 
@@ -47,8 +47,7 @@ const addUsage = (a: UsageInfo | undefined, b: UsageInfo | undefined): UsageInfo
 		costTotal: a.costTotal + b.costTotal,
 	};
 };
-function pathTo(entries: SessionEntry[], id: string | null): SessionEntry[] {
-	const byId = new Map(entries.map((e) => [e.id, e]));
+function pathTo(byId: ReadonlyMap<string, SessionEntry>, id: string | null): SessionEntry[] {
 	const path: SessionEntry[] = [];
 	const seen = new Set<string>();
 	while (id) {
@@ -137,36 +136,47 @@ export function projectTrajectory(
 		subagentToolCalls?: Map<string, string[]>;
 	},
 ): TrajectorySnapshot {
+	// A long session is one deep chain, so every walk here is iterative (recursion overflows the stack).
 	const entries: SessionEntry[] = [];
 	const nodes = new Map<string, SessionTreeNode>();
-	const collect = (node: SessionTreeNode) => {
+	const stack = [...roots].reverse();
+	for (let node = stack.pop(); node; node = stack.pop()) {
 		entries.push(node.entry);
 		nodes.set(node.entry.id, node);
-		node.children.forEach(collect);
-	};
-	roots.forEach(collect);
+		for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+	}
+	const byId = new Map(entries.map((e) => [e.id, e]));
 	const leafId = opts.leafId ?? activeLeafId;
 	if (leafId && !nodes.has(leafId)) throw new Error(`Unknown trajectory leaf: ${leafId}`);
-	const branch = pathTo(entries, leafId);
+	const branch = pathTo(byId, leafId);
 	const branchIds = new Set(branch.map((e) => e.id));
 	const results = resultsFor(branch);
-	const treeProjection = projectSessionTree(roots, activeLeafId, opts.sessionId);
-	const steps = new Map(treeProjection.nodes.flatMap((n) => n.steps.map((s) => [s.entryId, s] as const)));
+	const steps = requestMetadata(entries, byId);
 	const latest = (node: SessionTreeNode): SessionTreeNode => {
 		let n = node;
 		while (n.children.length) n = n.children.reduce((a, b) => (b.entry.timestamp > a.entry.timestamp ? b : a));
 		return n;
 	};
-	const flattened = (node: SessionTreeNode): SessionTreeNode[] =>
-		visible(node.entry) ? [node] : node.children.flatMap(flattened);
+	/** Nearest visible descendants, looking through hidden entries. */
+	const visibleChildren = (node: SessionTreeNode | undefined): SessionTreeNode[] => {
+		const out: SessionTreeNode[] = [];
+		const pending = node ? [...node.children].reverse() : [];
+		for (let n = pending.pop(); n; n = pending.pop()) {
+			if (visible(n.entry)) out.push(n);
+			else for (let i = n.children.length - 1; i >= 0; i--) pending.push(n.children[i]!);
+		}
+		return out;
+	};
 	const forkFor = (e: SessionEntry): TrajectoryFork | undefined => {
-		const children = nodes.get(e.id)?.children.flatMap(flattened) ?? [];
+		const node = nodes.get(e.id);
+		if (!node || node.children.length === 0) return undefined;
+		const children = node.children.length === 1 && visible(node.children[0]!.entry) ? [] : visibleChildren(node);
 		if (children.length < 2) return undefined;
 		const branches = children
 			.filter((n) => !branchIds.has(n.entry.id))
 			.map((n) => {
 				const leaf = latest(n);
-				const path = pathTo(entries, leaf.entry.id);
+				const path = pathTo(byId, leaf.entry.id);
 				const start = path.findIndex((x) => x.id === n.entry.id);
 				const sub = path.slice(start).filter(visible);
 				const first = sub.find((x) => role(x) === "user") ?? sub[0]!;
@@ -419,18 +429,21 @@ export function projectTrajectory(
 			totals.activeMs += Math.max(0, (item.endedAt ?? item.startedAt) - item.startedAt);
 			totals.usage = addUsage(totals.usage, item.usage);
 		}
+	let branchCount = 0;
+	for (const node of nodes.values()) if (visible(node.entry) && visibleChildren(node).length === 0) branchCount++;
 	let items = all;
 	if (opts.afterEntryId !== undefined) {
 		const idx = full.findIndex((e) => e.id === opts.afterEntryId);
 		if (idx < 0 && !branchIds.has(opts.afterEntryId))
 			throw new Error(`Entry is not on trajectory branch: ${opts.afterEntryId}`);
-		const rawIndex = branch.findIndex((e) => e.id === opts.afterEntryId);
+		const positions = new Map(branch.map((e, i) => [e.id, i]));
+		const rawIndex = positions.get(opts.afterEntryId) ?? -1;
 		const selected = branch.slice(rawIndex + 1).filter(visible);
-		const firstPosition = selected[0] ? branch.findIndex((e) => e.id === selected[0]!.id) : branch.length;
+		const firstPosition = selected[0] ? (positions.get(selected[0].id) ?? branch.length) : branch.length;
 		let initial = 0;
 		for (const item of all) {
 			const id = item.type === "turn" ? item.id : item.entryId;
-			const position = branch.findIndex((e) => e.id === id);
+			const position = positions.get(id) ?? -1;
 			if (position > firstPosition) break;
 			if (item.type === "turn") initial = position === firstPosition ? item.index - 1 : item.index;
 		}
@@ -458,7 +471,7 @@ export function projectTrajectory(
 		running: opts.running,
 		items,
 		totals,
-		branchCount: treeProjection.branchCount,
+		branchCount,
 		...(opts.afterEntryId !== undefined || opts.tailItems !== undefined ? { partial: true } : {}),
 	};
 }
@@ -467,11 +480,26 @@ export function trajectoryItemDetail(
 	entryId: string,
 	opts: { leafId?: string; activeLeafId?: string | null; running?: boolean } = {},
 ): TrajectoryItemDetail | null {
-	let entry = entries.find((e) => e.id === entryId);
+	const byId = new Map(entries.map((e) => [e.id, e]));
+	let entry = byId.get(entryId);
 	if (!entry) return null;
+	// Only needed when the entry is on neither the selected nor the active branch; built lazily.
+	let descendantIds: Set<string> | undefined;
+	const descendants = (): Set<string> => {
+		if (descendantIds) return descendantIds;
+		const children = new Map<string, string[]>();
+		for (const e of entries) if (e.parentId) children.set(e.parentId, [...(children.get(e.parentId) ?? []), e.id]);
+		descendantIds = new Set();
+		const pending = [...(children.get(entry!.id) ?? [])];
+		for (let id = pending.pop(); id; id = pending.pop()) {
+			descendantIds.add(id);
+			pending.push(...(children.get(id) ?? []));
+		}
+		return descendantIds;
+	};
 	if (role(entry) === "toolResult") {
 		const id = (entry as Message).message.toolCallId;
-		entry = pathTo(entries, entry.parentId).findLast(
+		entry = pathTo(byId, entry.parentId).findLast(
 			(e) =>
 				role(e) === "assistant" &&
 				((e as Message).message.content as Message[]).some((p) => p.type === "toolCall" && p.id === id),
@@ -482,17 +510,14 @@ export function trajectoryItemDetail(
 	const r = role(entry);
 	const step = entryToStep(entry);
 	if (r === "assistant") {
-		const selectedPath = pathTo(entries, opts.leafId ?? opts.activeLeafId ?? null);
-		const activePath = pathTo(entries, opts.activeLeafId ?? null);
+		const selectedPath = pathTo(byId, opts.leafId ?? opts.activeLeafId ?? null);
+		const activePath = pathTo(byId, opts.activeLeafId ?? null);
 		const containsRequest = (path: SessionEntry[]) => path.some((item) => item.id === entry!.id);
 		const path = containsRequest(selectedPath) ? selectedPath : containsRequest(activePath) ? activePath : undefined;
 		const candidates =
 			path ??
 			entries
-				.filter(
-					(item) =>
-						role(item) === "toolResult" && pathTo(entries, item.id).some((ancestor) => ancestor.id === entry!.id),
-				)
+				.filter((item) => role(item) === "toolResult" && descendants().has(item.id))
 				.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 		const lastRequest = path?.findLast((item) => role(item) === "assistant");
 		const running = Boolean(
@@ -515,8 +540,8 @@ export function trajectoryItemDetail(
 		return { entryId: entry.id, kind: "system", timestamp, text: systemText(entry) };
 	const custom = customData(entry);
 	const subagent = custom?.details?.subagent;
-	const selectedPath = pathTo(entries, opts.leafId ?? opts.activeLeafId ?? null);
-	const activePath = pathTo(entries, opts.activeLeafId ?? null);
+	const selectedPath = pathTo(byId, opts.leafId ?? opts.activeLeafId ?? null);
+	const activePath = pathTo(byId, opts.activeLeafId ?? null);
 	const path = selectedPath.some((item) => item.id === entry!.id)
 		? selectedPath
 		: activePath.some((item) => item.id === entry!.id)
@@ -525,7 +550,7 @@ export function trajectoryItemDetail(
 	const next = path
 		? path.slice(path.findIndex((item) => item.id === entry!.id) + 1).find(visible)
 		: entries
-				.filter((item) => visible(item) && pathTo(entries, item.id).some((ancestor) => ancestor.id === entry!.id))
+				.filter((item) => visible(item) && descendants().has(item.id))
 				.sort((a, b) => a.timestamp.localeCompare(b.timestamp))[0];
 	const notice = custom && role(next ?? entry) === "assistant";
 	const kind = notice

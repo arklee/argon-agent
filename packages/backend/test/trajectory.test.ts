@@ -169,4 +169,23 @@ describe("trajectory", () => {
 		const partial = project(tree, "a2", { afterEntryId: "c", tailItems: 1 });
 		expect(partial).toMatchObject({ partial: true, totals: { turns: 2, requests: 2 }, items: [{ index: 2 }] });
 	});
+	it("handles a long session without overflowing the stack", () => {
+		// A long session is one deep chain; recursive walks overflow at a few thousand entries.
+		const turns = 5000;
+		const root: SessionTreeNode[] = [];
+		let parent: SessionTreeNode | undefined;
+		let leaf = "";
+		for (let i = 0; i < turns * 2; i++) {
+			const id = `e${i}`;
+			const e = i % 2 === 0 ? user(id, parent?.entry.id ?? null, i) : assistant(id, parent!.entry.id, i);
+			const n = node(e);
+			(parent ? parent.children : root).push(n);
+			parent = n;
+			leaf = id;
+		}
+		const snapshot = project(root, leaf);
+		expect(snapshot.totals.turns).toBe(turns);
+		expect(snapshot.branchCount).toBe(1);
+		expect(project(root, leaf, { tailItems: 2 }).items).toHaveLength(2);
+	});
 });

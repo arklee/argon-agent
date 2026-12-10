@@ -407,7 +407,7 @@ export function makeRequestRecord(
 }
 
 export function previousRequest(
-	byId: Map<string, SessionEntry>,
+	byId: ReadonlyMap<string, SessionEntry>,
 	start: string | null,
 ): { entry: SessionEntry; record: RequestRecord } | undefined {
 	let id = start;
