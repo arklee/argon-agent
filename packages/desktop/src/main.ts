@@ -413,16 +413,10 @@ ipcMain.handle("argon:connections:confirm-identity", (event, id: unknown) =>
 		void loadWindow().catch(() => console.error("Could not load environment window"));
 	}),
 );
-for (const [channel, action] of [
-	["install", "install"],
-	["update-and-restart", "updateAndRestart"],
-	["restart", "restart"],
-	["stop", "stop"],
-] as const) {
-	ipcMain.handle(`argon:connections:${channel}`, (event, id: unknown) =>
-		connectionMutation(event, id, (value) => runtime![action](value)),
-	);
-}
+// Installing, updating and restarting go through argon:connections:fix (docs/remote-lifecycle.md); stop is WSL's "stop service".
+ipcMain.handle("argon:connections:stop", (event, id: unknown) =>
+	connectionMutation(event, id, (value) => runtime!.stop(value)),
+);
 ipcMain.handle("argon:updates:get", (event) => {
 	checkSender(event);
 	return updater.get();

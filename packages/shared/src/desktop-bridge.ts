@@ -265,8 +265,15 @@ export interface DesktopConnections {
 }
 
 export interface DesktopConnectionsBridge {
+	/**
+	 * Run `remedy` for the active remote (docs/remote-lifecycle.md): probe, download (needs consent.download
+	 * unless cached), upload, install, stop (needs consent.interrupt), force-stop (needs consent.force), start,
+	 * reload. Progress and failure arrive through onRemoteStatus. Rejects before starting when consent is missing.
+	 */
 	fix?(id: string, remedy: DesktopRemedy, consent: DesktopFixConsent): Promise<void>;
+	/** What main diagnosed for the active SSH / WSL connection; pushed on every change. */
 	onRemoteStatus?(listener: (status: DesktopRemoteStatus) => void): () => void;
+	/** The last 200 lines of the active remote's backend log (read-only). */
 	remoteLog?(id: string): Promise<string>;
 	list(): Promise<DesktopConnections>;
 	/**
@@ -305,20 +312,6 @@ export interface DesktopConnectionsBridge {
 	confirmIdentity?(id: string): Promise<void>;
 	/** Re-fetch the runtime release manifest and refresh runtime status. */
 	refreshRuntime?(): Promise<void>;
-	/**
-	 * Install (or update to) this desktop's runtime on the active remote connection: probe, download or reuse
-	 * the verified package, upload (resumable), unpack. Progress arrives through onInstallState. Never
-	 * stops a running service; resolves when installed (the new version is used from the next service start).
-	 */
-	installRuntime?(id: string): Promise<void>;
-	/** Install the available runtime update and immediately restart the remote service to activate it. */
-	updateAndRestartRuntime?(id: string): Promise<void>;
-	/**
-	 * Stop the remote service (interrupting running tasks — the UI confirms first), wait until it has
-	 * really exited, then reload the window so `start` brings up the current version. Rejects when the
-	 * stop is not confirmed in time; nothing is switched or retried then.
-	 */
-	restartRuntime?(id: string): Promise<void>;
 	onInstallState?(listener: (state: DesktopInstallState) => void): () => void;
 }
 

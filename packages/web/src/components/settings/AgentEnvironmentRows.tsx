@@ -9,7 +9,7 @@ import type { ShellEnvironmentSetting, ShellEnvironmentStatus } from "@argon/sha
 import { RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RestartServiceDialog } from "@/components/RuntimeInstall";
+import { FixConfirmDialog } from "@/components/RemoteStatus";
 import { Choice, Row } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,7 @@ export function AgentEnvironmentRows() {
 	const saved = useSettings((s) => s.settings?.argon.shellEnvironment);
 	const updateArgon = useSettings((s) => s.updateArgon);
 	// Restart goes through the desktop's runtime manager, which exists only for SSH remotes.
-	const canRestart = useDesktop((s) => s.runtime !== undefined);
+	const canRestart = useDesktop((s) => s.remote !== undefined);
 	const [confirm, setConfirm] = useState(false);
 	if (!status) return null;
 	const setting = saved ?? DEFAULT;
@@ -66,12 +66,12 @@ export function AgentEnvironmentRows() {
 					{canRestart && (
 						<Button size="xs" variant="outline" onClick={() => setConfirm(true)}>
 							<RotateCw />
-							{t("runtime.restart")}
+							{t("remote.action.restart")}
 						</Button>
 					)}
 				</div>
 			)}
-			{canRestart && <RestartServiceDialog open={confirm} onOpenChange={setConfirm} />}
+			{canRestart && confirm && <FixConfirmDialog remedy="restart" onOpenChange={setConfirm} />}
 		</>
 	);
 }

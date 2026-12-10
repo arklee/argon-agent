@@ -66,4 +66,4 @@
 | [D49](D49-global-model-default.md)           | 全局默认模型、切换即保存；思考级别按模型记住         | 已实施                             | 补充 D31                                  |
 | [D50](D50-plan-mode.md)                      | Plan Mode 重做：核心功能，权限层强制只读，计划成文件 | 已实施                             | 取代 builtin:plan-mode 扩展               |
 | [D51](D51-steady-transcript.md)              | 对话记录不自己动：默认收起、折叠时机可选、状态少变   | 已实施                             | 修订 D45 第 4、5 条                       |
-| [D52](D52-remote-lifecycle-ux.md)            | 远端运行时状态由 main 统一诊断，界面只给一个主操作   | 设计已定                           | 补充 D25 的 UI 部分                       |
+| [D52](D52-remote-lifecycle-ux.md)            | 远端运行时状态由 main 统一诊断，界面只给一个主操作   | 已实施                             | 补充 D25 的 UI 部分                       |

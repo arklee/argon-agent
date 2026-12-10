@@ -178,6 +178,8 @@
 - [x] 验收 `npm run smoke:ssh`（Docker 测试机，2026-11-29 全部通过）：并发冷启动 5 路只起一个服务（修复了并发 `start` 在服务启动中误报 unreachable 的问题）、经 SSH bridge 的 token 拒绝/接受、停止超时（exit 6）与重启、真实运行包两阶段安装、损坏包（exit 7，现有服务不受影响）、并发安装（一个 exit 5）、同版本重装复用；另见目标身份变化（3.2 第一阶段已实测）、Host/Origin 拒绝（网关单测）、注销后存活（VM）、离线运行包（`runtime:smoke`）
 - [x] 经 SSH 的慢链路大上传：2026-11-29 在 OrbStack 测试容器中使用 ingress → IFB + 双向 tbf（256 kbit/s），256 KiB 独立上传测速 8.6 s，4 MiB 分块上传 138.7 s，SHA-256 一致；经实际 gateway 验证心跳没有误断线。`npm run smoke:ssh -- --slow-link-only` 可单独重测，结束后关闭限速并恢复 dev 服务
 
+- 远端状态统一诊断与修复（D52，2026-12-10）：main 用 `diagnose()` 得出问题和唯一主操作，`fix()` 一条流程完成探测、下载、上传、安装、停止 / 强制停止、启动、重连；协议不兼容单独归为 `incompatible`；运行时 CLI 增加 `stop --force` 和同版本重装；界面合并为中间卡片 + 顶部横幅，删除原来四处各自判断的按钮
+
 ### 3.3 WSL
 
 - [x] Windows 桌面列出并选择 WSL 2 发行版/用户，保存/移除连接；通过 wsl.exe 流式部署和启动同一 Linux runtime，复用签名验证、续传、安装进度与重启流程
@@ -222,6 +224,7 @@
 
 ## 用户自定义预设（设计见 decisions D29）
 
+- [x] Codex VM / PTC 新增共享的 VM 状态选项：默认“保留状态”，也可选择“每次调用全新环境”（`vmStateMode: "per-call"`）；复用内置 Node Worker，不下载外置后端。一次性调用隔离变量、globalThis、store/load 与原型修改，Codex `wait` 继续原 cell；切换选项清除旧内存，工具外部效果不回滚，模型指引随配置更新。
 - [x] 内置风格预设默认模式调整：Codex 默认 Codex VM，DeepSeek 默认 PTC，并从 DeepSeek 的可选模式中移除“由扩展接管”；同步中英文说明与回归测试。
 - [x] VM codemode 补回被折叠工具的提示词（2026-12-09）：`codex_vm` / `ptc` 把其他工具都放进 `hiddenDeclarations`，pi 的 `<rules>` 只取未隐藏工具，导致 read/edit/ask/todo 等的 `promptGuidelines` 全部丢失、描述被截断。现在两个方言共用 `collectToolContracts`（完整描述 + `loadout.getPromptGuidelines`）：PTC 写进每个工具的多行 JSDoc，Codex VM 在摘要后附 "Tool guidelines:"；`ALL_TOOLS` 带 `guidelines`；`exec` / `run_code` 补 `promptSnippet`
 

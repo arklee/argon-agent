@@ -7,13 +7,13 @@ import { ConnectionFailed, connectionErrorText } from "@/components/ConnectionFa
 import { ConnectScreen } from "@/components/ConnectScreen";
 import { DesktopUpdateDialog } from "@/components/DesktopUpdateDialog";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
-import { OfflineBanner } from "@/components/OfflineBanner";
 import { Onboarding } from "@/components/Onboarding";
+import { RemoteStatusCard, useRemoteCardVisible } from "@/components/RemoteStatus";
 import { RenderBoundary } from "@/components/RenderBoundary";
-import { RuntimeUpdateBanner } from "@/components/RuntimeInstall";
 import { Sidebar, SidebarToggle } from "@/components/Sidebar";
 import { SshAuthDialog } from "@/components/SshAuthDialog";
 import { SshConnectionsDialog } from "@/components/SshConnectionsDialog";
+import { StatusBanner } from "@/components/StatusBanner";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -83,6 +83,7 @@ function Shell() {
 	const connect = useApp((s) => s.connect);
 	const disconnect = useApp((s) => s.disconnect);
 	const connection = useApp((s) => s.connection);
+	const remoteCard = useRemoteCardVisible();
 	const hasActive = useApp((s) => Boolean(s.activeSessionId && s.sessionStates[s.activeSessionId]));
 	const { t } = useTranslation();
 	const desktopConnections = useDesktop((s) => s.available);
@@ -106,6 +107,15 @@ function Shell() {
 		return () => disconnect();
 	}, [config, connect, disconnect]);
 
+	if (desktopConnections && remoteCard) {
+		return (
+			<>
+				<SshConnectionsDialog />
+				<WslConnectionsDialog />
+				<RemoteStatusCard />
+			</>
+		);
+	}
 	if (desktopConnections && connection?.status === "failed") {
 		return (
 			<>
@@ -142,7 +152,7 @@ function Shell() {
 			<Sidebar />
 			<main className="window-workspace flex min-w-0 flex-1 flex-col">
 				<div className="window-offline-banner">
-					<OfflineBanner />
+					<StatusBanner />
 				</div>
 				{connection?.status === "connected" && link?.state === "connected" && link.persistent === false && (
 					<div className="window-offline-banner">
@@ -151,7 +161,6 @@ function Shell() {
 						</div>
 					</div>
 				)}
-				{connection?.status === "connected" && <RuntimeUpdateBanner />}
 				{hasActive ? <ActiveChat /> : <Welcome />}
 			</main>
 			{/* Last in the DOM: Electron resolves app-region overlaps in document order, not by z-index. */}

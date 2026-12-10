@@ -1,6 +1,6 @@
 # 远端运行时的状态与修复（统一界面）
 
-日期：2026-12-10。状态：**设计已定，未实施。** 决策见 [D52](decisions/D52-remote-lifecycle-ux.md)。总体设计见 [remote.md](remote.md)，SSH 认证见 [ssh-onboarding.md](ssh-onboarding.md)。
+日期：2026-12-10。状态：**已实施（2026-12-10），待 testbed 逐项验收。** 决策见 [D52](decisions/D52-remote-lifecycle-ux.md)。总体设计见 [remote.md](remote.md)，SSH 认证见 [ssh-onboarding.md](ssh-onboarding.md)。
 
 ## 背景
 
@@ -168,6 +168,6 @@ interface DesktopConnectionsBridge {
 ## 实施
 
 1. **临时修复**（已做，2026-12-10）：失败页对协议不兼容给“更新并重启”，对 `stop_unconfirmed` / `unreachable` / `start_timeout` 给“重启远端服务”；断线横幅的“重新安装”改为“重启远端服务”。
-2. **main 与运行时 CLI**（Codex）：`diagnose`、意图标记、`fix` 流程、`incompatible` 拆分、`stop --force`、同版本重装、`remoteLog`、日志；单测。
-3. **界面**（Claude）：`RemoteStatusCard`、`StatusBanner`、菜单改造、文案；删除旧组件和旧接口。
+2. **main 与运行时 CLI**（Codex 实现，Claude 审查修正；已做）：`diagnose`、意图标记、`fix` 流程、`incompatible` 拆分、`stop --force`、同版本重装、`remoteLog`、日志；单测。
+3. **界面**（已做）：`RemoteStatus.tsx`（中间卡片、确认框、日志框）、`StatusBanner.tsx`（合并原 `OfflineBanner` 与 `RuntimeUpdateBanner`）、环境菜单与设置页的重启改走 `fix`；删除 `RuntimeInstall.tsx` 和窄接口的 `installRuntime` / `updateAndRestartRuntime` / `restartRuntime`。`ConnectionFailed` 只剩本机、浏览器和没有诊断时的兜底。runtime manager 里的 `install` / `restart` / `updateAndRestart` 仍作为内部方法保留（有测试覆盖，`fix` 复用其中的步骤）。
 4. **验收**：testbed 上逐项制造上表各状态（删 `current`、装旧版并保持运行、让服务忽略 SIGTERM、损坏 release、缓存有无运行包），确认每种只有一个主按钮且一次点击能修好。

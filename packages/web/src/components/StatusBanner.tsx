@@ -1,8 +1,8 @@
-import type { DesktopLinkFailure } from "@argon/shared";
-import { Download, Laptop, LoaderCircle, RefreshCw } from "lucide-react";
+import type { DesktopLinkFailure, DesktopRemedy } from "@argon/shared";
+import { Download, Laptop, LoaderCircle, RefreshCw, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { installBusy } from "@/components/RuntimeInstall";
+import { consentFor, FixConfirmDialog, remedyLabel } from "@/components/RemoteStatus";
 import { Button } from "@/components/ui/button";
 import { t as translate } from "@/i18n";
 import { formatBytes } from "@/lib/format";
@@ -37,20 +37,24 @@ function describeLinkFailure(name: string, failure: DesktopLinkFailure | undefin
 }
 
 /**
- * Unified top status banner for all non-connected states (initial connect, service restart/stop,
- * and automatic reconnect after drops). Preserves the previous failure reason while retrying so the
- * UI never alternates between two different banners.
+ * The one top banner for states that do not block the window (docs/remote-lifecycle.md): connecting
+ * and reconnecting (keeping the previous failure reason so it never alternates between two banners),
+ * a remote fix in progress, and a remote update or pending restart. Blocking remote problems are the
+ * center card's job, not this banner's.
  */
-export function OfflineBanner() {
+export function StatusBanner() {
 	const { t } = useTranslation();
 	const connection = useApp((s) => s.connection);
 	const reconnectNow = useApp((s) => s.reconnectNow);
 	const environmentName = useApp((s) => s.environment?.name);
 	const desktopAvailable = useDesktop((s) => s.available);
 	const link = useDesktop((s) => s.link);
-	const runtime = useDesktop((s) => s.runtime);
 	const install = useDesktop((s) => s.install);
-	const installRuntime = useDesktop((s) => s.installRuntime);
+	const remote = useDesktop((s) => s.remote);
+	const runtime = useDesktop((s) => s.runtime);
+	const fix = useDesktop((s) => s.fix);
+	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
+	const [confirm, setConfirm] = useState<DesktopRemedy | undefined>();
 	const switching = useDesktop((s) => s.switching);
 	const switchTo = useDesktop((s) => s.switchTo);
 	const activeConnection = useActiveConnection();
@@ -78,14 +82,20 @@ export function OfflineBanner() {
 			</Button>
 		) : null;
 
-	// 1. Active user-initiated service restart or stop: show calm maintenance progress, never an error banner.
-	const maintenancePhase =
-		install?.phase === "restarting" || install?.phase === "stopping"
-			? install.phase
-			: link?.state === "connecting" && (link.step === "restarting" || link.step === "stopping")
-				? link.step
+	// 1. A remote fix in progress (the center card takes over once the link drops), or WSL's "stop service".
+	const progressText = remote?.progress
+		? `${t(`remote.progressTitle.${remote.progress.remedy as "install"}`, { name })} · ${t(`remote.step.${remote.progress.step}`)}`
+		: install?.phase === "stopping"
+			? t("connection.stoppingService", { name })
+			: undefined;
+	if (progressText) {
+		const bytes =
+			remote?.progress &&
+			(remote.progress.step === "downloading" || remote.progress.step === "uploading") &&
+			install?.phase === remote.progress.step &&
+			install.total
+				? `${formatBytes(install.done ?? 0)} / ${formatBytes(install.total)}`
 				: undefined;
-	if (maintenancePhase) {
 		return (
 			<div
 				role="status"
@@ -93,34 +103,47 @@ export function OfflineBanner() {
 			>
 				<span className="flex min-w-0 items-center gap-2">
 					<LoaderCircle className="size-3.5 shrink-0 animate-spin" />
-					<span className="truncate">
-						{t(maintenancePhase === "stopping" ? "connection.stoppingService" : "connection.restartingService", {
-							name,
-						})}
-					</span>
+					<span className="truncate">{progressText}</span>
+					{bytes && <span className="shrink-0 tabular-nums">{bytes}</span>}
 				</span>
 				{returnToLocalButton}
 			</div>
 		);
 	}
 
-	if (install && installBusy(install)) {
+	// 2. Connected to a remote with an update or a restart pending.
+	if (
+		connection?.status === "connected" &&
+		isRemote &&
+		remote?.remedy &&
+		(remote.issue === "update_available" || remote.issue === "restart_required")
+	) {
+		const remedy = remote.remedy;
+		const text =
+			remote.issue === "restart_required"
+				? t("remote.banner.restartRequired", { name, version: remote.versions.installed ?? "" })
+				: t("remote.banner.updateAvailable", {
+						name,
+						current: remote.versions.running ?? "?",
+						version: runtime?.available?.version ?? "",
+					});
+		// One confirmation, and only when it matters: running tasks would be interrupted or a download is needed.
+		const needsConfirm = runningCount > 0 || remote.download !== undefined;
 		return (
-			<div
-				role="status"
-				className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/60 px-4 py-1.5 text-sm text-muted-foreground"
-			>
-				<span className="flex min-w-0 items-center gap-2">
-					<LoaderCircle className="size-3.5 shrink-0 animate-spin" />
-					<span className="truncate">{t(`runtime.phase.${install.phase}`)}</span>
-					{install.total !== undefined && (
-						<span className="shrink-0 tabular-nums">
-							{formatBytes(install.done ?? 0)} / {formatBytes(install.total)}
-						</span>
-					)}
-				</span>
-				{returnToLocalButton}
-			</div>
+			<>
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-sm">
+					<span className="min-w-0 flex-1">{text}</span>
+					<Button
+						size="xs"
+						variant="outline"
+						onClick={() => (needsConfirm ? setConfirm(remedy) : void fix(remedy, consentFor(remedy, remote)))}
+					>
+						{remedy === "restart" ? <RotateCw /> : <Download />}
+						{remedyLabel(remedy, remote)}
+					</Button>
+				</div>
+				<FixConfirmDialog remedy={confirm} onOpenChange={(open) => !open && setConfirm(undefined)} />
+			</>
 		);
 	}
 
@@ -135,7 +158,7 @@ export function OfflineBanner() {
 				? link.lastFailure
 				: undefined;
 
-	// 2. First connection attempt before any failure occurred.
+	// 3. First connection attempt before any failure occurred.
 	if (connection.status === "connecting" && connection.attempt === 0 && !effectiveFailure) {
 		if (!isRemote) return null;
 		const stepText =
@@ -156,7 +179,7 @@ export function OfflineBanner() {
 		);
 	}
 
-	// 3. Disconnected or retrying after a failure: single stable line + Retry now + Switch to local.
+	// 4. Disconnected or retrying after a failure: single stable line + Retry now + Switch to local.
 	const summary =
 		isRemote && effectiveFailure
 			? describeLinkFailure(name, effectiveFailure.failure, effectiveFailure.reason)
@@ -178,15 +201,6 @@ export function OfflineBanner() {
 					: t("connection.retrying")
 			: undefined;
 
-	const canReinstall =
-		desktopAvailable &&
-		isRemote &&
-		runtime?.available !== undefined &&
-		(effectiveFailure?.failure === "service_failed" ||
-			effectiveFailure?.failure === "remote_ended" ||
-			effectiveFailure?.failure === "unreachable" ||
-			effectiveFailure?.failure === "start_timeout");
-
 	return (
 		<div
 			role="status"
@@ -206,12 +220,6 @@ export function OfflineBanner() {
 					<Button size="xs" variant="outline" onClick={() => reconnectNow()}>
 						<RefreshCw />
 						{t("connection.retryNow")}
-					</Button>
-				)}
-				{canReinstall && (
-					<Button size="xs" variant="outline" disabled={installBusy(install)} onClick={() => void installRuntime()}>
-						<Download />
-						{t("runtime.reinstall")}
 					</Button>
 				)}
 				{returnToLocalButton}

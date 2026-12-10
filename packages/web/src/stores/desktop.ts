@@ -8,10 +8,13 @@
 import type {
 	CreateSshHostInput,
 	DesktopConnection,
+	DesktopFixConsent,
 	DesktopIdentityChange,
 	DesktopInstallState,
 	DesktopLinkState,
 	DesktopReleaseSource,
+	DesktopRemedy,
+	DesktopRemoteStatus,
 	DesktopRuntimeInfo,
 	DesktopSshHost,
 	DesktopSshPrompt,
@@ -55,7 +58,9 @@ interface DesktopState {
 	link?: DesktopLinkState;
 	identityChange?: DesktopIdentityChange;
 	runtime?: DesktopRuntimeInfo;
-	/** Latest install / restart progress of the active connection. */
+	/** What main diagnosed for the active SSH / WSL connection and how to fix it (docs/remote-lifecycle.md). */
+	remote?: DesktopRemoteStatus;
+	/** Latest install / restart progress of the active connection (byte counts for the fix steps). */
 	install?: DesktopInstallState;
 	/** Pending interactive SSH prompt (host key, password, passphrase, OTP). */
 	sshPrompt?: DesktopSshPrompt;
@@ -72,9 +77,10 @@ interface DesktopState {
 	respondSshPrompt(id: string, reply: DesktopSshPromptReply): Promise<void>;
 	remove(id: string): Promise<void>;
 	confirmIdentity(): Promise<void>;
-	installRuntime(): Promise<boolean>;
-	updateAndRestartRuntime(): Promise<void>;
-	restartRuntime(): Promise<void>;
+	/** Run `remedy` for the active connection; failures land in `remote.failed`, not in a toast. */
+	fix(remedy: DesktopRemedy, consent?: DesktopFixConsent): Promise<void>;
+	/** The tail of the active remote's backend log. */
+	remoteLog(): Promise<string>;
 	/**
 	 * Pick a project folder via the host OS dialog when running on desktop in the local environment.
 	 * Returns `undefined` when unavailable (browser or remote environment) so callers fall back to the
@@ -238,13 +244,14 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 	},
 	async refresh() {
 		if (!bridge) return;
-		const { activeId, connections, link, identityChange, runtime, sshPrompt } = await bridge.list();
+		const { activeId, connections, link, identityChange, runtime, remote, sshPrompt } = await bridge.list();
 		set((s) => ({
 			activeId,
 			connections,
 			link: link ?? s.link,
 			identityChange,
 			runtime,
+			remote,
 			sshPrompt,
 			install: runtime?.install ?? s.install,
 		}));
@@ -304,47 +311,26 @@ export const useDesktop = create<DesktopState>((set, get) => ({
 			toast.error(cleanIpcError(error));
 		}
 	},
-	async installRuntime() {
-		const id = get().activeId;
-		if (!id || !bridge?.installRuntime) return false;
-		try {
-			await bridge.installRuntime(id);
-			await get().refresh();
-			return true;
-		} catch (error) {
-			toast.error(cleanIpcError(error));
-			return false;
-		}
-	},
-	async updateAndRestartRuntime() {
+	async fix(remedy, consent = {}) {
 		const id = get().activeId;
 		if (!id) return;
-		if (!bridge?.updateAndRestartRuntime) {
-			const ok = await get().installRuntime();
-			if (ok) await get().restartRuntime();
+		if (remedy === "update_app") {
+			set({ updateDialogOpen: true });
+			void get().checkUpdates();
 			return;
 		}
-		set({ install: { connectionId: id, phase: "probing" } });
+		if (!bridge?.fix) return;
 		try {
-			await bridge.updateAndRestartRuntime(id);
+			await bridge.fix(id, remedy, consent);
 		} catch (error) {
-			const message = cleanIpcError(error);
-			set({ install: { connectionId: id, phase: "failed", message } });
-			toast.error(message);
+			// main records failures inside the pipeline in `remote.failed`; only a refusal before it starts needs a toast.
+			if (!get().remote?.failed) toast.error(cleanIpcError(error));
 		}
 	},
-	async restartRuntime() {
+	async remoteLog() {
 		const id = get().activeId;
-		if (!id || !bridge?.restartRuntime) return;
-		set({ install: { connectionId: id, phase: "restarting" } });
-		try {
-			// Stops the remote service, waits for it to exit, then the window reloads onto the new version.
-			await bridge.restartRuntime(id);
-		} catch (error) {
-			const message = cleanIpcError(error);
-			set({ install: { connectionId: id, phase: "failed", message } });
-			toast.error(message);
-		}
+		if (!id || !bridge?.remoteLog) return "";
+		return await bridge.remoteLog(id);
 	},
 	async confirmIdentity() {
 		const id = get().activeId;
@@ -444,6 +430,11 @@ if (bridge) {
 		if (install.phase === "done" || install.phase === "failed") {
 			void useDesktop.getState().refresh();
 		}
+	});
+	bridge.onRemoteStatus?.((remote) => {
+		const { activeId } = useDesktop.getState();
+		if (activeId && remote.connectionId !== activeId) return;
+		useDesktop.setState({ remote });
 	});
 	bridge.onSshPrompt?.((sshPrompt) => {
 		useDesktop.setState({ sshPrompt });

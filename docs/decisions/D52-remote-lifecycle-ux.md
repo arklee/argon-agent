@@ -1,6 +1,6 @@
 # D52. 远端运行时状态由 main 统一诊断，界面只给一个主操作
 
-2026-12-10，设计已定，未实施。补充 [D25](D25-remote-backend.md) 的 UI 部分。细节见 [remote-lifecycle.md](../remote-lifecycle.md)。
+2026-12-10，已实施，待 testbed 逐项验收。补充 [D25](D25-remote-backend.md) 的 UI 部分。细节见 [remote-lifecycle.md](../remote-lifecycle.md)。
 
 **背景**：远端出问题时，失败页、断线横幅、更新横幅、环境菜单四处各自组合 `link.failure` / `runtime.status` / `install` 判断状态，给出的按钮是手段（安装 / 重装 / 重启 / 重试）而且不总对症。实际遇到：远端旧服务协议不兼容，失败页只给“安装”（不停服务），“重试”也只复用旧服务，只有菜单里的“重启”能解决。服务不响应 SIGTERM 时没有任何办法强制结束。
 

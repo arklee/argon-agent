@@ -102,7 +102,6 @@
 
 设计见 D25，细节见 [remote.md](remote.md)、[ssh-onboarding.md](ssh-onboarding.md)；独立 server 模式的草案见 [server.md](server.md)，待逐项讨论。
 
-- [ ] 远端状态统一诊断与修复（D52，[remote-lifecycle.md](remote-lifecycle.md)）：main 的 `diagnose` / `fix` 流程与 CLI `stop --force`、同版本重装；界面合并为中间卡片 + 顶部横幅，删除旧的四处按钮
 - [ ] 操作回执查询；过期/缺失回执不等于未执行，不自动重放
 - [ ] 多客户端控制租约、接管、只读旁观及旧连接 fencing
 - [ ] 多环境同时在线、混合侧栏与后台通知
@@ -125,6 +124,7 @@
 
 功能已实现，只差真实环境走一遍。
 
+- [ ] 远端状态统一修复（D52）：testbed 上逐项制造各状态（删 `current`、旧版服务协议不兼容且仍在运行、服务忽略 SIGTERM、release 损坏、本机有无缓存运行包），确认每种只有一个主按钮、一次点击修好；主动连接未安装主机时自动安装，冷启动不装
 - [ ] OAuth：device code 登录；其他 provider、MCP 真实 OAuth 服务器、magpie 插件逐个验收（OpenAI Codex 浏览器 OAuth 已在本机和 SSH 通过）
 - [ ] 桌面异常恢复：真实运行中 backend 崩溃、连续启动失败、退出超时；启动失败后的原生错误提示与重试入口
 - [ ] Windows：中文/空格路径、Git Bash 工具审批、OAuth 回调、MCP 子进程退出、安装/卸载、托盘点击切换、关机/注销时不阻塞（`session-end`）；标题栏覆盖、DPI 缩放和系统贴靠；Magpie 插件安装与运行；Windows CI

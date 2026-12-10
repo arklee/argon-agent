@@ -1,9 +1,7 @@
 import type { DesktopLinkFailure, ProtocolError, SshTarget } from "@argon/shared";
 import { Laptop, RefreshCw, ShieldAlert } from "lucide-react";
-import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
-import { InstallRuntimeAction } from "@/components/RuntimeInstall";
 import { Button } from "@/components/ui/button";
 import { t as translate } from "@/i18n";
 import { useActiveConnection, useDesktop } from "@/stores/desktop";
@@ -71,7 +69,7 @@ function targetText(target: SshTarget | undefined): string {
 }
 
 /** The alias now points elsewhere, or a different Argon environment answered: the user decides. */
-function IdentityChange() {
+export function IdentityChange() {
 	const { t } = useTranslation();
 	const change = useDesktop((s) => s.identityChange);
 	const confirmIdentity = useDesktop((s) => s.confirmIdentity);
@@ -102,9 +100,9 @@ function IdentityChange() {
 }
 
 /**
- * Desktop shell: the active environment cannot be used (version mismatch, SSH auth / host key, missing
- * runtime, identity change, or unconfirmed stop). Provides localized guidance, a real retry action
- * (which clears paused flags), and a one-click button back to this computer.
+ * The active environment cannot be used and main has no remote diagnosis for it: this computer's
+ * backend, a plain browser build, or a fallback. Remote SSH / WSL problems render `RemoteStatusCard`
+ * instead (docs/remote-lifecycle.md).
  */
 export function ConnectionFailed({ error }: { error: ProtocolError }) {
 	const { t } = useTranslation();
@@ -117,20 +115,7 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 	const rawFailure = link?.state === "lost" ? link.failure : undefined;
 	const failure: DesktopLinkFailure | undefined =
 		rawFailure ?? (error.message === "Stop not confirmed" ? "stop_unconfirmed" : undefined);
-	const runtime = useDesktop((s) => s.runtime);
-	const refreshRuntime = useDesktop((s) => s.refreshRuntime);
-	const installable = runtime?.available !== undefined;
 	const isRemote = active !== undefined && active.id !== "local";
-	const needsRuntime = failure === "runtime_missing" || failure === "unsupported";
-	const refreshedKey = useRef<string | undefined>(undefined);
-
-	useEffect(() => {
-		if (!needsRuntime || !isRemote || !runtime || runtime.available) return;
-		const key = `${active?.id ?? ""}:${failure}`;
-		if (refreshedKey.current === key) return;
-		refreshedKey.current = key;
-		void refreshRuntime();
-	}, [needsRuntime, isRemote, runtime, active?.id, failure, refreshRuntime]);
 
 	return (
 		<div className="flex h-full items-center justify-center p-6">
@@ -139,7 +124,7 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 				<p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
 					{connectionErrorText(error, name, failure)}
 				</p>
-				{failure && HINTED.has(failure) && !(installable && failure === "runtime_missing") && (
+				{failure && HINTED.has(failure) && (
 					<p className="text-sm text-muted-foreground">
 						{active?.kind === "local" && failure === "unreachable"
 							? t("connection.failure.unreachableLocal")
@@ -147,15 +132,6 @@ export function ConnectionFailed({ error }: { error: ProtocolError }) {
 					</p>
 				)}
 				{failure === "identity_changed" && <IdentityChange />}
-				{installable && needsRuntime && <InstallRuntimeAction />}
-				{isRemote && needsRuntime && !installable && runtime?.manifestError && (
-					<div>
-						<Button size="sm" variant="outline" onClick={() => void refreshRuntime()}>
-							<RefreshCw />
-							{t("runtime.checkManifest")}
-						</Button>
-					</div>
-				)}
 				<div className="flex flex-wrap items-center gap-2">
 					<Button variant="default" onClick={() => void retryConnection()}>
 						<RefreshCw />

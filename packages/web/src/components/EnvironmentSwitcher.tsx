@@ -1,8 +1,20 @@
-import type { DesktopConnection } from "@argon/shared";
-import { Check, ChevronsUpDown, Download, Laptop, LoaderCircle, Plus, RefreshCw, RotateCw, Server } from "lucide-react";
+import type { DesktopConnection, DesktopRemedy } from "@argon/shared";
+import {
+	Check,
+	ChevronsUpDown,
+	Download,
+	FileText,
+	Laptop,
+	LoaderCircle,
+	Plus,
+	RefreshCw,
+	RotateCw,
+	Server,
+	Wrench,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { installBusy, RestartServiceDialog, UpdateServiceDialog } from "@/components/RuntimeInstall";
+import { FixConfirmDialog, RemoteLogDialog, StopServiceDialog } from "@/components/RemoteStatus";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -46,7 +58,6 @@ export function ConnectionDot() {
 export function EnvironmentSwitcher() {
 	const { t } = useTranslation();
 	const environment = useApp((s) => s.environment);
-	const runningCount = useApp((s) => s.sessions.filter((session) => session.running).length);
 	const {
 		connections,
 		activeId,
@@ -56,18 +67,17 @@ export function EnvironmentSwitcher() {
 		wslAvailable,
 		runtime,
 		install,
-		installRuntime,
-		updateAndRestartRuntime,
+		remote: remoteStatus,
 		refreshRuntime,
 	} = useDesktop();
 	const active = useActiveConnection();
 	const [stopping, setStopping] = useState(false);
-	const [restarting, setRestarting] = useState(false);
-	const [updating, setUpdating] = useState(false);
+	const [confirm, setConfirm] = useState<DesktopRemedy | undefined>();
+	const [logOpen, setLogOpen] = useState(false);
 
 	const remote = active?.kind === "wsl" || active?.kind === "ssh";
 	const status = remote ? runtime?.status : undefined;
-	const busy = installBusy(install);
+	const busy = remoteStatus?.progress !== undefined || install?.phase === "stopping";
 
 	// The backend's own name once connected; until then what the desktop calls the connection.
 	const name =
@@ -105,16 +115,11 @@ export function EnvironmentSwitcher() {
 		}
 	})();
 
-	const handleUpdateSelect = () => {
-		if (runningCount > 0) setUpdating(true);
-		else void updateAndRestartRuntime();
-	};
-
 	return (
 		<>
-			<RestartServiceDialog open={stopping} onOpenChange={setStopping} stop />
-			<RestartServiceDialog open={restarting} onOpenChange={setRestarting} />
-			<UpdateServiceDialog open={updating} onOpenChange={setUpdating} version={runtime?.available?.version ?? ""} />
+			<StopServiceDialog open={stopping} onOpenChange={setStopping} />
+			<FixConfirmDialog remedy={confirm} onOpenChange={(open) => !open && setConfirm(undefined)} />
+			<RemoteLogDialog open={logOpen} onOpenChange={setLogOpen} />
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<button
@@ -174,7 +179,7 @@ export function EnvironmentSwitcher() {
 							<DropdownMenuSeparator />
 							<DropdownMenuLabel className="text-xs text-muted-foreground">{runtimeLabel}</DropdownMenuLabel>
 							{status === "update_available" && runtime?.available && (
-								<DropdownMenuItem disabled={busy} onSelect={handleUpdateSelect}>
+								<DropdownMenuItem disabled={busy} onSelect={() => setConfirm("update_restart")}>
 									<Download className="size-3.5" />
 									{t("runtime.updateAndRestartVersion", { version: runtime.available.version })}
 								</DropdownMenuItem>
@@ -185,17 +190,21 @@ export function EnvironmentSwitcher() {
 									{t("runtime.checkManifest")}
 								</DropdownMenuItem>
 							)}
-							{runtime?.available && status !== "update_available" && (
-								<DropdownMenuItem disabled={busy} onSelect={() => void installRuntime()}>
-									<Download className="size-3.5" />
-									{t("runtime.reinstall")}
-								</DropdownMenuItem>
-							)}
-							<DropdownMenuItem disabled={busy} onSelect={() => setRestarting(true)}>
+							<DropdownMenuItem disabled={busy} onSelect={() => setConfirm("restart")}>
 								<RotateCw className="size-3.5" />
 								{status === "restart_required" && runtime?.installedVersion
 									? t("runtime.restartToActivate", { version: runtime.installedVersion })
-									: t("runtime.restart")}
+									: t("remote.action.restart")}
+							</DropdownMenuItem>
+							{runtime?.available && (
+								<DropdownMenuItem disabled={busy} onSelect={() => setConfirm("repair")}>
+									<Wrench className="size-3.5" />
+									{t("remote.action.repair")}
+								</DropdownMenuItem>
+							)}
+							<DropdownMenuItem onSelect={() => setLogOpen(true)}>
+								<FileText className="size-3.5" />
+								{t("remote.log.open")}
 							</DropdownMenuItem>
 						</>
 					)}

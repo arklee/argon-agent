@@ -186,7 +186,9 @@ export function createRuntimeManager(options: {
 				if (force) await options.transport.forceRestart(target, id);
 				else await options.transport.restart(target, id);
 				stopped = true;
-				if (remedy === "repair") await performInstall(id, true, step);
+				// The probe already ran; do not report it again after the stop (the UI's step list only moves forward).
+				if (remedy === "repair")
+					await performInstall(id, true, (value) => (value === "probing" ? Promise.resolve() : step(value)));
 				await options.suspend(id, false);
 			}
 			await step("starting");
