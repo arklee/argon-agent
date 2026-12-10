@@ -59,7 +59,8 @@ export function ThinkingPicker({ session }: { session: SessionState }) {
 				title={t("chat.thinking")}
 				className={`${toolbarButton} gap-1 border-none bg-transparent shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted/50 [&_svg]:size-3.5`}
 			>
-				<SelectValue />
+				{/* Explicit label: Radix fills an empty SelectValue a frame late, which jolts the toolbar on remount. */}
+				<SelectValue>{session.thinkingLevel ? thinkingLevelLabel(session.thinkingLevel, t) : null}</SelectValue>
 			</SelectTrigger>
 			<SelectContent position="popper" align="end">
 				<SelectGroup>

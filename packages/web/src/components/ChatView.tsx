@@ -185,7 +185,16 @@ export function ChatView({ session }: { session: SessionState }) {
 					</div>
 				</header>
 				{session.readOnly && hasParent && <MainSubagentTabs session={session} />}
-				<ProjectTrustBanner session={session} />
+				{empty ? (
+					// Over the top of a blank session, so it never moves the centered composer when switching projects.
+					<div className="relative z-10 h-0">
+						<div className="absolute inset-x-0 top-0">
+							<ProjectTrustBanner session={session} />
+						</div>
+					</div>
+				) : (
+					<ProjectTrustBanner session={session} />
+				)}
 				{treeExpanded ? (
 					<SessionTreeMainView session={session} />
 				) : editorExpanded ? (

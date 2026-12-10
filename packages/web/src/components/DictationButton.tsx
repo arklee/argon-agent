@@ -16,13 +16,20 @@ function formatElapsed(ms: number): string {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+let lastAvailable: boolean | undefined;
+
 /** Whether the backend can transcribe (capability "audio.transcribe" plus credentials), checked once per connection. */
 function useDictationAvailable(): boolean | undefined {
 	const connection = useApp((s) => s.connection);
 	const transcriptionSource = useSettings((s) => s.settings?.argon.transcriptionSource);
 	const transcriptionCustom = useSettings((s) => s.settings?.argon.transcriptionCustom);
 	const supported = connection?.status === "connected" && connection.capabilities.includes("audio.transcribe");
-	const [available, setAvailable] = useState<boolean>();
+	// Starts from the last answer: the composer remounts per session, and a fresh "unknown" would flash the button.
+	const [available, setAvailableState] = useState<boolean | undefined>(lastAvailable);
+	const setAvailable = (value: boolean | undefined) => {
+		lastAvailable = value;
+		setAvailableState(value);
+	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-check after dictation settings change
 	useEffect(() => {
 		if (!supported) {
