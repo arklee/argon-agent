@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -85,6 +85,10 @@ export function createPackageSource(options: {
 		}
 	}
 	return {
+		/** The artifact is available without a network download (already verified into the cache, or a local dist). */
+		cached(version: string, file: string) {
+			return version === options.version && (!!options.dist || existsSync(join(directory, file)));
+		},
 		async manifest() {
 			try {
 				const data = await readFile(await obtain(MANIFEST_FILE));

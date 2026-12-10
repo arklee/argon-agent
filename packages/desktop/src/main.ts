@@ -7,7 +7,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type {
 	CreateSshHostInput,
 	DesktopConnections,
+	DesktopFixConsent,
 	DesktopLinkState,
+	DesktopRemedy,
+	DesktopRemoteStatus,
 	DesktopSshPrompt,
 	DesktopSshPromptReply,
 	DesktopWindowState,
@@ -44,6 +47,7 @@ import {
 } from "./linux-window.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
 import { syncDesktopProxy } from "./proxy.ts";
+import { diagnose } from "./runtime/diagnose.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
 import { createPackageSource } from "./runtime/package.ts";
 import { createRuntimeTransport } from "./runtime/transport.ts";
@@ -114,6 +118,12 @@ let gateway: RunningGateway | undefined;
 let gatewayClosed = false;
 let activeId = "local";
 let link: DesktopLinkState | undefined;
+let remoteStatus: DesktopRemoteStatus | undefined;
+const userIntent = new Set<string>();
+const attemptedIntent = new Set<string>();
+const fixState = new Map<string, Partial<DesktopRemoteStatus>>();
+const fixStepAt = new Map<string, number>();
+let diagnosisAt = Date.now();
 let switching = Promise.resolve();
 let runtime: ReturnType<typeof createRuntimeManager> | undefined;
 let catalog: Awaited<ReturnType<typeof createConnections>>;
@@ -124,7 +134,45 @@ let sshSecrets: SshSecretStore | undefined;
 function emitLink(state: DesktopLinkState): void {
 	if (state.connectionId !== activeId || quitRequested) return;
 	link = state;
+	updateRemoteStatus();
 	if (window && !window.isDestroyed()) window.webContents.send("argon:connections:link-state", state);
+}
+function updateRemoteStatus(): void {
+	if (!runtime || !["ssh", "wsl"].includes(catalog?.connections.find((entry) => entry.id === activeId)?.kind ?? "")) {
+		remoteStatus = undefined;
+		return;
+	}
+	const info = runtime.info(activeId);
+	if (link?.state === "connected" && fixState.get(activeId)?.failed)
+		fixState.set(activeId, { ...fixState.get(activeId), failed: undefined });
+	const next = diagnose({
+		connectionId: activeId,
+		link:
+			link?.state === "connected"
+				? "connected"
+				: {
+						failure: link?.state === "lost" ? link.failure : link?.lastFailure?.failure,
+						reason: link?.state === "lost" ? link.reason : link?.lastFailure?.reason,
+					},
+		runtime: info,
+		desktopVersion: app.getVersion(),
+		cached: runtime.cached(activeId),
+		distConfigured: !!process.env.ARGON_RUNTIME_DIST,
+		...fixState.get(activeId),
+	});
+	if (JSON.stringify(next) !== JSON.stringify(remoteStatus)) {
+		remoteStatus = next;
+		const now = Date.now();
+		log.info("remote diagnosis", {
+			connectionId: activeId,
+			issue: next.issue,
+			remedy: next.remedy,
+			step: next.progress?.step,
+			durationMs: now - diagnosisAt,
+		});
+		diagnosisAt = now;
+		if (window && !window.isDestroyed()) window.webContents.send("argon:connections:remote-status", next);
+	}
 }
 function emitSshPrompt(prompt: DesktopSshPrompt | undefined): void {
 	if (quitRequested) return;
@@ -204,6 +252,7 @@ ipcMain.handle("argon:connections:list", (event): DesktopConnections => {
 			? { runtime: runtime.info(activeId) }
 			: {}),
 		...(link ? { link } : {}),
+		...(remoteStatus ? { remote: remoteStatus } : {}),
 		...(catalog.identityChange ? { identityChange: catalog.identityChange } : {}),
 		...(sshPrompt ? { sshPrompt } : {}),
 	};
@@ -216,6 +265,7 @@ ipcMain.handle("argon:connections:switch", (event, id: unknown) => {
 		if (quitRequested) throw new Error("Application is quitting");
 		if (id === activeId) return;
 		await catalog.switchTo(id);
+		userIntent.add(id);
 		activeId = id;
 		link = undefined;
 		// Do not await navigation: it destroys the frame awaiting this IPC reply.
@@ -227,8 +277,10 @@ ipcMain.handle("argon:connections:switch", (event, id: unknown) => {
 ipcMain.handle("argon:connections:retry", (event, id: unknown) =>
 	connectionMutation(event, id, async (value) => {
 		if (value !== activeId) return;
+		userIntent.add(value);
 		await catalog.retry(value);
 		runtime?.clearInstallFailure(value);
+		fixState.delete(value);
 		link = undefined;
 		void loadWindow().catch(() => console.error("Could not reload environment window"));
 	}),
@@ -236,6 +288,34 @@ ipcMain.handle("argon:connections:retry", (event, id: unknown) =>
 ipcMain.handle("argon:connections:refresh-runtime", async (event) => {
 	checkSender(event);
 	await runtime?.refresh();
+});
+ipcMain.handle("argon:connections:fix", (event, id: unknown, remedy: unknown, consent: unknown) => {
+	checkSender(event);
+	if (
+		typeof id !== "string" ||
+		!["retry", "install", "update_restart", "restart", "force_restart", "repair", "update_app"].includes(
+			remedy as string,
+		) ||
+		!consent ||
+		typeof consent !== "object"
+	)
+		throw new TypeError("Invalid runtime fix request");
+	if (id !== activeId) throw new Error("Only the active remote connection can be fixed");
+	const value = consent as Record<string, unknown>;
+	if (
+		Object.keys(value).some((key) => !["download", "interrupt", "force"].includes(key)) ||
+		Object.values(value).some((entry) => typeof entry !== "boolean")
+	)
+		throw new TypeError("Invalid runtime fix consent");
+	userIntent.add(id);
+	return connectionMutation(event, id, async (connectionId) =>
+		runtime!.fix(connectionId, remedy as DesktopRemedy, value as DesktopFixConsent),
+	);
+});
+ipcMain.handle("argon:connections:remote-log", (event, id: unknown) => {
+	checkSender(event);
+	if (typeof id !== "string" || id !== activeId) throw new Error("Only the active remote connection is available");
+	return catalog.remoteLog(id);
 });
 function connectionMutation(
 	event: Electron.IpcMainInvokeEvent,
@@ -1106,7 +1186,23 @@ void app
 			},
 			suspend: catalog.suspend,
 			changed: () => {
+				updateRemoteStatus();
 				if (link) emitLink(link);
+			},
+			fixStatus: (id, state) => {
+				if (state.progress?.step) {
+					const now = Date.now();
+					log.info("remote fix step", {
+						connectionId: id,
+						issue: remoteStatus?.issue,
+						remedy: state.progress.remedy,
+						step: state.progress.step,
+						durationMs: now - (fixStepAt.get(id) ?? now),
+					});
+					fixStepAt.set(id, now);
+				}
+				fixState.set(id, { ...fixState.get(id), ...state });
+				updateRemoteStatus();
 			},
 			emit: (state) => {
 				if (state.connectionId === activeId && window && !window.isDestroyed())
@@ -1133,7 +1229,10 @@ void app
 		gateway = await startGateway({
 			allowedOrigins: [rendererUrl ? new URL(rendererUrl).origin : origin],
 			resolveTarget: async (id) => {
-				if (id !== "local") return catalog.resolveTarget(id);
+				if (id !== "local") {
+					if (userIntent.delete(id)) attemptedIntent.add(id);
+					return catalog.resolveTarget(id);
+				}
 				if (quitRequested) throw new TargetError("Application is quitting", "other", false);
 				const previous = localMode;
 				const decision = await local.resolve();
@@ -1163,7 +1262,20 @@ void app
 				// Ignore teardown of the old gateway link after switching to the embedded URL.
 				if (localMode === "embedded") return;
 				emitLink(state.state === "lost" && localFailure ? localFailure : catalog.mergeLink(state));
-			} else emitLink(catalog.mergeLink(state));
+			} else {
+				const merged = catalog.mergeLink(state);
+				emitLink(merged);
+				if (
+					merged.state === "lost" &&
+					merged.failure === "runtime_missing" &&
+					attemptedIntent.delete(merged.connectionId) &&
+					runtime?.cached(merged.connectionId)
+				) {
+					void runtime
+						.fix(merged.connectionId, "install", { download: true })
+						.catch((error) => log.warn("Automatic runtime install failed", error));
+				}
+			}
 		});
 		if (!quitRequested) {
 			if (localMode === "embedded") startBackend();

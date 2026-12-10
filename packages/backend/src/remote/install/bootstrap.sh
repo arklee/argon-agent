@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 fail() { printf '%s\n' "$2" >&2; exit "$1"; }
-[ "$#" -eq 4 ] || fail 2 'Expected version file sha256 size'
-version=$1 file=$2 sha=$3 size=$4
+[ "$#" -ge 4 ] && [ "$#" -le 5 ] || fail 2 'Expected version file sha256 size [--reinstall]'
+version=$1 file=$2 sha=$3 size=$4 reinstall=${5:-}
 for value in "$@"; do
     case "$value" in *'
 '*) fail 2 'Arguments must be single-line' ;; esac
@@ -57,4 +57,7 @@ installer=$boot/argon-$version/installer.mjs
 for path in "$node" "$installer"; do
     [ -f "$path" ] && [ ! -L "$path" ] || fail 7 'Bootstrap entry must be a regular file'
 done
+if [ "$reinstall" = "--reinstall" ]; then
+    exec "$node" "$installer" --home "$home" --archive "$archive" --version "$version" --sha256 "$sha" --reinstall
+fi
 exec "$node" "$installer" --home "$home" --archive "$archive" --version "$version" --sha256 "$sha"

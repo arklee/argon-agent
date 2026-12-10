@@ -146,7 +146,12 @@ describe.skipIf(process.platform === "win32")("remote runtime CLI", () => {
 		expect(await cli("status")).toMatchObject({ code: 0, value: { running: false, reachable: false } });
 		expect(await isHeld(join(home, "run/owner.lock"))).toBe(false);
 		expect(await cli("stop")).toMatchObject({ code: 0, value: { stopping: false } });
-	}, 25_000);
+		// stop --force waits for the owner lock itself, and treats "nothing running" as stopped.
+		expect(await cli("stop", ["--force"])).toMatchObject({ code: 0, value: { stopped: true } });
+		expect(await cli("start")).toMatchObject({ code: 0, value: { ok: true, reused: false } });
+		expect(await cli("stop", ["--force", "--timeout", "5"])).toMatchObject({ code: 0, value: { stopped: true } });
+		expect(await isHeld(join(home, "run/owner.lock"))).toBe(false);
+	}, 40_000);
 
 	it("exits within ten seconds when the owner inode is replaced", async () => {
 		const { home, env } = await fixture();

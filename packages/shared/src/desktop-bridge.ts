@@ -132,6 +132,7 @@ export type DesktopSshPromptReply =
  * - remote_ended / link_timeout / other
  */
 export type DesktopLinkFailure =
+	| "incompatible"
 	| "wsl_missing"
 	| "wsl_keepalive"
 	| "auth"
@@ -151,6 +152,52 @@ export type DesktopLinkFailure =
 	| "remote_ended"
 	| "link_timeout"
 	| "other";
+
+export type DesktopRemoteIssue =
+	| "ssh"
+	| "not_installed"
+	| "incompatible"
+	| "stuck"
+	| "broken"
+	| "unsupported"
+	| "update_available"
+	| "restart_required";
+export type DesktopRemedy =
+	| "retry"
+	| "install"
+	| "update_restart"
+	| "restart"
+	| "force_restart"
+	| "repair"
+	| "update_app";
+export type DesktopFixStep =
+	| "probing"
+	| "downloading"
+	| "uploading"
+	| "installing"
+	| "stopping"
+	| "force_stopping"
+	| "starting"
+	| "connecting";
+export interface DesktopFixConsent {
+	download?: boolean;
+	interrupt?: boolean;
+	force?: boolean;
+}
+export interface DesktopRemoteStatus {
+	connectionId: string;
+	issue?: DesktopRemoteIssue;
+	blocking: boolean;
+	remedy?: DesktopRemedy;
+	download?: { version: string; size: number };
+	interrupts: boolean;
+	failure?: DesktopLinkFailure;
+	upgrade?: "remote" | "desktop";
+	versions: { desktop?: string; running?: string; installed?: string };
+	detail?: string;
+	progress?: { remedy: DesktopRemedy; step: DesktopFixStep; done?: number; total?: number };
+	failed?: { step: DesktopFixStep; message: string };
+}
 
 export type DesktopConnectingStep = "connecting_host" | "starting" | "bridging" | "restarting" | "stopping";
 
@@ -205,6 +252,7 @@ export interface DesktopRuntimeInfo {
 
 export interface DesktopConnections {
 	activeId: string;
+	remote?: DesktopRemoteStatus;
 	connections: DesktopConnection[];
 	/** Last link state of the active connection, when it is remote and has reported one. */
 	link?: DesktopLinkState;
@@ -217,6 +265,9 @@ export interface DesktopConnections {
 }
 
 export interface DesktopConnectionsBridge {
+	fix?(id: string, remedy: DesktopRemedy, consent: DesktopFixConsent): Promise<void>;
+	onRemoteStatus?(listener: (status: DesktopRemoteStatus) => void): () => void;
+	remoteLog?(id: string): Promise<string>;
 	list(): Promise<DesktopConnections>;
 	/**
 	 * Remember `id` as the active environment and reload the window onto it (the page and all its

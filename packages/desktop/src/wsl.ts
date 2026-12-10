@@ -191,7 +191,11 @@ export function createWsl(env: NodeJS.ProcessEnv) {
 				{ version: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION },
 			)
 		)
-			throw new TargetError("WSL runtime protocol is unsupported", "unsupported", true);
+			throw new TargetError(
+				`${report.protocolVersion > PROTOCOL_VERSION ? "desktop" : "remote"}: WSL runtime protocol is incompatible`,
+				"incompatible",
+				true,
+			);
 		try {
 			await keepAlive(target, root, report.pid);
 		} catch {
@@ -210,6 +214,11 @@ export function createWsl(env: NodeJS.ProcessEnv) {
 	return {
 		distributions,
 		validate,
+		async remoteLog(target: WslTarget, script: string) {
+			return (await windows("wsl.exe", [...wslArgs(target, ["sh", "-c", script])])).stdout
+				.toString("utf8")
+				.slice(0, 262144);
+		},
 		async users(distro: string) {
 			const found = (await distributions()).find((d) => d.name === distro);
 			if (found?.version !== 2) throw new Error("WSL 2 distribution required");

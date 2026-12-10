@@ -237,6 +237,12 @@ export async function createConnections(
 			if (!sameTarget(saved.identities[id]!.target!, target)) throw recordFailure(id, identityError(id, { target }));
 			return connection.alias;
 		},
+		async remoteLog(id: string) {
+			const target = await this.runtimeTarget(id);
+			const script = 'tail -n 200 "$HOME/.argon/logs/backend.log" 2>/dev/null | head -c 262144';
+			if (typeof target === "string") return ssh.remoteLog(target, id, script);
+			return wsl.remoteLog(target, script);
+		},
 		get activeId() {
 			return saved.activeId;
 		},

@@ -156,10 +156,17 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 			throw new CliError(2, "bad_arguments", `Unknown command: ${command}`);
 		let home = process.env.ARGON_HOME ?? join(homedir(), ".argon");
 		let timeout = 30;
+		let force = false;
 		let socket: string | undefined;
 		const seen = new Set<string>();
 		for (let i = 0; i < args.length; i += 2) {
 			const flag = args[i]!;
+			if (flag === "--force" && command === "stop" && !seen.has(flag)) {
+				force = true;
+				seen.add(flag);
+				i -= 1;
+				continue;
+			}
 			const value = args[i + 1];
 			if (!value || value.startsWith("--") || seen.has(flag))
 				throw new CliError(2, "bad_arguments", "Invalid arguments");
@@ -168,7 +175,7 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 			else if (flag === "--socket" && command === "bridge") socket = value;
 			else if (
 				flag === "--timeout" &&
-				command === "wait-stopped" &&
+				(command === "wait-stopped" || command === "stop") &&
 				Number.isFinite(Number(value)) &&
 				Number(value) >= 0
 			)
@@ -176,7 +183,13 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 			else throw new CliError(2, "bad_arguments", `Invalid argument: ${flag}`);
 		}
 		if (command === "version")
-			return print({ version: ARGON_VERSION, ...protocols, platform: process.platform, arch: process.arch });
+			return print({
+				version: ARGON_VERSION,
+				...protocols,
+				platform: process.platform,
+				arch: process.arch,
+				features: ["stop-force", "reinstall"],
+			});
 		if (process.platform !== "linux" && process.platform !== "darwin")
 			throw new CliError(4, "unsupported", "Remote services require Linux or macOS");
 		home = resolve(home);
@@ -218,11 +231,34 @@ export async function runCli(command: string, args: string[]): Promise<void> {
 				...(info ? { pid: info.pid, version: info.version, mode: info.mode, persistent: info.persistent } : {}),
 			});
 		}
-		if (!state.running) return print({ stopping: false });
+		if (!state.running) return print(force ? { stopped: true } : { stopping: false });
 		const service = state.service;
 		if (!service || !(await pidHasLockFile(service.pid, paths.lock)) || !(await isHeld(paths.lock)))
 			throw new CliError(3, "unreachable", "Cannot verify the service PID owns the held lock");
 		process.kill(service.pid, "SIGTERM");
+		if (force) {
+			const deadline = Date.now() + timeout * 1000;
+			while (Date.now() < deadline && (await held(paths))) await delay(100);
+			if (await held(paths)) {
+				if (service.mode === "systemd") {
+					await new Promise<void>((resolve, reject) => {
+						const child = spawn("systemctl", ["--user", "kill", "--signal=SIGKILL", unitName(paths.home)]);
+						child.once("error", reject);
+						child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error("systemd kill failed"))));
+					});
+				} else {
+					try {
+						process.kill(-service.pid, "SIGKILL");
+					} catch {
+						process.kill(service.pid, "SIGKILL");
+					}
+				}
+				const forcedDeadline = Date.now() + 10_000;
+				while (Date.now() < forcedDeadline && (await held(paths))) await delay(100);
+				if (await held(paths)) throw new CliError(6, "timeout", "Service stop not confirmed before timeout");
+			}
+			return print({ stopped: true });
+		}
 		print({ stopping: true });
 	} catch (error) {
 		const failure =

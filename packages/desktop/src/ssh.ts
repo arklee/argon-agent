@@ -577,8 +577,8 @@ export function createSsh(packaged: boolean, env: NodeJS.ProcessEnv, options: Ss
 				protocolMismatch({ version, min }, { version: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION })
 			)
 				throw new TargetError(
-					`Remote protocol ${min}–${version}; desktop ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`,
-					"unsupported",
+					`${version > PROTOCOL_VERSION ? "desktop" : "remote"}: Remote protocol ${min}–${version}; desktop ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`,
+					"incompatible",
 					true,
 				);
 			return {
@@ -590,6 +590,15 @@ export function createSsh(packaged: boolean, env: NodeJS.ProcessEnv, options: Ss
 					: {}),
 				...(typeof report.warning === "string" ? { warning: shortWarning(report.warning, report.token) } : {}),
 			};
+		},
+		async remoteLog(alias: string, connectionId: string, script: string) {
+			const prepared = options.askpass ? await prepare(alias) : undefined;
+			const result = await runInteractive(alias, prepared?.args ?? batchArgs, ["sh", "-c", script], {
+				connectionId,
+				alias,
+			});
+			if (result.code !== 0) throw classifySshFailure(result.code, result.stderr, undefined, result.outcome);
+			return result.stdout.slice(0, 262144);
 		},
 		bridge: (alias: string, prepared?: Awaited<ReturnType<typeof prepare>>) => ({
 			command: "ssh",

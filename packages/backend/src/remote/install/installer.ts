@@ -6,6 +6,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createGunzip } from "node:zlib";
+import { isHeld } from "../runtime/lock.ts";
 import { extractTar } from "./tar.ts";
 
 const exec = promisify(execFile);
@@ -24,6 +25,7 @@ export interface InstallOptions {
 	archive: string;
 	version: string;
 	sha256: string;
+	reinstall?: boolean;
 }
 async function existing(path: string) {
 	return lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -93,6 +95,7 @@ export async function install(options: InstallOptions) {
 	const boot = join(home, "staging", `${version}.boot`);
 	const pointer = join(home, `.current-${randomUUID()}`);
 	let temp: string | undefined;
+	let trash: string | undefined;
 	try {
 		for (const directory of [home, releases, join(home, "staging"), join(home, "run")]) {
 			const info = await lstat(directory);
@@ -109,8 +112,12 @@ export async function install(options: InstallOptions) {
 			throw new InstallError(7, "corrupt", "Archive checksum mismatch");
 		const previous = await releaseLink(home);
 		const info = await existing(target);
-		const reused = !!info;
-		if (info) {
+		const reused = !!info && !options.reinstall;
+		if (options.reinstall) {
+			if (await isHeld(join(home, "run/owner.lock")))
+				throw new InstallError(5, "locked", "Service must be stopped before reinstall");
+		}
+		if (info && !options.reinstall) {
 			if (
 				!info.isDirectory() ||
 				info.isSymbolicLink() ||
@@ -145,6 +152,10 @@ export async function install(options: InstallOptions) {
 			} catch (error) {
 				throw new InstallError(4, "unsupported", `Candidate check failed: ${String(error)}`);
 			}
+			if (options.reinstall && info) {
+				trash = join(releases, `.trash-${version}-${randomUUID()}`);
+				await rename(target, trash);
+			}
 			await rename(temp, target);
 			temp = undefined;
 			await writeFile(join(target, ".sha256"), `${sha256}\n`, { flag: "wx", mode: 0o644 });
@@ -178,9 +189,14 @@ export async function install(options: InstallOptions) {
 					await rm(join(releases, entry.name), { recursive: true });
 			}
 		}
+		if (trash) {
+			await rm(trash, { recursive: true, force: true });
+			trash = undefined;
+		}
 		return { ok: true, version, activated: true, reused };
 	} finally {
 		if (temp) await rm(temp, { recursive: true, force: true });
+		if (trash && !(await existing(target))) await rename(trash, target).catch(() => {});
 		await rm(pointer, { force: true });
 		await rm(archive, { force: true });
 		await rm(boot, { recursive: true, force: true });
@@ -194,7 +210,12 @@ async function main() {
 		for (let i = 0; i < args.length; i += 2) {
 			const key = args[i]!;
 			const value = args[i + 1];
-			if (!["--home", "--archive", "--version", "--sha256"].includes(key) || !value || values[key])
+			if (key === "--reinstall" && value === undefined) {
+				values[key] = "true";
+				i--;
+				continue;
+			}
+			if (!["--home", "--archive", "--version", "--sha256", "--reinstall"].includes(key) || !value || values[key])
 				throw new InstallError(2, "bad_arguments", "Invalid installer arguments");
 			values[key] = value;
 		}
@@ -206,6 +227,7 @@ async function main() {
 					archive: values["--archive"]!,
 					version: values["--version"]!,
 					sha256: values["--sha256"]!,
+					reinstall: values["--reinstall"] === "true",
 				}),
 			),
 		);

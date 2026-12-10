@@ -1,6 +1,15 @@
-import type { DesktopInstallState, DesktopRuntimeInfo, WslTarget } from "@argon/shared";
+import type {
+	DesktopFixConsent,
+	DesktopFixStep,
+	DesktopInstallState,
+	DesktopRemedy,
+	DesktopRemoteStatus,
+	DesktopRuntimeInfo,
+	WslTarget,
+} from "@argon/shared";
 import bootstrapScript from "../../../backend/src/remote/install/bootstrap.sh?raw";
 import probeScript from "../../../backend/src/remote/install/probe.sh?raw";
+import { remedyInstalls } from "./diagnose.ts";
 import { deriveRuntimeStatus, parseProbe, unsupported, updateAvailable } from "./model.ts";
 import type { createPackageSource } from "./package.ts";
 import type { createRuntimeTransport } from "./transport.ts";
@@ -13,6 +22,7 @@ export function createRuntimeManager(options: {
 	changed: () => void;
 	stopped?: (id: string) => Promise<void>;
 	reload: (id: string, restart: boolean) => void;
+	fixStatus?: (id: string, status: Partial<DesktopRemoteStatus>) => void;
 	suspend: (id: string, suspended: boolean) => void | Promise<void>;
 }) {
 	const infos = new Map<string, DesktopRuntimeInfo>();
@@ -76,8 +86,13 @@ export function createRuntimeManager(options: {
 		return next;
 	}
 
-	async function performInstall(id: string): Promise<void> {
+	async function performInstall(
+		id: string,
+		reinstall = false,
+		progress?: (step: DesktopFixStep) => Promise<void>,
+	): Promise<void> {
 		const alias = await options.authorize(id);
+		await progress?.("probing");
 		emit(id, "probing");
 		const probe = parseProbe(await options.transport.probe(alias, probeScript, id));
 		console.error("Remote service capabilities:", {
@@ -92,11 +107,13 @@ export function createRuntimeManager(options: {
 		const reason = unsupported(probe, artifact);
 		if (reason || !artifact) throw new Error(reason ?? "No runtime artifact");
 		const version = manifest.version;
+		await progress?.("downloading");
 		emit(id, "downloading", { done: 0, total: artifact.size });
 		const path = await options.source.artifact(artifact, (done) =>
 			emit(id, "downloading", { done, total: artifact.size }),
 		);
 		await options.authorize(id);
+		await progress?.("uploading");
 		emit(id, "uploading", { done: 0, total: artifact.size });
 		await options.transport.upload(
 			alias,
@@ -106,12 +123,14 @@ export function createRuntimeManager(options: {
 			(done) => emit(id, "uploading", { done, total: artifact.size }),
 			id,
 		);
+		await progress?.("installing");
 		emit(id, "installing");
 		await options.transport.bootstrap(
 			alias,
 			bootstrapScript,
 			[version, artifact.file, artifact.sha256, String(artifact.size)],
 			id,
+			reinstall,
 		);
 		info(id).installedVersion = version;
 	}
@@ -125,9 +144,69 @@ export function createRuntimeManager(options: {
 		emit(id, "done");
 		options.reload(id, true);
 	}
-
+	function cachedFor(id: string): boolean {
+		const version = info(id).available?.version;
+		if (!version || !manifest || !options.source) return false;
+		const arch = arches.get(id);
+		const artifacts = arch ? manifest.artifacts.filter((a) => a.arch === arch) : manifest.artifacts;
+		return artifacts.some((artifact) => options.source!.cached(version, artifact.file));
+	}
+	async function performFix(id: string, remedy: DesktopRemedy, consent: DesktopFixConsent): Promise<void> {
+		if (remedy === "update_app") throw new Error("Update the desktop app to continue");
+		const stops =
+			remedy === "update_restart" || remedy === "restart" || remedy === "force_restart" || remedy === "repair";
+		const force = remedy === "force_restart" || remedy === "repair";
+		const installs =
+			remedyInstalls(remedy, info(id)) && (remedy === "install" || remedy === "repair" || !!options.source);
+		if (installs && !options.source) throw new Error("No runtime package is available");
+		if (installs && !consent.download && !cachedFor(id)) throw new Error("Download consent is required");
+		if (stops && !consent.interrupt) throw new Error("Interrupt consent is required");
+		if (force && !consent.force) throw new Error("Force consent is required");
+		let currentStep: DesktopFixStep = "probing";
+		const step = async (value: DesktopFixStep) => {
+			currentStep = value;
+			options.fixStatus?.(id, { progress: { remedy, step: value }, failed: undefined });
+		};
+		let stopped = false;
+		try {
+			if (remedy === "retry") {
+				await options.suspend(id, false);
+				options.fixStatus?.(id, { progress: undefined, failed: undefined });
+				options.reload(id, true);
+				return;
+			}
+			await step("probing");
+			// Install before stopping: the running service keeps working meanwhile, and the new CLI does the stop.
+			if (installs && remedy !== "repair") await performInstall(id, false, step);
+			if (stops) {
+				await step(force ? "force_stopping" : "stopping");
+				const target = await options.authorize(id);
+				// Keep reconnects from starting the service again until the stop (and a reinstall) is done.
+				await options.suspend(id, true);
+				if (force) await options.transport.forceRestart(target, id);
+				else await options.transport.restart(target, id);
+				stopped = true;
+				if (remedy === "repair") await performInstall(id, true, step);
+				await options.suspend(id, false);
+			}
+			await step("starting");
+			await step("connecting");
+			options.fixStatus?.(id, { progress: undefined, failed: undefined });
+			emit(id, "done");
+			options.reload(id, true);
+		} catch (error) {
+			// The service is down but the reinstall failed: let `start` try the release that is still current.
+			if (stopped) await options.suspend(id, false);
+			const message = safeMessage(error);
+			options.fixStatus?.(id, { progress: undefined, failed: { step: currentStep, message } });
+			throw new Error(message);
+		}
+	}
 	return {
 		info,
+		cached: cachedFor,
+		fix: (id: string, remedy: DesktopRemedy, consent: DesktopFixConsent) =>
+			serialize(id, () => performFix(id, remedy, consent)),
 		refresh,
 		remoteVersion(id: string, version: string, installedVersion?: string) {
 			const entry = info(id);

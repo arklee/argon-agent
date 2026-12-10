@@ -195,6 +195,20 @@ describe.skipIf(process.platform === "win32")("runtime activation", () => {
 		await expect(install(await stage(version, "different"))).rejects.toMatchObject({ exitCode: 8 });
 		expect(await readlink(join(home, "current"))).toBe(`releases/${version}`);
 	});
+	it("reinstalls the same version over a damaged release and leaves no trash", async () => {
+		const { home, stage } = await fixture();
+		await install(await stage());
+		await rm(join(home, "releases", version, "bin/argon"));
+		expect(await install({ ...(await stage()), reinstall: true })).toEqual({
+			ok: true,
+			version,
+			activated: true,
+			reused: false,
+		});
+		expect(await readFile(join(home, "releases", version, "bin/argon"), "utf8")).toContain(version);
+		expect(await readdir(join(home, "releases"))).toEqual([version]);
+		expect(await readlink(join(home, "current"))).toBe(`releases/${version}`);
+	});
 	it("leaves current unchanged on candidate/checksum failures and removes partial extraction", async () => {
 		const { home, stage } = await fixture();
 		await install(await stage());

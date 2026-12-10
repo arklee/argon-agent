@@ -141,6 +141,17 @@ const bridge: ArgonDesktopBridge = {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:install", id);
 		},
+		fix: async (id, remedy, consent) => {
+			await ipcRenderer.invoke("argon:connections:fix", id, remedy, consent);
+		},
+		remoteLog: async (id) => ipcRenderer.invoke("argon:connections:remote-log", id),
+		onRemoteStatus: (listener) => {
+			if (typeof listener !== "function") throw new TypeError("Listener must be a function");
+			const handler = (_event: Electron.IpcRendererEvent, status: import("@argon/shared").DesktopRemoteStatus) =>
+				listener(status);
+			ipcRenderer.on("argon:connections:remote-status", handler);
+			return () => ipcRenderer.removeListener("argon:connections:remote-status", handler);
+		},
 		updateAndRestartRuntime: async (id) => {
 			if (typeof id !== "string") throw new TypeError("Connection id must be a string");
 			await ipcRenderer.invoke("argon:connections:update-and-restart", id);

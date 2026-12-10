@@ -206,9 +206,9 @@ it("checks targets on reconnect, confirms replacements, and keeps tokens out of 
 		JSON.stringify({ host: "second", report: { ...report, protocolVersion: 9, minProtocolVersion: 8 } }),
 	);
 	await expect(manager.resolveTarget(entry.id)).rejects.toMatchObject({
-		failure: "unsupported",
+		failure: "incompatible",
 		fatal: true,
-		message: `Remote protocol 8–9; desktop ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`,
+		message: `desktop: Remote protocol 8–9; desktop ${MIN_PROTOCOL_VERSION}–${PROTOCOL_VERSION}`,
 	});
 });
 

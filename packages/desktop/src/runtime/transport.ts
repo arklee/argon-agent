@@ -183,7 +183,14 @@ export function createRuntimeTransport(
 			if (results[1].status === "rejected") throw new Error("Runtime upload failed");
 			progress(size);
 		},
-		async bootstrap(alias: string | WslTarget, script: string, args: string[], connectionId?: string) {
+		async bootstrap(
+			alias: string | WslTarget,
+			script: string,
+			args: string[],
+			connectionId?: string,
+			reinstall = false,
+		) {
+			if (reinstall) args = [...args, "--reinstall"];
 			const result = await run(alias, ["sh", "-s", "--", ...args], Readable.from([script]), 10 * 60_000, connectionId);
 			if (result.code === 255) throw failure(alias, result.code, result.stderr, result.outcome);
 			if (result.code !== 0) throw new Error(installExitMessage(result.code));
@@ -227,6 +234,34 @@ export function createRuntimeTransport(
 					connectionId,
 				);
 			}
+		},
+		async forceRestart(alias: string | WslTarget, connectionId?: string) {
+			const result = await run(
+				alias,
+				[".argon/current/bin/argon", "stop", "--force", "--timeout", "30"],
+				undefined,
+				60_000,
+				connectionId,
+			);
+			if (result.code !== 0) throw failure(alias, result.code, result.stderr, result.outcome);
+			let report: Record<string, unknown>;
+			try {
+				report = JSON.parse(result.stdout);
+			} catch {
+				throw new Error("Stop not confirmed");
+			}
+			if (report.ok !== true || report.stopped !== true) throw new Error("Stop not confirmed");
+			if (typeof alias !== "string")
+				await checked(
+					alias,
+					[
+						"sh",
+						"-c",
+						'if [ -f "$HOME/.argon/run/wsl-keeper.lock" ]; then flock -w 10 "$HOME/.argon/run/wsl-keeper.lock" true; fi',
+					],
+					undefined,
+					connectionId,
+				);
 		},
 	};
 }

@@ -6,12 +6,12 @@
 
 远端（SSH / WSL）出问题时，界面上有四处各自判断状态、各自给按钮：
 
-| 界面                                        | 判断依据                                     | 按钮                         |
-| ------------------------------------------- | -------------------------------------------- | ---------------------------- |
-| 中间失败页 `ConnectionFailed`               | `link.failure`                               | 重试、安装、切回本机         |
-| 顶部断线横幅 `OfflineBanner`                | `link.failure` / `lastFailure` + `install`   | 立即重试、重新安装、切回本机 |
-| 顶部更新横幅 `RuntimeUpdateBanner`          | `runtime.status` + `install`                 | 更新并重启、重启             |
-| 左下角菜单 `EnvironmentSwitcher`            | `runtime.status`                             | 更新、重新安装、重启、停止   |
+| 界面                               | 判断依据                                   | 按钮                         |
+| ---------------------------------- | ------------------------------------------ | ---------------------------- |
+| 中间失败页 `ConnectionFailed`      | `link.failure`                             | 重试、安装、切回本机         |
+| 顶部断线横幅 `OfflineBanner`       | `link.failure` / `lastFailure` + `install` | 立即重试、重新安装、切回本机 |
+| 顶部更新横幅 `RuntimeUpdateBanner` | `runtime.status` + `install`               | 更新并重启、重启             |
+| 左下角菜单 `EnvironmentSwitcher`   | `runtime.status`                           | 更新、重新安装、重启、停止   |
 
 按钮是手段（安装 / 重装 / 重启 / 重试），用户得自己判断哪个手段对症，而且有几处并不对症。2026-12-10 实际遇到的情况：
 
@@ -32,17 +32,17 @@
 
 ## 状态与处理
 
-| 问题（`issue`）     | 依据                                                                     | 自动处理                                                                                       | 需要用户                       | 主操作（`remedy`）         |
-| ------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------- |
-| `ssh`               | 认证、指纹、网络等（沿用现有 `DesktopLinkFailure`）                      | 网络问题自动退避重试；认证 / 指纹走 `SshAuthDialog`                                           | 输入凭据、信任指纹             | `retry`                    |
-| `not_installed`     | `runtime_missing`                                                        | 本次是**用户主动连接**且本机已有运行包 → 直接安装并连接                                        | 需要下载时确认并选源；冷启动时 | `install`                  |
-| `incompatible`      | `start` 返回的协议范围与桌面不兼容（今天归在 `unsupported`）             | 本机已有包时先装好新版（不停服务）                                                             | 确认中断远端任务（及下载）     | `update_restart`           |
-| `incompatible`（桌面旧） | 远端协议比桌面新                                                    | —                                                                                              | 更新桌面应用                   | `update_app`               |
-| `stuck`             | `unreachable`、`start_timeout`、`stop_unconfirmed`                       | —                                                                                              | 确认强制结束                   | `force_restart`            |
-| `broken`            | `service_failed`、`start` 输出无效、包校验失败                           | —                                                                                              | 确认（会中断）                 | `repair`                   |
-| `unsupported`       | 探测不通过：OS、架构、glibc、缺命令                                      | —                                                                                              | 无法修复，只说明原因           | 无（只有“切回本机”）       |
-| `update_available`  | 已连上，桌面带的版本更新（不阻塞）                                       | —                                                                                              | 顶部横幅                       | `update_restart`           |
-| `restart_required`  | 已连上，新版已装、服务仍是旧版（不阻塞）                                 | —                                                                                              | 顶部横幅                       | `restart`                  |
+| 问题（`issue`）          | 依据                                                         | 自动处理                                                | 需要用户                       | 主操作（`remedy`）   |
+| ------------------------ | ------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------ | -------------------- |
+| `ssh`                    | 认证、指纹、网络等（沿用现有 `DesktopLinkFailure`）          | 网络问题自动退避重试；认证 / 指纹走 `SshAuthDialog`     | 输入凭据、信任指纹             | `retry`              |
+| `not_installed`          | `runtime_missing`                                            | 本次是**用户主动连接**且本机已有运行包 → 直接安装并连接 | 需要下载时确认并选源；冷启动时 | `install`            |
+| `incompatible`           | `start` 返回的协议范围与桌面不兼容（今天归在 `unsupported`） | 本机已有包时先装好新版（不停服务）                      | 确认中断远端任务（及下载）     | `update_restart`     |
+| `incompatible`（桌面旧） | 远端协议比桌面新                                             | —                                                       | 更新桌面应用                   | `update_app`         |
+| `stuck`                  | `unreachable`、`start_timeout`、`stop_unconfirmed`           | —                                                       | 确认强制结束                   | `force_restart`      |
+| `broken`                 | `service_failed`、`start` 输出无效、包校验失败               | —                                                       | 确认（会中断）                 | `repair`             |
+| `unsupported`            | 探测不通过：OS、架构、glibc、缺命令                          | —                                                       | 无法修复，只说明原因           | 无（只有“切回本机”） |
+| `update_available`       | 已连上，桌面带的版本更新（不阻塞）                           | —                                                       | 顶部横幅                       | `update_restart`     |
+| `restart_required`       | 已连上，新版已装、服务仍是旧版（不阻塞）                     | —                                                       | 顶部横幅                       | `restart`            |
 
 “已停止”（装了但没在跑）不是一种问题：`start` 本来就会拉起服务。
 
@@ -83,12 +83,31 @@ connecting   重载窗口，建立连接
 
 ```ts
 export type DesktopRemoteIssue =
-	| "ssh" | "not_installed" | "incompatible" | "stuck" | "broken" | "unsupported"
-	| "update_available" | "restart_required";
+	| "ssh"
+	| "not_installed"
+	| "incompatible"
+	| "stuck"
+	| "broken"
+	| "unsupported"
+	| "update_available"
+	| "restart_required";
 export type DesktopRemedy =
-	| "retry" | "install" | "update_restart" | "restart" | "force_restart" | "repair" | "update_app";
+	| "retry"
+	| "install"
+	| "update_restart"
+	| "restart"
+	| "force_restart"
+	| "repair"
+	| "update_app";
 export type DesktopFixStep =
-	| "probing" | "downloading" | "uploading" | "installing" | "stopping" | "force_stopping" | "starting" | "connecting";
+	| "probing"
+	| "downloading"
+	| "uploading"
+	| "installing"
+	| "stopping"
+	| "force_stopping"
+	| "starting"
+	| "connecting";
 
 export interface DesktopRemoteStatus {
 	connectionId: string;
@@ -115,7 +134,11 @@ export interface DesktopRemoteStatus {
 
 interface DesktopConnectionsBridge {
 	// 新增
-	fix?(id: string, remedy: DesktopRemedy, consent: { download?: boolean; interrupt?: boolean; force?: boolean }): Promise<void>;
+	fix?(
+		id: string,
+		remedy: DesktopRemedy,
+		consent: { download?: boolean; interrupt?: boolean; force?: boolean },
+	): Promise<void>;
 	onRemoteStatus?(listener: (status: DesktopRemoteStatus) => void): () => void;
 	/** 远端 logs/backend.log 末尾若干行（只读，经 ssh / wsl 执行 tail）。 */
 	remoteLog?(id: string): Promise<string>;
