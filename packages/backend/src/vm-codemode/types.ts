@@ -44,6 +44,7 @@ export interface VmRunOptions {
 	maxToolCalls?: number;
 	maxParallelCalls?: number;
 	enforceWriteBarrier?: boolean;
+	pauseTimersOnToolCalls?: boolean;
 	tools: readonly VmToolBinding[];
 	callTool: (name: string, args: unknown, signal: AbortSignal) => Promise<VmToolResult>;
 	signal?: AbortSignal;

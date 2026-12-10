@@ -383,18 +383,30 @@ export class VmEngine {
 		}
 	}
 
-	setTimersPaused(paused: boolean): void {
-		if (this.timersPaused === paused) return;
-		this.timersPaused = paused;
-		const active = this.active;
-		if (!active || active.settled) return;
-		if (paused) {
+	private shouldPauseTimers(active: ActiveRun): boolean {
+		return (
+			this.timersPaused ||
+			(Boolean(active.options.pauseTimersOnToolCalls) && (active.activeCalls > 0 || active.waitQueue.length > 0))
+		);
+	}
+
+	private syncActiveTimers(active: ActiveRun): void {
+		if (active.settled) return;
+		if (this.shouldPauseTimers(active)) {
 			active.timeoutTimer?.pause();
 			active.waiter?.timer?.pause();
 		} else {
 			active.timeoutTimer?.resume();
 			active.waiter?.timer?.resume();
 		}
+	}
+
+	setTimersPaused(paused: boolean): void {
+		if (this.timersPaused === paused) return;
+		this.timersPaused = paused;
+		const active = this.active;
+		if (!active || active.settled) return;
+		this.syncActiveTimers(active);
 	}
 
 	abortActive(reason = "Execution aborted"): void {
@@ -451,7 +463,7 @@ export class VmEngine {
 							durationMs: Date.now() - active.startedAt,
 						});
 					},
-					this.timersPaused,
+					this.shouldPauseTimers(active),
 				);
 			}
 
@@ -492,6 +504,9 @@ export class VmEngine {
 	private finishRun(active: ActiveRun, outcome: Exclude<VmRunOutcome, { status: "yielded" }>): void {
 		if (active.settled) return;
 		active.settled = true;
+		if (!active.abortController.signal.aborted) {
+			active.abortController.abort();
+		}
 		active.timeoutTimer?.clear();
 		active.waiter?.timer?.clear();
 		active.cleanupCallerSignal?.();
@@ -606,6 +621,7 @@ export class VmEngine {
 			if (active.settled || active.abortController.signal.aborted) return;
 			active.activeCalls += 1;
 			if (!readOnly && enforceBarrier) active.writeInFlight = true;
+			this.syncActiveTimers(active);
 
 			Promise.resolve()
 				.then(() => active.options.callTool(name, args, active.abortController.signal))
@@ -640,6 +656,7 @@ export class VmEngine {
 					active.activeCalls -= 1;
 					if (!readOnly && enforceBarrier) active.writeInFlight = false;
 					this.drainWaitQueue(active, enforceBarrier, maxParallel);
+					this.syncActiveTimers(active);
 				});
 		};
 
@@ -653,6 +670,7 @@ export class VmEngine {
 			start();
 		} else {
 			active.waitQueue.push({ readOnly, start });
+			this.syncActiveTimers(active);
 		}
 	}
 

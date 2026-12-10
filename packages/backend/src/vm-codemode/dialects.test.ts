@@ -2,7 +2,12 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { buildCodexBindings, buildCodexExecDescription, registerCodexVmDialect } from "./dialects/codex-vm.ts";
+import {
+	adaptiveWaitMs,
+	buildCodexBindings,
+	buildCodexExecDescription,
+	registerCodexVmDialect,
+} from "./dialects/codex-vm.ts";
 import { buildPtcDescription, registerPtcDialect } from "./dialects/ptc.ts";
 import { VmEngine } from "./engine.ts";
 import type { VmStateMode } from "./types.ts";
@@ -124,5 +129,86 @@ describe("dialects SDK & loadout descriptions", () => {
 
 	it("omits the Codex guidelines section when no tools have guidelines", () => {
 		expect(buildCodexExecDescription(loadout)).not.toContain("Tool guidelines:");
+	});
+
+	it("computes adaptiveWaitMs with exponential backoff and cap", () => {
+		expect(adaptiveWaitMs(100, 0)).toBe(5_000);
+		expect(adaptiveWaitMs(100, 1)).toBe(10_000);
+		expect(adaptiveWaitMs(10_000, 0)).toBe(20_000);
+		expect(adaptiveWaitMs(10_000, 1)).toBe(40_000);
+		expect(adaptiveWaitMs(1_000_000, 3)).toBe(1_800_000);
+		expect(adaptiveWaitMs(2_000_000, 0)).toBe(2_000_000);
+	});
+
+	it("declares sequential executionMode on exec, wait, and run_code, and pauses timers for codex_vm exec", async () => {
+		const registerTool = vi.fn();
+		const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+		const engine = new VmEngine();
+		const run = vi.spyOn(engine, "run").mockResolvedValue({
+			status: "completed",
+			output: [],
+			outputTruncated: false,
+			bindings: [],
+			durationMs: 0,
+		});
+		registerCodexVmDialect(pi, engine);
+		registerPtcDialect(pi, engine);
+
+		const registered = registerTool.mock.calls.map((c) => c[0]);
+		const execTool = registered.find((t) => t.name === "exec");
+		const waitTool = registered.find((t) => t.name === "wait");
+		const runCodeTool = registered.find((t) => t.name === "run_code");
+		expect(execTool?.executionMode).toBe("sequential");
+		expect(waitTool?.executionMode).toBe("sequential");
+		expect(runCodeTool?.executionMode).toBe("sequential");
+
+		await execTool.execute("c1", { code: "return 1;" }, undefined, undefined, { tools: [] });
+		expect(run).toHaveBeenCalledWith(expect.objectContaining({ pauseTimersOnToolCalls: true }));
+		await engine.dispose();
+	});
+
+	it("applies exponential backoff on repeated yielded wait calls and resets on completion/terminate", async () => {
+		const registerTool = vi.fn();
+		const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+		const engine = new VmEngine();
+		const waitSpy = vi.spyOn(engine, "wait");
+		registerCodexVmDialect(pi, engine);
+
+		const waitTool = registerTool.mock.calls.map((c) => c[0]).find((t) => t.name === "wait");
+		waitSpy
+			.mockResolvedValueOnce({ status: "yielded", cellId: "cell_1", output: [], outputTruncated: false, durationMs: 1 })
+			.mockResolvedValueOnce({ status: "yielded", cellId: "cell_1", output: [], outputTruncated: false, durationMs: 2 })
+			.mockResolvedValueOnce({
+				status: "completed",
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				durationMs: 3,
+			})
+			.mockResolvedValueOnce({ status: "yielded", cellId: "cell_1", output: [], outputTruncated: false, durationMs: 1 })
+			.mockResolvedValueOnce({
+				status: "failed",
+				kind: "abort",
+				error: "terminated",
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				stateReset: true,
+				durationMs: 1,
+			});
+
+		await waitTool.execute("w1", { cell_id: "cell_1", yield_time_ms: 100 });
+		await waitTool.execute("w2", { cell_id: "cell_1", yield_time_ms: 100 });
+		await waitTool.execute("w3", { cell_id: "cell_1", yield_time_ms: 100 });
+		// After completion, attempt counter resets back to 0
+		await waitTool.execute("w4", { cell_id: "cell_1" });
+		await waitTool.execute("w5", { cell_id: "cell_1", terminate: true });
+
+		expect(waitSpy.mock.calls[0]?.[1]?.yieldTimeMs).toBe(5_000);
+		expect(waitSpy.mock.calls[1]?.[1]?.yieldTimeMs).toBe(10_000);
+		expect(waitSpy.mock.calls[2]?.[1]?.yieldTimeMs).toBe(20_000);
+		expect(waitSpy.mock.calls[3]?.[1]?.yieldTimeMs).toBeUndefined();
+		expect(waitSpy.mock.calls[4]?.[1]?.terminate).toBe(true);
+		await engine.dispose();
 	});
 });

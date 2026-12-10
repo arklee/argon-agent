@@ -292,6 +292,12 @@ const context = createContext(Object.create(null), {
 const factory = runInContext(GUEST_PRELUDE, context, { filename: "vm-codemode-prelude.js" });
 
 let activeRunId = undefined;
+let activeStateMode = "stateless";
+
+const formatWorkerError = (err) =>
+  err && typeof err === "object" && typeof err.message === "string"
+    ? (err.name && err.name !== "Error" ? err.name + ": " + err.message : err.message)
+    : String(err);
 
 function send(msg) {
   parentPort?.postMessage(msg);
@@ -335,6 +341,7 @@ parentPort?.on("message", async (msg) => {
   switch (msg.kind) {
     case "run": {
       activeRunId = msg.runId;
+      activeStateMode = msg.stateMode;
       try {
         control.configure(msg.toolsJson, msg.errorClass);
         const fn = runInContext(msg.code, context, { filename: "vm-codemode-cell.js" });
@@ -362,10 +369,7 @@ parentPort?.on("message", async (msg) => {
           if (isExit) {
             send({ runId: msg.runId, kind: "done", valueJson: undefined, bindings });
           } else {
-            const message = err && typeof err === "object" && typeof err.message === "string"
-              ? (err.name && err.name !== "Error" ? err.name + ": " + err.message : err.message)
-              : String(err);
-            send({ runId: msg.runId, kind: "error", error: message, bindings });
+            send({ runId: msg.runId, kind: "error", error: formatWorkerError(err), bindings });
           }
         }
       }
@@ -385,5 +389,22 @@ parentPort?.on("message", async (msg) => {
       break;
     }
   }
+});
+
+process.on("unhandledRejection", (reason) => {
+  if (activeRunId === undefined) return;
+  send({
+    runId: activeRunId,
+    kind: "output",
+    item: { type: "console", text: "[unhandledRejection] " + formatWorkerError(reason) },
+  });
+});
+
+process.on("uncaughtException", (err) => {
+  if (activeRunId === undefined) return;
+  const runId = activeRunId;
+  activeRunId = undefined;
+  const bindings = activeStateMode === "scoped-repl" ? control.inventory() : [];
+  send({ runId, kind: "error", error: formatWorkerError(err), bindings });
 });
 `;

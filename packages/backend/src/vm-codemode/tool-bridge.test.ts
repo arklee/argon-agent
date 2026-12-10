@@ -31,4 +31,20 @@ describe("formatOutcomeToAgentToolResult", () => {
 		);
 		expect(result.content).toEqual([{ type: "text", text: "Script completed (1ms)\nempty" }]);
 	});
+
+	it("includes anti-polling guidance on yielded outcomes", () => {
+		const result = formatOutcomeToAgentToolResult({
+			status: "yielded",
+			cellId: "cell_1_abc",
+			output: [],
+			outputTruncated: false,
+			durationMs: 42,
+		});
+		expect(result.content).toEqual([
+			{
+				type: "text",
+				text: "Script running (42ms). cell_id: cell_1_abc. Call wait once near expected completion. Do not loop short waits or run a shell sleep.",
+			},
+		]);
+	});
 });

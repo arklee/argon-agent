@@ -55,6 +55,7 @@ export function registerPtcDialect(
 		promptSnippet: "Run a TypeScript program in the session VM; other tools are called from inside it as SDK bindings",
 		exposure: "model-only",
 		defaultActive: false,
+		executionMode: "sequential",
 		reachesTools: () => "all",
 		parameters: Type.Object({
 			code: Type.String({ description: "Erasable TypeScript program body (no top-level return)." }),

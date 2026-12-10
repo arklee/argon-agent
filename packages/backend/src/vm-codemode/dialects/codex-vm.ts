@@ -92,11 +92,23 @@ export function buildCodexExecDescription(loadout: ToolLoadout, stateMode: VmSta
 	return `${codexInstructions(stateMode)}\n\n${summary}`;
 }
 
+const MIN_ADAPTIVE_WAIT_MS = 5_000;
+const MAX_ADAPTIVE_WAIT_MS = 1_800_000;
+
+export function adaptiveWaitMs(requestedMs: number, previousIncompleteWaits: number): number {
+	const multiplier = 2 ** previousIncompleteWaits;
+	const grown = requestedMs * multiplier * 2;
+	const adaptive = Math.min(MAX_ADAPTIVE_WAIT_MS, Math.max(MIN_ADAPTIVE_WAIT_MS * multiplier, grown));
+	return Math.max(requestedMs, adaptive);
+}
+
 export function registerCodexVmDialect(
 	pi: ExtensionAPI,
 	engine: VmEngine,
 	getStateMode: () => VmStateMode = () => "scoped-repl",
 ): void {
+	const waitAttempts = new Map<string, number>();
+
 	pi.registerTool({
 		name: "exec",
 		label: "exec",
@@ -104,6 +116,7 @@ export function registerCodexVmDialect(
 		promptSnippet: "Run JavaScript/TypeScript in the session VM; other tools are called from inside it",
 		exposure: "model-only",
 		defaultActive: false,
+		executionMode: "sequential",
 		reachesTools: () => "all",
 		parameters: Type.Object({
 			code: Type.String({ description: "JavaScript or erasable TypeScript code to execute in the session VM." }),
@@ -144,6 +157,7 @@ export function registerCodexVmDialect(
 				timeoutMs: 120_000,
 				yieldTimeMs: params.yield_time_ms,
 				maxOutputChars,
+				pauseTimersOnToolCalls: true,
 				tools: bindings,
 				signal,
 				async callTool(name, args, callSignal) {
@@ -203,6 +217,7 @@ export function registerCodexVmDialect(
 		description: "Wait for a yielded `exec` cell_id to produce more output or complete, or terminate it.",
 		exposure: "model-only",
 		defaultActive: false,
+		executionMode: "sequential",
 		parameters: Type.Object({
 			cell_id: Type.String({ description: "The cell_id returned by a yielded exec call." }),
 			yield_time_ms: Type.Optional(
@@ -211,12 +226,33 @@ export function registerCodexVmDialect(
 			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
 		}),
 		async execute(_toolCallId, params, signal) {
-			const outcome = await engine.wait(params.cell_id, {
-				yieldTimeMs: params.yield_time_ms,
-				terminate: params.terminate,
-				signal,
-			});
-			return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
+			if (params.terminate) {
+				waitAttempts.delete(params.cell_id);
+				const outcome = await engine.wait(params.cell_id, {
+					terminate: true,
+					signal,
+				});
+				return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
+			}
+
+			const attempt = waitAttempts.get(params.cell_id) ?? 0;
+			const yieldTimeMs =
+				params.yield_time_ms !== undefined ? adaptiveWaitMs(Math.max(0, params.yield_time_ms), attempt) : undefined;
+			try {
+				const outcome = await engine.wait(params.cell_id, {
+					yieldTimeMs,
+					signal,
+				});
+				if (outcome.status === "yielded") {
+					waitAttempts.set(params.cell_id, attempt + 1);
+				} else {
+					waitAttempts.delete(params.cell_id);
+				}
+				return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
+			} catch (error) {
+				waitAttempts.delete(params.cell_id);
+				throw error;
+			}
 		},
 	});
 }

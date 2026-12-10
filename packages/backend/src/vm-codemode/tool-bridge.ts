@@ -73,7 +73,7 @@ export function formatOutcomeToAgentToolResult(
 		outcome.status === "completed"
 			? `Script completed (${outcome.durationMs}ms)`
 			: outcome.status === "yielded"
-				? `Script running (${outcome.durationMs}ms). cell_id: ${outcome.cellId}`
+				? `Script running (${outcome.durationMs}ms). cell_id: ${outcome.cellId}. Call wait once near expected completion. Do not loop short waits or run a shell sleep.`
 				: `Script failed (${outcome.durationMs}ms)`;
 	const content: Array<TextContent | ImageContent> = [{ type: "text", text: header }];
 	const textLines: string[] = [];

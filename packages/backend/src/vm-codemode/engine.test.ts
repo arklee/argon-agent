@@ -484,4 +484,128 @@ describe("scoped binding and reset regressions", () => {
 			await engine.dispose();
 		}
 	});
+
+	it("pauses yield and timeout timers during nested tool calls when pauseTimersOnToolCalls is set", async () => {
+		const engine = new VmEngine();
+		try {
+			const res = await engine.run({
+				...options,
+				code: `
+					const out = await tools.slow({});
+					text(out);
+				`,
+				timeoutMs: 90,
+				yieldTimeMs: 30,
+				pauseTimersOnToolCalls: true,
+				tools: [{ name: "slow", exposed: "slow", readOnly: true }],
+				callTool: async () => {
+					// Exceeds both yieldTimeMs (30ms) and timeoutMs (90ms) while nested call is in flight.
+					await new Promise((r) => setTimeout(r, 140));
+					return { value: "finished" };
+				},
+			});
+			expect(res.status).toBe("completed");
+			if (res.status === "completed") {
+				expect(res.output).toEqual([{ type: "text", text: "finished" }]);
+			}
+
+			// Pure-JS infinite loop still hits timeoutMs when no tool call is in flight.
+			const loopRes = await engine.run({
+				...options,
+				code: "while (true) {}",
+				timeoutMs: 80,
+				pauseTimersOnToolCalls: true,
+			});
+			expect(loopRes.status).toBe("failed");
+			if (loopRes.status === "failed") {
+				expect(loopRes.kind).toBe("timeout");
+			}
+		} finally {
+			await engine.dispose();
+		}
+	});
+
+	it.each(["exit()", "throw new Error('boom')"])(
+		"aborts orphaned in-flight nested tool calls when cell finishes via %s",
+		async (ending) => {
+			const engine = new VmEngine();
+			try {
+				let aborted = false;
+				let notifyStarted!: () => void;
+				const started = new Promise<void>((resolve) => {
+					notifyStarted = resolve;
+				});
+				const res = await engine.run({
+					...options,
+					code: `
+						void tools.orphan({});
+						await tools.ready({});
+						${ending};
+					`,
+					tools: [
+						{ name: "orphan", exposed: "orphan", readOnly: true },
+						{ name: "ready", exposed: "ready", readOnly: true },
+					],
+					callTool: (name: string, _args: unknown, signal: AbortSignal) => {
+						if (name === "ready") return Promise.resolve({ value: "ok" });
+						return new Promise((_resolve, reject) => {
+							signal.addEventListener(
+								"abort",
+								() => {
+									aborted = true;
+									reject(new Error("aborted"));
+								},
+								{ once: true },
+							);
+							notifyStarted();
+						});
+					},
+				});
+				await started;
+				expect(res.status).toBe(ending === "exit()" ? "completed" : "failed");
+				expect(aborted).toBe(true);
+			} finally {
+				await engine.dispose();
+			}
+		},
+	);
+
+	it("keeps worker and REPL bindings alive on unawaited rejected tool calls", async () => {
+		const engine = new VmEngine();
+		try {
+			const r1 = await engine.run({
+				...options,
+				code: `
+					const kept = 99;
+					tools.fail({});
+					const ok = await tools.ok({});
+					text(ok);
+				`,
+				tools: [
+					{ name: "fail", exposed: "fail", readOnly: true },
+					{ name: "ok", exposed: "ok", readOnly: true },
+				],
+				callTool: async (name) => {
+					if (name === "fail") throw new Error("async fail");
+					await new Promise((r) => setTimeout(r, 20));
+					return { value: "good" };
+				},
+			});
+			expect(r1.status).toBe("completed");
+			if (r1.status === "completed") {
+				expect(r1.output).toContainEqual({ type: "text", text: "good" });
+			}
+
+			const r2 = await engine.run({
+				...options,
+				code: "text(kept);",
+			});
+			expect(r2.status).toBe("completed");
+			if (r2.status === "completed") {
+				expect(r2.output).toEqual([{ type: "text", text: "99" }]);
+			}
+		} finally {
+			await engine.dispose();
+		}
+	});
 });
