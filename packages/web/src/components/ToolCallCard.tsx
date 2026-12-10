@@ -1,12 +1,13 @@
 import type { ToolCallState, ToolDisplay } from "@argon/shared";
 import { ChevronRight } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat } from "@/components/DiffView";
 import { OpenFileButton } from "@/components/FileLink";
 import { CallIcon, type CallState, useToolVerb } from "@/components/ToolSummary";
-import { basename, dirname, formatDuration } from "@/lib/format";
+import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
+import { basename, formatDuration } from "@/lib/format";
+import { useItemOpen } from "@/lib/transcript/disclosure";
 import type { CallRef } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { rendererFor, type ToolView } from "@/tools";
@@ -33,12 +34,8 @@ function buildView({ call, tool }: ToolCallProps): ToolView {
 	};
 }
 
-/**
- * Whether a call must stay in view as its own card: tools with an inline view (images, search sources,
- * subagents). Shell's inline view is only a live tail while it runs, so it stays a row.
- */
+/** Whether a call must stay in view as its own card: tools with an inline view (images, search sources, subagents). */
 export function isPinnedCall(call: CallRef): boolean {
-	if (call.display.kind === "shell") return false;
 	const view = { name: call.name, source: call.source, display: call.display } as ToolView;
 	return Boolean(rendererFor(view).Inline);
 }
@@ -73,170 +70,78 @@ function readRangeLabel(offset: number | undefined, limit: number | undefined): 
 	return limit !== undefined ? `L${start}–${start + limit - 1}` : `L${start}+`;
 }
 
-function HeaderTarget({
-	view,
-	active,
-	card,
-	summary,
-}: {
-	view: ToolView;
-	active: boolean;
-	card: boolean;
-	summary: string;
-}) {
-	const { t } = useTranslation();
-	const verb = useToolVerb();
-	const { display, name } = view;
-	const actionLabel = verb(display, name, active);
-
+/**
+ * The one thing a row names (docs/transcript-redesign.md): a file name, a command's first line, a search
+ * pattern. `full` holds what the row leaves out (directory, line range), for the hover title. Code-like
+ * targets (commands, patterns) are monospaced; file names read as words.
+ */
+export function rowTarget(
+	display: ToolDisplay,
+	summary: string,
+	t: (key: string, options?: Record<string, unknown>) => string,
+): { text: string; mono: boolean; full?: string } {
 	switch (display.kind) {
 		case "shell": {
-			const cmdLine = (display.command.split(/\r\n?|\n/, 1)[0] ?? "").trim();
-			if (!cmdLine) {
-				return <span className="min-w-0 flex-1 truncate text-muted-foreground">{actionLabel}…</span>;
-			}
-			return (
-				<>
-					<span className="shrink-0 select-none font-mono fs-code text-muted-foreground">$</span>
-					<span className="min-w-0 flex-1 truncate font-mono fs-code text-foreground/90">{cmdLine}</span>
-				</>
-			);
+			const line = (display.command.split(/\r\n?|\n/, 1)[0] ?? "").trim();
+			return { text: line, mono: true, full: display.command };
 		}
 		case "file_read": {
+			if (!display.path) return { text: "", mono: false };
 			const range = readRangeLabel(display.offset, display.limit);
-			const dir = display.path ? dirname(display.path) : "";
-			return (
-				<>
-					<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
-					{display.path ? (
-						<>
-							<span className="shrink-0 font-mono fs-code font-medium text-foreground/90">
-								{basename(display.path)}
-							</span>
-							{range && (
-								<span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[0.82em] leading-none text-muted-foreground">
-									{range}
-								</span>
-							)}
-							{dir && dir !== "." ? (
-								<span className="min-w-0 flex-1 truncate font-mono text-[0.9em] text-muted-foreground/70">{dir}</span>
-							) : (
-								<span className="flex-1" />
-							)}
-						</>
-					) : (
-						<span className="flex-1" />
-					)}
-				</>
-			);
+			return { text: basename(display.path), mono: false, full: range ? `${display.path} ${range}` : display.path };
 		}
-		case "search": {
-			if (display.mode === "list") {
-				return (
-					<>
-						<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
-						<span className="min-w-0 flex-1 truncate font-mono fs-code text-foreground/85">{display.path || "."}</span>
-					</>
-				);
-			}
-			return (
-				<>
-					<span className="shrink-0 text-muted-foreground">{actionLabel}</span>
-					{display.pattern && (
-						<code className="max-w-[55%] shrink truncate rounded bg-muted/80 px-1.5 py-0.5 font-mono fs-code leading-none text-foreground/90">
-							{display.pattern}
-						</code>
-					)}
-					{display.path ? (
-						<span className="min-w-0 flex-1 truncate font-mono text-[0.9em] text-muted-foreground/75">
-							{display.path}
-						</span>
-					) : (
-						<span className="flex-1" />
-					)}
-				</>
-			);
-		}
+		case "search":
+			if (display.mode === "list") return { text: display.path || ".", mono: false, full: display.path };
+			return {
+				text: display.pattern ?? display.path ?? "",
+				mono: Boolean(display.pattern),
+				full: [display.pattern, display.path].filter(Boolean).join("  ·  "),
+			};
 		case "file_change": {
-			if (display.files.length === 1) {
-				const file = display.files[0]!;
-				const dir = dirname(file.path);
-				return (
-					<>
-						<span className="shrink-0 font-medium">{actionLabel}</span>
-						<span className="shrink-0 font-mono fs-code font-medium text-foreground">{basename(file.path)}</span>
-						{file.movePath && (
-							<span className="shrink-0 font-mono fs-code text-muted-foreground">→ {basename(file.movePath)}</span>
-						)}
-						{dir && dir !== "." ? (
-							<span className="min-w-0 flex-1 truncate font-mono text-[0.9em] text-muted-foreground/75">{dir}</span>
-						) : (
-							<span className="flex-1" />
-						)}
-					</>
-				);
-			}
-			if (display.files.length > 1) {
-				const shown = display.files
-					.slice(0, 3)
-					.map((f) => basename(f.path))
-					.join(", ");
-				const more = display.files.length > 3 ? ` +${display.files.length - 3}` : "";
-				return (
-					<>
-						<span className="shrink-0 font-medium">{actionLabel}</span>
-						<span className="shrink-0 text-[0.92em] text-muted-foreground">
-							{t("tools.filesCount", { count: display.files.length })}
-						</span>
-						<span className="min-w-0 flex-1 truncate font-mono fs-code text-foreground/85">
-							{shown}
-							{more}
-						</span>
-					</>
-				);
-			}
-			return (
-				<>
-					<span className="shrink-0 font-medium">{actionLabel}</span>
-					<span className="flex-1" />
-				</>
-			);
+			const [file, ...rest] = display.files;
+			if (!file) return { text: "", mono: false };
+			if (rest.length)
+				return {
+					text: t("tools.filesCount", { count: display.files.length }),
+					mono: false,
+					full: display.files.map((f) => f.path).join("\n"),
+				};
+			const name = file.movePath ? `${basename(file.path)} → ${basename(file.movePath)}` : basename(file.path);
+			return { text: name, mono: false, full: file.movePath ? `${file.path} → ${file.movePath}` : file.path };
 		}
-		default: {
-			const proseSummary =
-				display.kind === "subagent" ||
-				name === "web_run" ||
-				name === "web_search" ||
-				name === "url_context" ||
-				name === "codex_imagegen";
-			return (
-				<>
-					<span className={cn("shrink-0", card ? "font-medium" : "text-muted-foreground")}>{actionLabel}</span>
-					<span className={cn("min-w-0 flex-1 truncate text-muted-foreground", !proseSummary && "font-mono fs-code")}>
-						{summary}
-					</span>
-				</>
-			);
-		}
+		default:
+			return { text: summary, mono: false, full: summary };
 	}
+}
+
+/** "Read · Transcript.tsx": the verb in grey, the target in the foreground color, one line. */
+function HeaderTarget({ view, active, summary }: { view: ToolView; active: boolean; summary: string }) {
+	const { t } = useTranslation();
+	const verb = useToolVerb();
+	const target = rowTarget(view.display, summary, t);
+	return (
+		<>
+			<span className="shrink-0">{verb(view.display, view.name, active)}</span>
+			<span
+				title={target.full}
+				className={cn("min-w-0 flex-1 truncate text-foreground/85", target.mono && "font-mono fs-code")}
+			>
+				{target.text}
+			</span>
+		</>
+	);
 }
 
 export function ToolCallCard(props: ToolCallProps) {
 	const { t } = useTranslation();
 	const { tool, awaitingApproval, pinned: card = false } = props;
-	const [openState, setOpen] = useState<boolean>();
+	// Every call starts as one line; only the user opens it, so nothing grows by itself when a result
+	// arrives (docs/transcript-redesign.md). Kept outside the component: the virtual list remounts rows.
+	const [open, setOpen] = useItemOpen(`call:${props.call.toolCallId}`);
 	const status = tool?.status ?? "pending";
 	const diffs = tool?.diffs?.length ? tool.diffs : undefined;
 	const view = buildView(props);
 	const renderer = rendererFor(view);
-	// Only small diffs start expanded, like a code review; everything else stays one line until asked.
-	const diffLines = diffs?.reduce((sum, file) => sum + file.diff.split("\n").length, 0);
-	const defaultExpanded =
-		(view.display.kind === "file_change" || card) &&
-		diffLines !== undefined &&
-		diffLines <= SMALL_DIFF_LINES &&
-		status !== "blocked";
-	const open = openState ?? defaultExpanded;
 	const summary = renderer.summary?.(view) ?? view.display.summary ?? "";
 	const hasDetails = hasExpandableBody(view);
 	const state = callState(tool, awaitingApproval);
@@ -250,28 +155,18 @@ export function ToolCallCard(props: ToolCallProps) {
 			aria-expanded={hasDetails ? open : undefined}
 			onClick={() => hasDetails && setOpen(!open)}
 			className={cn(
-				"group/tool flex w-full min-w-0 items-center gap-2 text-left leading-normal transition-colors",
+				"group/tool",
 				card
-					? cn("px-3 py-1.5", hasDetails && "hover:bg-muted/45")
-					: cn(
-							"argon-process -mx-1.5 rounded-md px-1.5 py-0.5 text-[0.9em] text-muted-foreground",
-							hasDetails && "hover:bg-muted/45 hover:text-foreground",
-						),
+					? cn("flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left", hasDetails && "hover:bg-muted/45")
+					: cn(PROCESS_ROW, hasDetails && PROCESS_ROW_HOVER),
 			)}
 		>
 			<CallIcon state={state} display={view.display} name={view.name} />
-			<HeaderTarget view={view} active={active} card={card} summary={summary} />
+			<HeaderTarget view={view} active={active} summary={summary} />
 			{diffs && <DiffStat diffs={diffs} />}
-			{view.display.kind === "shell" && status === "error" && (
-				<span className="shrink-0 text-xs font-medium text-destructive">{t("tools.commandFailed")}</span>
-			)}
+			{status === "error" && <span className="shrink-0 text-destructive">{t("tools.commandFailed")}</span>}
 			{awaitingApproval && (
-				<span className="shrink-0 text-[0.9em] text-amber-600 dark:text-amber-400">{t("tools.waitingApproval")}</span>
-			)}
-			{tool?.durationMs !== undefined && status !== "running" && (
-				<span className="shrink-0 text-[0.88em] tabular-nums text-muted-foreground/70">
-					{formatDuration(tool.durationMs)}
-				</span>
+				<span className="shrink-0 text-amber-600 dark:text-amber-400">{t("tools.waitingApproval")}</span>
 			)}
 			{hasDetails && (
 				<ChevronRight
@@ -299,30 +194,21 @@ export function ToolCallCard(props: ToolCallProps) {
 	);
 	const body = (
 		<Collapse open={open && hasDetails}>
-			<div
-				className={cn(
-					"space-y-2",
-					card
-						? "border-t border-border/60 bg-muted/20 px-3 py-2"
-						: "mt-1 mb-1.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2",
-				)}
-			>
+			<div className={card ? "space-y-2 border-t border-border/60 bg-muted/20 px-3 py-2" : PROCESS_DETAIL}>
 				<renderer.Body view={view} />
+				{tool?.durationMs !== undefined && status !== "running" && (
+					<div className="text-[0.85em] tabular-nums text-muted-foreground/70">
+						{t("tools.took", { duration: formatDuration(tool.durationMs) })}
+					</div>
+				)}
 			</div>
 		</Collapse>
 	);
 
-	const errorLine = !open && !card && status === "error" ? lastLine(tool?.output) : undefined;
 	if (!card)
 		return (
 			<div>
 				{header}
-				{renderer.Inline && (
-					<div className="mt-1 overflow-hidden rounded-lg border border-border/60 empty:hidden [&>pre]:border-t-0">
-						<renderer.Inline view={view} open={open} />
-					</div>
-				)}
-				{errorLine && <div className="truncate pl-5.5 font-mono text-[0.82em] text-destructive/90">{errorLine}</div>}
 				{body}
 			</div>
 		);
@@ -339,19 +225,6 @@ export function ToolCallCard(props: ToolCallProps) {
 			{body}
 		</div>
 	);
-}
-
-const SMALL_DIFF_LINES = 16;
-
-/** The last non-empty line of a failed call's output: usually the error itself. */
-function lastLine(output: string | undefined): string | undefined {
-	if (!output) return undefined;
-	// Skip the shell's trailing "exited with code N": the line before it says what went wrong.
-	const lines = output
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter((line) => line && !/exited with code \d+/i.test(line));
-	return lines.at(-1);
 }
 
 /** The one file a read or single-file change is about. */

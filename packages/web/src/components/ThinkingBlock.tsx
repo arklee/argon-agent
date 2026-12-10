@@ -1,9 +1,11 @@
 import { Brain, ChevronRight } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { Markdown } from "@/components/Markdown";
+import { PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
+import { useSteady } from "@/lib/steady";
 import { thoughtTitle } from "@/lib/transcript/build";
+import { useItemOpen } from "@/lib/transcript/disclosure";
 import { cn } from "@/lib/utils";
 
 function firstLine(text: string): string | undefined {
@@ -15,19 +17,20 @@ function firstLine(text: string): string | undefined {
 	return line ? (line.length > 80 ? `${line.slice(0, 80)}…` : line) : undefined;
 }
 
-/** A thought as one line ("Thought · heading") that opens into its text. */
-export function ThinkingBlock({ text, streaming }: { text: string; streaming: boolean }) {
+/** A thought as one line ("Thought · heading") that opens into its text. `id`: its step key, for the open state. */
+export function ThinkingBlock({ id, text, streaming }: { id: string; text: string; streaming: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useItemOpen(`thought:${id}`);
 	// The latest bold heading the model wrote, or its first line: one glance at what it was thinking about.
-	const heading = thoughtTitle(text) ?? (streaming ? undefined : firstLine(text));
+	// Held steady while streaming: a new heading every few words would flicker.
+	const heading = useSteady(thoughtTitle(text) ?? (streaming ? undefined : firstLine(text)), { immediate: !streaming });
 	return (
-		<div className="my-0.5">
+		<div>
 			<button
 				type="button"
-				onClick={() => setOpen((o) => !o)}
+				onClick={() => setOpen(!open)}
 				aria-expanded={open}
-				className="argon-process -mx-1.5 group/think inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[0.88em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground"
+				className={cn("group/think", PROCESS_ROW, PROCESS_ROW_HOVER)}
 			>
 				<Brain className="size-3.5 shrink-0" />
 				<span className={cn("shrink-0", streaming && "argon-shimmer")}>
@@ -37,7 +40,7 @@ export function ThinkingBlock({ text, streaming }: { text: string; streaming: bo
 				<ChevronRight
 					className={cn(
 						"size-3.5 shrink-0 transition-transform",
-						open ? "rotate-90" : "opacity-60 group-hover/think:opacity-100",
+						open ? "rotate-90" : "opacity-0 group-hover/think:opacity-100",
 					)}
 				/>
 			</button>

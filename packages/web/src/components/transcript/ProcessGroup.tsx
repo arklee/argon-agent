@@ -1,41 +1,25 @@
 /**
  * One process group (decisions D45): thoughts and calls between two replies. A header line names what the
  * group did ("Read files, ran commands") or, while it is live, what it is doing now; it opens into one row
- * per step. A group of a single step, or of thoughts alone, shows its steps directly: a header over one
- * line would only repeat it.
+ * per step. It starts closed whatever its state (docs/transcript-redesign.md), so a group is always one
+ * line until the user opens it. A group of a single step shows that step's own line instead: a header over
+ * it would only repeat it, and the two are the same height, so the second step arriving moves nothing.
  */
 
-import type { ToolDisplay } from "@argon/shared";
 import { Brain, ChevronRight, Code2 } from "lucide-react";
-import { memo, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { ThinkingBlock } from "@/components/ThinkingBlock";
-import { ToolCallCard } from "@/components/ToolCallCard";
+import { rowTarget, ToolCallCard } from "@/components/ToolCallCard";
 import { CallIcon, usePhrase, useToolVerb } from "@/components/ToolSummary";
-import { basename, formatDuration } from "@/lib/format";
+import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
+import { useSteady } from "@/lib/steady";
 import { categoryOf } from "@/lib/transcript/build";
+import { useItemOpen } from "@/lib/transcript/disclosure";
 import type { CallRef, Group, Step, ToolCategory, Tools } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { rendererFor } from "@/tools";
-
-const HEADER =
-	"-mx-1.5 group/head flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-[0.9em] text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground";
-
-function targetOf(display: ToolDisplay): string {
-	switch (display.kind) {
-		case "file_read":
-			return display.path ? basename(display.path) : "";
-		case "search":
-			return display.mode === "list" ? display.path || "." : display.pattern || display.path || "";
-		case "shell":
-			return (display.command.split(/\r\n?|\n/, 1)[0] ?? "").trim();
-		case "file_change":
-			return display.files.map((file) => basename(file.path)).join(", ");
-		default:
-			return display.summary ?? "";
-	}
-}
 
 /** The group's icon speaks for its weightiest kind of call. */
 const ICON_RANK: ToolCategory[] = ["edit", "command", "other", "search", "list", "read"];
@@ -49,33 +33,70 @@ function leadingCall(steps: readonly Step[]): CallRef | undefined {
 	return undefined;
 }
 
+/** What a live group says it is doing: plain strings, so a rebuilt but equal one is no change. */
+type LiveTitle =
+	| { type: "call"; label: string; target: string; mono: boolean; full?: string }
+	| { type: "thinking"; label: string; detail?: string };
+
+const sameLiveTitle = (a: LiveTitle | undefined, b: LiveTitle | undefined) =>
+	a === b || (a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b));
+
 function GroupTitle({ group }: { group: Group }) {
 	const { t } = useTranslation();
 	const phrase = usePhrase();
 	const verb = useToolVerb();
 	const { counts, active, failed } = group.summary;
-	if (active?.type === "call") {
-		const target = targetOf(active.call.display);
+	const live: LiveTitle | undefined = !group.live
+		? undefined
+		: active?.type === "call"
+			? (() => {
+					const target = rowTarget(active.call.display, active.call.display.summary ?? "", t);
+					return {
+						type: "call" as const,
+						label: verb(active.call.display, active.call.name, true),
+						target: target.text,
+						mono: target.mono,
+						...(target.full ? { full: target.full } : {}),
+					};
+				})()
+			: {
+					type: "thinking",
+					label: counts.length ? t("chat.nextStep", { done: phrase(counts) }) : t("chat.thinkingInProgress"),
+					...(active?.title ? { detail: active.title } : {}),
+				};
+	// Calls and thoughts can come several times a second; the title changes at a readable pace. Once the
+	// group has ended its summary shows at once.
+	const shown = useSteady(live, { same: sameLiveTitle, immediate: !group.live });
+	if (shown?.type === "call")
 		return (
 			<>
 				<CallIcon state="running" />
-				<span className="argon-shimmer shrink-0">{verb(active.call.display, active.call.name, true)}</span>
-				{target && <span className="min-w-0 truncate font-mono fs-code text-muted-foreground/75">{target}</span>}
+				<span className="argon-shimmer shrink-0">{shown.label}</span>
+				{shown.target && (
+					<span
+						title={shown.full}
+						className={cn("min-w-0 truncate text-foreground/85", shown.mono && "font-mono fs-code")}
+					>
+						{shown.target}
+					</span>
+				)}
 			</>
 		);
-	}
-	if (group.live) {
-		const title = active?.title;
+	if (shown)
 		return (
 			<>
 				<Brain className="size-3.5 shrink-0 animate-pulse" />
-				<span className="argon-shimmer min-w-0 truncate">
-					{counts.length ? t("chat.nextStep", { done: phrase(counts) }) : t("chat.thinkingInProgress")}
-				</span>
-				{title && <span className="min-w-0 truncate text-muted-foreground/75">· {title}</span>}
+				<span className="argon-shimmer min-w-0 truncate">{shown.label}</span>
+				{shown.detail && <span className="min-w-0 truncate text-muted-foreground/75">· {shown.detail}</span>}
 			</>
 		);
-	}
+	if (!counts.length)
+		return (
+			<>
+				<Brain className="size-3.5 shrink-0" />
+				<span className="min-w-0 truncate">{t("chat.thought")}</span>
+			</>
+		);
 	const lead = leadingCall(group.steps);
 	return (
 		<>
@@ -89,7 +110,7 @@ function GroupTitle({ group }: { group: Group }) {
 /** "The N steps above ran via codemode": opens the script and its output. */
 function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tools: Tools }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useItemOpen(`script:${call.toolCallId}`);
 	const tool = tools[call.toolCallId];
 	const status = tool?.status;
 	const view = {
@@ -109,13 +130,10 @@ function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tool
 				type="button"
 				onClick={() => setOpen(!open)}
 				aria-expanded={open}
-				className="group/via -mx-1.5 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[0.82em] text-muted-foreground/65 transition-colors hover:bg-muted/45 hover:text-foreground"
+				className={cn("group/via", PROCESS_ROW, PROCESS_ROW_HOVER)}
 			>
-				<Code2 className="size-3 shrink-0" />
+				<Code2 className="size-3.5 shrink-0" />
 				<span className="truncate">{t("tools.viaAbove", { count, name: call.name })}</span>
-				{tool?.durationMs !== undefined && status !== "running" && (
-					<span className="tabular-nums opacity-75">· {formatDuration(tool.durationMs)}</span>
-				)}
 				{status === "error" && <span className="text-destructive">· {t("tools.commandFailed")}</span>}
 				<ChevronRight
 					className={cn(
@@ -125,7 +143,7 @@ function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tool
 				/>
 			</button>
 			<Collapse open={open}>
-				<div className="mt-1 mb-1.5 space-y-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
+				<div className={PROCESS_DETAIL}>
 					<Body view={view} />
 				</div>
 			</Collapse>
@@ -136,7 +154,7 @@ function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tool
 function StepRow({ step, tools, pending }: { step: Step; tools: Tools; pending: ReadonlySet<string> }) {
 	switch (step.type) {
 		case "thought":
-			return <ThinkingBlock text={step.text} streaming={step.streaming} />;
+			return <ThinkingBlock id={step.key} text={step.text} streaming={step.streaming} />;
 		case "call":
 			return (
 				<ToolCallCard
@@ -197,9 +215,9 @@ function StepsScroller({ live, steps, children }: { live: boolean; steps: readon
 	);
 }
 
-/** Show the steps without a header: one step, or thoughts alone. */
+/** Show the step without a header: there is only one. */
 function flat(group: Group): boolean {
-	return group.steps.length === 1 || group.steps.every((step) => step.type === "thought");
+	return group.steps.length === 1;
 }
 
 interface ProcessGroupProps {
@@ -215,7 +233,12 @@ function ProcessGroupView({ group, open, onToggle, tools, pending }: ProcessGrou
 	if (flat(group)) return <Steps steps={group.steps} tools={tools} pending={pending} />;
 	return (
 		<div>
-			<button type="button" onClick={onToggle} aria-expanded={open} className={HEADER}>
+			<button
+				type="button"
+				onClick={onToggle}
+				aria-expanded={open}
+				className={cn("group/head", PROCESS_ROW, PROCESS_ROW_HOVER)}
+			>
 				<GroupTitle group={group} />
 				<ChevronRight
 					className={cn(

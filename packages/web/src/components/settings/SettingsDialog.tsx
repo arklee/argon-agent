@@ -63,6 +63,7 @@ import {
 } from "@/lib/fonts";
 import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
+import { setTurnFoldMode, type TurnFoldMode, useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
@@ -526,6 +527,7 @@ function AppearanceSection() {
 	const { t } = useTranslation();
 	const [preference, setPreference] = useState(getLanguagePreference);
 	const theme = useThemePreference();
+	const turnFold = useTurnFoldMode();
 	return (
 		<>
 			<Group title={t("settings.general.appearance")}>
@@ -554,6 +556,18 @@ function AppearanceSection() {
 							{ value: "dark", label: t("settings.general.themeDark") },
 						]}
 						onChange={setThemePreference}
+					/>
+				</Row>
+				<Row label={t("settings.general.turnFold")} description={t("settings.general.turnFoldDescription")}>
+					<Choice<TurnFoldMode>
+						ariaLabel={t("settings.general.turnFold")}
+						value={turnFold}
+						options={[
+							{ value: "never", label: t("settings.general.turnFoldNever") },
+							{ value: "nextMessage", label: t("settings.general.turnFoldNextMessage") },
+							{ value: "complete", label: t("settings.general.turnFoldComplete") },
+						]}
+						onChange={setTurnFoldMode}
 					/>
 				</Row>
 				{FONT_ROLES.map((role) => (

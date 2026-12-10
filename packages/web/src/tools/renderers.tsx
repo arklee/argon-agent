@@ -140,20 +140,8 @@ function DiffOrArgs({ view }: { view: ToolView }) {
 	return view.tool?.diffs?.length ? <Diffs diffs={view.tool.diffs} view={view} /> : <ArgsJson args={view.args} />;
 }
 
-function ShellInline({ view, open }: { view: ToolView; open?: boolean }) {
-	if (open || view.tool?.status !== "running") return null;
-	const raw = view.tool.output?.trimEnd();
-	if (!raw) return null;
-	const lines = raw.split(/\r?\n/).slice(-5).join("\n");
-	return (
-		<pre className="max-h-28 overflow-hidden border-t bg-muted/25 px-3 py-2 font-mono fs-code text-muted-foreground whitespace-pre-wrap break-all">
-			{lines}
-		</pre>
-	);
-}
-
 registerKindRenderer("shell", {
-	Inline: ShellInline,
+	// No inline live tail: it appeared and vanished with every command. The output shows once opened.
 	Body: ({ view }) => {
 		const command = (view.display as DisplayOf<"shell">).command;
 		const showCommand = command.includes("\n") || command.length > 80 || !view.tool?.output;

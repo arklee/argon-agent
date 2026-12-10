@@ -118,6 +118,39 @@ describe("buildSegments", () => {
 		);
 	});
 
+	it("keeps a group's key when a codemode script's calls arrive", () => {
+		const script = { kind: "script" as const, title: "script", language: "js", source: "" };
+		const before: Tools = {
+			root: { toolCallId: "root", name: "codemode", args: {}, status: "running", display: script },
+		};
+		const after: Tools = {
+			...before,
+			"root/1": { toolCallId: "root/1", parentToolCallId: "root", name: "read", args: {}, status: "running" },
+		};
+		const items = [assistant("a", [text("intro"), call("root", "codemode")])];
+		const keyOf = (tools: Tools) =>
+			turnFrom(items, tools, true).entries.flatMap((e) => (e.type === "group" ? [e.group.key] : []));
+		expect(keyOf(before)).toEqual(["a:1"]);
+		expect(keyOf(after)).toEqual(["a:1"]);
+	});
+
+	it("gives distinct keys to groups a pinned call cuts from one block", () => {
+		const script = { kind: "script" as const, title: "script", language: "js", source: "" };
+		const tools: Tools = {
+			root: { toolCallId: "root", name: "codemode", args: {}, status: "done", display: script },
+			"root/1": { toolCallId: "root/1", parentToolCallId: "root", name: "read", args: {}, status: "done" },
+			"root/2": { toolCallId: "root/2", parentToolCallId: "root", name: "imagegen", args: {}, status: "done" },
+			"root/3": { toolCallId: "root/3", parentToolCallId: "root", name: "read", args: {}, status: "done" },
+		};
+		const turn = build(
+			[assistant("a", [thought("t"), call("root", "codemode")])],
+			tools,
+			false,
+			(c) => c.name === "imagegen",
+		).find((s) => s.type === "turn")!.turn;
+		expect(turn.entries.flatMap((e) => (e.type === "group" ? [e.group.key] : []))).toEqual(["a:0", "a:1"]);
+	});
+
 	it("handles script without children as a call and pinned calls split groups", () => {
 		const turn = build(
 			[assistant("a", [call("x"), call("p", "imagegen"), call("y")])],

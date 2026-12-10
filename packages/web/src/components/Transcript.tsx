@@ -9,6 +9,7 @@ import { ArrowDown, CircleAlert } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
+import { Collapse } from "@/components/Collapse";
 import { Markdown } from "@/components/Markdown";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { isPinnedCall, ToolCallCard } from "@/components/ToolCallCard";
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { buildSegments } from "@/lib/transcript/build";
+import { useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { liveStatus, transcriptRows } from "@/lib/transcript/rows";
 import { TranscriptSessionContext } from "@/lib/transcript/session-context";
 import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types";
@@ -82,9 +84,18 @@ function rowEntryId(rows: readonly Row[], index: number): string | undefined {
 }
 
 function rowHasEntry(row: Row, ids: ReadonlySet<string>): boolean {
-	if (row.kind === "status") return false;
+	if (row.kind === "status" || ("folded" in row && row.folded)) return false;
 	if (row.kind === "user" || row.kind === "notice") return ids.has(row.item.id);
 	return row.turn.items.some((item) => ids.has(item.id));
+}
+
+/** The nearest row before `index` that is on screen (not shut by its turn's fold). */
+function previousShown(rows: readonly Row[], index: number): Row | undefined {
+	for (let i = index - 1; i >= 0; i--) {
+		const row = rows[i];
+		if (row && !("folded" in row && row.folded)) return row;
+	}
+	return undefined;
 }
 
 const rowCaches = new Map<string, CacheSnapshot>();
@@ -161,10 +172,11 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	);
 	const startedAt =
 		sendingItem?.timestamp ?? (running ? session.items.findLast((item) => item.kind === "user")?.timestamp : undefined);
+	const foldMode = useTurnFoldMode();
 	const rows = useMemo(() => {
 		void choicesVersion;
-		return transcriptRows(segments, choices, status && { status, startedAt });
-	}, [segments, choices, choicesVersion, status, startedAt]);
+		return transcriptRows(segments, choices, status && { status, startedAt }, foldMode);
+	}, [segments, choices, choicesVersion, status, startedAt, foldMode]);
 
 	const nestedByParent = useMemo(() => {
 		const byParent = new Map<string, string[]>();
@@ -456,7 +468,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					touchY.current = y;
 				}}
 				ref={scroller}
-				className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+				className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable]"
 			>
 				<TranscriptSessionContext.Provider value={session.sessionId}>
 					<Virtualizer
@@ -509,19 +521,29 @@ export function Transcript({ session, compact = false }: { session: SessionState
 						{(_: unknown, index: number) => {
 							const row = rows[index];
 							if (!row) return <div key={`missing-${index}`} />;
+							// Spaced from the last row on screen: rows a folded turn hides take no room.
+							const gap = rowGap(row, previousShown(rows, index));
+							const foldable = "folded" in row && row.folded !== undefined;
 							return (
 								<div
 									key={row.key}
 									data-row-key={row.key}
 									data-kind={row.kind}
-									style={{ paddingTop: rowGap(row, rows[index - 1]) }}
+									style={foldable ? undefined : { paddingTop: gap }}
 									className={cn(
 										"mx-auto flow-root w-full max-w-3xl",
 										compact ? "px-3" : "px-6",
 										index === count - 1 && (compact ? "pb-6" : "pb-10"),
 									)}
 								>
-									{renderRow(row)}
+									{foldable ? (
+										// The turn's fold opens and shuts each row it controls, gap included, with one motion.
+										<Collapse open={!row.folded}>
+											<div style={{ paddingTop: gap }}>{renderRow(row)}</div>
+										</Collapse>
+									) : (
+										renderRow(row)
+									)}
 								</div>
 							);
 						}}

@@ -57,15 +57,28 @@ function buildTurn(
 				: "done";
 	const entries: TurnEntry[] = [];
 	let steps: Step[] = [];
+	/**
+	 * The group's key: the assistant block its first step came from. Not the first step's own key: a codemode
+	 * script is replaced by its calls once they arrive, and a key that changed then would remount the row.
+	 */
+	let groupKey = "";
+	let blockKey = "";
+	/** Groups already cut from the current block (a pinned call amid a script's calls splits it). */
+	let blockGroups = 0;
+	const push = (step: Step) => {
+		if (!steps.length) groupKey = blockGroups ? `${blockKey}#${blockGroups}` : blockKey;
+		steps.push(step);
+	};
 	const flush = () => {
 		if (!steps.length) return;
 		const group: Group = {
-			key: steps[0]!.key,
+			key: groupKey,
 			steps,
 			live: false,
 			summary: summarizeGroup(steps, tools, false),
 		};
 		entries.push({ type: "group", group });
+		if (groupKey.split("#")[0] === blockKey) blockGroups++;
 		steps = [];
 	};
 	/** Call steps and pinned entries made so far: a script line counts the ones its calls produced. */
@@ -85,7 +98,7 @@ function buildTurn(
 			const count = produced - before;
 			const status = tools[call.toolCallId]?.status;
 			if (count > 1 || status === "error" || status === "blocked") {
-				steps.push({ type: "script", key: `script:${call.toolCallId}`, call, count });
+				push({ type: "script", key: `script:${call.toolCallId}`, call, count });
 			}
 			return;
 		}
@@ -95,7 +108,7 @@ function buildTurn(
 			entries.push({ type: "pinned", key: `pinned:${call.toolCallId}`, call });
 			return;
 		}
-		steps.push({ type: "call", key: `call:${call.toolCallId}`, call });
+		push({ type: "call", key: `call:${call.toolCallId}`, call });
 	};
 	for (const item of items) {
 		for (let blockIndex = 0; blockIndex < item.blocks.length; blockIndex++) {
@@ -104,6 +117,10 @@ function buildTurn(
 			if (block.type === "thinking" && (block.redacted || !block.text.trim())) continue;
 			if (block.type === "text" && !block.text.trim()) continue;
 			const key = `${item.id}:${blockIndex}`;
+			if (key !== blockKey) {
+				blockKey = key;
+				blockGroups = 0;
+			}
 			const streaming = item.streaming && blockIndex === item.blocks.length - 1;
 			if (block.type === "text") {
 				flush();
@@ -115,7 +132,7 @@ function buildTurn(
 					final: status === "done" && item === last && blockIndex > lastToolIndex,
 				});
 			} else if (block.type === "thinking") {
-				steps.push({ type: "thought", key, text: block.text, streaming });
+				push({ type: "thought", key, text: block.text, streaming });
 			} else {
 				const tool = tools[block.toolCallId];
 				appendCall({

@@ -62,7 +62,7 @@ export interface GroupSummary {
 
 /** Thoughts and calls between two boundaries (a reply, a pinned call, or the turn's ends). */
 export interface Group {
-	/** Its first step's key: stable while the group grows. */
+	/** The key of the assistant block its first step came from: stable while the group grows. */
 	key: string;
 	steps: Step[];
 	/** Still growing: the turn's last entry while the turn runs. */
@@ -127,8 +127,12 @@ export type Row =
 	| { kind: "notice"; key: string; item: NoticeItem }
 	/** "Worked for 1m 12s": only for a finished ("done") turn that has something to fold. */
 	| { kind: "turnHeader"; key: string; turn: Turn; open: boolean }
-	| { kind: "group"; key: string; turn: Turn; group: Group; open: boolean }
-	| { kind: "reply"; key: string; turn: Turn; reply: Extract<TurnEntry, { type: "reply" }> }
+	/**
+	 * `folded`: present on rows a finished turn's fold controls; true while the turn is folded (the row stays
+	 * in the list, drawn shut, so folding animates).
+	 */
+	| { kind: "group"; key: string; turn: Turn; group: Group; open: boolean; folded?: boolean }
+	| { kind: "reply"; key: string; turn: Turn; reply: Extract<TurnEntry, { type: "reply" }>; folded?: boolean }
 	| { kind: "pinned"; key: string; turn: Turn; call: CallRef }
 	/** After a turn that is not running: failure / stopped notice, actions, time and changes. */
 	| { kind: "footer"; key: string; turn: Turn; last: boolean }

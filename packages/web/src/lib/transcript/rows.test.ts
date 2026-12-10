@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldable, liveStatus, transcriptRows } from "./rows";
+import { foldable, foldedByDefault, liveStatus, transcriptRows } from "./rows";
 import type { Group, OpenChoices, Turn } from "./types";
 
 const group: Group = { key: "g", steps: [], live: true, summary: { counts: [], failed: 0 } };
@@ -23,8 +23,51 @@ const choices: OpenChoices = { turns: new Map(), groups: new Map() };
 
 describe("transcriptRows", () => {
 	it("folds completed turns while retaining final replies and pinned calls", () => {
-		const rows = transcriptRows([{ type: "turn", turn: turn() }], choices);
-		expect(rows.map((r) => r.kind)).toEqual(["turnHeader", "pinned", "reply", "footer"]);
+		const rows = transcriptRows([{ type: "turn", turn: turn() }], choices, undefined, "complete");
+		expect(rows.filter((r) => !("folded" in r && r.folded)).map((r) => r.kind)).toEqual([
+			"turnHeader",
+			"pinned",
+			"reply",
+			"footer",
+		]);
+		// Folded rows stay in the list, drawn shut, so the fold can animate.
+		expect(rows.map((r) => [r.kind, "folded" in r ? r.folded : undefined])).toEqual([
+			["turnHeader", undefined],
+			["group", true],
+			["reply", true],
+			["pinned", undefined],
+			["reply", undefined],
+			["footer", undefined],
+		]);
+	});
+
+	const user = {
+		type: "item" as const,
+		item: { kind: "user" as const, id: "u", text: "next", imageCount: 0, timestamp: 0 },
+	};
+	it.each([
+		["never", false, false],
+		["never", true, false],
+		["nextMessage", false, false],
+		["nextMessage", true, true],
+		["complete", false, true],
+		["complete", true, true],
+	] as const)("fold mode %s, followed by a message: %s → folded %s", (mode, followed, folded) => {
+		expect(foldedByDefault(mode, followed)).toBe(folded);
+		const segments = [{ type: "turn" as const, turn: turn() }, ...(followed ? [user] : [])];
+		const header = transcriptRows(segments, choices, undefined, mode).find((r) => r.kind === "turnHeader");
+		expect(header).toMatchObject({ open: !folded });
+	});
+
+	it("keeps the user's turn choice over the fold mode", () => {
+		const open = { ...choices, turns: new Map([["t", true]]) };
+		expect(transcriptRows([{ type: "turn", turn: turn() }], open, undefined, "complete")[0]).toMatchObject({
+			open: true,
+		});
+		const closed = { ...choices, turns: new Map([["t", false]]) };
+		expect(transcriptRows([{ type: "turn", turn: turn() }], closed, undefined, "never")[0]).toMatchObject({
+			open: false,
+		});
 	});
 
 	it("shows all entries when opened and preserves open choices", () => {
@@ -45,13 +88,13 @@ describe("transcriptRows", () => {
 		);
 	});
 
-	it("defaults live groups open, appends status last, and sets footer last", () => {
+	it("starts every group closed, live or not, appends status last, and sets footer last", () => {
 		const segments = [
 			{ type: "turn" as const, turn: { ...turn("running"), entries: [{ type: "group" as const, group }] } },
 			{ type: "turn" as const, turn: { ...turn(), id: "t2" } },
 		];
 		const rows = transcriptRows(segments, choices, { status: { type: "working" }, startedAt: 4 });
-		expect(rows.find((r) => r.kind === "group")).toMatchObject({ open: true });
+		expect(rows.find((r) => r.kind === "group")).toMatchObject({ open: false });
 		expect(rows.filter((r) => r.kind === "footer").map((r) => r.kind === "footer" && r.last)).toEqual([true]);
 		expect(rows.at(-1)).toMatchObject({ kind: "status", startedAt: 4 });
 	});

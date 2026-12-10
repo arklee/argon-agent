@@ -2,6 +2,7 @@ import { Loader2, Sparkles } from "lucide-react";
 import { useEffect, useReducer } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { formatElapsed } from "@/lib/format";
+import { useSteady } from "@/lib/steady";
 import type { LiveStatus } from "@/lib/transcript/types";
 
 /** Re-render every `ms` while `active`, for live timers. */
@@ -22,6 +23,8 @@ export function useTicker(active: boolean, ms = 1000): number {
 export function StatusLine({ status, startedAt }: { status: LiveStatus; startedAt?: number }) {
 	const { t } = useTranslation();
 	const now = useTicker(startedAt !== undefined);
+	// Extensions may set their working message often (a browser step at a time): readable pace.
+	const message = useSteady(status.type === "working" ? status.message : undefined);
 	if (status.type === "retry")
 		return (
 			<div
@@ -51,7 +54,7 @@ export function StatusLine({ status, startedAt }: { status: LiveStatus; startedA
 				<Sparkles className="size-3.5 shrink-0 animate-pulse text-muted-foreground/80" />
 			)}
 			<span role="status" className="argon-shimmer min-w-0 truncate">
-				{status.type === "compacting" ? t("chat.compacting") : (status.message ?? t("chat.working"))}
+				{status.type === "compacting" ? t("chat.compacting") : (message ?? t("chat.working"))}
 			</span>
 			{elapsed !== undefined && elapsed >= 1000 && (
 				<span className="shrink-0 font-mono fs-code tabular-nums text-muted-foreground/70">
