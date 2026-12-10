@@ -2450,8 +2450,11 @@ export const en = {
 		fileOp: { add: "New", delete: "Deleted" },
 		filesCount_one: "{{count, number}} file",
 		filesCount_other: "{{count, number}} files",
-		webSearch: { running: "Searching the web…", results: "Search results" },
-		imagegen: { generating: "Generating image…", savedTo: "Saves to" },
+		webSearch: {
+			sources_one: "{{count, number}} source",
+			sources_other: "{{count, number}} sources",
+		},
+		imagegen: { savedTo: "Saves to" },
 		failedCount_one: "{{count, number}} failed",
 		failedCount_other: "{{count, number}} failed",
 		phrase: {

@@ -2392,8 +2392,11 @@ export const zhCN = {
 		fileOp: { add: "新建", delete: "删除" },
 		filesCount_one: "{{count, number}} 个文件",
 		filesCount_other: "{{count, number}} 个文件",
-		webSearch: { running: "正在检索网页…", results: "搜索结果" },
-		imagegen: { generating: "正在生成图片…", savedTo: "保存到" },
+		webSearch: {
+			sources_one: "{{count, number}} 个来源",
+			sources_other: "{{count, number}} 个来源",
+		},
+		imagegen: { savedTo: "保存到" },
 		failedCount_one: "{{count, number}} 个失败",
 		failedCount_other: "{{count, number}} 个失败",
 		phrase: {

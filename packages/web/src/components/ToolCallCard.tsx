@@ -15,7 +15,7 @@ import { rendererFor, type ToolView } from "@/tools";
 export interface ToolCallProps {
 	call: CallRef;
 	tool: ToolCallState | undefined;
-	/** Stands as a framed card with its inline view (decisions D45: pinned calls). */
+	/** Kept out of process folds, with its inline view (decisions D45: pinned calls). */
 	pinned?: boolean;
 	awaitingApproval?: boolean;
 }
@@ -34,10 +34,11 @@ function buildView({ call, tool }: ToolCallProps): ToolView {
 	};
 }
 
-/** Whether a call must stay in view as its own card: tools with an inline view (images, search sources, subagents). */
+/** Whether a call must stay in view outside process folds (images, search sources, subagents). */
 export function isPinnedCall(call: CallRef): boolean {
 	const view = { name: call.name, source: call.source, display: call.display } as ToolView;
-	return Boolean(rendererFor(view).Inline);
+	const renderer = rendererFor(view);
+	return renderer.pinned ?? Boolean(renderer.Inline);
 }
 
 export function callState(tool: ToolCallState | undefined, awaitingApproval?: boolean): CallState {
@@ -134,7 +135,7 @@ function HeaderTarget({ view, active, summary }: { view: ToolView; active: boole
 
 export function ToolCallCard(props: ToolCallProps) {
 	const { t } = useTranslation();
-	const { tool, awaitingApproval, pinned: card = false } = props;
+	const { tool, awaitingApproval, pinned = false } = props;
 	// Every call starts as one line; only the user opens it, so nothing grows by itself when a result
 	// arrives (docs/transcript-redesign.md). Kept outside the component: the virtual list remounts rows.
 	const [open, setOpen] = useItemOpen(`call:${props.call.toolCallId}`);
@@ -154,16 +155,12 @@ export function ToolCallCard(props: ToolCallProps) {
 			disabled={!hasDetails}
 			aria-expanded={hasDetails ? open : undefined}
 			onClick={() => hasDetails && setOpen(!open)}
-			className={cn(
-				"group/tool",
-				card
-					? cn("flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left", hasDetails && "hover:bg-muted/45")
-					: cn(PROCESS_ROW, hasDetails && PROCESS_ROW_HOVER),
-			)}
+			className={cn("group/tool", PROCESS_ROW, hasDetails && PROCESS_ROW_HOVER)}
 		>
 			<CallIcon state={state} display={view.display} name={view.name} />
 			<HeaderTarget view={view} active={active} summary={summary} />
 			{diffs && <DiffStat diffs={diffs} />}
+			{renderer.Trailing && <renderer.Trailing view={view} />}
 			{status === "error" && <span className="shrink-0 text-destructive">{t("tools.commandFailed")}</span>}
 			{awaitingApproval && (
 				<span className="shrink-0 text-amber-600 dark:text-amber-400">{t("tools.waitingApproval")}</span>
@@ -172,8 +169,7 @@ export function ToolCallCard(props: ToolCallProps) {
 				<ChevronRight
 					className={cn(
 						"size-3.5 shrink-0 text-muted-foreground transition-transform",
-						open && "rotate-90",
-						!card && !open && "opacity-0 group-hover/tool:opacity-100",
+						open ? "rotate-90" : "opacity-0 group-hover/tool:opacity-100",
 					)}
 				/>
 			)}
@@ -186,7 +182,7 @@ export function ToolCallCard(props: ToolCallProps) {
 			<OpenFileButton
 				target={fileTarget}
 				diffs={diffs}
-				className={cn("opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100", card ? "mr-1.5" : "ml-1")}
+				className="ml-1 opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
 			/>
 		</div>
 	) : (
@@ -194,7 +190,7 @@ export function ToolCallCard(props: ToolCallProps) {
 	);
 	const body = (
 		<Collapse open={open && hasDetails}>
-			<div className={card ? "space-y-2 border-t border-border/60 bg-muted/20 px-3 py-2" : PROCESS_DETAIL}>
+			<div className={PROCESS_DETAIL}>
 				<renderer.Body view={view} />
 				{tool?.durationMs !== undefined && status !== "running" && (
 					<div className="text-[0.85em] tabular-nums text-muted-foreground/70">
@@ -205,24 +201,19 @@ export function ToolCallCard(props: ToolCallProps) {
 		</Collapse>
 	);
 
-	if (!card)
-		return (
-			<div>
-				{header}
-				{body}
-			</div>
-		);
-	return (
-		<div
-			className={cn(
-				"overflow-hidden text-[0.9em]",
-				"rounded-xl border border-border/70 bg-card/85",
-				status === "error" && "border-destructive/35",
-			)}
-		>
+	const line = (
+		<div>
 			{header}
-			{renderer.Inline && <renderer.Inline view={view} open={open} />}
 			{body}
+		</div>
+	);
+	if (!pinned) return line;
+	// Pinned calls are still one process line; what sets them apart is what they show, not a frame.
+	const Line = renderer.Line;
+	return (
+		<div>
+			{Line ? <Line view={view} fallback={line} /> : line}
+			{renderer.Inline && <renderer.Inline view={view} open={open} />}
 		</div>
 	);
 }

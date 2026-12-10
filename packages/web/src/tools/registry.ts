@@ -36,6 +36,18 @@ export interface ToolRenderer {
 	Preview?: ComponentType<{ view: ToolView; diffs?: FileDiff[] }>;
 	/** Body places the nested calls itself (via view.renderChildren); otherwise the card appends them. */
 	placesChildren?: boolean;
+	/**
+	 * Stays in view outside process folds (decisions D45). Defaults to whether the renderer has an Inline
+	 * view. Being pinned changes where a call shows, not how: it is still one process line.
+	 */
+	pinned?: boolean;
+	/**
+	 * Draws a pinned call's whole line in place of the default header and body (e.g. a subagent's live
+	 * record, which opens its own transcript). Renders `fallback`, the default line, when it has nothing.
+	 */
+	Line?: ComponentType<{ view: ToolView; fallback: ReactNode }>;
+	/** Facts at the end of the default header line (e.g. a search's sources). */
+	Trailing?: ComponentType<{ view: ToolView }>;
 }
 
 const kindRenderers = new Map<string, ToolRenderer>();

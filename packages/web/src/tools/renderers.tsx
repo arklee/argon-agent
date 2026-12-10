@@ -4,8 +4,8 @@
  */
 
 import type { FileDiff, SubagentRunItem, ToolDisplay } from "@argon/shared";
-import { AlertCircle, CheckCircle2, ChevronRight, Clock, Globe, ImageIcon, Loader2, XCircle } from "lucide-react";
-import { useState } from "react";
+import { AlertCircle, ArrowUpRight, CheckCircle2, Clock, ImageIcon, Loader2, XCircle } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SubagentRunBadge } from "@/components/AgentBadge";
 import { AnsiBlock } from "@/components/AnsiBlock";
@@ -13,10 +13,16 @@ import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
 import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
-import { SubagentRow } from "@/components/subagents/SubagentRow";
+import {
+	SubagentFacts,
+	SubagentLabel,
+	SubagentStatusIcon,
+	useSubagentStatusText,
+} from "@/components/subagents/SubagentRow";
+import { useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
-import { backgroundSubagents, openSubagent, useSubagent } from "@/lib/subagents";
+import { backgroundSubagents, isActiveSubagent, openSubagent, useSubagent } from "@/lib/subagents";
 import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -26,6 +32,7 @@ import {
 	registerKindRenderer,
 	registerToolRenderer,
 	setExtensionViewRenderer,
+	type ToolRenderer,
 	type ToolView,
 } from "./registry";
 import { webSearchSources } from "./web-search";
@@ -219,22 +226,12 @@ function ImagegenPrompt({ view }: { view: ToolView }) {
 	);
 }
 
-/** Pinned cards stay visible outside process folds, including their generated image preview. */
+/** The generated image under its line, outside process folds; the line itself shows the progress. */
 function ImagegenInline({ view }: { view: ToolView }) {
-	const { t } = useTranslation();
-	const tool = view.tool;
-	if (tool?.status === "running") {
-		return (
-			<div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-				<Loader2 className="size-3.5 animate-spin" />
-				{t("tools.imagegen.generating")}
-			</div>
-		);
-	}
-	return <ImagegenArtifact view={view} />;
+	return <ImagegenArtifact view={view} className="mt-1 mb-2" />;
 }
 
-function ImagegenArtifact({ view }: { view: ToolView }) {
+function ImagegenArtifact({ view, className = "px-3 py-2" }: { view: ToolView; className?: string }) {
 	const sessionId = useApp((s) => s.activeSessionId);
 	const tool = view.tool;
 	if (tool?.status !== "done" || !tool.imageCount || !sessionId) return null;
@@ -243,7 +240,7 @@ function ImagegenArtifact({ view }: { view: ToolView }) {
 			sessionId={sessionId}
 			toolCallId={tool.toolCallId}
 			count={tool.imageCount}
-			className="px-3 py-2"
+			className={className}
 			large
 		/>
 	);
@@ -267,56 +264,82 @@ registerToolRenderer("codex_imagegen", {
 	),
 });
 
-function WebSearchInline({ view }: { view: ToolView }) {
+function webSearchDone(view: ToolView): { title: string; url: string }[] | undefined {
+	return view.tool?.status === "done" ? webSearchSources(view.tool.output ?? "") : undefined;
+}
+
+function hostOf(url: string): string {
+	return new URL(url).hostname.replace(/^www\./, "");
+}
+
+/** A few sources as stacked initials and the count, at the end of the line. No remote favicons: they would tell a third party what was searched. */
+function WebSearchTrailing({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
-	const tool = view.tool;
-	if (tool?.status === "running")
-		return (
-			<div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-				<Loader2 className="size-3.5 animate-spin" />
-				{t("tools.webSearch.running")}
-			</div>
-		);
-	if (tool?.status !== "done") return null;
-	const sources = webSearchSources(tool.output ?? "");
-	if (!sources.length) return null;
+	const sources = webSearchDone(view);
+	if (!sources?.length) return null;
 	return (
-		<div className="space-y-2 border-t px-3 py-2">
-			<div className="flex items-center gap-2 text-xs text-muted-foreground">
-				<Globe className="size-3.5" />
-				{t("tools.webSearch.results")} · {sources.length}
-			</div>
-			<div className="grid max-h-56 gap-2 overflow-auto sm:grid-cols-2">
-				{sources.map((source) => (
-					<a
+		<span className="flex shrink-0 items-center gap-1.5">
+			<span className="flex">
+				{sources.slice(0, 3).map((source) => (
+					<span
 						key={source.url}
+						className="-ml-1 flex size-4 items-center justify-center rounded-full border border-background bg-muted text-[9px] font-medium uppercase text-muted-foreground first:ml-0"
+					>
+						{hostOf(source.url).charAt(0)}
+					</span>
+				))}
+			</span>
+			<span className="tabular-nums">{t("tools.webSearch.sources", { count: sources.length })}</span>
+		</span>
+	);
+}
+
+function WebSearchSources({ sources }: { sources: { title: string; url: string }[] }) {
+	return (
+		<ul className="space-y-0.5 text-xs">
+			{sources.map((source) => (
+				<li key={source.url} className="flex min-w-0 items-baseline gap-2">
+					<a
 						href={source.url}
 						target="_blank"
 						rel="noopener noreferrer"
-						className="min-w-0 rounded-md border p-2 text-xs hover:bg-muted"
+						className="min-w-0 truncate text-foreground/90 hover:underline"
+						title={source.url}
 					>
-						<div className="line-clamp-2 font-medium">{source.title}</div>
-						<div className="mt-1 truncate text-muted-foreground">{new URL(source.url).hostname}</div>
+						{source.title}
 					</a>
-				))}
-			</div>
-		</div>
+					{source.title !== new URL(source.url).hostname && (
+						<span className="shrink-0 text-muted-foreground">{hostOf(source.url)}</span>
+					)}
+				</li>
+			))}
+		</ul>
 	);
 }
-const webSearchRenderer = {
-	Inline: WebSearchInline,
-	Preview: ({ view }: { view: ToolView }) => <ArgsJson args={view.args} />,
-	Body: ({ view }: { view: ToolView }) =>
-		view.tool?.status === "done" ? (
-			<div className="max-h-96 overflow-auto text-xs">
-				<Markdown text={view.tool.output ?? ""} />
-			</div>
-		) : (
+
+const webSearchRenderer: ToolRenderer = {
+	pinned: true,
+	Trailing: WebSearchTrailing,
+	Preview: ({ view }) => <ArgsJson args={view.args} />,
+	Body: ({ view }) => {
+		const sources = webSearchDone(view);
+		if (!sources) {
+			return (
+				<>
+					<ArgsJson args={view.args} />
+					<Output view={view} />
+				</>
+			);
+		}
+		return (
 			<>
-				<ArgsJson args={view.args} />
-				<Output view={view} />
+				{sources.length > 0 && <WebSearchSources sources={sources} />}
+				<div className="text-xs">
+					<Markdown text={view.tool?.output ?? ""} />
+				</div>
 			</>
-		),
+		);
+	},
 };
 registerToolRenderer("web_run", webSearchRenderer);
 registerToolRenderer("web_search", webSearchRenderer);
@@ -331,10 +354,10 @@ function formatDuration(ms: number): string {
 	return `${min}m ${rem}s`;
 }
 
-function SubagentStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
+function RunStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 	switch (status) {
 		case "running":
-			return <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />;
+			return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
 		case "queued":
 			return <Clock className="size-3.5 shrink-0 text-muted-foreground" />;
 		case "done":
@@ -346,16 +369,59 @@ function SubagentStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
 	}
 }
 
-function SubagentRunsInline({ view }: { view: ToolView }) {
-	const { t } = useTranslation();
+/**
+ * One subagent as one process line: status, verb, type, what it does, facts, and an arrow to its own
+ * transcript. A running one gets a faint frame so it stands out until it settles.
+ */
+function SubagentLine({
+	active,
+	onOpen,
+	openTitle,
+	children,
+	actions,
+	className,
+}: {
+	active: boolean;
+	onOpen?: () => void;
+	openTitle?: string;
+	children: ReactNode;
+	actions?: ReactNode;
+	className?: string;
+}) {
+	return (
+		<div
+			className={cn(
+				"group/sub -mx-1.5 flex h-7 min-w-0 items-center gap-1 rounded-md border px-1.5 text-[0.9em] leading-none text-muted-foreground transition-colors",
+				active ? "border-border/70 bg-muted/25" : "border-transparent",
+				onOpen && "hover:bg-muted/45 hover:text-foreground",
+				className,
+			)}
+		>
+			<button
+				type="button"
+				disabled={!onOpen}
+				onClick={onOpen}
+				title={openTitle}
+				className={cn(
+					"flex h-full min-w-0 flex-1 items-center gap-2 text-left",
+					onOpen ? "cursor-pointer" : "cursor-default",
+				)}
+			>
+				{children}
+				{onOpen && <ArrowUpRight className="size-3.5 shrink-0 opacity-50 group-hover/sub:opacity-100" />}
+			</button>
+			{actions}
+		</div>
+	);
+}
+
+function useOpenRun(): (sessionPath: string) => Promise<void> {
 	const activeId = useApp((s) => s.activeSessionId);
 	const activeReadOnly = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.readOnly : undefined));
 	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
 	const openSubagentSession = useApp((s) => s.openSubagentSession);
 	const inspectSubagentInPanel = useSidePanel((s) => s.inspectSubagentInPanel);
-	if (view.display.kind !== "subagent" || view.display.runs.length === 0) return null;
-
-	const handleOpen = async (sessionPath: string) => {
+	return async (sessionPath) => {
 		if (activeId && !activeReadOnly) {
 			const state = await inspectSubagentSession(sessionPath);
 			if (state) inspectSubagentInPanel(activeId, state.sessionId);
@@ -363,103 +429,151 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 		}
 		await openSubagentSession(sessionPath);
 	};
+}
 
+function RunLine({ run, verb, className }: { run: SubagentRunItem; verb?: string; className?: string }) {
+	const { t } = useTranslation();
+	const openRun = useOpenRun();
+	const sessionPath = run.sessionPath;
+	const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
+	const statusText = t(`tools.subagent.status.${run.status}`);
+	const active = run.status === "running" || run.status === "queued";
 	return (
-		<div className="divide-y border-t">
-			{view.display.runs.map((run, idx) => {
-				const clickable = Boolean(run.sessionPath);
-				const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
-				const statusText = t(`tools.subagent.status.${run.status}`);
-				return (
-					<button
-						key={run.sessionId ?? `${run.agent}-${idx}`}
-						type="button"
-						disabled={!clickable}
-						title={clickable ? t("tools.subagent.openTranscript") : statusText}
-						onClick={() => {
-							if (run.sessionPath) void handleOpen(run.sessionPath);
-						}}
-						className={cn(
-							"flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
-							clickable ? "cursor-pointer hover:bg-muted/60" : "cursor-default",
-						)}
-					>
-						<SubagentStatusIcon status={run.status} />
-						<SubagentRunBadge run={run} />
-						<span className="min-w-0 flex-1 truncate text-foreground/90">{firstLine || statusText}</span>
-						<span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-							{run.model && (
-								<span className="hidden max-w-32 truncate font-mono sm:inline" title={run.model}>
-									{run.model.includes("/") ? run.model.slice(run.model.indexOf("/") + 1) : run.model}
-								</span>
-							)}
-							{run.thinkingLevel && run.thinkingLevel !== "off" && (
-								<span className="hidden sm:inline">{thinkingLevelLabel(run.thinkingLevel, t)}</span>
-							)}
-							{run.tokens ? (
-								<span className="tabular-nums">{t("context.tokens", { tokens: formatTokens(run.tokens) })}</span>
-							) : null}
-							{run.changedFileCount ? (
-								<span>{t("tools.subagent.filesChanged", { count: run.changedFileCount })}</span>
-							) : null}
-							{run.durationMs ? <span className="tabular-nums">{formatDuration(run.durationMs)}</span> : null}
-							{run.status === "failed" && run.error ? (
-								<span className="max-w-40 truncate text-destructive" title={run.error}>
-									{run.error}
-								</span>
-							) : null}
-							{clickable && <ChevronRight className="size-3.5 text-muted-foreground" />}
-						</span>
-					</button>
-				);
-			})}
+		<SubagentLine
+			active={active}
+			onOpen={sessionPath ? () => void openRun(sessionPath) : undefined}
+			openTitle={sessionPath ? t("tools.subagent.openTranscript") : statusText}
+			className={className}
+		>
+			<RunStatusIcon status={run.status} />
+			{verb && <span className="shrink-0">{verb}</span>}
+			<SubagentRunBadge run={run} />
+			<span className="min-w-0 flex-1 truncate">
+				<span className="text-foreground/85">{firstLine || statusText}</span>
+				{run.status === "failed" && run.error && (
+					<span className="ml-2 text-destructive" title={run.error}>
+						{run.error}
+					</span>
+				)}
+			</span>
+			<span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums">
+				{run.model && (
+					<span className="hidden max-w-32 truncate font-mono sm:inline" title={run.model}>
+						{run.model.includes("/") ? run.model.slice(run.model.indexOf("/") + 1) : run.model}
+					</span>
+				)}
+				{run.thinkingLevel && run.thinkingLevel !== "off" && (
+					<span className="hidden sm:inline">{thinkingLevelLabel(run.thinkingLevel, t)}</span>
+				)}
+				{run.tokens ? <span>{t("context.tokens", { tokens: formatTokens(run.tokens) })}</span> : null}
+				{run.changedFileCount ? <span>{t("tools.subagent.filesChanged", { count: run.changedFileCount })}</span> : null}
+				{run.durationMs ? <span>{formatDuration(run.durationMs)}</span> : null}
+			</span>
+		</SubagentLine>
+	);
+}
+
+/** A single run is the call's own line; several hang under the header line. */
+function SubagentRunLine({ view, fallback }: { view: ToolView; fallback: ReactNode }) {
+	const verb = useToolVerb();
+	if (view.display.kind !== "subagent" || view.display.runs.length !== 1) return fallback;
+	const run = view.display.runs[0]!;
+	return <RunLine run={run} verb={verb(view.display, view.name, run.status === "running")} />;
+}
+
+function SubagentRunsInline({ view }: { view: ToolView }) {
+	if (view.display.kind !== "subagent" || view.display.runs.length < 2) return null;
+	return (
+		<div className="ml-1.5 border-l pl-3">
+			{view.display.runs.map((run, idx) => (
+				<RunLine key={run.sessionId ?? `${run.agent}-${idx}`} run={run} />
+			))}
 		</div>
 	);
 }
 
 registerKindRenderer("subagent", {
+	pinned: true,
+	Line: SubagentRunLine,
 	Inline: SubagentRunsInline,
 	Body: ({ view }) => <Output view={view} />,
 });
 
-// `Agent` calls (D47): the card shows the subagent's live record from the parent session's state.
-function AgentInline({ view }: { view: ToolView }) {
+// `Agent` calls (D47): the call's line is the subagent's live record from the parent session's state.
+function AgentLine({ view, fallback }: { view: ToolView; fallback: ReactNode }) {
 	const { t } = useTranslation();
+	const verb = useToolVerb();
+	const statusText = useSubagentStatusText();
 	const transcriptSessionId = useTranscriptSessionId();
 	const activeId = useApp((s) => s.activeSessionId);
 	const sessionId = transcriptSessionId ?? activeId;
 	const subagentId = view.display.kind === "agent" ? view.display.subagentId : undefined;
 	const record = useSubagent(sessionId, subagentId, view.toolCallId);
-	if (!record || !sessionId) return null;
+	if (!record || !sessionId) return fallback;
+	const active = isActiveSubagent(record.status);
+	const waiting = Boolean(record.waitingApproval && record.status === "running");
 	const foreground = record.mode === "foreground" && record.status === "running";
+	// Only what the icon does not already say: what it is doing, a wait, an error, or why it ended early.
+	const secondary =
+		waiting || (record.status === "running" && record.activity)
+			? statusText(record)
+			: record.status === "failed"
+				? record.error
+				: record.status === "stopped" || record.status === "interrupted"
+					? statusText(record)
+					: undefined;
+	const description = record.description.trim() || (view.display.kind === "agent" ? view.display.description : "");
 	return (
-		<div className="border-t">
-			<SubagentRow
-				record={record}
-				onOpen={() => void openSubagent(record)}
-				className="hover:bg-muted/60"
-				trailing={
-					foreground ? (
-						<Button
-							type="button"
-							variant="ghost"
-							size="xs"
-							className="shrink-0 text-muted-foreground"
-							title={t("subagents.toBackgroundHint")}
-							onClick={() => void backgroundSubagents(sessionId, record.id)}
-						>
-							{t("subagents.toBackground")}
-						</Button>
-					) : undefined
-				}
-			/>
-		</div>
+		<SubagentLine
+			active={active}
+			onOpen={record.sessionPath ? () => void openSubagent(record) : undefined}
+			openTitle={record.sessionPath ? t("tools.subagent.openTranscript") : statusText(record)}
+			actions={
+				foreground ? (
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground"
+						title={t("subagents.toBackgroundHint")}
+						onClick={() => void backgroundSubagents(sessionId, record.id)}
+					>
+						{t("subagents.toBackground")}
+					</Button>
+				) : undefined
+			}
+		>
+			<SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} />
+			<span className="shrink-0">{verb(view.display, view.name, active)}</span>
+			<SubagentLabel record={record} hideHandle />
+			<span className="min-w-0 flex-1 truncate" title={`@${record.handle}`}>
+				<span className="text-foreground/85">{description || statusText(record)}</span>
+				{secondary && (
+					<span
+						className={cn(
+							"ml-2",
+							record.status === "failed" && "text-destructive",
+							waiting && "font-medium text-amber-600 dark:text-amber-400",
+						)}
+					>
+						{secondary}
+					</span>
+				)}
+			</span>
+			{record.delivery === "held" && (
+				<span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-600 dark:text-amber-400">
+					{t("subagents.delivery.held")}
+				</span>
+			)}
+			<SubagentFacts record={record} />
+		</SubagentLine>
 	);
 }
 
 registerKindRenderer("agent", {
+	pinned: true,
 	summary: (view) => (view.display.kind === "agent" ? view.display.description : ""),
-	Inline: AgentInline,
+	Line: AgentLine,
 	Body: ({ view }) => <Output view={view} />,
 });
 
@@ -513,6 +627,10 @@ setExtensionViewRenderer({
 	},
 	Body: ExtensionViewBody,
 	Inline: ExtensionViewInline,
+	Trailing: ({ view }) => {
+		const Trailing = baseRendererFor(view).Trailing;
+		return Trailing ? <Trailing view={view} /> : null;
+	},
 	Preview: ExtensionViewPreview,
 	placesChildren: true,
 });
