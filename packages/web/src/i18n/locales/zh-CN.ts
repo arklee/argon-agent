@@ -121,6 +121,7 @@ export const zhCN = {
 		transcript: "会话记录",
 		waitForTurn: "请等待当前轮次结束",
 		welcome: "今天想做什么？",
+		projects: "项目",
 		worked: "已处理",
 		workedFor: "已处理 {{duration}}",
 		working: "正在处理…",

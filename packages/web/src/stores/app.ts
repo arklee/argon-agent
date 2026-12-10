@@ -1,4 +1,5 @@
 import { t } from "@/i18n";
+import { latestNewSessionDraft } from "@/lib/drafts";
 import { useSidePanel } from "@/stores/side-panel";
 /**
  * App store. Holds UI-facing state only; session state comes from the shared SessionMirror,
@@ -298,7 +299,8 @@ export const useApp = create<AppState>((set, get) => ({
 	async newSession(cwd) {
 		const s = get();
 		if (s.openingSession) return;
-		const target = cwd ?? currentProject() ?? s.environment?.scratchDir;
+		// No folder asked for: the folder with an unsent new-session draft wins, so "New session" brings it back.
+		const target = cwd ?? latestNewSessionDraft(s.environment?.id) ?? currentProject() ?? s.environment?.scratchDir;
 		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
 		// Already on an empty session there: reuse it instead of piling up blank ones.
 		if (target && active?.cwd === target && active.items.length === 0 && active.status === "idle") {
@@ -320,8 +322,11 @@ export const useApp = create<AppState>((set, get) => ({
 				return;
 			}
 		}
-		if (target) await s.createSession(target).catch(() => undefined);
-		else void s.promptAddProject();
+		if (!target) {
+			void s.promptAddProject();
+			return;
+		}
+		await s.createSession(target).catch(() => undefined);
 	},
 	connection: undefined,
 	environment: undefined,

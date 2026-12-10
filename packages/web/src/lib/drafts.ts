@@ -23,8 +23,24 @@ export interface Draft {
 
 const storageKey = (environmentId: string) => `argon.drafts.${environmentId}`;
 
-export function draftKey(session: Pick<SessionState, "sessionPath" | "cwd">): string {
-	return session.sessionPath ?? `new:${session.cwd}`;
+/**
+ * A session with no messages yet keeps its draft per folder, not per file: the blank session behind the
+ * new-session screen may be unloaded or recreated, and the text must still be there when the user comes back.
+ */
+export function draftKey(session: Pick<SessionState, "sessionPath" | "cwd" | "items">): string {
+	if (session.items.length === 0 || !session.sessionPath) return `new:${session.cwd}`;
+	return session.sessionPath;
+}
+
+/** The folder of the most recently edited new-session draft, if any. */
+export function latestNewSessionDraft(environmentId: string | undefined): string | undefined {
+	if (!environmentId) return undefined;
+	let best: { cwd: string; at: number } | undefined;
+	for (const [key, entry] of Object.entries(read(environmentId))) {
+		if (!key.startsWith("new:") || typeof entry?.text !== "string" || !entry.text.trim()) continue;
+		if (!best || entry.at > best.at) best = { cwd: key.slice(4), at: entry.at };
+	}
+	return best?.cwd;
 }
 
 function read(environmentId: string): Stored {

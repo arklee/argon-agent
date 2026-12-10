@@ -9,6 +9,7 @@ import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
+import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
 import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
 import { PermissionPicker } from "@/components/SessionControls";
@@ -192,20 +193,13 @@ export function ChatView({ session }: { session: SessionState }) {
 				) : (
 					<>
 						{empty ? (
-							<div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
+							// A blank session: greeting, folder and composer sit together in the middle, like a draft.
+							<div className="flex min-h-0 flex-[1] flex-col items-center justify-end gap-2 px-6 pb-4 text-center">
 								{session.extensionChrome?.header?.length ? (
 									// pi's setHeader: shown at the start of a session, above the chat.
 									<AnsiBlock lines={session.extensionChrome.header} className="mb-4 max-w-full text-left" />
 								) : null}
-								<p className="text-lg font-medium">{t("chat.welcome")}</p>
-								<p
-									className="font-mono text-xs text-muted-foreground"
-									title={displayPath(session.cwd, environment?.homeDir)}
-								>
-									{session.cwd === environment?.scratchDir
-										? t("common.general")
-										: displayPath(session.cwd, environment?.homeDir)}
-								</p>
+								<h1 className="text-2xl font-medium tracking-tight">{t("chat.welcome")}</h1>
 							</div>
 						) : (
 							<Transcript key={`transcript:${session.sessionId}`} session={session} />
@@ -330,6 +324,16 @@ export function ChatView({ session }: { session: SessionState }) {
 							<>
 								<SubagentDock session={session} />
 								<Composer key={`composer:${session.sessionId}`} session={session} />
+								{/* Keeps the composer in the middle of a blank session, folder below; it drops to the bottom once the chat starts. */}
+								{empty && (
+									<div className="-mt-3 flex flex-1 justify-center">
+										{session.readOnly ? null : (
+											<div className="h-fit">
+												<ProjectPicker session={session} />
+											</div>
+										)}
+									</div>
+								)}
 							</>
 						)}
 					</>

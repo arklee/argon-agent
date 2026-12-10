@@ -1,4 +1,5 @@
 import { FolderPlus, SquarePen } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useApp } from "@/stores/app";
@@ -10,6 +11,17 @@ export function Welcome() {
 	const canStartSession = hasProjects || Boolean(environment?.scratchDir);
 	const newSession = useApp((s) => s.newSession);
 	const promptAddProject = useApp((s) => s.promptAddProject);
+	const opening = useApp((s) => s.openingSession);
+	// Nothing open: go straight to a blank session, the same screen "New session" shows.
+	const autoStart = Boolean(environment) && canStartSession;
+	// One try per environment: a failed create (already reported) falls back to the buttons below.
+	const tried = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!autoStart || opening || !environment || tried.current === environment.id) return;
+		tried.current = environment.id;
+		void newSession();
+	}, [autoStart, opening, environment, newSession]);
+	if (autoStart && (opening || tried.current !== environment?.id)) return <div className="flex-1" />;
 	return (
 		<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
 			<div className="space-y-2">

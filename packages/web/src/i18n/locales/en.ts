@@ -119,6 +119,7 @@ export const en = {
 		transcript: "Transcript",
 		waitForTurn: "Wait for the current turn to finish",
 		welcome: "What should we work on?",
+		projects: "Projects",
 		worked: "Worked",
 		workedFor: "Worked for {{duration}}",
 		working: "Working…",
