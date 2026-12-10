@@ -10,6 +10,7 @@
 import type {
 	ExtensionToolView,
 	FileDiff,
+	SubagentNoticeInfo,
 	SubagentRecord,
 	ToolCallState,
 	ToolDisplay,
@@ -75,8 +76,10 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
  *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
  *   specific leaf (`sessions.clone { leafId }`).
- * - "sessions.trace": per-LLM-call HTTP request/response trace inspection (`sessions.getEntryTrace`,
- *   `SessionTreeStep.hasTrace`).
+ * - "sessions.trajectory": the trajectory view (decisions D54, docs/trajectory.md): `sessions.getTrajectory` and
+ *   `sessions.getTrajectoryItem`. Clients with it no longer call `sessions.getTree`.
+ * - "sessions.trace": per-LLM-call request inspection (`sessions.getEntryTrace`, `SessionTreeStep.hasTrace`).
+ *   Requests are rebuilt from the session file (decisions D53): the raw HTTP payload is no longer kept.
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
@@ -129,6 +132,7 @@ export type Capability =
 	| "providers.accountPool"
 	| "sessions.continue"
 	| "sessions.tree"
+	| "sessions.trajectory"
 	| "sessions.trace"
 	| "resources.manage"
 	| "editor.text"
@@ -692,6 +696,13 @@ export interface SessionTreeStep {
 	usage?: UsageInfo;
 	/** A request/response trace exists for this `llm_call` (`sessions.trace`). */
 	hasTrace?: boolean;
+	/**
+	 * `llm_call`: the request header (system prompt, tools, model) differed from the previous request on this
+	 * branch. "initial": first recorded request of the branch. Absent: unchanged or unknown.
+	 */
+	headerChange?: "initial" | "changed";
+	/** `llm_call`: first output token to message end. `durationMs - generationMs` is the time to first token. */
+	generationMs?: number;
 	/** `llm_call`: tool calls in the order the model sent them. */
 	toolCalls?: SessionTreeToolCall[];
 	/** `llm_call`: reasoning text, capped like `fullText`; "[redacted]" for redacted thinking blocks. */
@@ -745,6 +756,233 @@ export interface SessionTreeSnapshot {
 	branchCount: number;
 }
 
+// --- Trajectory (decisions D54, docs/trajectory.md) ---
+
+/** Other branches that grow from one entry of the shown branch (the shown branch itself is not listed). */
+export interface TrajectoryFork {
+	/** The entry with more than one child. */
+	atEntryId: string;
+	branches: TrajectoryForkBranch[];
+}
+
+export interface TrajectoryForkBranch {
+	/** Latest leaf of the branch: pass it as `leafId` to show the branch, or to `sessions.navigateTree`. */
+	leafId: string;
+	/** First visible entry of the branch (the child of `atEntryId` it starts with). */
+	firstEntryId: string;
+	/** First user message of the branch, else its first visible entry; capped like other previews. */
+	preview: string;
+	turnCount: number;
+	/** Epoch ms of the leaf entry. */
+	updatedAt: number;
+	/** First bookmark found on the branch. */
+	label?: string;
+}
+
+export type TrajectoryToolStatus = "ok" | "error" | "running" | "unfinished";
+
+/** One line of the trajectory inside a request (or, for `system` / `custom`, between requests). */
+export type TrajectoryRecord =
+	| {
+			kind: "thinking";
+			/** `${entryId}:${blockIndex}`. */
+			id: string;
+			entryId: string;
+			/** Index of the content block in the assistant message (`TrajectoryItemDetail.blocks`). */
+			blockIndex: number;
+			preview: string;
+			chars: number;
+			redacted?: boolean;
+	  }
+	| { kind: "text"; id: string; entryId: string; blockIndex: number; preview: string; chars: number }
+	| {
+			kind: "tool";
+			/** Provider tool-call id. */
+			id: string;
+			/** The assistant entry that issued the call. */
+			entryId: string;
+			blockIndex: number;
+			name: string;
+			namespace?: string;
+			/** One line: the most telling argument (path, command, pattern...), else compact JSON; capped. */
+			argsPreview: string;
+			/** One line of the result (first non-empty line, or the error); absent while running. */
+			resultPreview?: string;
+			status: TrajectoryToolStatus;
+			durationMs?: number;
+			/** Epoch ms the tool started (result timestamp minus duration), when known. */
+			startedAt?: number;
+			resultEntryId?: string;
+			nestedCallCount?: number;
+			imageCount?: number;
+			/** Subagents this call started (match `SessionState.subagents` by id). */
+			subagentIds?: string[];
+			/** Bookmark on the result entry. */
+			label?: string;
+			/** Branches growing from the result entry. */
+			fork?: TrajectoryFork;
+	  }
+	| {
+			/** Model / thinking-level change between requests. */
+			kind: "system";
+			id: string;
+			entryId: string;
+			preview: string;
+			label?: string;
+			fork?: TrajectoryFork;
+	  }
+	| {
+			/** A custom message that did not start a turn, a `!` bash execution, or another visible entry. */
+			kind: "custom";
+			id: string;
+			entryId: string;
+			preview: string;
+			customType?: string;
+			label?: string;
+			fork?: TrajectoryFork;
+	  };
+
+/** One model call: an assistant entry and the tool calls it issued, with their results. */
+export interface TrajectoryRequest {
+	type: "request";
+	entryId: string;
+	/** 1-based within the turn. */
+	index: number;
+	model?: string;
+	usage?: UsageInfo;
+	/** Epoch ms the request started (message end minus `durationMs`), else the entry time. */
+	startedAt: number;
+	/** Request start to message end. */
+	durationMs?: number;
+	/** First output token to message end. */
+	generationMs?: number;
+	stopReason?: string;
+	isError?: boolean;
+	aborted?: boolean;
+	/** Error text of a failed request, first line, capped. */
+	errorPreview?: string;
+	/** As `SessionTreeStep.headerChange`: the system prompt or tools differ from the previous request. */
+	headerChange?: "initial" | "changed";
+	/** Thinking, text and tool records in content order. */
+	records: TrajectoryRecord[];
+	label?: string;
+	/** Branches growing from the assistant entry itself (before its tool results). */
+	fork?: TrajectoryFork;
+}
+
+export type TrajectoryTurnOpener =
+	| {
+			kind: "user";
+			entryId: string;
+			preview: string;
+			imageCount?: number;
+			label?: string;
+			fork?: TrajectoryFork;
+	  }
+	| {
+			/** A custom message that triggered the turn (e.g. finished subagents). */
+			kind: "notice";
+			entryId: string;
+			/** Readable one-liner (never the raw XML). */
+			preview: string;
+			customType: string;
+			subagent?: SubagentNoticeInfo;
+			label?: string;
+			fork?: TrajectoryFork;
+	  }
+	/** The branch starts mid-turn (forked after an assistant or tool result). */
+	| { kind: "none" };
+
+export interface TrajectoryTurn {
+	type: "turn";
+	/** The opener's entry id, else the first entry of the turn. */
+	id: string;
+	/** 1-based along the whole branch (also in partial results). */
+	index: number;
+	opener: TrajectoryTurnOpener;
+	startedAt: number;
+	endedAt?: number;
+	requestCount: number;
+	toolCallCount: number;
+	errorCount: number;
+	usage?: UsageInfo;
+	children: (TrajectoryRequest | { type: "record"; record: TrajectoryRecord })[];
+}
+
+export interface TrajectoryMilestone {
+	type: "compaction" | "branch_summary";
+	entryId: string;
+	preview: string;
+	timestamp: number;
+	tokensBefore?: number;
+	label?: string;
+	fork?: TrajectoryFork;
+}
+
+export type TrajectoryItem = TrajectoryTurn | TrajectoryMilestone;
+
+export interface TrajectoryTotals {
+	turns: number;
+	requests: number;
+	toolCalls: number;
+	errors: number;
+	/** Sum of each turn's start-to-end time (idle time between turns excluded). */
+	activeMs: number;
+	usage?: UsageInfo;
+}
+
+/** A branch of a session as turns → requests → records (`sessions.getTrajectory`). */
+export interface TrajectorySnapshot {
+	sessionId: string;
+	/** Leaf of the shown branch. */
+	leafId: string | null;
+	/** True when `leafId` is the session's active leaf. */
+	isActiveBranch: boolean;
+	/** Whether the session was running when this was built. */
+	running: boolean;
+	/** Set when only part of the branch is included (`afterEntryId` / `tailItems`). */
+	partial?: boolean;
+	items: TrajectoryItem[];
+	/** Always for the whole branch, also in partial results. */
+	totals: TrajectoryTotals;
+	/** Leaves in the whole session tree. */
+	branchCount: number;
+}
+
+/** Full content of one trajectory element, fetched when it is selected (`sessions.getTrajectoryItem`). */
+export interface TrajectoryItemDetail {
+	entryId: string;
+	kind: "user" | "notice" | "request" | "system" | "custom" | "compaction" | "branch_summary";
+	timestamp: number;
+	/** user / notice / custom / compaction / branch_summary / system: the full text, capped like `fullText`. */
+	text?: string;
+	/** notice and custom: the entry's custom type; notice details as structured data. */
+	customType?: string;
+	subagent?: SubagentNoticeInfo;
+	imageCount?: number;
+	/** request: the assistant content in order, with each tool call's result attached. */
+	blocks?: TrajectoryContentBlock[];
+	/** request: provider error text of a failed request, capped. */
+	errorMessage?: string;
+}
+
+export type TrajectoryContentBlock =
+	| { type: "thinking"; text: string; redacted?: boolean }
+	| { type: "text"; text: string }
+	| {
+			type: "tool";
+			call: SessionTreeToolCall;
+			status: TrajectoryToolStatus;
+			/** Result text, capped like `fullText`. */
+			resultText?: string;
+			/** Structured `details` as pretty JSON (binary strings elided), capped. */
+			detailsJson?: string;
+			imageCount?: number;
+			durationMs?: number;
+			resultEntryId?: string;
+			nestedCalls?: SessionTreeNestedCall[];
+	  };
+
 export interface TraceContextMessage {
 	index: number;
 	role: string;
@@ -771,20 +1009,43 @@ export interface TraceSizeBreakdown {
 	totalChars: number;
 }
 
-/** Captured model request/response trace for one `llm_call` session entry (`sessions.trace`). */
+/** How a request's header (system prompt, tools) differs from the previous request on the same branch. */
+export interface TraceHeaderChange {
+	/** "initial": the first recorded request of the branch; nothing to compare with. */
+	kind: "initial" | "changed" | "unchanged";
+	/** "changed": the system prompt text differs. */
+	systemChanged?: boolean;
+	/** "changed" with `systemChanged`: the previous request's system prompt, capped like `fullText`. */
+	previousSystemPrompt?: string;
+	/** "changed": tool names sent now but not before / before but not now. */
+	addedTools?: string[];
+	removedTools?: string[];
+}
+
+/**
+ * One `llm_call`'s request (`sessions.trace`), rebuilt from the session file (decisions D53): system prompt and
+ * tools come from the recorded request header in effect, messages from the branch before the assistant entry.
+ */
 export interface EntryTrace {
 	entryId: string;
 	timestamp: number;
 	provider?: string;
 	model?: string;
+	/** Thinking level the request was sent with, when recorded. */
+	thinkingLevel?: string;
 	status?: number;
+	/** @deprecated No longer recorded (D53); only older backends send it. */
 	responseHeaders?: Record<string, string>;
 	usage?: UsageInfo;
 	systemPrompt?: string;
 	tools: TraceToolSummary[];
 	contextMessages: TraceContextMessage[];
 	breakdown: TraceSizeBreakdown;
+	/** Compared with the previous request on the same branch. Absent from older backends. */
+	header?: TraceHeaderChange;
+	/** @deprecated No longer recorded (D53); only older backends send it. */
 	payloadJson?: string;
+	/** @deprecated See `payloadJson`. */
 	payloadTruncated?: boolean;
 }
 
@@ -2702,6 +2963,25 @@ export interface Methods {
 	"sessions.setEntryLabel": {
 		params: { sessionId: string; entryId: string; label?: string };
 		result: Record<string, never>;
+	};
+	/**
+	 * One branch as turns → requests → records (`sessions.trajectory`, decisions D54). Default: the active branch.
+	 * `leafId` picks another branch; `afterEntryId` keeps only what comes after that entry (a fork point);
+	 * `tailItems` keeps only the last N items (refreshing the running turn). `subagentId` reads the child
+	 * session of one of this session's subagents (it need not be loaded).
+	 */
+	"sessions.getTrajectory": {
+		params: { sessionId: string; leafId?: string; afterEntryId?: string; tailItems?: number; subagentId?: string };
+		result: TrajectorySnapshot;
+	};
+	/**
+	 * Full content of a trajectory element by its entry id (for a request: the assistant entry). Tool results
+	 * are taken from the branch ending at `leafId` (default: the active branch), since an assistant entry's
+	 * results can differ between branches that fork before them.
+	 */
+	"sessions.getTrajectoryItem": {
+		params: { sessionId: string; entryId: string; leafId?: string; subagentId?: string };
+		result: { item: TrajectoryItemDetail | null };
 	};
 	/** Fetch the captured LLM request/response trace for a session entry (`sessions.trace` capability). */
 	"sessions.getEntryTrace": {

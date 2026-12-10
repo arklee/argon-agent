@@ -157,6 +157,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
 	"sessions.getTree": "exclusive",
+	"sessions.getTrajectory": "exclusive",
+	"sessions.getTrajectoryItem": "exclusive",
 	"sessions.navigateTree": "exclusive",
 	"sessions.setEntryLabel": "exclusive",
 	"sessions.getEntryTrace": "exclusive",
@@ -633,6 +635,10 @@ export function createHandlers(
 			return registry.clone(params.sessionId, params.leafId);
 		},
 		"sessions.getTree": async (params) => registry.require(params.sessionId).getTree(),
+		"sessions.getTrajectory": async (params) => registry.require(params.sessionId).getTrajectory(params),
+		"sessions.getTrajectoryItem": async (params) => ({
+			item: registry.require(params.sessionId).getTrajectoryItem(params.entryId, params.subagentId, params.leafId),
+		}),
 		"sessions.navigateTree": async (params) => requireWritable(params.sessionId).navigateToEntry(params),
 		"sessions.setEntryLabel": async (params) => {
 			requireWritable(params.sessionId).setEntryLabel(params.entryId, params.label);
@@ -967,6 +973,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.autoCheckin",
 						"sessions.continue",
 						"sessions.tree",
+						"sessions.trajectory",
 						"sessions.trace",
 						"resources.manage",
 						...optionalCapabilities,

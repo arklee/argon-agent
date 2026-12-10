@@ -1,6 +1,6 @@
 import type { AvailableToolInfo, EntryTrace } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { buildContextBreakdown, promptTokensOf } from "./tree-context";
+import { buildContextBreakdown, promptTokensOf } from "./request-context";
 
 const trace: EntryTrace = {
 	entryId: "a",

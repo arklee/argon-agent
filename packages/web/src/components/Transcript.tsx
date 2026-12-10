@@ -40,7 +40,7 @@ import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types"
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
-import { findTreeNodeForEntry, useTreeView } from "@/stores/tree-view";
+import { useTrajectory } from "@/stores/trajectory";
 
 const isPinned = (call: CallRef) => isPinnedCall(call);
 const SCROLL_TO_BOTTOM_THRESHOLD = 80;
@@ -361,8 +361,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		}, 800);
 	}, [count, clearSmoothScroll]);
 
-	// Bidirectional sync between chat transcript and session tree.
-	const scrollChatRequest = useTreeView((s) => s.scrollChatRequest);
+	// Bidirectional sync between the chat and the side panel trajectory (decisions D54).
+	const scrollChatRequest = useTrajectory((s) => s.scrollChatRequest);
 	const suppressTreeSyncUntilRef = useRef(0);
 	const scrollSyncTimerRef = useRef<number | undefined>(undefined);
 	const rowsRef = useRef(rows);
@@ -510,21 +510,14 @@ export function Transcript({ session, compact = false }: { session: SessionState
 								scrollSyncTimerRef.current = window.setTimeout(() => {
 									scrollSyncTimerRef.current = undefined;
 									if (performance.now() < suppressTreeSyncUntilRef.current) return;
-									const treeState = useTreeView.getState();
-									if (!treeState.syncWithChat) return;
 									const panelState = useSidePanel.getState();
 									if (!(panelState.open && panelState.tab === "tree")) return;
+									if (panelState.treeExpandedSessionId === session.sessionId) return;
 									const currentHandle = list.current;
 									if (!currentHandle) return;
 									const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
 									const entryId = rowEntryId(rowsRef.current, idx);
-									if (!entryId) return;
-									const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
-									const current = treeState.scrollHighlight;
-									if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
-										treeState.setScrollHighlight(session.sessionId, node.id);
-										treeState.requestFocusNode(session.sessionId, node.id);
-									}
+									if (entryId) useTrajectory.getState().setChatEntry(session.sessionId, entryId);
 								}, 100);
 							}
 						}}

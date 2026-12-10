@@ -8,13 +8,14 @@ import { CopyButton, IconAction, MessageEditor, Pencil } from "@/components/Mess
 import { extractLeadingFileRefs } from "@/lib/file-attachments";
 import type { UserItem } from "@/lib/transcript/types";
 import { getClient, useApp } from "@/stores/app";
-import { useTreeView } from "@/stores/tree-view";
+import { useTrajectory } from "@/stores/trajectory";
 
 export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; item: UserItem; canEdit: boolean }) {
 	const { t } = useTranslation();
 	const editMessage = useApp((s) => s.editMessage);
 	const sessionId = useApp((s) => s.activeSessionId);
-	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
+	const hasTree =
+		useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.trajectory");
 	const switchBranch = useApp((s) => s.switchBranch);
 	const forkMessage = useApp((s) => s.forkMessage);
 	const [editing, setEditing] = useState(false);
@@ -86,7 +87,7 @@ export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; i
 						<IconAction
 							title={t("chat.locateInTree")}
 							icon={LocateFixed}
-							onClick={() => void useTreeView.getState().locateEntry(sessionId, item.id)}
+							onClick={() => void useTrajectory.getState().locate(sessionId, item.id)}
 						/>
 					)}
 					{sessionId && (

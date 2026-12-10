@@ -1,13 +1,13 @@
-import { Bot, FileText, GitBranch, GitFork, Loader2, Plug, SquareTerminal } from "lucide-react";
+import { Bot, FileText, GitBranch, ListTree, Loader2, Plug, SquareTerminal } from "lucide-react";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
 import { PlanModeToggle } from "@/components/PlanModeToggle";
-import { SessionTreeTab } from "@/components/SessionTreeView";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { TerminalTab } from "@/components/TerminalTab";
 import { TodoBar } from "@/components/TodoBar";
+import { TrajectoryTab } from "@/components/trajectory/TrajectoryViews";
 import { registerSlot } from "./registry";
 
 /**
@@ -68,10 +68,10 @@ export function registerBuiltinSlots(): void {
 	registerSlot("sidePanel.tab", {
 		id: "tree",
 		order: 50,
-		owner: { capability: "sessions.tree" },
-		icon: GitFork,
-		title: (t) => t("sidePanel.tree"),
-		component: SessionTreeTab,
+		owner: { capability: "sessions.trajectory" },
+		icon: ListTree,
+		title: (t) => t("sidePanel.trajectory"),
+		component: TrajectoryTab,
 	});
 
 	// Settings: orders interleave with the dialog's fixed sections and pick the sidebar group (see SettingsDialog).

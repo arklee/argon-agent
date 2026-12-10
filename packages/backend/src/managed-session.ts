@@ -96,6 +96,7 @@ import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
+import { makeRequestRecord, type RawTraceCapture, type RequestHeader, rebuildRequest } from "./request-records.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode } from "./sandbox-policy.ts";
 import { projectSessionTree } from "./session-tree.ts";
@@ -112,15 +113,15 @@ import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } f
 import { type EscalationMode, evaluateToolCall, mergeEscalationMode } from "./tool-policy.ts";
 import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
 import { createTraceCaptureExtension } from "./trace-capture.ts";
-import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
+import { projectTrajectory, trajectoryItemDetail } from "./trajectory.ts";
 import {
 	contentToText,
 	MESSAGE_TIMING_ENTRY,
 	type MessageTiming,
 	messageToItem,
 	projectHistory,
+	REQUEST_ENTRY,
 	toolResultOutput,
-	toUsage,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
@@ -180,8 +181,6 @@ function extractImages(content: unknown): ImageData[] {
 export interface ManagedSessionDeps {
 	packageBunHost?: PackageBunHost;
 	agentDir: string;
-	/** Directory where per-session sidecar LLM request traces (`<sessionId>.jsonl`) are stored. */
-	tracesDir?: string;
 	modelRuntime: ModelRuntime;
 	/** Default permission mode and persisted "always allow" rules. */
 	settings: ArgonSettingsStore;
@@ -223,6 +222,7 @@ export interface ExtensionSessionHost {
 			parentPlanAvailable?: boolean;
 		},
 	): Promise<ChildSessionHandle>;
+	getLoadedSession?(sessionId: string): ManagedSession | undefined;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
 	releaseSubagent?(sessionId: string): void;
 }
@@ -331,7 +331,7 @@ export class ManagedSession {
 		Promise<{ disposition: "started" | import("@argon/shared").SubagentSteerDisposition; subagentId: string }>
 	>();
 	private readonly extensionIds: Map<string, string>;
-	private readonly traceStore: SessionTraceStore;
+	private readonly requestHeaders = new Map<string, RequestHeader>();
 	private pendingTrace: RawTraceCapture | undefined;
 	private lastRequestContext?: unknown[];
 	private activeRunFirstUserTimestamp?: number;
@@ -356,7 +356,6 @@ export class ManagedSession {
 			extensionIds?: Map<string, string>;
 			modeRegistry?: ModeRegistry;
 			agentConfigStore?: AgentConfigStore;
-			tracesDir?: string;
 		} = {},
 	) {
 		const session = runtime.session;
@@ -364,9 +363,6 @@ export class ManagedSession {
 		this.extensionIds = options.extensionIds ?? new Map();
 		this.modeRegistry = options.modeRegistry ?? new ModeRegistry();
 		this.agentConfigStore = options.agentConfigStore;
-		this.traceStore = new SessionTraceStore(
-			options.tracesDir ? join(options.tracesDir, `${session.sessionId}.jsonl`) : undefined,
-		);
 		this.subagentConfig = options.subagent;
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
@@ -984,7 +980,6 @@ export class ManagedSession {
 				extensionIds,
 				modeRegistry,
 				agentConfigStore: deps.agentConfigStore,
-				tracesDir: deps.tracesDir,
 			},
 		);
 		if (planAvailable)
@@ -1672,12 +1667,61 @@ export class ManagedSession {
 			this.session.sessionManager.getTree(),
 			this.session.sessionManager.getLeafId(),
 			this.sessionId,
-			this.traceStore.tracedIds(),
 		);
 	}
 
+	private trajectorySource(subagentId?: string): {
+		manager: SessionManager;
+		running: boolean;
+		sessionId: string;
+		owner?: ManagedSession;
+	} {
+		if (!subagentId)
+			return { manager: this.session.sessionManager, running: this.isRunning, sessionId: this.sessionId, owner: this };
+		const record =
+			this.state.subagents?.find((item) => item.id === subagentId) ??
+			foldSubagentEntries(this.session.sessionManager.getBranch()).find((item) => item.record.id === subagentId)
+				?.record;
+		if (!record) throw new Error(`Unknown subagent: ${subagentId}`);
+		const loaded = record.sessionId ? this.sessionHost?.getLoadedSession?.(record.sessionId) : undefined;
+		if (loaded)
+			return {
+				manager: loaded.session.sessionManager,
+				running: loaded.isRunning,
+				sessionId: loaded.sessionId,
+				owner: loaded,
+			};
+		if (!record.sessionPath) throw new Error(`Subagent ${subagentId} has no session file`);
+		const manager = SessionManager.open(record.sessionPath, dirname(record.sessionPath));
+		return { manager, running: false, sessionId: manager.getSessionId() };
+	}
+
+	getTrajectory(params: { leafId?: string; afterEntryId?: string; tailItems?: number; subagentId?: string }) {
+		const source = this.trajectorySource(params.subagentId);
+		const calls = new Map<string, string[]>();
+		for (const record of source.owner?.state.subagents ??
+			foldSubagentEntries(source.manager.getBranch()).map((item) => item.record)) {
+			if (record.toolCallId) calls.set(record.toolCallId, [...(calls.get(record.toolCallId) ?? []), record.id]);
+		}
+		return projectTrajectory(source.manager.getTree(), source.manager.getLeafId(), {
+			...params,
+			sessionId: source.sessionId,
+			running: source.running,
+			subagentToolCalls: calls,
+		});
+	}
+
+	getTrajectoryItem(entryId: string, subagentId?: string, leafId?: string) {
+		const source = this.trajectorySource(subagentId);
+		return trajectoryItemDetail(source.manager.getEntries(), entryId, {
+			leafId,
+			activeLeafId: source.manager.getLeafId(),
+			running: source.running,
+		});
+	}
+
 	getEntryTrace(entryId: string): EntryTrace | null {
-		return this.traceStore.get(entryId);
+		return rebuildRequest(this.session.sessionManager.getEntries(), entryId, this.requestHeaders);
 	}
 
 	async navigateToEntry(params: {
@@ -2276,7 +2320,6 @@ export class ManagedSession {
 		await this.trustRefresh?.catch(() => undefined);
 		// AgentSessionRuntime.dispose() emits session_shutdown (needed by MCP to close child processes).
 		await this.runtime.dispose();
-		await this.traceStore.flush();
 		this.listeners.clear();
 	}
 
@@ -2635,6 +2678,7 @@ export class ManagedSession {
 		const history = projectHistory(entries, this.toolSourceResolver());
 		for (const entry of entries) {
 			if (entry.type === "custom") {
+				if (entry.customType === REQUEST_ENTRY || entry.customType === MESSAGE_TIMING_ENTRY) continue;
 				const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
 				if (!renderer) continue;
 				if (!this.noticeViews.has(entry.id))
@@ -2973,35 +3017,21 @@ export class ManagedSession {
 
 	captureContextWithSystem(messages: unknown[]): void {
 		this.lastRequestContext = messages;
-		this.pendingTrace = { contextMessages: messages, timestamp: Date.now() };
+		this.pendingTrace = { contextMessages: messages, thinkingLevel: this.session.thinkingLevel, timestamp: Date.now() };
 	}
 
 	captureBeforeProviderRequest(payload: unknown): void {
 		this.pendingTrace = {
 			...this.pendingTrace,
 			payload,
+			thinkingLevel: this.pendingTrace?.thinkingLevel ?? this.session.thinkingLevel,
 			timestamp: this.pendingTrace?.timestamp ?? Date.now(),
 		};
 	}
 
-	captureAfterProviderResponse(status: number, headers: Record<string, string>): void {
+	captureAfterProviderResponse(status: number, _headers: Record<string, string>): void {
 		if (!this.pendingTrace) this.pendingTrace = { timestamp: Date.now() };
 		this.pendingTrace.status = status;
-		this.pendingTrace.responseHeaders = headers;
-	}
-
-	private previousTracedContextCount(parentId: string | null): number {
-		const manager = this.session.sessionManager;
-		let cursor = parentId;
-		while (cursor) {
-			const entry = manager.getEntry(cursor);
-			if (!entry) break;
-			if (entry.type === "compaction") return 0;
-			const trace = this.traceStore.get(cursor);
-			if (trace) return trace.contextMessages.length;
-			cursor = entry.parentId;
-		}
-		return 0;
 	}
 
 	private persistAssistantMetadata(
@@ -3029,14 +3059,19 @@ export class ManagedSession {
 					return;
 				}
 				if (capture) {
-					const prevCount = this.previousTracedContextCount(entry.parentId);
-					const raw = message as { provider?: unknown; model?: unknown; usage?: unknown };
-					const trace = extractTraceFromCapture(entry.id, capture, prevCount, {
-						provider: typeof raw.provider === "string" ? raw.provider : undefined,
-						model: typeof raw.model === "string" ? raw.model : undefined,
-						usage: toUsage(raw.usage),
-					});
-					this.traceStore.record(trace);
+					const raw = message as { provider?: unknown; model?: unknown };
+					const record = makeRequestRecord(
+						manager.getEntries(),
+						entry.id,
+						capture,
+						{
+							provider: typeof raw.provider === "string" ? raw.provider : undefined,
+							model: typeof raw.model === "string" ? raw.model : undefined,
+							thinkingLevel: capture.thinkingLevel,
+						},
+						this.requestHeaders,
+					);
+					manager.appendCustomEntry(REQUEST_ENTRY, record);
 				}
 				manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...timing });
 			} catch (error) {

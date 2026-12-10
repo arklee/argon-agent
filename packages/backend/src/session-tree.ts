@@ -7,8 +7,8 @@ import type {
 	UsageInfo,
 } from "@argon/shared";
 import type { SessionTreeNode as PiSessionTreeNode, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { sanitizePayload } from "./trace-store.ts";
-import { contentToText, toUsage } from "./translate.ts";
+import { previousRequest, readRequest, sanitizePayload } from "./request-records.ts";
+import { contentToText, MESSAGE_TIMING_ENTRY, REQUEST_ENTRY, readMessageTiming, toUsage } from "./translate.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: structural read of pi AgentMessage union
 type AnyMessage = any;
@@ -22,26 +22,26 @@ interface VisibleRawNode {
 const MAX_PREVIEW_LEN = 160;
 const MAX_FULL_TEXT_LEN = 16_000;
 
-function parseTimestamp(iso: string): number {
+export function parseTimestamp(iso: string): number {
 	const parsed = Date.parse(iso);
 	return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function compactPreview(text: string, fallback = ""): string {
+export function compactPreview(text: string, fallback = ""): string {
 	const clean = text.replace(/\s+/g, " ").trim();
 	if (!clean) return fallback;
 	if (clean.length <= MAX_PREVIEW_LEN) return clean;
 	return `${clean.slice(0, MAX_PREVIEW_LEN - 1)}…`;
 }
 
-function capFullText(text: string): string | undefined {
+export function capFullText(text: string): string | undefined {
 	const trimmed = text.trim();
 	if (!trimmed) return undefined;
 	if (trimmed.length <= MAX_FULL_TEXT_LEN) return trimmed;
 	return `${trimmed.slice(0, MAX_FULL_TEXT_LEN)}\n… [truncated]`;
 }
 
-function isVisibleEntry(entry: SessionEntry): boolean {
+export function isVisibleEntry(entry: SessionEntry): boolean {
 	switch (entry.type) {
 		case "message": {
 			const msg = entry.message as AnyMessage;
@@ -110,7 +110,7 @@ function canFoldIntoTurn(node: VisibleRawNode): boolean {
 	return role === "assistant" || role === "toolResult";
 }
 
-function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): SessionTreeStep {
+export function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): SessionTreeStep {
 	const timestamp = parseTimestamp(entry.timestamp);
 	switch (entry.type) {
 		case "message": {
@@ -350,8 +350,44 @@ export function projectSessionTree(
 	roots: PiSessionTreeNode[],
 	activeLeafId: string | null,
 	sessionId: string,
-	tracedEntryIds?: ReadonlySet<string>,
 ): SessionTreeSnapshot {
+	const entries: SessionEntry[] = [];
+	const collect = (node: PiSessionTreeNode) => {
+		entries.push(node.entry);
+		node.children.forEach(collect);
+	};
+	roots.forEach(collect);
+	const byId = new Map(entries.map((entry) => [entry.id, entry]));
+	const metadata = new Map<
+		string,
+		{ hasTrace?: boolean; headerChange?: "initial" | "changed"; generationMs?: number }
+	>();
+	for (const entry of entries) {
+		if (entry.type !== "custom") continue;
+		if (entry.customType === REQUEST_ENTRY) {
+			const record = readRequest(entry.data);
+			if (!record) continue;
+			const assistant = byId.get(record.messageEntryId);
+			if (!assistant) continue;
+			const previous = previousRequest(byId, assistant.parentId);
+			metadata.set(record.messageEntryId, {
+				...metadata.get(record.messageEntryId),
+				hasTrace: true,
+				...(!previous
+					? { headerChange: "initial" as const }
+					: previous.record.headerHash !== record.headerHash
+						? { headerChange: "changed" as const }
+						: {}),
+			});
+		} else if (entry.customType === MESSAGE_TIMING_ENTRY) {
+			const timing = readMessageTiming(entry.data);
+			if (timing?.generationMs !== undefined)
+				metadata.set(timing.messageEntryId, {
+					...metadata.get(timing.messageEntryId),
+					generationMs: timing.generationMs,
+				});
+		}
+	}
 	const visibleRoots = roots.flatMap(flattenVisible).sort((a, b) => a.entry.timestamp.localeCompare(b.entry.timestamp));
 	const { activeVisibleIds, activeVisibleLeafId } = findActivePath(roots, activeLeafId);
 
@@ -379,7 +415,7 @@ export function projectSessionTree(
 			}
 		}
 
-		const steps = chain.map((item) => entryToStep(item.entry, item.label, Boolean(tracedEntryIds?.has(item.entry.id))));
+		const steps = chain.map((item) => ({ ...entryToStep(item.entry, item.label), ...metadata.get(item.entry.id) }));
 		const head = chain[0]!;
 		const tail = chain[chain.length - 1]!;
 		const id = head.entry.id;

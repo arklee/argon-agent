@@ -1,10 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
 import type { EntryTrace, TraceContextMessage, TraceSizeBreakdown, TraceToolSummary, UsageInfo } from "@argon/shared";
-import { createLogger } from "./log.ts";
-
-const log = createLogger("trace");
+import { buildSessionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { REQUEST_ENTRY, toUsage } from "./translate.ts";
 
 const MAX_PAYLOAD_CHARS = 512_000;
 const MAX_FULL_TEXT_CHARS = 16_000;
@@ -13,13 +10,11 @@ const MAX_PREVIEW_CHARS = 160;
 const SENSITIVE_KEYS =
 	/^(api_?key|authorization|access_?token|refresh_?token|id_?token|bearer_?token|token|secret|client_?secret|password|x[-_]api[-_]key|proxy[-_]authorization)$/i;
 
-const SENSITIVE_HEADERS = new Set(["authorization", "set-cookie", "cookie", "x-api-key", "proxy-authorization"]);
-
 export interface RawTraceCapture {
 	contextMessages?: unknown[];
 	payload?: unknown;
 	status?: number;
-	responseHeaders?: Record<string, string>;
+	thinkingLevel?: string;
 	timestamp?: number;
 }
 
@@ -62,18 +57,6 @@ export function sanitizePayload(payload: unknown): { json: string; truncated: bo
 	}
 	if (json.length <= MAX_PAYLOAD_CHARS) return { json, truncated: false };
 	return { json: json.slice(0, MAX_PAYLOAD_CHARS), truncated: true };
-}
-
-export function sanitizeHeaders(headers: Record<string, string> | undefined): Record<string, string> | undefined {
-	if (!headers) return undefined;
-	const out: Record<string, string> = {};
-	let count = 0;
-	for (const [k, v] of Object.entries(headers)) {
-		if (SENSITIVE_HEADERS.has(k.toLowerCase())) continue;
-		out[k] = v;
-		count++;
-	}
-	return count > 0 ? out : undefined;
 }
 
 function compactPreview(text: string, fallback: string): string {
@@ -262,7 +245,9 @@ export function extractTraceFromCapture(
 			: undefined;
 
 	const systemPrompt = extractSystemPrompt(capture.contextMessages, payloadObj);
-	const tools = extractTools(payloadObj);
+	const tools = extractTools(
+		payloadObj ? (sanitizeValue(payloadObj, new WeakSet()) as Record<string, unknown>) : undefined,
+	);
 
 	const isNonSystemMessage = (m: unknown) => {
 		if (!m || typeof m !== "object") return false;
@@ -315,91 +300,218 @@ export function extractTraceFromCapture(
 		totalChars: systemChars + toolsChars + historyChars + newMessagesChars,
 	};
 
-	const { json, truncated } = sanitizePayload(capture.payload);
-	const responseHeaders = sanitizeHeaders(capture.responseHeaders);
-
 	return {
 		entryId,
 		timestamp: capture.timestamp ?? Date.now(),
 		...(meta?.provider ? { provider: meta.provider } : {}),
 		...(meta?.model ? { model: meta.model } : {}),
 		...(capture.status !== undefined ? { status: capture.status } : {}),
-		...(responseHeaders ? { responseHeaders } : {}),
 		...(meta?.usage ? { usage: meta.usage } : {}),
-		...(systemPrompt ? { systemPrompt: capText(systemPrompt) ?? systemPrompt } : {}),
+		...(systemPrompt ? { systemPrompt: systemPrompt.trim() } : {}),
 		tools,
 		contextMessages,
 		breakdown,
-		...(json ? { payloadJson: json } : {}),
-		...(truncated ? { payloadTruncated: true } : {}),
 	};
 }
 
-/**
- * Per-session sidecar trace store (`<tracesDir>/<sessionId>.jsonl`). Keeps an in-memory map,
- * loads lazily from disk on first access, and serializes append writes off the hot path.
- */
-export class SessionTraceStore {
-	private readonly entries = new Map<string, EntryTrace>();
-	private loaded = false;
-	private writeQueue: Promise<void> = Promise.resolve();
+export interface RequestHeader {
+	systemPrompt?: string;
+	tools: TraceToolSummary[];
+}
+export interface RequestRecord {
+	messageEntryId: string;
+	headerHash: string;
+	header?: RequestHeader;
+	thinkingLevel?: string;
+	status?: number;
+}
 
-	constructor(private readonly filePath?: string) {}
-
-	private ensureLoaded(): void {
-		if (this.loaded) return;
-		this.loaded = true;
-		if (!this.filePath || !existsSync(this.filePath)) return;
-		try {
-			const content = readFileSync(this.filePath, "utf8");
-			for (const line of content.split("\n")) {
-				if (!line.trim()) continue;
-				try {
-					const parsed = JSON.parse(line) as EntryTrace;
-					if (parsed && typeof parsed.entryId === "string") {
-						this.entries.set(parsed.entryId, parsed);
-					}
-				} catch {
-					// Ignore malformed trailing line if a previous write was interrupted.
-				}
-			}
-		} catch (error) {
-			log.warn("failed to load session trace file", error);
-		}
-	}
-
-	has(entryId: string): boolean {
-		this.ensureLoaded();
-		return this.entries.has(entryId);
-	}
-
-	tracedIds(): Set<string> {
-		this.ensureLoaded();
-		return new Set(this.entries.keys());
-	}
-
-	get(entryId: string): EntryTrace | null {
-		this.ensureLoaded();
-		return this.entries.get(entryId) ?? null;
-	}
-
-	record(trace: EntryTrace): void {
-		this.ensureLoaded();
-		this.entries.set(trace.entryId, trace);
-		if (!this.filePath) return;
-		const path = this.filePath;
-		const line = `${JSON.stringify(trace)}\n`;
-		this.writeQueue = this.writeQueue
-			.then(async () => {
-				await mkdir(dirname(path), { recursive: true });
-				await appendFile(path, line, "utf8");
+export function readRequest(data: unknown): RequestRecord | undefined {
+	if (!data || typeof data !== "object") return undefined;
+	const d = data as Record<string, unknown>;
+	if (
+		typeof d.messageEntryId !== "string" ||
+		!d.messageEntryId ||
+		typeof d.headerHash !== "string" ||
+		!/^[a-f0-9]{64}$/.test(d.headerHash)
+	)
+		return undefined;
+	if (d.thinkingLevel !== undefined && typeof d.thinkingLevel !== "string") return undefined;
+	if (d.status !== undefined && (typeof d.status !== "number" || !Number.isFinite(d.status))) return undefined;
+	if (d.header !== undefined) {
+		if (!d.header || typeof d.header !== "object" || Array.isArray(d.header)) return undefined;
+		const h = d.header as Record<string, unknown>;
+		if (
+			!(h.systemPrompt === undefined || typeof h.systemPrompt === "string") ||
+			!Array.isArray(h.tools) ||
+			!h.tools.every((t: unknown) => {
+				if (!t || typeof t !== "object") return false;
+				const x = t as Record<string, unknown>;
+				return (
+					typeof x.name === "string" &&
+					typeof x.schemaChars === "number" &&
+					Number.isFinite(x.schemaChars) &&
+					x.schemaChars >= 0 &&
+					(x.description === undefined || typeof x.description === "string") &&
+					(x.parametersJson === undefined || typeof x.parametersJson === "string")
+				);
 			})
-			.catch((error) => {
-				log.warn("failed to persist session trace", error);
-			});
+		)
+			return undefined;
 	}
+	return d as unknown as RequestRecord;
+}
 
-	async flush(): Promise<void> {
-		await this.writeQueue;
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (value && typeof value === "object")
+		return Object.fromEntries(
+			Object.entries(value)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([k, v]) => [k, canonical(v)]),
+		);
+	return value;
+}
+export function headerHash(header: RequestHeader): string {
+	return createHash("sha256")
+		.update(JSON.stringify(canonical({ systemPrompt: header.systemPrompt, tools: header.tools })))
+		.digest("hex");
+}
+export function makeRequestRecord(
+	entries: SessionEntry[],
+	messageEntryId: string,
+	capture: RawTraceCapture,
+	meta: { provider?: string; model?: string; thinkingLevel?: string },
+	cache: Map<string, RequestHeader>,
+): RequestRecord {
+	const payload =
+		capture.payload && typeof capture.payload === "object" && !Array.isArray(capture.payload)
+			? (capture.payload as Record<string, unknown>)
+			: undefined;
+	const systemPrompt = extractSystemPrompt(capture.contextMessages, payload);
+	const header: RequestHeader = {
+		...(systemPrompt?.trim() ? { systemPrompt: systemPrompt.trim() } : {}),
+		tools: extractTools(payload ? (sanitizeValue(payload, new WeakSet()) as Record<string, unknown>) : undefined),
+	};
+	const hash = headerHash(header);
+	cache.set(hash, header);
+	const byId = new Map(entries.map((e) => [e.id, e]));
+	const previous = previousRequest(byId, byId.get(messageEntryId)?.parentId ?? null);
+	return {
+		messageEntryId,
+		headerHash: hash,
+		...(previous?.record.headerHash === hash ? {} : { header }),
+		...(meta.thinkingLevel !== undefined ? { thinkingLevel: meta.thinkingLevel } : {}),
+		...(capture.status !== undefined ? { status: capture.status } : {}),
+	};
+}
+
+export function previousRequest(
+	byId: Map<string, SessionEntry>,
+	start: string | null,
+): { entry: SessionEntry; record: RequestRecord } | undefined {
+	let id = start;
+	while (id) {
+		const entry = byId.get(id);
+		if (!entry) break;
+		if (entry.type === "custom" && entry.customType === REQUEST_ENTRY) {
+			const record = readRequest(entry.data);
+			if (record) return { entry, record };
+		}
+		id = entry.parentId;
 	}
+	return undefined;
+}
+function resolveHeader(
+	byId: Map<string, SessionEntry>,
+	start: string | null,
+	record: RequestRecord,
+	cache: Map<string, RequestHeader>,
+): RequestHeader | undefined {
+	if (record.header) {
+		cache.set(record.headerHash, record.header);
+		return record.header;
+	}
+	let cursor = start;
+	while (cursor) {
+		const prev = previousRequest(byId, cursor);
+		if (!prev) break;
+		if (prev.record.headerHash === record.headerHash && prev.record.header) {
+			cache.set(record.headerHash, prev.record.header);
+			return prev.record.header;
+		}
+		cursor = prev.entry.parentId;
+	}
+	return cache.get(record.headerHash);
+}
+export function rebuildRequest(
+	entries: SessionEntry[],
+	entryId: string,
+	cache: Map<string, RequestHeader>,
+): EntryTrace | null {
+	const byId = new Map(entries.map((e) => [e.id, e]));
+	const assistant = byId.get(entryId);
+	if (assistant?.type !== "message" || assistant.message.role !== "assistant") return null;
+	const recordEntry = entries.find(
+		(e) => e.type === "custom" && e.customType === REQUEST_ENTRY && readRequest(e.data)?.messageEntryId === entryId,
+	);
+	if (recordEntry?.type !== "custom") return null;
+	const record = readRequest(recordEntry.data)!;
+	const header = resolveHeader(byId, assistant.parentId, record, cache);
+	const prev = previousRequest(byId, assistant.parentId);
+	const prevHeader = prev && resolveHeader(byId, prev.entry.parentId, prev.record, cache);
+	let compaction = false;
+	let cursor = assistant.parentId;
+	while (cursor && cursor !== prev?.entry.id) {
+		const e = byId.get(cursor);
+		if (!e) break;
+		if (e.type === "compaction") compaction = true;
+		cursor = e.parentId;
+	}
+	const context = assistant.parentId ? buildSessionContext(entries, assistant.parentId).messages : [];
+	const previousAssistant = prev && byId.get(prev.record.messageEntryId);
+	const prevCount =
+		!compaction && previousAssistant?.parentId
+			? buildSessionContext(entries, previousAssistant.parentId).messages.filter((m) => m.role !== "system").length
+			: 0;
+	const msg = assistant.message;
+	const trace = extractTraceFromCapture(
+		entryId,
+		{ contextMessages: context, timestamp: Date.parse(assistant.timestamp), status: record.status },
+		prevCount,
+		{ provider: msg.provider, model: msg.model, usage: toUsage(msg.usage) },
+	);
+	const tools = header?.tools ?? [];
+	const systemChars = header?.systemPrompt?.length ?? 0;
+	const toolsChars = tools.reduce((n, t) => n + t.schemaChars, 0);
+	const breakdown = {
+		...trace.breakdown,
+		systemChars,
+		toolsChars,
+		totalChars: systemChars + toolsChars + trace.breakdown.historyChars + trace.breakdown.newMessagesChars,
+	};
+	const systemChanged = header?.systemPrompt !== prevHeader?.systemPrompt;
+	const oldNames = new Set(prevHeader?.tools.map((t) => t.name) ?? []);
+	const newNames = new Set(tools.map((t) => t.name));
+	const addedTools = [...newNames].filter((n) => !oldNames.has(n));
+	const removedTools = [...oldNames].filter((n) => !newNames.has(n));
+	const change: NonNullable<EntryTrace["header"]> = !prev
+		? { kind: "initial" }
+		: prev.record.headerHash === record.headerHash
+			? { kind: "unchanged" }
+			: {
+					kind: "changed",
+					systemChanged,
+					...(systemChanged && prevHeader?.systemPrompt ? { previousSystemPrompt: prevHeader.systemPrompt } : {}),
+					...(addedTools.length ? { addedTools } : {}),
+					...(removedTools.length ? { removedTools } : {}),
+				};
+	return {
+		...trace,
+		...(header?.systemPrompt ? { systemPrompt: header.systemPrompt } : {}),
+		...(record.thinkingLevel !== undefined ? { thinkingLevel: record.thinkingLevel } : {}),
+		tools,
+		breakdown,
+		header: change,
+	};
 }

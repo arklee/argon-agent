@@ -14,13 +14,13 @@ import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectT
 import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
 import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
-import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
 import { MainSubagentTabs } from "@/components/SubagentsPanel";
 import { SubagentDock } from "@/components/subagents/SubagentDock";
 import { SubagentFacts, SubagentLabel, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
+import { TrajectoryMainView, TrajectoryViewSwitch } from "@/components/trajectory/TrajectoryViews";
 import { Button } from "@/components/ui/button";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
 import {
@@ -73,7 +73,7 @@ export function ChatView({ session }: { session: SessionState }) {
 		subagentParent?.record?.sessionPath,
 		openSubagentSession,
 	]);
-	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
+	const hasTrajectory = connection?.status === "connected" && getClient().hasCapability("sessions.trajectory");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
 	// A first message on its way (or a run without one) already shows in the transcript.
@@ -81,7 +81,7 @@ export function ChatView({ session }: { session: SessionState }) {
 		session.items.length === 0 && !session.retry && !sending && session.status === "idle" && !session.compacting;
 
 	const [renaming, setRenaming] = useState<string>();
-	const treeExpanded = hasTree && treeExpandedSessionId === session.sessionId;
+	const treeExpanded = hasTrajectory && treeExpandedSessionId === session.sessionId;
 	const firstUser = session.items.find((i) => i.kind === "user");
 	const headerTitle =
 		session.name ??
@@ -151,6 +151,7 @@ export function ChatView({ session }: { session: SessionState }) {
 							</div>
 						)}
 					</div>
+					{hasTrajectory && (!empty || treeExpanded) && <TrajectoryViewSwitch session={session} />}
 					<div className="flex shrink-0 items-center gap-0.5">
 						<DiagnosticsPanel session={session} />
 						<ProjectTrustIndicator session={session} />
@@ -196,7 +197,7 @@ export function ChatView({ session }: { session: SessionState }) {
 					<ProjectTrustBanner session={session} />
 				)}
 				{treeExpanded ? (
-					<SessionTreeMainView session={session} />
+					<TrajectoryMainView session={session} />
 				) : editorExpanded ? (
 					<FileEditorMainView cwd={session.cwd} session={session} />
 				) : (

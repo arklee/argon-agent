@@ -1,5 +1,7 @@
 # 会话树导图与请求检查器设计（Session Tree & Request Inspector）
 
+> 第二至五节（导图、列表 / 树切换、节点折叠规则、画布）将被 [D54](decisions/D54-trajectory.md) 与 [trajectory.md](trajectory.md) 取代；第六节请求检查器的存储与重建继续有效。
+
 本文档记录 Argon 会话树导图（第一期）与面向开发者的模型请求检查器（第二期预留接口）的设计方案。
 
 ## 一、设计目标
@@ -16,6 +18,8 @@ pi 的 `SessionManager` 原生以树形结构保存会话（支持 `navigateTree
 ---
 
 ## 二、入口与布局
+
+- **列表 / 树两种视图**（[D53](decisions/D53-request-records.md)）：默认是列表，按当前分支从上到下，每轮一组，展开后是这一轮的模型请求；有分支的节点下方提示"此处有 N 个分支 · 在树中查看"。切换按钮在两种视图的左上角，选择记在 `localStorage`。下面说的导图、rail 模式只适用于树视图；两种视图共用选中状态和详情面板。
 
 - **入口**：作为内置 Tab 注册在右侧 `SidePanel` 的 `sidePanel.tab` 插槽中（图标 + “会话树”标题，位于文件 / Git / 终端 / 子代理旁边）。
 - **侧栏模式（默认）**：
@@ -66,13 +70,11 @@ pi 的 `SessionManager` 原生以树形结构保存会话（支持 `navigateTree
 
 ---
 
-## 六、二期：请求检查器（Request / Trace Inspector）
+## 六、请求检查器（Request Inspector）
 
-每个 `llm_call` 步骤都与一次模型 HTTP 请求 1:1 对应，现已接入完整的请求追踪与检查能力：
+每个 `llm_call` 步骤对应一次模型请求。存储方式见 [D53](decisions/D53-request-records.md)：
 
-1. **无侵入采集（`packages/backend/src/trace-capture.ts`）**：内置被动扩展 `argon-trace-capture` 监听 pi SDK 的 `context_with_system`、`before_provider_request` 与 `after_provider_response`，不修改消息与请求载荷。
-2. **脱敏与旁路存储（`packages/backend/src/trace-store.ts`）**：
-   - 敏感请求/响应头及密钥字段自动脱敏，超长 base64/图片二进制替换为摘要占位，单条载荷上限 512 KB。
-   - 按 `entryId` 写入 `$ARGON_HOME/traces/<sessionId>.jsonl`，不污染 pi 原生会话 `.jsonl`，删除会话时同步清理。
-   - 沿当前分支父链比对上一次被追踪请求的上下文长度（遇到 `compaction` 重置基线），计算每条消息的 `isNew` 增量标记及系统提示词 / 工具定义 / 历史 / 新增字符构成。
-3. **按需查询与展示**：协议提供 `"sessions.trace"` 能力与 `sessions.getEntryTrace { sessionId, entryId }` 方法；导图步骤行带追踪标识，右侧详情「请求详情」Tab 按需拉取并展示上下文构成条、新增消息、系统提示词、工具列表及脱敏后的原始 HTTP 载荷。
+1. **采集（`packages/backend/src/trace-capture.ts`）**：内置被动扩展 `argon-trace-capture` 监听 pi 的 `context_with_system`、`before_provider_request` 与 `after_provider_response`，不改消息和载荷。采到的内容只在内存里停留到这次请求结束，原始请求体不保存。
+2. **存储（`packages/backend/src/request-records.ts`）**：assistant 消息写入后，在同一个微任务里往会话文件追加一条 `argon.request` custom 条目（紧挨着 `argon.message_timing`），记录 `headerHash`（系统提示词和工具定义的 sha256）、思考级别和 HTTP 状态。系统提示词全文和工具定义只在这条分支上第一次请求或者内容变了的时候内联一份。条目挂在树上，fork / clone / 删除时自动跟着走。
+3. **重建**：`sessions.getEntryTrace` 从会话文件现算：header 沿祖先找最近一份哈希相同的内联快照；消息用 pi 的 `buildSessionContext` 以 assistant 条目的父节点为 leaf 算出（会处理压缩），`isNew` 是相对上一次请求新增的部分；`header` 字段给出和上一次请求相比的变化（系统提示词前后两版、新增 / 移除的工具）。已知偏差：扩展在 `context` 事件里临时改写的内容不会体现。
+4. **展示**：详情面板的「请求」页显示上下文构成、状态 / 思考级别 / 首 token / 生成 / 总耗时，有变化时列出改动并可查看系统提示词的行级 diff。列表视图里，header 有变化的请求前面会多一行"系统提示词或工具有变化"。

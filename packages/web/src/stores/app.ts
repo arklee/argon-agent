@@ -34,6 +34,8 @@ import {
 	type SessionSummary,
 	type SessionTreeSnapshot,
 	type ThinkingLevel,
+	type TrajectoryItemDetail,
+	type TrajectorySnapshot,
 	type TuiAction,
 	type TuiActionResult,
 	WebSocketAgentClient,
@@ -100,6 +102,12 @@ interface AppState {
 	setTreeEntryLabel(sessionId: string, entryId: string, label?: string): Promise<boolean>;
 	cloneBranch(sessionId: string, leafId: string): Promise<void>;
 	getEntryTrace(sessionId: string, entryId: string): Promise<EntryTrace | null>;
+	/** `sessions.getTrajectory` (decisions D54); undefined on failure (already reported). */
+	getTrajectory(
+		sessionId: string,
+		params?: { leafId?: string; afterEntryId?: string; tailItems?: number; subagentId?: string },
+	): Promise<TrajectorySnapshot | undefined>;
+	getTrajectoryItem(sessionId: string, entryId: string, leafId?: string): Promise<TrajectoryItemDetail | null>;
 	models: ModelInfo[];
 	agentConfig: AgentConfigInfo | undefined;
 	presets: PresetInfo[];
@@ -1033,6 +1041,37 @@ export const useApp = create<AppState>((set, get) => ({
 			await activatePath(sessionPath);
 		} catch (e) {
 			toast.error(errorMessage(e));
+		}
+	},
+	async getTrajectory(sessionId, params = {}) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return undefined;
+				sessionId = loaded;
+			}
+			return await getClient().request("sessions.getTrajectory", { sessionId, ...params });
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return undefined;
+		}
+	},
+	async getTrajectoryItem(sessionId, entryId, leafId) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return null;
+				sessionId = loaded;
+			}
+			const { item } = await getClient().request("sessions.getTrajectoryItem", {
+				sessionId,
+				entryId,
+				...(leafId ? { leafId } : {}),
+			});
+			return item;
+		} catch (e) {
+			toast.error(errorMessage(e));
+			return null;
 		}
 	},
 	async getEntryTrace(sessionId, entryId) {

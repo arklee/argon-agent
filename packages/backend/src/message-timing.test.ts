@@ -12,7 +12,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ManagedSession } from "./managed-session.ts";
 import { ArgonSettingsStore } from "./settings.ts";
-import { MESSAGE_TIMING_ENTRY, messageToItem, projectHistory } from "./translate.ts";
+import { MESSAGE_TIMING_ENTRY, messageToItem, projectHistory, REQUEST_ENTRY } from "./translate.ts";
 
 vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 	...(await importOriginal()),
@@ -142,6 +142,28 @@ describe("assistant message timing", () => {
 			expect(projectHistory(sessionManager.getBranch()).items[1]).not.toHaveProperty("generationMs");
 		},
 	);
+
+	it("persists the captured request immediately before timing", async () => {
+		const { managed, emit, sessionManager } = await loadSession();
+		const assistant = message();
+		managed.captureContextWithSystem([{ role: "system", content: "instructions" }]);
+		managed.captureBeforeProviderRequest({ tools: [{ name: "read", parameters: { type: "object" } }] });
+		managed.captureAfterProviderResponse(200, { "x-secret": "discarded" });
+		emit({ type: "message_start", message: assistant });
+		emit({ type: "message_end", message: assistant });
+		const id = sessionManager.appendMessage(assistant);
+		await Promise.resolve();
+		const entries = sessionManager.getEntries();
+		expect(entries.slice(-2)).toMatchObject([
+			{
+				customType: REQUEST_ENTRY,
+				data: { messageEntryId: id, header: { systemPrompt: "instructions" }, status: 200 },
+			},
+			{ customType: MESSAGE_TIMING_ENTRY, data: { messageEntryId: id } },
+		]);
+		expect(managed.getEntryTrace(id)).toMatchObject({ systemPrompt: "instructions", status: 200 });
+		expect(JSON.stringify(entries)).not.toContain("x-secret");
+	});
 
 	it("ignores malformed and orphan timings, without adding transcript items", () => {
 		const manager = SessionManager.inMemory(cwd);

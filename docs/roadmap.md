@@ -6,9 +6,10 @@
 
 ## 会话与对话
 
-- [ ] 对话过程行展开后的详情里加"在会话树中查看"，直达对应节点（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）
-- [ ] 会话树上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
-- [ ] 会话树后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、Trace 多 Provider 实测与磁盘保留/清理策略、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点（[session-tree.md](session-tree.md)）
+- [ ] 轨迹二期：时间线、子代理内联展开、搜索；分支选择器（一期只显示分支数）、对话侧定位后的闪烁高亮、长会话列表虚拟化；后端轨迹投影不再借用 `projectSessionTree` 取请求元数据（目前每次请求都投影整棵树）
+- [ ] 轨迹三期：对话过程行"在轨迹中查看"（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）、键盘操作
+- [ ] 请求上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
+- [ ] 轨迹后续：带总结切换分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）
 - [ ] 语义色 token（`--warning` / `--success` / `--info`），替换组件里写死的 amber / emerald / red / sky（约 35 个文件），并让每个方案给出协调的值
 - [ ] 文件链接后续（D22）：桌面版"在编辑器中打开 / 在访达中显示"（仅本机 backend，URL scheme 白名单）；提示词约定链接格式；agent 改了正在看的文件时提示刷新
 - [ ] 运行中说明文字先显示在回答位置、模型接着调用工具时又挪进过程区，布局会跳；考虑流式中的尾部文字先留在原位，确认是最终回答再归位
@@ -133,6 +134,7 @@
 
 ## 技术债与已知问题
 
+- [ ] `$ARGON_HOME/scratch/` 没有任何清理
 - [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序

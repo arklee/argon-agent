@@ -24,7 +24,7 @@ import { foldable } from "@/lib/transcript/rows";
 import type { Tools, Turn } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
-import { useTreeView } from "@/stores/tree-view";
+import { useTrajectory } from "@/stores/trajectory";
 
 /**
  * A failed request as one line in plain words ("Request failed: Rate limited · <provider's message>"), with
@@ -221,7 +221,8 @@ interface TurnFooterProps {
 function TurnFooterView({ turn, tools, last, regenerate, continueTurn }: TurnFooterProps) {
 	const { t } = useTranslation();
 	const sessionId = useApp((s) => s.activeSessionId);
-	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
+	const hasTree =
+		useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.trajectory");
 	const lastItem = turn.items.at(-1);
 	const replies = turn.entries.flatMap((entry) => (entry.type === "reply" ? [entry] : []));
 	const finals = replies.filter((reply) => reply.final);
@@ -257,7 +258,7 @@ function TurnFooterView({ turn, tools, last, regenerate, continueTurn }: TurnFoo
 						<IconAction
 							title={t("chat.locateInTree")}
 							icon={LocateFixed}
-							onClick={() => void useTreeView.getState().locateEntry(sessionId, lastItem.id)}
+							onClick={() => void useTrajectory.getState().locate(sessionId, lastItem.id)}
 						/>
 					)}
 					{regenerate && !failed && <IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />}

@@ -3,7 +3,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
 	AgentConfig,
@@ -608,6 +608,12 @@ export class SessionRegistry {
 	}
 
 	static async create(options: RegistryOptions): Promise<SessionRegistry> {
+		const legacyTraces = join(options.argonHome, "traces");
+		if (existsSync(legacyTraces)) {
+			await rm(legacyTraces, { recursive: true, force: true })
+				.then(() => log.info("Removed legacy request trace directory"))
+				.catch((error) => log.info("Could not remove legacy request trace directory", error));
+		}
 		const modelRuntime = await ModelRuntime.create({
 			authPath: join(options.agentDir, "auth.json"),
 			modelsPath: join(options.agentDir, "models.json"),
@@ -759,7 +765,7 @@ export class SessionRegistry {
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
 		await unlink(sessionPath);
-		if (info.id) await unlink(join(this.options.argonHome, "traces", `${info.id}.jsonl`)).catch(() => undefined);
+		if (info.id) await unlink(join(this.options.argonHome, "plans", `${info.id}.md`)).catch(() => undefined);
 		this.sessionIndex.invalidate();
 		await this.prefs.forget(sessionPath);
 		void this.uploadsGc.cleanDeletedSession(uploadKeys);
@@ -1132,7 +1138,6 @@ export class SessionRegistry {
 		const session = await ManagedSession.load(target, {
 			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
-			tracesDir: join(this.options.argonHome, "traces"),
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,
 			agentConfigStore: this.agentConfig,
@@ -1192,6 +1197,7 @@ export class SessionRegistry {
 	}
 
 	private readonly sessionHost: ExtensionSessionHost = {
+		getLoadedSession: (id) => this.sessions.get(id),
 		createSession: (cwd, options) => this.create(cwd, options),
 		openSession: (sessionPath) => this.open(sessionPath),
 		announce: (from, to) => {

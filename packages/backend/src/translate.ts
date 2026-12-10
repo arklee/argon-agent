@@ -49,6 +49,7 @@ function compactionContent(details: unknown, summary: string): { remoteCheckpoin
 		: { text: summary };
 }
 
+export const REQUEST_ENTRY = "argon.request";
 export const MESSAGE_TIMING_ENTRY = "argon.message_timing";
 
 export interface MessageTiming {
@@ -56,7 +57,7 @@ export interface MessageTiming {
 	generationMs?: number;
 }
 
-function readMessageTiming(data: unknown): (MessageTiming & { messageEntryId: string }) | undefined {
+export function readMessageTiming(data: unknown): (MessageTiming & { messageEntryId: string }) | undefined {
 	if (typeof data !== "object" || data === null) return undefined;
 	const value = data as Record<string, unknown>;
 	if (
