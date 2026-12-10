@@ -46,9 +46,12 @@ describe("AgentConfigStore", () => {
 		expect(reloaded.get().editTool).toBe("apply_patch");
 	});
 
-	it("defaults the codex preset to Codex VM", async () => {
+	it("defaults the codex preset to a fresh Codex VM per call", async () => {
 		const store = new AgentConfigStore(await makeDir());
-		expect(await store.applyPreset({ presetId: "codex" })).toMatchObject({ mode: "codex_vm" });
+		expect(await store.applyPreset({ presetId: "codex" })).toMatchObject({
+			mode: "codex_vm",
+			vmStateMode: "per-call",
+		});
 	});
 
 	it("allows unrestricted presets to override their default mode", async () => {

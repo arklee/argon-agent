@@ -77,12 +77,13 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	},
 	{
 		id: "codex",
-		version: 5,
+		version: 6,
 		label: "Codex style",
 		description: "apply_patch, remote compaction and Codex VM mode by default.",
 		modeChoices: ["codemode", "codemode_only", "codex_vm"],
 		defaults: {
 			mode: "codex_vm",
+			vmStateMode: "per-call",
 			editTool: "apply_patch",
 			shellTool: "bash",
 			features: {
