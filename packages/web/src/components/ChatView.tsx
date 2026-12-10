@@ -16,6 +16,7 @@ import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
+import { MainSubagentTabs } from "@/components/SubagentsPanel";
 import { SubagentDock } from "@/components/subagents/SubagentDock";
 import { SubagentFacts, SubagentLabel, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
@@ -182,6 +183,7 @@ export function ChatView({ session }: { session: SessionState }) {
 						<SidePanelToggle />
 					</div>
 				</header>
+				{session.readOnly && hasParent && <MainSubagentTabs session={session} />}
 				<ProjectTrustBanner session={session} />
 				{treeExpanded ? (
 					<SessionTreeMainView session={session} />

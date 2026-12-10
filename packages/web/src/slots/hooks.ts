@@ -22,9 +22,17 @@ export function useSlot<K extends SlotName>(slot: K, scope: "session" | "global"
 		s.connection?.status === "connected" ? s.connection.capabilities : noCapabilities,
 	);
 	// Only `loadedExtensions`: subscribing to the whole session re-renders every slot host on each streamed event.
-	const loaded = useApp((s) =>
-		scope === "session" && s.activeSessionId ? s.sessionStates[s.activeSessionId]?.loadedExtensions : undefined,
-	);
+	// A subagent expanded into the main area is judged by its parent: the panels in view (Subagents among them)
+	// belong to the parent, and a subagent never loads the subagent extension itself.
+	const loaded = useApp((s) => {
+		if (scope !== "session" || !s.activeSessionId) return undefined;
+		const active = s.sessionStates[s.activeSessionId];
+		const parentId = active?.readOnly
+			? (s.subagentParents[s.activeSessionId]?.sessionId ?? active.parentSessionId)
+			: undefined;
+		const parent = parentId ? s.sessionStates[parentId] : undefined;
+		return (parent ?? active)?.loadedExtensions;
+	});
 	return useMemo(
 		() =>
 			sortedEntries(list).filter((entry) =>

@@ -51,12 +51,6 @@ export const SIDE_PANEL_MIN_WIDTH = 320;
 /** Room the chat keeps beside the panel. */
 export const SIDE_PANEL_CHAT_MIN_WIDTH = 360;
 
-export const SUBAGENT_DETAIL_DEFAULT_HEIGHT = 360;
-export const SUBAGENT_DETAIL_MIN_HEIGHT = 180;
-export const SUBAGENT_LIST_MIN_HEIGHT = 40;
-export const SUBAGENT_LIST_COLLAPSE_ENTER = 96;
-export const SUBAGENT_LIST_COLLAPSE_EXIT = 132;
-
 const storageKey = "argon.sidePanel";
 /** Width saved by the file panel before D26. */
 const legacyWidthKey = "argon.filePanelWidth";
@@ -66,8 +60,6 @@ interface Stored {
 	tab: SidePanelTabId;
 	/** Set by dragging the panel's edge; unset is the CSS default. */
 	width?: number;
-	/** Height of the bottom subagent transcript pane when split in the Subagents tab. */
-	subagentDetailHeight?: number;
 	/** Whether lines wrap in the file viewer (defaults to true). */
 	wordWrap?: boolean;
 }
@@ -76,16 +68,11 @@ function read(): Stored {
 	try {
 		const stored = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
 		const width = typeof stored.width === "number" ? stored.width : Number(localStorage.getItem(legacyWidthKey));
-		const subagentDetailHeight =
-			typeof stored.subagentDetailHeight === "number" && Number.isFinite(stored.subagentDetailHeight)
-				? Math.max(SUBAGENT_DETAIL_MIN_HEIGHT, stored.subagentDetailHeight)
-				: undefined;
 		return {
 			open: stored.open === true,
 			// An unknown or unavailable tab falls back to the first shown one when rendered.
 			tab: typeof stored.tab === "string" && stored.tab ? stored.tab : "files",
 			width: width >= SIDE_PANEL_MIN_WIDTH ? width : undefined,
-			subagentDetailHeight,
 			wordWrap: stored.wordWrap !== false,
 		};
 	} catch {
@@ -101,7 +88,6 @@ function write(state: Stored): void {
 				open: state.open,
 				tab: state.tab,
 				width: state.width,
-				subagentDetailHeight: state.subagentDetailHeight,
 				wordWrap: state.wordWrap,
 			}),
 		);
@@ -120,7 +106,6 @@ interface SidePanelState extends Stored {
 	setTreeExpanded(sessionId?: string): void;
 	setEditorExpanded(cwd?: string): void;
 	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
-	setSubagentDetailHeight(height: number | undefined): void;
 	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
 	setOpen(open: boolean): void;
 	toggle(): void;
@@ -195,7 +180,6 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			set((s) => ({
 				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
 			})),
-		setSubagentDetailHeight: (subagentDetailHeight) => update({ subagentDetailHeight }),
 		inspectSubagentInPanel: (parentSessionId, childSessionId) => {
 			set((s) => ({
 				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },

@@ -46,11 +46,24 @@ export function SubagentStatusIcon({
 	}
 }
 
-/** Type badge (colored when the definition sets `color`) and the handle when it differs from the type. */
-export function SubagentLabel({ record, className }: { record: SubagentRecord; className?: string }) {
+/**
+ * Type badge (colored when the definition sets `color`) and the handle, unless it repeats the type or the
+ * description shown beside it, or the caller already shows it (`hideHandle`).
+ */
+export function SubagentLabel({
+	record,
+	className,
+	hideHandle = false,
+}: {
+	record: SubagentRecord;
+	className?: string;
+	hideHandle?: boolean;
+}) {
 	const bg = agentColor(record.agentColor);
 	const label = record.agentDisplayName || record.agent;
-	const showHandle = record.handle.toLowerCase() !== record.agent.toLowerCase();
+	const handle = record.handle.toLowerCase();
+	const showHandle =
+		!hideHandle && handle !== record.agent.toLowerCase() && handle !== record.description.trim().toLowerCase();
 	return (
 		<span className={cn("flex min-w-0 shrink-0 items-center gap-1", className)}>
 			<span

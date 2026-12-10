@@ -2,17 +2,16 @@ import type { SessionState, SubagentRecord, SubagentRunItem } from "@argon/share
 import {
 	AlertCircle,
 	CheckCircle2,
-	ChevronDown,
 	ChevronRight,
 	Clock,
 	Inbox,
+	List,
 	Loader2,
 	Maximize2,
 	Square,
-	X,
 	XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SubagentRunBadge } from "@/components/AgentBadge";
 import { ContextMeter } from "@/components/ContextMeter";
@@ -34,14 +33,7 @@ import {
 } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import {
-	SUBAGENT_DETAIL_DEFAULT_HEIGHT,
-	SUBAGENT_DETAIL_MIN_HEIGHT,
-	SUBAGENT_LIST_COLLAPSE_ENTER,
-	SUBAGENT_LIST_COLLAPSE_EXIT,
-	SUBAGENT_LIST_MIN_HEIGHT,
-	useSidePanel,
-} from "@/stores/side-panel";
+import { useSidePanel } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
 interface LegacySubagentEntry {
@@ -144,18 +136,19 @@ function formatDuration(ms: number): string {
 	return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
 }
 
-function LegacyStatusIcon({ status }: { status: SubagentRunItem["status"] }) {
+function LegacyStatusIcon({ status, className }: { status: SubagentRunItem["status"]; className?: string }) {
+	const base = cn("size-3.5 shrink-0", className);
 	switch (status) {
 		case "running":
-			return <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />;
+			return <Loader2 className={cn(base, "animate-spin text-primary")} />;
 		case "queued":
-			return <Clock className="size-3.5 shrink-0 text-muted-foreground" />;
+			return <Clock className={cn(base, "text-muted-foreground")} />;
 		case "done":
-			return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />;
+			return <CheckCircle2 className={cn(base, "text-emerald-500")} />;
 		case "failed":
-			return <XCircle className="size-3.5 shrink-0 text-destructive" />;
+			return <XCircle className={cn(base, "text-destructive")} />;
 		case "aborted":
-			return <AlertCircle className="size-3.5 shrink-0 text-amber-500" />;
+			return <AlertCircle className={cn(base, "text-amber-500")} />;
 	}
 }
 
@@ -401,99 +394,18 @@ function LegacySubagentList({
 	);
 }
 
-function SubagentSplitHandle({
-	label,
-	size,
-	min,
-	max,
-	onResize,
-	onReset,
-	onResizingChange,
-}: {
-	label: string;
-	size: number;
-	min: number;
-	max: number;
-	onResize(size: number): void;
-	onReset(): void;
-	onResizingChange(resizing: boolean): void;
-}) {
-	const [resizing, setResizing] = useState(false);
-	const setBoth = (next: boolean) => {
-		setResizing(next);
-		onResizingChange(next);
-	};
-
-	return (
-		<div className="relative z-20 h-0 shrink-0">
-			{/* biome-ignore lint/a11y/useSemanticElements: a focusable separator is the ARIA window splitter pattern. */}
-			<div
-				role="separator"
-				aria-orientation="horizontal"
-				aria-label={label}
-				aria-valuemin={min}
-				aria-valuemax={max}
-				aria-valuenow={Math.round(size)}
-				tabIndex={0}
-				className={cn(
-					"absolute inset-x-0 -top-1 h-2 cursor-row-resize outline-none after:absolute after:inset-x-0 after:top-[3px] after:h-0.5",
-					"after:transition-colors hover:after:bg-ring/50 focus-visible:after:bg-ring",
-					resizing && "after:bg-ring/50",
-				)}
-				onDoubleClick={onReset}
-				onKeyDown={(event) => {
-					const delta = event.key === "ArrowUp" ? 16 : event.key === "ArrowDown" ? -16 : 0;
-					if (!delta) return;
-					event.preventDefault();
-					onResize(size + delta);
-				}}
-				onPointerDown={(event) => {
-					if (event.button !== 0) return;
-					event.preventDefault();
-					const handle = event.currentTarget;
-					handle.setPointerCapture(event.pointerId);
-					const startPos = event.clientY;
-					const startSize = size;
-					setBoth(true);
-					const body = document.body.style;
-					const restore = { cursor: body.cursor, userSelect: body.userSelect };
-					body.cursor = "row-resize";
-					body.userSelect = "none";
-					const onMove = (move: PointerEvent) => {
-						onResize(startSize + (startPos - move.clientY));
-					};
-					const onEnd = (end: PointerEvent) => {
-						if (end.type === "pointerup" && end.clientY !== startPos) onMove(end);
-						handle.removeEventListener("pointermove", onMove);
-						handle.removeEventListener("pointerup", onEnd);
-						handle.removeEventListener("pointercancel", onEnd);
-						body.cursor = restore.cursor;
-						body.userSelect = restore.userSelect;
-						setBoth(false);
-					};
-					handle.addEventListener("pointermove", onMove);
-					handle.addEventListener("pointerup", onEnd);
-					handle.addEventListener("pointercancel", onEnd);
-				}}
-			/>
-		</div>
-	);
-}
-
 function SubagentDetailPane({
 	session,
 	record,
 	legacyEntry,
 	loading,
 	onExpand,
-	onClose,
 }: {
 	session: SessionState | undefined;
 	record: SubagentRecord | undefined;
 	legacyEntry: LegacySubagentEntry | undefined;
 	loading: boolean;
 	onExpand: () => void;
-	onClose: () => void;
 }) {
 	const { t } = useTranslation();
 	const abort = useApp((s) => s.abort);
@@ -510,11 +422,6 @@ function SubagentDetailPane({
 		: legacyEntry
 			? (legacyEntry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
 			: (session?.name ?? t("common.untitledSession"));
-	const legacyStatus: SubagentRunItem["status"] = legacyEntry
-		? legacyEntry.run.status
-		: session?.status === "running"
-			? "running"
-			: "done";
 
 	const active = record ? isActiveSubagent(record.status) : session?.status === "running";
 	const foreground = record?.mode === "foreground" && record.status === "running";
@@ -530,28 +437,26 @@ function SubagentDetailPane({
 				targetSessionId: bridged!.parentSessionId,
 			})),
 	];
+	const stop = () => {
+		if (!session) return;
+		const parent = asyncSubagents ? subagentParentOf(session) : undefined;
+		if (parent) void stopSubagents(parent.parentSessionId, parent.id);
+		else void abort(session.sessionId);
+	};
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-2.5">
 				{record ? (
-					<>
-						<SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} />
-						<SubagentLabel record={record} />
-					</>
-				) : (
-					<>
-						<LegacyStatusIcon status={legacyStatus} />
-						{legacyEntry ? (
-							<SubagentRunBadge run={legacyEntry.run} />
-						) : session?.subagent?.agent ? (
-							<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
-								{session.subagent.agent}
-							</span>
-						) : null}
-					</>
-				)}
-				<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+					<SubagentLabel record={record} hideHandle />
+				) : legacyEntry ? (
+					<SubagentRunBadge run={legacyEntry.run} />
+				) : session?.subagent?.agent ? (
+					<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+						{session.subagent.agent}
+					</span>
+				) : null}
+				<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={taskTitle}>
 					{taskTitle || t("common.untitledSession")}
 				</span>
 				{record && record.round > 1 && (
@@ -572,16 +477,19 @@ function SubagentDetailPane({
 							<Maximize2 className="size-3.5" />
 						</Button>
 					)}
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tools.subagent.closeDetail")}
-						aria-label={t("tools.subagent.closeDetail")}
-						onClick={onClose}
-					>
-						<X className="size-3.5" />
-					</Button>
+					{active && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-xs"
+							className="hover:text-destructive"
+							title={t("subagents.stopOne")}
+							aria-label={t("subagents.stopOne")}
+							onClick={stop}
+						>
+							<Square className="size-2.5 fill-current" />
+						</Button>
+					)}
 				</div>
 			</div>
 
@@ -653,22 +561,6 @@ function SubagentDetailPane({
 										{t("subagents.toBackground")}
 									</Button>
 								)}
-								{active && (
-									<Button
-										type="button"
-										variant="destructive"
-										size="xs"
-										className="shrink-0"
-										onClick={() => {
-											const parent = asyncSubagents ? subagentParentOf(session) : undefined;
-											if (parent) void stopSubagents(parent.parentSessionId, parent.id);
-											else void abort(session.sessionId);
-										}}
-									>
-										<Square className="mr-1 size-2.5 fill-current" />
-										{t("tools.subagent.stop")}
-									</Button>
-								)}
 							</div>
 						</div>
 						<PanelSteer session={session} />
@@ -688,14 +580,8 @@ export function SubagentsTab(_props: { cwd: string }) {
 
 	const inspectedChildId = useSidePanel((s) => (ownerId ? s.subagentDetailByParent[ownerId] : undefined));
 	const setSubagentDetail = useSidePanel((s) => s.setSubagentDetail);
-	const detailHeight = useSidePanel((s) => s.subagentDetailHeight);
-	const setDetailHeight = useSidePanel((s) => s.setSubagentDetailHeight);
 	const inspectedSession = useApp((s) => (inspectedChildId ? s.sessionStates[inspectedChildId] : undefined));
 
-	const containerRef = useRef<HTMLDivElement>(null);
-	const [containerHeight, setContainerHeight] = useState(0);
-	const [resizing, setResizing] = useState(false);
-	const [listCollapsed, setListCollapsed] = useState(false);
 	const [loadingKey, setLoadingKey] = useState<string>();
 
 	const { asyncActive, asyncFinished, heldCount } = useMemo(() => {
@@ -769,42 +655,6 @@ export function SubagentsTab(_props: { cwd: string }) {
 
 	const showDetail = !viewingChildId && Boolean((ownerId && inspectedSession) || loadingKey);
 
-	useEffect(() => {
-		if (!showDetail) {
-			setContainerHeight(0);
-			setListCollapsed(false);
-			return;
-		}
-		const el = containerRef.current;
-		if (!el) return;
-		const measure = () => setContainerHeight(el.clientHeight);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(el);
-		return () => observer.disconnect();
-	}, [showDetail]);
-
-	const maxDetailHeight =
-		containerHeight > 0 ? Math.max(SUBAGENT_DETAIL_MIN_HEIGHT, containerHeight - SUBAGENT_LIST_MIN_HEIGHT) : 480;
-	const minDetailHeight = Math.min(SUBAGENT_DETAIL_MIN_HEIGHT, maxDetailHeight);
-	const clampedHeight = Math.min(
-		maxDetailHeight,
-		Math.max(minDetailHeight, detailHeight ?? SUBAGENT_DETAIL_DEFAULT_HEIGHT),
-	);
-
-	useEffect(() => {
-		if (!showDetail || containerHeight <= 0) {
-			setListCollapsed(false);
-			return;
-		}
-		const listHeight = containerHeight - clampedHeight;
-		setListCollapsed((prev) => {
-			if (listHeight < SUBAGENT_LIST_COLLAPSE_ENTER) return true;
-			if (listHeight >= SUBAGENT_LIST_COLLAPSE_EXIT) return false;
-			return prev;
-		});
-	}, [showDetail, containerHeight, clampedHeight]);
-
 	const handleInspect = async (key: string, path: string | undefined) => {
 		if (!path || !ownerId) return;
 		setLoadingKey(key);
@@ -877,100 +727,163 @@ export function SubagentsTab(_props: { cwd: string }) {
 		);
 	}
 
-	const compactTitle = inspectedRecord
-		? inspectedRecord.description
-		: inspectedLegacy
-			? (inspectedLegacy.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
-			: (inspectedSession?.name ?? t("common.untitledSession"));
-	const compactLegacyStatus: SubagentRunItem["status"] = inspectedLegacy
-		? inspectedLegacy.run.status
-		: inspectedSession?.status === "running"
-			? "running"
-			: "done";
+	const selectedKey = loadingKey;
+	const tabs: SubagentTabItem[] = records
+		? [...asyncActive, ...asyncFinished.slice().reverse()].map((record) =>
+				recordTab(
+					record,
+					selectedKey ? record.id === selectedKey : record.sessionId === inspectedChildId,
+					() => void handleInspect(record.id, record.sessionPath),
+				),
+			)
+		: [...legacyActive, ...legacyFinished.slice().reverse()].map((entry) => ({
+				key: entry.key,
+				label: entry.run.runName || entry.run.agent,
+				title: (entry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim(),
+				icon: <LegacyStatusIcon status={entry.run.status} className="size-3" />,
+				selected: selectedKey ? entry.key === selectedKey : entry.run.sessionId === inspectedChildId,
+				onSelect: () => void handleInspect(entry.key, entry.run.sessionPath),
+				disabled: !entry.run.sessionPath,
+			}));
 
 	return (
-		<div ref={containerRef} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", resizing && "select-none")}>
-			{listCollapsed ? (
-				<div className="flex h-10 shrink-0 items-center gap-1.5 bg-muted/30 px-2.5 text-xs">
-					{inspectedRecord ? (
-						<>
-							<SubagentStatusIcon status={inspectedRecord.status} waitingApproval={inspectedRecord.waitingApproval} />
-							<SubagentLabel record={inspectedRecord} />
-						</>
-					) : (
-						<>
-							<LegacyStatusIcon status={compactLegacyStatus} />
-							{inspectedLegacy && <SubagentRunBadge run={inspectedLegacy.run} />}
-						</>
-					)}
-					<span className="min-w-0 flex-1 truncate font-medium text-foreground">
-						{compactTitle || t("common.untitledSession")}
-					</span>
-					<span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">({total})</span>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-xs"
-						title={t("tools.subagent.showList")}
-						aria-label={t("tools.subagent.showList")}
-						onClick={() => {
-							const expandedListDetail =
-								containerHeight > 0
-									? Math.max(minDetailHeight, Math.min(SUBAGENT_DETAIL_DEFAULT_HEIGHT, containerHeight - 180))
-									: undefined;
-							setDetailHeight(expandedListDetail);
-						}}
-					>
-						<ChevronDown className="size-3.5" />
-					</Button>
-				</div>
-			) : records && ownerId ? (
-				<AsyncSubagentList
-					ownerId={ownerId}
-					ownerStatus={ownerStatus}
-					active={asyncActive}
-					finished={asyncFinished}
-					heldCount={heldCount}
-					selectedId={loadingKey}
-					selectedSessionId={inspectedChildId}
-					onOpen={(record) => void handleInspect(record.id, record.sessionPath)}
-				/>
-			) : (
-				<LegacySubagentList
-					active={legacyActive}
-					finished={legacyFinished}
-					selectedKey={loadingKey}
-					selectedSessionId={inspectedChildId}
-					onOpen={(entry) => void handleInspect(entry.key, entry.run.sessionPath)}
-				/>
-			)}
-
-			<SubagentSplitHandle
-				label={t("tools.subagent.resizeDetail")}
-				size={clampedHeight}
-				min={minDetailHeight}
-				max={maxDetailHeight}
-				onResizingChange={setResizing}
-				onReset={() => setDetailHeight(undefined)}
-				onResize={(next) => {
-					setDetailHeight(Math.round(Math.min(maxDetailHeight, Math.max(minDetailHeight, next))));
+		<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+			<SubagentTabStrip
+				tabs={tabs}
+				total={total}
+				onShowList={() => {
+					setLoadingKey(undefined);
+					if (ownerId) setSubagentDetail(ownerId, undefined);
 				}}
 			/>
+			<SubagentDetailPane
+				session={inspectedSession}
+				record={inspectedRecord}
+				legacyEntry={inspectedLegacy}
+				loading={Boolean(loadingKey)}
+				onExpand={() => {
+					if (inspectedSession?.sessionPath) void openSubagentSession(inspectedSession.sessionPath);
+				}}
+			/>
+		</div>
+	);
+}
 
-			<div style={{ height: clampedHeight }} className="flex min-h-0 shrink-0 flex-col border-t bg-background">
-				<SubagentDetailPane
-					session={inspectedSession}
-					record={inspectedRecord}
-					legacyEntry={inspectedLegacy}
-					loading={Boolean(loadingKey)}
-					onExpand={() => {
-						if (inspectedSession?.sessionPath) void openSubagentSession(inspectedSession.sessionPath);
-					}}
-					onClose={() => {
-						setLoadingKey(undefined);
-						if (ownerId) setSubagentDetail(ownerId, undefined);
-					}}
-				/>
+function recordTab(record: SubagentRecord, selected: boolean, onSelect: () => void): SubagentTabItem {
+	return {
+		key: record.id,
+		label: record.handle,
+		title: record.description,
+		icon: <SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} className="size-3" />,
+		selected,
+		onSelect,
+		disabled: !record.sessionPath,
+	};
+}
+
+/**
+ * Under the main header while a subagent is expanded into the main area: its siblings as tabs, so switching
+ * does not need a trip back through the side panel. The list button opens the side panel's Subagents tab.
+ */
+export function MainSubagentTabs({ session }: { session: SessionState }) {
+	const openSubagentSession = useApp((s) => s.openSubagentSession);
+	const showPanel = useSidePanel((s) => s.show);
+	const parentId = useApp((s) => s.subagentParents[session.sessionId]?.sessionId ?? session.parentSessionId);
+	const records = useApp((s) => (parentId ? s.sessionStates[parentId]?.subagents : undefined));
+	const ordered = useMemo(() => {
+		const list = records ?? [];
+		return [
+			...sortActiveSubagents(list.filter((r) => isActiveSubagent(r.status))),
+			...list.filter((r) => !isActiveSubagent(r.status)),
+		];
+	}, [records]);
+	if (ordered.length < 2) return null;
+	const tabs = ordered.map((record) =>
+		recordTab(
+			record,
+			record.sessionId === session.sessionId ||
+				Boolean(session.sessionPath && record.sessionPath === session.sessionPath),
+			() => {
+				if (record.sessionPath) void openSubagentSession(record.sessionPath);
+			},
+		),
+	);
+	return (
+		<SubagentTabStrip tabs={tabs} total={ordered.length} onShowList={() => showPanel("subagents")} className="px-3" />
+	);
+}
+
+interface SubagentTabItem {
+	key: string;
+	label: string;
+	title: string;
+	icon: ReactNode;
+	selected: boolean;
+	disabled: boolean;
+	onSelect: () => void;
+}
+
+/** Detail mode header: back to the full list, then one tab per subagent (status icon + handle). */
+function SubagentTabStrip({
+	tabs,
+	total,
+	onShowList,
+	className,
+}: {
+	tabs: SubagentTabItem[];
+	total: number;
+	onShowList: () => void;
+	className?: string;
+}) {
+	const { t } = useTranslation();
+	const selectedRef = useRef<HTMLButtonElement>(null);
+	const selectedKey = tabs.find((tab) => tab.selected)?.key;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scroll only when the selection changes.
+	useEffect(() => {
+		selectedRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [selectedKey]);
+	return (
+		<div className={cn("flex h-9 shrink-0 items-center gap-1 border-b pr-1 pl-1.5", className)}>
+			<Button
+				type="button"
+				variant="ghost"
+				size="xs"
+				className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground"
+				title={t("tools.subagent.showList")}
+				aria-label={t("tools.subagent.showList")}
+				onClick={onShowList}
+			>
+				<List className="size-3.5" />
+				<span className="tabular-nums">{total}</span>
+			</Button>
+			<div className="h-4 w-px shrink-0 bg-border" />
+			<div
+				role="tablist"
+				aria-label={t("tools.subagent.panelTitle")}
+				className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			>
+				{tabs.map((tab) => (
+					<button
+						key={tab.key}
+						ref={tab.selected ? selectedRef : undefined}
+						type="button"
+						role="tab"
+						aria-selected={tab.selected}
+						disabled={tab.disabled}
+						title={tab.title || tab.label}
+						onClick={tab.onSelect}
+						className={cn(
+							"flex h-6 max-w-40 shrink-0 items-center gap-1 rounded-md px-1.5 font-mono text-[11px] transition-colors",
+							tab.selected
+								? "bg-foreground/10 text-foreground"
+								: "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+							tab.disabled && "cursor-default opacity-60",
+						)}
+					>
+						{tab.icon}
+						<span className="truncate">{tab.label}</span>
+					</button>
+				))}
 			</div>
 		</div>
 	);
