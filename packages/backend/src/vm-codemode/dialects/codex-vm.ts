@@ -10,21 +10,23 @@ import {
 	sanitizeJsIdentifier,
 } from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
-import type { VmToolBinding } from "../types.ts";
+import type { VmStateMode, VmToolBinding } from "../types.ts";
 
-const CODEX_VM_INSTRUCTIONS = [
-	"Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`).",
-	"Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared.",
-	"",
-	"Globals:",
-	"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
-	"- `tools.<name>(args)` — call an available tool asynchronously (`await tools.read({ path: 'README.md' })`).",
-	"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
-	"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
-	"- `store(key, value)` / `load(key)` — store/load small JSON state in the VM.",
-	"- `exit()` — finish the cell early.",
-	"- `yield_time_ms` — optionally yield control after N ms and return a `cell_id` you can resume with `wait`.",
-].join("\n");
+const codexInstructions = (stateMode: VmStateMode) =>
+	[
+		stateMode === "scoped-repl"
+			? "Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`). Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared."
+			: "Execute JavaScript or erasable TypeScript in a fresh session-local VM for each exec call. Variables, globals, and store/load state do not persist across exec calls. wait resumes the same running cell without resetting its state. Completed external tool effects remain.",
+		"",
+		"Globals:",
+		"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
+		"- `tools.<name>(args)` — call an available tool asynchronously (`await tools.read({ path: 'README.md' })`).",
+		"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
+		"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
+		"- `store(key, value)` / `load(key)` — store/load small JSON state in the current VM environment.",
+		"- `exit()` — finish the cell early.",
+		"- `yield_time_ms` — optionally yield control after N ms and return a `cell_id` you can resume with `wait`.",
+	].join("\n");
 
 interface McpServerGroup {
 	serverName: string;
@@ -84,18 +86,22 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 	return { bindings, mcpServers, directTools };
 }
 
-export function buildCodexExecDescription(loadout: ToolLoadout): string {
+export function buildCodexExecDescription(loadout: ToolLoadout, stateMode: VmStateMode = "scoped-repl"): string {
 	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
 	const summary = formatCodexToolSummary(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
-	return `${CODEX_VM_INSTRUCTIONS}\n\n${summary}`;
+	return `${codexInstructions(stateMode)}\n\n${summary}`;
 }
 
-export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void {
+export function registerCodexVmDialect(
+	pi: ExtensionAPI,
+	engine: VmEngine,
+	getStateMode: () => VmStateMode = () => "scoped-repl",
+): void {
 	pi.registerTool({
 		name: "exec",
 		label: "exec",
-		description: CODEX_VM_INSTRUCTIONS,
-		promptSnippet: "Run JavaScript/TypeScript in the persistent session VM; other tools are called from inside it",
+		description: codexInstructions("scoped-repl"),
+		promptSnippet: "Run JavaScript/TypeScript in the session VM; other tools are called from inside it",
 		exposure: "model-only",
 		defaultActive: false,
 		reachesTools: () => "all",
@@ -115,7 +121,7 @@ export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					exec: buildCodexExecDescription(loadout),
+					exec: buildCodexExecDescription(loadout, getStateMode()),
 				},
 			};
 		},
@@ -130,7 +136,7 @@ export function registerCodexVmDialect(pi: ExtensionAPI, engine: VmEngine): void
 
 			const outcome = await engine.run({
 				code: params.code,
-				stateMode: "scoped-repl",
+				stateMode: getStateMode(),
 				stripTypes: true,
 				allowTopLevelReturn: true,
 				discardReturn: false,

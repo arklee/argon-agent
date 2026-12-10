@@ -5,6 +5,35 @@ import { expect, it } from "vitest";
 import { AgentConfigStore, sanitizeAgentConfig } from "./tool-presets.ts";
 
 const base = { mode: "classic" };
+it("accepts only supported VM state modes without changing the legacy default", () => {
+	for (const mode of ["codex_vm", "ptc"]) {
+		for (const vmStateMode of ["persistent", "per-call"] as const) {
+			expect(sanitizeAgentConfig({ mode, vmStateMode })).toEqual({ mode, vmStateMode });
+		}
+		for (const vmStateMode of [undefined, null, "invalid", true, {}]) {
+			expect(sanitizeAgentConfig({ mode, vmStateMode })).toEqual({ mode });
+		}
+	}
+});
+it("round-trips VM state through save, load and preset overrides", async () => {
+	const home = await mkdtemp(join(tmpdir(), "argon-vm-config-"));
+	try {
+		const store = new AgentConfigStore(home);
+		for (const mode of ["codex_vm", "ptc"]) {
+			for (const vmStateMode of ["persistent", "per-call"] as const) {
+				expect(await store.save({ mode, vmStateMode })).toMatchObject({ mode, vmStateMode });
+				const loaded = new AgentConfigStore(home);
+				await loaded.load();
+				expect(loaded.getInfo()).toMatchObject({ mode, vmStateMode });
+				expect(
+					await loaded.applyPreset({ presetId: mode === "ptc" ? "deepseek" : "codex", overrides: { vmStateMode } }),
+				).toMatchObject({ mode, vmStateMode });
+			}
+		}
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
 it("folds legacy names with explicit fields winning and strips all managed tool names", () => {
 	expect(
 		sanitizeAgentConfig({

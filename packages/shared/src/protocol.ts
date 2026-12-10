@@ -1644,6 +1644,8 @@ export interface ModelFeatureInfo {
 /** Single global agent configuration stored on the backend (decisions D44). */
 export interface AgentConfig {
 	mode: string;
+	/** VM lifetime for Codex VM and PTC; omitted means persistent. */
+	vmStateMode?: "persistent" | "per-call";
 	shellTool?: PresetShellTool;
 	editTool?: PresetEditTool;
 	/** Per-feature override; a missing id means "auto" (follow its scope). */

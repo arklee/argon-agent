@@ -18,6 +18,15 @@
 
 CX 源码可以看本机 pi 安装的扩展目录（`~/.pi/agent/npm/node_modules/`）。
 
+## Argon 当前的状态选项
+
+Codex VM 与 PTC 共用内置 Node Worker 引擎，均可在配置编辑器中选择 VM 状态：
+
+- **保留状态**（默认，`vmStateMode: "persistent"` 或省略）：会话内使用 `scoped-repl`，顶层变量和辅助函数可跨调用复用；不保存到磁盘。
+- **每次调用全新环境**（`vmStateMode: "per-call"`）：参考 DSH `per-call` 的生命周期，每个新的 `exec` / `run_code` 使用全新 Worker 与 JS 上下文；变量、`globalThis`、`store/load`、内建原型修改不跨调用保留。不引入 CX Code 的外置 host，也不照搬其 API。
+
+Codex 的 `wait` 继续等待同一个 cell，不创建新环境。PTC 仍使用 `inspect()` 显式输出且禁止顶层 `return`；Codex 仍沿用原有输出、返回值与 MCP 发现协议。切换工具模式或状态选项会清除旧 VM 内存，不会回滚文件修改、shell 或其他工具的外部效果。一次性环境增加了每次 Worker 启动的开销，但避免历史 JS 状态污染；它不是新的安全沙箱。
+
 ## 对比维度
 
 ### A. 提示词设计

@@ -11,22 +11,25 @@ import {
 	sanitizeJsIdentifier,
 } from "../sdk-declarations.ts";
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
-import type { VmToolBinding } from "../types.ts";
+import type { VmStateMode, VmToolBinding } from "../types.ts";
 
-const PTC_INSTRUCTIONS = [
-	"## Writing code for run_code",
-	"",
-	"`run_code` executes erasable TypeScript in a persistent `scoped-repl` Node VM (top-level `const`, `let`, `var`, `function`, and `class` bindings persist across calls and may be re-declared; top-level `return` is not allowed).",
-	"The declarations below are SDK bindings for this program. Only `run_code` may be called directly.",
-	"",
-	"Inside the program:",
-	"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
-	"- Call tools as `await tools.name(args)`. Tool arguments must be lossless JSON.",
-	"- A failed tool call rejects with `ToolCallError` (`err.toolName`, `err.message`) — `try/catch` it to handle and continue.",
-	"- Independent read-only calls may overlap under `Promise.all`; mutating calls run serially as barriers.",
-	"- Show selected values and images with `inspect(...values)`; return values are discarded.",
-	"- Passing an unmodified tool result directly to `inspect(result)` displays the tool's formatted text output; inspect `{ ...result }` or a field to view raw structure.",
-].join("\n");
+const ptcInstructions = (stateMode: VmStateMode) =>
+	[
+		"## Writing code for run_code",
+		"",
+		stateMode === "scoped-repl"
+			? "`run_code` executes erasable TypeScript in a persistent `scoped-repl` Node VM (top-level `const`, `let`, `var`, `function`, and `class` bindings persist across calls and may be re-declared; top-level `return` is not allowed)."
+			: "`run_code` executes erasable TypeScript in a fresh session-local Node VM for each call. Variables, globals, and stored VM state do not persist across calls. Top-level await is supported; top-level return is not allowed. Completed external tool effects remain.",
+		"The declarations below are SDK bindings for this program. Only `run_code` may be called directly.",
+		"",
+		"Inside the program:",
+		"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
+		"- Call tools as `await tools.name(args)`. Tool arguments must be lossless JSON.",
+		"- A failed tool call rejects with `ToolCallError` (`err.toolName`, `err.message`) — `try/catch` it to handle and continue.",
+		"- Independent read-only calls may overlap under `Promise.all`; mutating calls run serially as barriers.",
+		"- Show selected values and images with `inspect(...values)`; return values are discarded.",
+		"- Passing an unmodified tool result directly to `inspect(result)` displays the tool's formatted text output; inspect `{ ...result }` or a field to view raw structure.",
+	].join("\n");
 
 function isReadOnlyTool(tool: AgentTool): boolean {
 	if (READ_ONLY_TOOLS.has(tool.name)) return true;
@@ -34,19 +37,22 @@ function isReadOnlyTool(tool: AgentTool): boolean {
 	return annotations?.readOnlyHint === true;
 }
 
-export function buildPtcDescription(loadout: ToolLoadout): string {
+export function buildPtcDescription(loadout: ToolLoadout, stateMode: VmStateMode = "scoped-repl"): string {
 	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
 	const sdk = formatToolSdkDeclarations(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
-	return `${PTC_INSTRUCTIONS}\n\n${sdk}`;
+	return `${ptcInstructions(stateMode)}\n\n${sdk}`;
 }
 
-export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
+export function registerPtcDialect(
+	pi: ExtensionAPI,
+	engine: VmEngine,
+	getStateMode: () => VmStateMode = () => "scoped-repl",
+): void {
 	pi.registerTool({
 		name: "run_code",
 		label: "run_code",
-		description: PTC_INSTRUCTIONS,
-		promptSnippet:
-			"Run a TypeScript program in the persistent session VM; other tools are called from inside it as SDK bindings",
+		description: ptcInstructions("scoped-repl"),
+		promptSnippet: "Run a TypeScript program in the session VM; other tools are called from inside it as SDK bindings",
 		exposure: "model-only",
 		defaultActive: false,
 		reachesTools: () => "all",
@@ -62,7 +68,7 @@ export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					run_code: buildPtcDescription(loadout),
+					run_code: buildPtcDescription(loadout, getStateMode()),
 				},
 			};
 		},
@@ -84,7 +90,7 @@ export function registerPtcDialect(pi: ExtensionAPI, engine: VmEngine): void {
 
 			const outcome = await engine.run({
 				code: params.code,
-				stateMode: "scoped-repl",
+				stateMode: getStateMode(),
 				stripTypes: true,
 				allowTopLevelReturn: false,
 				discardReturn: true,

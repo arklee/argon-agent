@@ -65,7 +65,7 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 	{
 		id: "codex_vm",
 		label: "Codex VM",
-		description: "Persistent JS/TS VM with Codex-style exec/wait and folded MCP tools",
+		description: "JS/TS VM with Codex-style exec/wait and folded MCP tools",
 		builtin: true,
 		requiredTools: ["exec", "wait"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
@@ -74,7 +74,7 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 	{
 		id: "ptc",
 		label: "PTC (Programmatic Tool Calling)",
-		description: "Persistent TypeScript VM with single run_code entry and generated SDK",
+		description: "TypeScript VM with single run_code entry and generated SDK",
 		builtin: true,
 		requiredTools: ["run_code"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
@@ -145,6 +145,7 @@ export function sanitizeAgentConfig(raw: unknown): AgentConfig | undefined {
 	const mode = typeof obj.mode === "string" ? obj.mode.trim() : "";
 	if (!mode) return undefined;
 	const config: AgentConfig = { mode };
+	if (obj.vmStateMode === "persistent" || obj.vmStateMode === "per-call") config.vmStateMode = obj.vmStateMode;
 	if (typeof obj.shellTool === "string" && obj.shellTool.trim()) config.shellTool = obj.shellTool.trim();
 	const presetId =
 		typeof obj.presetId === "string" ? obj.presetId : typeof obj.templateId === "string" ? obj.templateId : undefined;

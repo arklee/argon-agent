@@ -1,9 +1,11 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { ToolLoadout } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
-import { buildCodexBindings, buildCodexExecDescription } from "./dialects/codex-vm.ts";
-import { buildPtcDescription } from "./dialects/ptc.ts";
+import { describe, expect, it, vi } from "vitest";
+import { buildCodexBindings, buildCodexExecDescription, registerCodexVmDialect } from "./dialects/codex-vm.ts";
+import { buildPtcDescription, registerPtcDialect } from "./dialects/ptc.ts";
+import { VmEngine } from "./engine.ts";
+import type { VmStateMode } from "./types.ts";
 
 function fakeTool(name: string, description: string): AgentTool {
 	return {
@@ -38,6 +40,46 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(desc).toContain("mcp__github(req?:");
 		expect(desc).not.toContain("mcp__github__list_issues(");
 	});
+
+	it.each([buildCodexExecDescription, buildPtcDescription])(
+		"describes per-call state without persistent claims",
+		(describe) => {
+			const description = describe(loadout, "stateless");
+			expect(description).toContain("fresh session-local");
+			expect(description).toContain("do not persist across");
+			expect(description).toContain("Completed external tool effects remain");
+			expect(description).not.toContain("persistent `scoped-repl`");
+		},
+	);
+
+	it.each([registerCodexVmDialect, registerPtcDialect])(
+		"reads state configuration lazily for loadout and execution",
+		async (register) => {
+			const registerTool = vi.fn();
+			const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+			const engine = new VmEngine();
+			const run = vi.spyOn(engine, "run").mockResolvedValue({
+				status: "completed",
+				output: [],
+				outputTruncated: false,
+				bindings: [],
+				durationMs: 0,
+			});
+			let mode: VmStateMode = "scoped-repl";
+			const getter = vi.fn(() => mode);
+			register(pi, engine, getter);
+			expect(getter).not.toHaveBeenCalled();
+			const tool = registerTool.mock.calls[0]![0];
+			for (const stateMode of ["stateless", "scoped-repl"] as const) {
+				mode = stateMode;
+				const prepared = tool.prepareLoadout(loadout);
+				expect(prepared.descriptions[tool.name]).toContain(mode === "stateless" ? "fresh session-local" : "persistent");
+				await tool.execute("call", { code: "", description: "test" }, undefined, undefined, { tools: [] });
+				expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ stateMode }));
+			}
+			await engine.dispose();
+		},
+	);
 
 	it("counts distinct MCP tools including namespace-only names", () => {
 		const namespace = { name: "mcp__github" };

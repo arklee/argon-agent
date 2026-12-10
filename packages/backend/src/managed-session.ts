@@ -585,6 +585,7 @@ export class ManagedSession {
 							(id) => self?.featureState[id] ?? false,
 							() => (self?.appliedConfig ?? initialConfig).mode,
 							vmCodemodeHooks,
+							() => (self?.appliedConfig ?? initialConfig).vmStateMode,
 						).filter((ext) => {
 							if (ext.name === "todo") return false;
 							if (ext.name === "mcp") return subagentConfig.enableMcp;
@@ -597,6 +598,7 @@ export class ManagedSession {
 							(id) => self?.featureState[id] ?? false,
 							() => (self?.appliedConfig ?? initialConfig).mode,
 							vmCodemodeHooks,
+							() => (self?.appliedConfig ?? initialConfig).vmStateMode,
 						);
 
 			subagentDeps = deps.sessionHost?.spawnSubagent

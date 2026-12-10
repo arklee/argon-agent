@@ -28,7 +28,7 @@ const SHELL_TOOLS = new Set(["bash", "powershell"]);
 
 /** Which draft fields each tab owns, for the "changed from preset" dots and per-tab reset. */
 const TAB_FIELDS: Record<Tab, (keyof AgentConfigDraft)[]> = {
-	workMode: ["mode", "shellTool", "editTool"],
+	workMode: ["mode", "vmStateMode", "shellTool", "editTool"],
 	features: ["features"],
 	tools: ["include", "exclude"],
 	prompt: ["slots", "force"],

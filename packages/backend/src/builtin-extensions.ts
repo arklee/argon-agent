@@ -164,6 +164,7 @@ export function createBuiltinExtensions(
 	featureEnabled: (id: string) => boolean = () => false,
 	agentMode: () => string = () => "classic",
 	vmCodemodeHooks?: VmCodemodeHooks,
+	vmStateMode: () => ResolvedAgentConfig["vmStateMode"] = () => undefined,
 ): InlineExtension[] {
 	return [
 		...createAuthoringSkillExtensions(() => settings.get().subagents ?? {}),
@@ -208,7 +209,7 @@ export function createBuiltinExtensions(
 			replaceable: true,
 			builtin: true,
 		},
-		createVmCodemodeExtension(agentMode, vmCodemodeHooks),
+		createVmCodemodeExtension(agentMode, vmCodemodeHooks, vmStateMode),
 		{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
 		// Never open a browser on the backend machine (it may be remote): sign-in URLs go to the client
 		// as an `oauth` interaction (see mcp-bridge.ts).

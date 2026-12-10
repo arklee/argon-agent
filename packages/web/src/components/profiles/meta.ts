@@ -110,6 +110,7 @@ export function featureEffective(feature: ModelFeatureInfo, overrides: Record<st
 /** Editable agent configuration draft: everything `presets.save` / `presets.apply` accepts. */
 export interface AgentConfigDraft {
 	mode: string;
+	vmStateMode: NonNullable<AgentConfig["vmStateMode"]>;
 	shellTool: PresetShellTool;
 	editTool: PresetEditTool;
 	features: Record<string, boolean>;
@@ -127,6 +128,7 @@ export function draftFromDefaults(
 ): AgentConfigDraft {
 	return {
 		mode: defaults.mode,
+		vmStateMode: defaults.vmStateMode ?? "persistent",
 		shellTool: defaults.shellTool ?? "bash",
 		editTool: defaults.editTool && defaults.editTool !== "auto" ? defaults.editTool : "edit",
 		features: { ...defaults.features },
@@ -142,6 +144,7 @@ export function draftFromConfig(config: AgentConfigInfo): AgentConfigDraft {
 	return draftFromDefaults(
 		{
 			mode: config.mode ?? "classic",
+			vmStateMode: config.vmStateMode,
 			...(config.shellTool ? { shellTool: config.shellTool } : {}),
 			...(config.editTool ? { editTool: config.editTool } : {}),
 			...(config.features ? { features: config.features } : {}),
@@ -171,6 +174,7 @@ export function draftFields(
 	const force = draft.force.trim();
 	return {
 		mode: draft.mode,
+		vmStateMode: draft.vmStateMode,
 		shellTool: draft.shellTool,
 		editTool: draft.editTool,
 		features: draft.features,

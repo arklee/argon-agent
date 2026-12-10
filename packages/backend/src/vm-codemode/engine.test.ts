@@ -236,6 +236,120 @@ describe("VmEngine", () => {
 	});
 });
 
+describe("stateless worker isolation", () => {
+	const engines: VmEngine[] = [];
+	const createEngine = () => {
+		const engine = new VmEngine();
+		engines.push(engine);
+		return engine;
+	};
+	const options = {
+		stateMode: "stateless" as const,
+		stripTypes: false,
+		allowTopLevelReturn: true,
+		discardReturn: false,
+		errorClass: "Error" as const,
+		tools: [],
+		callTool: async () => ({ value: null }),
+	};
+	const seed = `
+		const saved = 42;
+		globalThis.leaked = 42;
+		store("saved", { value: 42 });
+		Object.prototype.objectLeak = 42;
+		Array.prototype.arrayLeak = 42;
+		Map.prototype.mapLeak = 42;
+	`;
+	const probe = `
+		return [typeof saved, typeof globalThis.leaked, typeof load("saved"),
+			typeof ({}).objectLeak, typeof [].arrayLeak, typeof new Map().mapLeak];
+	`;
+	const clean = Array(6).fill("undefined");
+
+	afterEach(async () => {
+		await Promise.all(engines.splice(0).map((engine) => engine.dispose()));
+	});
+
+	it.each(["", "throw new Error('boom');", "while (true) {}"])(
+		"does not retain variables, globals, stored data or prototypes after %s",
+		async (ending) => {
+			const engine = createEngine();
+			const first = await engine.run({ ...options, code: seed + ending, timeoutMs: 500 });
+			expect(first.status).toBe(ending ? "failed" : "completed");
+			if (ending && first.status === "failed") {
+				expect(first.kind).toBe(ending.startsWith("throw") ? "exception" : "timeout");
+			}
+			expect(engine.bindings).toEqual([]);
+			const next = await engine.run({ ...options, code: probe });
+			expect(next.status).toBe("completed");
+			if (next.status === "completed") expect(next.value).toEqual(clean);
+		},
+	);
+
+	it("discards both realms when switching between scoped-repl and stateless", async () => {
+		const engine = createEngine();
+		expect((await engine.run({ ...options, stateMode: "scoped-repl", code: seed })).status).toBe("completed");
+		expect(engine.bindings).toContain("saved");
+		const once = await engine.run({ ...options, code: probe });
+		expect(once.status).toBe("completed");
+		if (once.status === "completed") expect(once.value).toEqual(clean);
+		expect(engine.bindings).toEqual([]);
+		expect((await engine.run({ ...options, code: seed })).status).toBe("completed");
+		const repl = await engine.run({ ...options, stateMode: "scoped-repl", code: probe });
+		expect(repl.status).toBe("completed");
+		if (repl.status === "completed") expect(repl.value).toEqual(clean);
+		// Returning to REPL still permits persistence and re-declaration, but not old state.
+		await engine.run({ ...options, stateMode: "scoped-repl", code: "const saved = 7;" });
+		const persisted = await engine.run({ ...options, stateMode: "scoped-repl", code: "return saved;" });
+		expect(persisted.status).toBe("completed");
+		if (persisted.status === "completed") expect(persisted.value).toBe(7);
+	});
+
+	it("keeps a yielded stateless cell alive across waits and rejected new runs", async () => {
+		const engine = createEngine();
+		let release!: () => void;
+		let notifyStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			notifyStarted = resolve;
+		});
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const running = engine.run({
+			...options,
+			code: `${seed}
+				await tools.slow({});
+				return [saved, globalThis.leaked, load("saved").value,
+					({}).objectLeak, [].arrayLeak, new Map().mapLeak];
+			`,
+			yieldTimeMs: 10,
+			tools: [{ name: "slow", exposed: "slow" }],
+			callTool: async () => {
+				notifyStarted();
+				await blocked;
+				return { value: null };
+			},
+		});
+		const [first] = await Promise.all([running, started]);
+		expect(first.status).toBe("yielded");
+		if (first.status !== "yielded") return;
+		for (const stateMode of ["scoped-repl", "stateless"] as const) {
+			const rejected = await engine.run({ ...options, stateMode, code: "return 0;" });
+			expect(rejected.status).toBe("failed");
+			if (rejected.status === "failed") expect(rejected.error).toContain("still running");
+		}
+		const again = await engine.wait(first.cellId, { yieldTimeMs: 10 });
+		expect(again.status).toBe("yielded");
+		release();
+		const final = await engine.wait(first.cellId);
+		expect(final.status).toBe("completed");
+		if (final.status === "completed") expect(final.value).toEqual(Array(6).fill(42));
+		const next = await engine.run({ ...options, code: probe });
+		expect(next.status).toBe("completed");
+		if (next.status === "completed") expect(next.value).toEqual(clean);
+	});
+});
+
 describe("scoped binding and reset regressions", () => {
 	const options = {
 		stateMode: "scoped-repl" as const,
@@ -288,6 +402,12 @@ describe("scoped binding and reset regressions", () => {
 		const engine = new VmEngine();
 		try {
 			let releaseCall!: () => void;
+			let notifyStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				notifyStarted = resolve;
+			});
+			// Do not charge worker startup to the very short timers on a busy test runner.
+			engine.setTimersPaused(true);
 			const runPromise = engine.run({
 				...options,
 				code: "await tools.slow({});",
@@ -298,12 +418,14 @@ describe("scoped binding and reset regressions", () => {
 					engine.setTimersPaused(true);
 					await new Promise<void>((resolve) => {
 						releaseCall = resolve;
+						notifyStarted();
 					});
 					engine.setTimersPaused(false);
 					return { value: "ok" };
 				},
 			});
 
+			await started;
 			// Wait longer than both yieldTimeMs (45ms) and timeoutMs (90ms) while paused.
 			await new Promise((r) => setTimeout(r, 140));
 			let settled = false;

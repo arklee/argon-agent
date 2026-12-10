@@ -16,9 +16,13 @@ export interface VmCodemodeHooks {
 
 /**
  * Built-in inline extension providing the unified Node VM codemode dialects (`codex_vm` and `ptc`).
- * One `VmEngine` is owned per session and reset if the user switches between `codex_vm` and `ptc`.
+ * One `VmEngine` is owned per session and reset when the dialect or state retention setting changes.
  */
-export function createVmCodemodeExtension(getMode: () => string, hooks?: VmCodemodeHooks): InlineExtension {
+export function createVmCodemodeExtension(
+	getMode: () => string,
+	hooks?: VmCodemodeHooks,
+	getStateMode: () => "persistent" | "per-call" | undefined = () => undefined,
+): InlineExtension {
 	return {
 		name: "vm-codemode",
 		builtin: true,
@@ -35,7 +39,7 @@ export function createVmCodemodeExtension(getMode: () => string, hooks?: VmCodem
 			let lastMode: string | undefined;
 
 			pi.on("before_agent_start", async () => {
-				const currentMode = getMode();
+				const currentMode = `${getMode()}:${getStateMode() ?? "persistent"}`;
 				if (lastMode !== undefined && currentMode !== lastMode) await engine.reset();
 				lastMode = currentMode;
 			});
@@ -45,8 +49,9 @@ export function createVmCodemodeExtension(getMode: () => string, hooks?: VmCodem
 				await engine.dispose();
 			});
 
-			registerCodexVmDialect(pi, engine);
-			registerPtcDialect(pi, engine);
+			const stateMode = () => (getStateMode() === "per-call" ? "stateless" : "scoped-repl");
+			registerCodexVmDialect(pi, engine, stateMode);
+			registerPtcDialect(pi, engine, stateMode);
 		},
 	};
 }

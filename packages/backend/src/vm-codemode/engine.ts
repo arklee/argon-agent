@@ -115,12 +115,13 @@ interface ActiveRun {
 }
 
 /**
- * Single-session Node VM execution engine backed by a persistent `worker_threads` Worker.
+ * Single-session Node VM execution engine backed by `worker_threads` Workers.
  * Supports `scoped-repl` persistent state, `stateless` runs, yield/resume (`exec`/`wait`),
  * read/write concurrency barriers, tool-call quotas, and hard termination on timeout/abort.
  */
 export class VmEngine {
 	private worker: Worker | undefined;
+	private workerStateMode: VmRunOptions["stateMode"] | undefined;
 	private nextRunId = 0;
 	private active: ActiveRun | undefined;
 	private knownBindings: string[] = [];
@@ -141,7 +142,9 @@ export class VmEngine {
 			eval: true,
 			resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
 		});
-		worker.on("message", (msg: WorkerOutbound) => this.handleWorkerMessage(msg));
+		worker.on("message", (msg: WorkerOutbound) => {
+			if (this.worker === worker) this.handleWorkerMessage(msg);
+		});
 		worker.on("error", (err) => {
 			if (this.worker === worker) this.handleWorkerExit(`VM worker error: ${err.message}`);
 		});
@@ -157,6 +160,7 @@ export class VmEngine {
 	private terminateWorker(): void {
 		const worker = this.worker;
 		this.worker = undefined;
+		this.workerStateMode = undefined;
 		this.knownBindings = [];
 		if (worker) {
 			void worker.terminate().catch(() => {});
@@ -170,6 +174,7 @@ export class VmEngine {
 
 	private handleWorkerExit(reason: string): void {
 		this.worker = undefined;
+		this.workerStateMode = undefined;
 		this.knownBindings = [];
 		if (this.pendingResetWaiter) {
 			const resolve = this.pendingResetWaiter;
@@ -238,6 +243,13 @@ export class VmEngine {
 			};
 		}
 
+		// Only rotate after admitting a new, valid cell. In particular, rejected runs
+		// and wait()/yield must leave the in-flight worker and its context intact.
+		// Leaving stateless also discards its realm instead of reviving old REPL state.
+		if (options.stateMode === "stateless" || this.workerStateMode === "stateless") {
+			this.terminateWorker();
+		}
+
 		const runId = ++this.nextRunId;
 		const cellId = `cell_${runId}_${randomUUID().slice(0, 8)}`;
 		const abortController = new AbortController();
@@ -289,6 +301,7 @@ export class VmEngine {
 		}
 
 		const worker = this.ensureWorker();
+		this.workerStateMode = options.stateMode;
 		const toolsJson = JSON.stringify(
 			options.tools.map((t) => ({
 				name: t.name,

@@ -170,6 +170,20 @@ export function WorkModeFields({
 					/>
 				</FieldRow>
 			)}
+			{(draft.mode === "codex_vm" || draft.mode === "ptc") && (
+				<FieldRow label={t("profiles.fields.vmStateMode")} description={t("profiles.fields.vmStateModeDescription")}>
+					<Segmented
+						size="md"
+						ariaLabel={t("profiles.fields.vmStateMode")}
+						value={draft.vmStateMode}
+						options={[
+							{ value: "persistent", label: t("profiles.fields.vmStatePersistent") },
+							{ value: "per-call", label: t("profiles.fields.vmStatePerCall") },
+						]}
+						onChange={(value) => onChange({ vmStateMode: value })}
+					/>
+				</FieldRow>
+			)}
 			{mode?.unsandboxed && (
 				<div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
 					<ShieldAlert className="mt-0.5 size-4 shrink-0" />
