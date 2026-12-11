@@ -8,13 +8,13 @@ import { ContextMeter } from "@/components/ContextMeter";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
+import { SessionInspectorMainView } from "@/components/inspector/SessionInspectorPanel";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
 import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
 import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
-import { SessionTreeMainView } from "@/components/SessionTreeView";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
 import { MainSubagentTabs } from "@/components/SubagentsPanel";
@@ -196,7 +196,7 @@ export function ChatView({ session }: { session: SessionState }) {
 					<ProjectTrustBanner session={session} />
 				)}
 				{treeExpanded ? (
-					<SessionTreeMainView session={session} />
+					<SessionInspectorMainView session={session} />
 				) : editorExpanded ? (
 					<FileEditorMainView cwd={session.cwd} session={session} />
 				) : (

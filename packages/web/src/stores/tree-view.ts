@@ -3,47 +3,33 @@ import { create } from "zustand";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 
-export type TreeInspectorDock = "bottom" | "right";
-export type TreeInspectorTab = "overview" | "steps";
-
-export const TREE_INSPECTOR_DEFAULT_WIDTH = 360;
-export const TREE_INSPECTOR_MIN_WIDTH = 260;
-export const TREE_RAIL_MIN_WIDTH = 52;
-export const TREE_RAIL_ENTER_WIDTH = 110;
-export const TREE_RAIL_EXIT_WIDTH = 140;
-
-export const TREE_INSPECTOR_DEFAULT_HEIGHT = 320;
-export const TREE_INSPECTOR_MIN_HEIGHT = 180;
-export const TREE_RAIL_MIN_HEIGHT = 52;
-export const TREE_RAIL_ENTER_HEIGHT = 80;
-export const TREE_RAIL_EXIT_HEIGHT = 110;
+export type InspectorViewMode = "trajectory" | "outline";
 
 const storageKey = "argon.treeView";
 
 interface Stored {
-	inspectorDock: TreeInspectorDock;
-	inspectorWidth?: number;
-	inspectorHeight?: number;
 	syncWithChat: boolean;
+	summaryCollapsed: boolean;
+	viewMode: InspectorViewMode;
+	expandCalls: boolean;
 }
 
 function read(): Stored {
 	try {
 		const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
-		const dock: TreeInspectorDock =
-			raw.inspectorDock === "bottom" || raw.inspectorDock === "right" ? raw.inspectorDock : "right";
-		const width =
-			typeof raw.inspectorWidth === "number" && Number.isFinite(raw.inspectorWidth)
-				? Math.max(TREE_INSPECTOR_MIN_WIDTH, raw.inspectorWidth)
-				: undefined;
-		const height =
-			typeof raw.inspectorHeight === "number" && Number.isFinite(raw.inspectorHeight)
-				? Math.max(TREE_INSPECTOR_MIN_HEIGHT, raw.inspectorHeight)
-				: undefined;
-		const syncWithChat = raw.syncWithChat === true;
-		return { inspectorDock: dock, inspectorWidth: width, inspectorHeight: height, syncWithChat };
+		return {
+			syncWithChat: raw.syncWithChat === true,
+			summaryCollapsed: raw.summaryCollapsed === true,
+			viewMode: raw.viewMode === "outline" ? "outline" : "trajectory",
+			expandCalls: raw.expandCalls === true,
+		};
 	} catch {
-		return { inspectorDock: "right", syncWithChat: false };
+		return {
+			syncWithChat: false,
+			summaryCollapsed: false,
+			viewMode: "trajectory",
+			expandCalls: false,
+		};
 	}
 }
 
@@ -52,10 +38,10 @@ function write(state: Stored): void {
 		localStorage.setItem(
 			storageKey,
 			JSON.stringify({
-				inspectorDock: state.inspectorDock,
-				inspectorWidth: state.inspectorWidth,
-				inspectorHeight: state.inspectorHeight,
 				syncWithChat: state.syncWithChat,
+				summaryCollapsed: state.summaryCollapsed,
+				viewMode: state.viewMode,
+				expandCalls: state.expandCalls,
 			}),
 		);
 	} catch {
@@ -88,7 +74,6 @@ interface TreeViewState extends Stored {
 	/** A tool call inside the selected node; shows the call and its result together. */
 	selectedToolCallId?: string;
 	expandedNodeIds: Record<string, true>;
-	inspectorTab: TreeInspectorTab;
 	focusRequest?: { sessionId: string; nodeId: string; nonce: number };
 	scrollChatRequest?: { sessionId: string; entryIds: string[]; nonce: number };
 	/** Node matching the chat scroll position. Highlight only: unlike selection it never opens the inspector. */
@@ -97,11 +82,11 @@ interface TreeViewState extends Stored {
 	ensureSession(sessionId: string): void;
 	loadTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
 	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
+	clearSelection(): void;
 	toggleNodeExpanded(nodeId: string): void;
-	setInspectorTab(tab: TreeInspectorTab): void;
-	setInspectorDock(dock: TreeInspectorDock): void;
-	setInspectorWidth(width?: number): void;
-	setInspectorHeight(height?: number): void;
+	toggleSummaryCollapsed(): void;
+	setViewMode(mode: InspectorViewMode): void;
+	toggleExpandCalls(): void;
 	setSyncWithChat(sync: boolean): void;
 	toggleSyncWithChat(): void;
 	requestFocusNode(sessionId: string, nodeId: string): void;
@@ -125,7 +110,6 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		selectedStepId: undefined,
 		selectedToolCallId: undefined,
 		expandedNodeIds: {},
-		inspectorTab: "overview",
 
 		ensureSession(sessionId) {
 			if (get().sessionId === sessionId) return;
@@ -155,9 +139,11 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 
 		selectNode(selectedNodeId, selectedStepId, selectedToolCallId) {
-			// Picking a step or tool call (e.g. on the canvas) shows it, unless a tab that follows the step is open.
-			const showSteps = Boolean(selectedStepId || selectedToolCallId) && get().inspectorTab === "overview";
-			set({ selectedNodeId, selectedStepId, selectedToolCallId, ...(showSteps ? { inspectorTab: "steps" } : {}) });
+			set({ selectedNodeId, selectedStepId, selectedToolCallId });
+		},
+
+		clearSelection() {
+			set({ selectedNodeId: undefined, selectedStepId: undefined, selectedToolCallId: undefined });
 		},
 
 		toggleNodeExpanded(nodeId) {
@@ -169,20 +155,16 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			});
 		},
 
-		setInspectorTab(inspectorTab) {
-			set({ inspectorTab });
+		toggleSummaryCollapsed() {
+			updateStored({ summaryCollapsed: !get().summaryCollapsed });
 		},
 
-		setInspectorDock(inspectorDock) {
-			updateStored({ inspectorDock });
+		setViewMode(viewMode) {
+			updateStored({ viewMode });
 		},
 
-		setInspectorWidth(inspectorWidth) {
-			updateStored({ inspectorWidth });
-		},
-
-		setInspectorHeight(inspectorHeight) {
-			updateStored({ inspectorHeight });
+		toggleExpandCalls() {
+			updateStored({ expandCalls: !get().expandCalls });
 		},
 
 		setSyncWithChat(syncWithChat) {

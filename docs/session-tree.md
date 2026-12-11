@@ -1,6 +1,8 @@
 # 会话树导图设计（Session Tree）
 
-本文档记录 Argon 会话树导图的设计方案。
+> **已取代**：2D 脑图导图与紧凑 rail 已于 2026-12-12 推倒重做为纵向「洞察（Insights）」面板，现行设计见 [session-inspector.md](session-inspector.md)。
+
+本文档记录 Argon 原会话树导图的设计方案。
 
 ## 一、设计目标
 

@@ -26,7 +26,8 @@
 | [side-panel.md](side-panel.md)                       | 右侧面板：文件、Git、终端                          | D26      |
 | [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理         | D42      |
 | [git.md](git.md)                                     | Git 与 worktree（P2 起为草案）                     | D26      |
-| [session-tree.md](session-tree.md)                   | 会话树导图                                         |          |
+| [session-tree.md](session-tree.md)                   | 会话树导图（已由 session-inspector.md 取代）       |          |
+| [session-inspector.md](session-inspector.md)         | 会话洞察与轨迹视图（含 Phase 2 计划）              |          |
 | [subagents.md](subagents.md)                         | 后台子代理：协议、状态、持久化、发件箱与 UI        | D47      |
 | [onboarding-profiles.md](onboarding-profiles.md)     | 首次启动引导与 Profile（多 Profile 已被 D44 取消） | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md) | 工具模式对比计划                                   | D13、D17 |

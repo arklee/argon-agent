@@ -1,8 +1,8 @@
-import { Bot, FileText, GitBranch, GitFork, Loader2, Plug, SquareTerminal } from "lucide-react";
+import { Activity, Bot, FileText, GitBranch, Loader2, Plug, SquareTerminal } from "lucide-react";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
+import { SessionInspectorTab } from "@/components/inspector/SessionInspectorPanel";
 import { PlanModeToggle } from "@/components/PlanModeToggle";
-import { SessionTreeTab } from "@/components/SessionTreeView";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
@@ -69,9 +69,9 @@ export function registerBuiltinSlots(): void {
 		id: "tree",
 		order: 50,
 		owner: { capability: "sessions.tree" },
-		icon: GitFork,
-		title: (t) => t("sidePanel.tree"),
-		component: SessionTreeTab,
+		icon: Activity,
+		title: (t) => t("sidePanel.inspector"),
+		component: SessionInspectorTab,
 	});
 
 	// Settings: orders interleave with the dialog's fixed sections and pick the sidebar group (see SettingsDialog).

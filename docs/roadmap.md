@@ -7,8 +7,12 @@
 ## 会话与对话
 
 - [ ] 对话过程行展开后的详情里加"在会话树中查看"，直达对应节点（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）
-- [ ] 会话树回合详情重做：现在的概览 / 步骤信息杂乱，需要重新设计（0.1.40 已先移除请求追踪及依赖它的上下文、原始请求两页）
-- [ ] 会话树后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点（[session-tree.md](session-tree.md)）
+- [ ] 会话洞察 Phase 2（[session-inspector.md](session-inspector.md)）：
+  - 上下文构成细分（`sessions.getContextBreakdown`，零存盘读取提示词 / 规则文件 / Skills / 系统与 MCP 工具 / 活跃消息 / 自动压缩缓冲区并归一化）
+  - KV Cache 命中率增强（输入框 `ContextMeter` 补充缓存命中摘要 + 轨迹前缀估算 KV Cache 水位线与 Cache Bust 提示）
+  - 多预设模式适配（`classic` / `codemode` / `codemode_only` / `codex_vm` / `ptc` 折叠工具归类与代码容器调用展示）
+  - 纯内存 HTTP 请求 Debug（`ManagedSession` 通过 `onPayload` 挂固定容量环形缓冲，零存盘，详情页增加 `HTTP` 标签页）
+- [ ] 会话洞察后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、消息 `< 1/2 >` 分支切换器旁直达洞察面板并聚焦节点
 - [ ] 语义色 token（`--warning` / `--success` / `--info`），替换组件里写死的 amber / emerald / red / sky（约 35 个文件），并让每个方案给出协调的值
 - [ ] 文件链接后续（D22）：桌面版"在编辑器中打开 / 在访达中显示"（仅本机 backend，URL scheme 白名单）；提示词约定链接格式；agent 改了正在看的文件时提示刷新
 - [ ] 运行中说明文字先显示在回答位置、模型接着调用工具时又挪进过程区，布局会跳；考虑流式中的尾部文字先留在原位，确认是最终回答再归位
