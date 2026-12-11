@@ -888,6 +888,9 @@ export function FileTree({ cwd }: { cwd: string }) {
 					{terminalStartDir && (
 						<ContextMenuItem onSelect={() => void openTerminalAt(cwd)}>{t("files.openInTerminal")}</ContextMenuItem>
 					)}
+					{isLocalDesktop && (
+						<ContextMenuItem onSelect={() => void revealLocalPath(cwd)}>{t("files.revealInExplorer")}</ContextMenuItem>
+					)}
 					<ContextMenuSeparator />
 					<ContextMenuItem onSelect={refresh}>{t("files.refresh")}</ContextMenuItem>
 				</ContextMenuContent>
