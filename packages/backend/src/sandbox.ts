@@ -309,14 +309,24 @@ export function createSandboxExtension(host: {
 					}),
 				),
 			});
-			pi.on("before_agent_start", async (event) => {
+			// A section, not a returned `systemPrompt`: returning one forces the whole prompt, which drops the sections
+			// pi updates during a run (codemode, mcp_servers) and rewrites the cached prompt whenever any section changes.
+			pi.on("before_agent_start", (event) => {
 				const mode = host.promptMode?.() ?? host.mode();
-				if (mode === "full-access") return undefined;
+				const { sections } = event.systemPromptOptions;
+				if (mode === "full-access") {
+					delete sections.sandbox;
+					return undefined;
+				}
 				const note =
 					mode === "read-only"
 						? "Sandbox mode: read-only (writes and network are blocked; if a command truly needs wider access after failing, retry with sandboxPermissions: 'workspace-write' or 'full-access' and justification)."
 						: "Sandbox mode: workspace-write (writes are limited to the workspace and temp directories; if a command truly needs access outside the sandbox after failing, retry with sandboxPermissions: 'full-access' and justification).";
-				return { systemPrompt: `${event.systemPrompt}\n\n${note}` };
+				// A prompt another extension forced ignores sections, so append to it instead.
+				const forced = event.systemPromptOptions.forceSystemPrompt;
+				if (forced !== undefined) return { systemPrompt: forced ? `${forced}\n\n${note}` : note };
+				sections.sandbox = note;
+				return undefined;
 			});
 			pi.registerTool({
 				...base,
