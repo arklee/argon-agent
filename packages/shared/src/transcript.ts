@@ -10,6 +10,29 @@ export interface FileDiff {
 	diff: string;
 }
 
+/** Net change of one file over a turn. */
+export interface TurnFileChange {
+	/** Path as the first tool that changed it named it (matches FileDiff.path of that call). */
+	path: string;
+	/**
+	 * Display diff from the file as it was before the turn's first change to it to the file after the last one.
+	 * Absent when it could not be computed (binary, too large, unreadable): show that call's own diffs instead.
+	 */
+	diff?: string;
+}
+
+/**
+ * Net file changes of one turn (a run of consecutive assistant items), from a baseline taken before each file's
+ * first change: a file edited several times shows one diff, and a change undone later shows none.
+ */
+export interface TurnDiff {
+	id: string;
+	/** Every tool call (top-level or nested) whose file changes it covers, including ones whose net change is nil. */
+	toolCallIds: string[];
+	/** Files whose content differs from the baseline, in the order first changed. */
+	files: TurnFileChange[];
+}
+
 export interface UsageInfo {
 	input: number;
 	output: number;

@@ -14,6 +14,7 @@ import type {
 	ToolCallState,
 	ToolDisplay,
 	TranscriptItem,
+	TurnDiff,
 	UsageInfo,
 } from "./transcript.ts";
 
@@ -1728,6 +1729,8 @@ export interface SessionState {
 	diagnostics: SessionDiagnostic[];
 	items: TranscriptItem[];
 	tools: Record<string, ToolCallState>;
+	/** Net file changes per turn, by TurnDiff.id. Undefined from backends that do not track them. */
+	turnDiffs?: Record<string, TurnDiff>;
 	pendingInteractions: Interaction[];
 	queue: { steering: string[]; followUp: string[] };
 	statusEntries: StatusEntry[];
@@ -1827,6 +1830,8 @@ export type SessionEvent =
 			display?: ToolDisplay;
 	  }
 	| { type: "tool_diff"; toolCallId: string; diffs: FileDiff[] }
+	/** A turn's net file changes so far; replaces the TurnDiff with the same id. */
+	| { type: "turn_diff"; diff: TurnDiff }
 	/** The tool's own renderers drew something new. Replaces the whole view; may precede tool_started. */
 	| { type: "tool_view"; toolCallId: string; view: ExtensionToolView }
 	| { type: "tool_blocked"; toolCallId: string; reason: string }

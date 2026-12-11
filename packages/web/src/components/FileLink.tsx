@@ -21,12 +21,17 @@ import { useDesktop } from "@/stores/desktop";
 import { useSidePanel } from "@/stores/side-panel";
 
 /** Open `target` (a path as a tool or model wrote it) in the active session's file panel. */
-export function openFileInPanel(target: string, options?: { cwd?: string; diffs?: FileDiff[] }): void {
+export function openFileInPanel(
+	target: string,
+	options?: { cwd?: string; diffs?: FileDiff[]; view?: "file" | "changes" },
+): void {
 	const { activeSessionId, sessionStates } = useApp.getState();
 	if (!activeSessionId) return;
 	const sessionCwd = sessionStates[activeSessionId]?.cwd;
 	if (sessionCwd === undefined) return;
-	useSidePanel.getState().openFile(sessionCwd, { target, cwd: options?.cwd ?? sessionCwd, diffs: options?.diffs });
+	useSidePanel
+		.getState()
+		.openFile(sessionCwd, { target, cwd: options?.cwd ?? sessionCwd, diffs: options?.diffs, view: options?.view });
 }
 
 /** A path that opens in the file panel. */

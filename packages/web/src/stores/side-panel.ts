@@ -25,6 +25,8 @@ export interface OpenFile {
 	resolved?: string;
 	/** Changes to this file known where it was opened from (a tool call or the turn's change list). */
 	diffs?: FileDiff[];
+	/** Tab to show when opened: "changes" (needs `diffs`) or the file itself (default). */
+	view?: "file" | "changes";
 	/** Bumped on every open, so opening the same file again scrolls back to its line. */
 	nonce: number;
 }

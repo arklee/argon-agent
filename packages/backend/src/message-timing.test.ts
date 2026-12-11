@@ -33,6 +33,7 @@ async function loadSession() {
 		cwd,
 		services: { settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }) },
 		session: {
+			_beforeToolCall: async () => undefined,
 			sessionId: sessionManager.getSessionId(),
 			sessionManager,
 			getActiveToolNames: () => [],

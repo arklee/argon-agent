@@ -199,6 +199,7 @@ describe("projectHistory", () => {
 		]);
 
 		expect(history).toEqual({
+			turnDiffs: [],
 			items: [
 				{ kind: "user", id: "u1", text: "Read the file", imageCount: 0, timestamp },
 				{
@@ -428,4 +429,18 @@ it("projects the Agent result id alongside its call description", () => {
 		agent: "Explore",
 		description: "Trace flow",
 	});
+});
+
+it("restores turn diffs only on the branch containing their custom entry", async () => {
+	const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+	const manager = SessionManager.inMemory("/");
+	const root = manager.appendCustomEntry("root", {});
+	const diff = { id: "call", toolCallIds: ["call"], files: [{ path: "a", diff: "+1 hi" }] };
+	manager.appendCustomEntry("argon.turn_diff", diff);
+	const history = projectHistory(manager.getBranch());
+	expect(history.turnDiffs).toEqual([diff]);
+	expect(history.items).toEqual([]);
+	manager.branch(root);
+	manager.appendCustomEntry("other", {});
+	expect(projectHistory(manager.getBranch()).turnDiffs).toEqual([]);
 });

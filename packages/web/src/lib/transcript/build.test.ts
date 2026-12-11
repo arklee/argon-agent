@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSegments, categoryOf, summarizeCalls, thoughtTitle, turnCalls, turnChanges } from "./build";
+import { buildSegments, categoryOf, summarizeCalls, thoughtTitle, turnCalls, turnChanges, turnDiffFor } from "./build";
 import type { AssistantItem, CallRef, Tools, Turn } from "./types";
 
 const assistant = (id: string, blocks: AssistantItem["blocks"], extra: Partial<AssistantItem> = {}): AssistantItem => ({
@@ -241,5 +241,40 @@ describe("buildSegments", () => {
 			{ path: "y", diff: "+y" },
 		]);
 		expect(turnCalls(turn).map((c) => c.toolCallId)).toEqual(["a/1"]);
+	});
+
+	describe("net turn diff", () => {
+		const edit = (id: string, diffs: { path: string; diff: string }[]): Tools[string] => ({
+			toolCallId: id,
+			name: "edit",
+			args: {},
+			status: "done",
+			diffs,
+		});
+		const tools: Tools = {
+			e1: edit("e1", [{ path: "x", diff: "+1 a" }]),
+			e2: edit("e2", [{ path: "x", diff: "-1 a\n+1 b" }]),
+			e3: edit("e3", [{ path: "y", diff: "+1 y" }]),
+		};
+		const turn = turnFrom([assistant("a", [call("e1", "edit"), call("e2", "edit"), call("e3", "edit")])], tools);
+
+		it("uses the net diff that covers every call with a diff", () => {
+			const net = { id: "n", toolCallIds: ["e1", "e2", "e3"], files: [{ path: "x", diff: "+1 b" }, { path: "y" }] };
+			expect(turnDiffFor(turn, tools, { n: net })).toBe(net);
+			// A file it could not diff falls back to the calls' own diffs; a change undone later is absent.
+			expect(turnChanges(turn, tools, net)).toEqual([
+				{ path: "x", diff: "+1 b" },
+				{ path: "y", diff: "+1 y" },
+			]);
+		});
+
+		it("ignores net diffs that miss a call or reach outside the turn", () => {
+			expect(turnDiffFor(turn, tools, { n: { id: "n", toolCallIds: ["e1", "e2"], files: [] } })).toBeUndefined();
+			expect(
+				turnDiffFor(turn, tools, { n: { id: "n", toolCallIds: ["e1", "e2", "e3", "other"], files: [] } }),
+			).toBeUndefined();
+			expect(turnDiffFor(turn, tools, undefined)).toBeUndefined();
+			expect(turnChanges(turn, tools).map((c) => c.diff)).toEqual(["+1 a\n-1 a\n+1 b", "+1 y"]);
+		});
 	});
 });

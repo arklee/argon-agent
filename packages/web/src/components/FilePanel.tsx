@@ -437,7 +437,11 @@ function FilePanelContent({
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
-	const [tab, setTab] = useState<"file" | "changes">("file");
+	const initialTab = file.view === "changes" && file.diffs?.length ? "changes" : "file";
+	const [tab, setTab] = useState<"file" | "changes">(initialTab);
+	// Opening the shown file again (same key, so no remount) switches to the tab it was opened for.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs per open (nonce), not when the tab changes.
+	useEffect(() => setTab(initialTab), [file.nonce]);
 	const [preview, setPreview] = useState(true);
 	const [comparing, setComparing] = useState(false);
 	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);

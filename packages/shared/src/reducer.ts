@@ -77,6 +77,8 @@ function applyAssistantDelta(
 
 export function applySessionEvent(state: SessionState, event: SessionEvent): SessionState {
 	switch (event.type) {
+		case "turn_diff":
+			return { ...state, turnDiffs: { ...state.turnDiffs, [event.diff.id]: event.diff } };
 		case "reset":
 			return event.state;
 		case "run_started":

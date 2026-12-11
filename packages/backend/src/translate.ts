@@ -3,7 +3,15 @@
  * else that leaves the backend, so a pi upgrade stays contained here and in the session adapter.
  */
 
-import type { AssistantBlock, FileDiff, SessionEvent, ToolDisplay, TranscriptItem, UsageInfo } from "@argon/shared";
+import type {
+	AssistantBlock,
+	FileDiff,
+	SessionEvent,
+	ToolDisplay,
+	TranscriptItem,
+	TurnDiff,
+	UsageInfo,
+} from "@argon/shared";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { resultDiff } from "./diff-preview.ts";
 import type { SubagentToolDetails } from "./subagent/runner.ts";
@@ -245,6 +253,7 @@ export function subagentMentionItems(details: SubagentMentionDetails): Transcrip
 }
 
 export interface HistoryProjection {
+	turnDiffs: TurnDiff[];
 	nestedToolEvents: Extract<SessionEvent, { type: "tool_started" | "tool_ended" }>[];
 	/** Calls the user denied (Argon's `argon.tool_blocked` entries), with the reason. */
 	blockedTools: Map<string, string>;
@@ -265,6 +274,7 @@ export interface HistoryProjection {
  * (including entries before a compaction), not the model's possibly compacted context.
  */
 export function projectHistory(entries: SessionEntry[], resolveToolSource?: ToolSourceResolver): HistoryProjection {
+	const turnDiffs: TurnDiff[] = [];
 	const nestedToolEvents: HistoryProjection["nestedToolEvents"] = [];
 	const items: TranscriptItem[] = [];
 	const toolResults: HistoryProjection["toolResults"] = [];
@@ -355,6 +365,12 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 				});
 				break;
 			case "custom": {
+				if (entry.customType === "argon.turn_diff") {
+					const data = entry.data as TurnDiff | undefined;
+					if (data && typeof data.id === "string" && Array.isArray(data.toolCallIds) && Array.isArray(data.files))
+						turnDiffs.push(data);
+					break;
+				}
 				if (entry.customType !== "argon.tool_blocked") break;
 				const data = entry.data as { toolCallId?: unknown; reason?: unknown } | undefined;
 				if (typeof data?.toolCallId === "string") {
@@ -391,5 +407,5 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 				break;
 		}
 	}
-	return { items, toolResults, nestedToolEvents, blockedTools };
+	return { items, toolResults, nestedToolEvents, blockedTools, turnDiffs };
 }

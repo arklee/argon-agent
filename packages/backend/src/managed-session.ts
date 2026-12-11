@@ -119,6 +119,7 @@ import {
 	toolResultOutput,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
+import { createTurnDiffExtension, installTurnDiffHook, TURN_DIFF_ENTRY, TurnDiffTracker } from "./turn-diff.ts";
 import { createUIBridge } from "./ui-bridge.ts";
 import type { VmCodemodeControls, VmCodemodeHooks } from "./vm-codemode/index.ts";
 import { webSearchAvailability } from "./web-search/index.ts";
@@ -327,6 +328,7 @@ export class ManagedSession {
 	private readonly extensionIds: Map<string, string>;
 	private lastRequestContext?: unknown[];
 	private activeRunFirstUserTimestamp?: number;
+	private turnDiffTracker?: TurnDiffTracker;
 	private abortVmActive?: (reason?: string) => void;
 
 	private constructor(
@@ -423,6 +425,10 @@ export class ManagedSession {
 		const modeRegistry = new ModeRegistry();
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
+		const turnDiffTracker = new TurnDiffTracker(
+			(diff) => self?.emit({ type: "turn_diff", diff }),
+			(diff) => self?.session.sessionManager.appendCustomEntry(TURN_DIFF_ENTRY, diff),
+		);
 		const permissionExtension = createPermissionExtension({
 			checkToolCall: (check) =>
 				self ? self.checkToolCall(check) : Promise.resolve({ allow: false, reason: "Session not ready" }),
@@ -811,6 +817,7 @@ export class ManagedSession {
 						}),
 						writeDiffExtension,
 						nestedDiffExtension,
+						createTurnDiffExtension(turnDiffTracker),
 						...(fork
 							? [
 									{
@@ -984,6 +991,8 @@ export class ManagedSession {
 				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
 			};
 		self = managed;
+		managed.turnDiffTracker = turnDiffTracker;
+		installTurnDiffHook(managed.session, turnDiffTracker, () => managed.state.cwd);
 		bindVmControls();
 		managed.subagentDeps = subagentDeps;
 		if (!isReadOnlyTarget) managed.state.subagents = [];
@@ -2253,6 +2262,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.turnDiffTracker?.close();
 		await this.subagentManager?.dispose();
 		this.clearDisplayCache();
 		if (this.settings) sandboxFor(this.settings).attribution.forget(this.state.sessionId);
@@ -2620,6 +2630,7 @@ export class ManagedSession {
 		const history = projectHistory(entries, this.toolSourceResolver());
 		for (const entry of entries) {
 			if (entry.type === "custom") {
+				if (entry.customType === TURN_DIFF_ENTRY) continue;
 				const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
 				if (!renderer) continue;
 				if (!this.noticeViews.has(entry.id))
@@ -2701,10 +2712,12 @@ export class ManagedSession {
 			availableThinkingLevels: session.getAvailableThinkingLevels(),
 			items: [],
 			tools: {},
+			turnDiffs: undefined,
 			pendingInteractions: this.broker.list(),
 			...(subagents ? { subagents } : {}),
 		};
 		let state = next;
+		for (const diff of history.turnDiffs) state = applySessionEvent(state, { type: "turn_diff", diff });
 		for (const item of history.items) state = applySessionEvent(state, { type: "item_added", item });
 		for (const result of history.toolResults) {
 			state = applySessionEvent(state, { type: "tool_ended", ...result });
@@ -2776,6 +2789,8 @@ export class ManagedSession {
 	}
 
 	private emit(event: SessionEvent): void {
+		if ((event.type === "item_added" && event.item.kind !== "assistant") || event.type === "run_settled")
+			this.turnDiffTracker?.close();
 		if (event.type === "notification" && this.clientCount === 0) {
 			this.undeliveredNotifications.push({ event, at: Date.now(), seq: this.seq + 1 });
 			if (this.undeliveredNotifications.length > MAX_UNDELIVERED_NOTIFICATIONS) this.undeliveredNotifications.shift();

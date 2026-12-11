@@ -1,4 +1,4 @@
-import type { FileDiff, ToolDisplay, TranscriptItem } from "@argon/shared";
+import type { FileDiff, ToolDisplay, TranscriptItem, TurnDiff } from "@argon/shared";
 import { childToolsOf, displayFor } from "@/tools/registry";
 import type {
 	AssistantItem,
@@ -252,20 +252,12 @@ export function turnCalls(turn: Turn): CallRef[] {
 	);
 }
 
-/** Collects successful diffs from turn calls and their nested calls, grouped by path. */
-export function turnChanges(turn: Turn, tools: Tools): FileDiff[] {
-	const byPath = new Map<string, string[]>();
+/** Ids of a turn's calls, the calls they made, and the scripts that made them. */
+function turnToolIds(turn: Turn, tools: Tools): string[] {
 	const visited = new Set<string>();
 	const visit = (id: string) => {
 		if (visited.has(id)) return;
 		visited.add(id);
-		const tool = tools[id];
-		if (tool?.status === "done")
-			for (const diff of tool.diffs ?? []) {
-				const list = byPath.get(diff.path);
-				if (list) list.push(diff.diff);
-				else byPath.set(diff.path, [diff.diff]);
-			}
 		for (const child of childToolsOf(tools, id)) visit(child.toolCallId);
 	};
 	const calls = turnCalls(turn);
@@ -277,5 +269,47 @@ export function turnChanges(turn: Turn, tools: Tools): FileDiff[] {
 			parentId = tools[parentId]?.parentToolCallId;
 		}
 	}
+	return [...visited];
+}
+
+/**
+ * The backend's net diff for a turn: the one whose calls all belong to the turn and that covers every call in it
+ * with a diff. Undefined for older backends and sessions, or when the two disagree about where the turn ends.
+ */
+export function turnDiffFor(
+	turn: Turn,
+	tools: Tools,
+	turnDiffs: Record<string, TurnDiff> | undefined,
+): TurnDiff | undefined {
+	if (!turnDiffs) return undefined;
+	const ids = new Set(turnToolIds(turn, tools));
+	for (const diff of Object.values(turnDiffs)) {
+		if (!diff.toolCallIds.length || !diff.toolCallIds.every((id) => ids.has(id))) continue;
+		const covered = new Set(diff.toolCallIds);
+		if ([...ids].every((id) => covered.has(id) || !tools[id]?.diffs?.length)) return diff;
+	}
+	return undefined;
+}
+
+/**
+ * Files changed in a turn. With the backend's net diff, one diff per file from before the turn to after it;
+ * otherwise (or for a file it could not diff) the calls' own diffs joined per path.
+ */
+export function turnChanges(turn: Turn, tools: Tools, net?: TurnDiff): FileDiff[] {
+	const byPath = new Map<string, string[]>();
+	for (const id of turnToolIds(turn, tools)) {
+		const tool = tools[id];
+		if (tool?.status !== "done") continue;
+		for (const diff of tool.diffs ?? []) {
+			const list = byPath.get(diff.path);
+			if (list) list.push(diff.diff);
+			else byPath.set(diff.path, [diff.diff]);
+		}
+	}
+	if (net)
+		return net.files.flatMap((file) => {
+			const diff = file.diff ?? byPath.get(file.path)?.join("\n");
+			return diff ? [{ path: file.path, diff }] : [];
+		});
 	return [...byPath].map(([path, diffs]) => ({ path, diff: diffs.join("\n") }));
 }

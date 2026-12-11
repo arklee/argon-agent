@@ -65,6 +65,7 @@ async function loadSession(
 		cwd,
 		services: { settingsManager },
 		session: {
+			_beforeToolCall: async () => undefined,
 			sessionId: sessionManager.getSessionId(),
 			model: options.model,
 			getActiveToolNames: () => activeTools,
@@ -1090,4 +1091,35 @@ it("selects mutually exclusive web tools by source and compaction by API", async
 			api !== "anthropic-messages",
 		);
 	}
+});
+
+it("persists a segment before a non-assistant transcript item and starts another", async () => {
+	const { managed, emit, sessionManager } = await loadSession();
+	const tracker = (managed as unknown as { turnDiffTracker: import("../src/turn-diff.ts").TurnDiffTracker })
+		.turnDiffTracker;
+	await tracker.before("first", "write", { path: "absent" }, cwd);
+	await tracker.after("first");
+	emit({ type: "message_start", message: { role: "user", content: [{ type: "text", text: "steer" }], timestamp: 1 } });
+	const entries = sessionManager
+		.getBranch()
+		.filter((entry) => entry.type === "custom" && entry.customType === "argon.turn_diff");
+	expect(entries).toHaveLength(1);
+	await tracker.before("second", "write", { path: "absent" }, cwd);
+	await tracker.after("second");
+	expect(managed.snapshot().state.turnDiffs?.second?.toolCallIds).toEqual(["second"]);
+	expect(
+		sessionManager.getBranch().filter((entry) => entry.type === "custom" && entry.customType === "argon.turn_diff")
+			.length,
+	).toBe(1);
+});
+
+it("restores persisted turn diffs in the initial snapshot", async () => {
+	const diff = { id: "call", toolCallIds: ["call"], files: [{ path: "a", diff: "+1 hi" }] };
+	const { managed } = await loadSession({
+		setup: (manager) => {
+			manager.appendCustomEntry("argon.turn_diff", diff);
+		},
+	});
+	expect(managed.snapshot().state.turnDiffs).toEqual({ call: diff });
+	expect(managed.snapshot().state.items).toEqual([]);
 });

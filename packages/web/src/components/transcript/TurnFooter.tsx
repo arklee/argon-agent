@@ -1,18 +1,9 @@
-import type { FileDiff } from "@argon/shared";
-import {
-	ChevronLeft,
-	ChevronRight,
-	CircleAlert,
-	CircleStop,
-	Clock,
-	FileSearch,
-	LocateFixed,
-	StepForward,
-} from "lucide-react";
+import type { FileDiff, TurnDiff } from "@argon/shared";
+import { ChevronRight, CircleAlert, CircleStop, Clock, LocateFixed, StepForward } from "lucide-react";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
-import { DiffStat, DiffView, diffsStats } from "@/components/DiffView";
+import { DiffStat, diffsStats } from "@/components/DiffView";
 import { OpenFileButton, openFileInPanel } from "@/components/FileLink";
 import { CopyButton, IconAction, RotateCcw } from "@/components/MessageActions";
 import { Button } from "@/components/ui/button";
@@ -93,89 +84,67 @@ function RequestFailure({
 	);
 }
 
-/** Files changed in the turn, each opening its combined diff. */
+/** Files changed in the turn. A file opens its diff in the side panel; with several, a list picks one first. */
 function ChangesButton({ changes }: { changes: FileDiff[] }) {
 	const { t } = useTranslation();
-	const [file, setFile] = useState<string>();
 	const [open, setOpen] = useState(false);
-	const shown = changes.find((change) => change.path === file);
-	const openFile = (change: FileDiff) => {
+	const showDiff = (change: FileDiff) => {
 		setOpen(false);
-		setFile(undefined);
-		openFileInPanel(change.path, { diffs: [change] });
+		openFileInPanel(change.path, { diffs: [change], view: "changes" });
 	};
+	const label = (
+		<>
+			{t("chat.filesChanged", { count: changes.length })}
+			<DiffStat diffs={changes} />
+		</>
+	);
+	const triggerClass = "flex items-center gap-1.5 rounded-md px-1 hover:bg-muted hover:text-foreground";
+	const only = changes.length === 1 ? changes[0] : undefined;
+	if (only)
+		return (
+			<button type="button" className={triggerClass} title={only.path} onClick={() => showDiff(only)}>
+				{label}
+			</button>
+		);
 	return (
-		<Popover
-			open={open}
-			onOpenChange={(next) => {
-				setOpen(next);
-				if (!next) setFile(undefined);
-			}}
-		>
-			<PopoverTrigger className="flex items-center gap-1.5 rounded-md px-1 hover:bg-muted hover:text-foreground">
-				{t("chat.filesChanged", { count: changes.length })}
-				<DiffStat diffs={changes} />
+		<Popover open={open} onOpenChange={setOpen}>
+			<PopoverTrigger className={triggerClass}>
+				{label}
 				<ChevronRight className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent align="end" className="w-[min(36rem,90vw)] p-1.5">
-				{shown ? (
-					<div className="space-y-1.5">
-						<div className="flex items-center gap-1">
+				<ul className="max-h-80 overflow-auto">
+					{changes.map((change) => (
+						<li key={change.path} className="group/change flex items-center">
 							<button
 								type="button"
-								onClick={() => setFile(undefined)}
-								className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
+								onClick={() => showDiff(change)}
+								className="flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
+								title={change.path}
 							>
-								<ChevronLeft className="size-3.5" />
-								<span className="min-w-0 flex-1 truncate font-mono fs-code" title={shown.path}>
-									{shown.path}
-								</span>
-								<DiffStat diffs={[shown]} />
+								<span className="shrink-0 font-mono fs-code">{basename(change.path)}</span>
+								<span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{change.path}</span>
+								<DiffStat diffs={[change]} />
 							</button>
-							<Button variant="ghost" size="xs" onClick={() => openFile(shown)}>
-								<FileSearch />
-								{t("files.open")}
-							</Button>
-						</div>
-						<DiffView diff={shown.diff} className="max-h-96" />
-					</div>
-				) : (
-					<ul className="max-h-80 overflow-auto">
-						{changes.map((change) => (
-							<li key={change.path} className="group/change flex items-center">
-								<button
-									type="button"
-									onClick={() => setFile(change.path)}
-									className="flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
-									title={change.path}
-								>
-									<span className="shrink-0 font-mono fs-code">{basename(change.path)}</span>
-									<span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{change.path}</span>
-									<DiffStat diffs={[change]} />
-								</button>
-								<OpenFileButton
-									target={change.path}
-									diffs={[change]}
-									onOpen={() => {
-										setOpen(false);
-										setFile(undefined);
-									}}
-									className="opacity-0 group-hover/change:opacity-100 focus-visible:opacity-100"
-								/>
-							</li>
-						))}
-					</ul>
-				)}
+							<OpenFileButton
+								target={change.path}
+								diffs={[change]}
+								onOpen={() => setOpen(false)}
+								className="opacity-0 group-hover/change:opacity-100 focus-visible:opacity-100"
+							/>
+						</li>
+					))}
+				</ul>
 			</PopoverContent>
 		</Popover>
 	);
 }
 
 /** Time, output speed and file changes of a finished turn. */
-function TurnMeta({ turn, tools }: { turn: Turn; tools: Tools }) {
+function TurnMeta({ turn, tools, turnDiff }: { turn: Turn; tools: Tools; turnDiff?: TurnDiff }) {
 	const { t } = useTranslation();
 	const timing = turn;
-	const changes = useMemo(() => turnChanges(turn, tools), [turn, tools]);
+	const changes = useMemo(() => turnChanges(turn, tools, turnDiff), [turn, tools, turnDiff]);
 	const last = turn.items.at(-1);
 	const parts: ReactNode[] = [];
 	// A folded turn's header already says how long it worked.
@@ -210,6 +179,8 @@ function TurnMeta({ turn, tools }: { turn: Turn; tools: Tools }) {
 interface TurnFooterProps {
 	turn: Turn;
 	tools: Tools;
+	/** The backend's net file changes for this turn, when it reports them (turnDiffFor). */
+	turnDiff?: TurnDiff;
 	/** The transcript's last turn: its actions show without hover. */
 	last: boolean;
 	regenerate?: () => void;
@@ -218,7 +189,7 @@ interface TurnFooterProps {
 }
 
 /** Under a turn that is not running: failure or stop notice, then actions, time and changed files. */
-function TurnFooterView({ turn, tools, last, regenerate, continueTurn }: TurnFooterProps) {
+function TurnFooterView({ turn, tools, turnDiff, last, regenerate, continueTurn }: TurnFooterProps) {
 	const { t } = useTranslation();
 	const sessionId = useApp((s) => s.activeSessionId);
 	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
@@ -262,7 +233,7 @@ function TurnFooterView({ turn, tools, last, regenerate, continueTurn }: TurnFoo
 					)}
 					{regenerate && !failed && <IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />}
 				</div>
-				<TurnMeta turn={turn} tools={tools} />
+				<TurnMeta turn={turn} tools={tools} turnDiff={turnDiff} />
 			</div>
 		</div>
 	);
@@ -272,6 +243,7 @@ export const TurnFooter = memo(
 	TurnFooterView,
 	(prev, next) =>
 		prev.last === next.last &&
+		prev.turnDiff === next.turnDiff &&
 		prev.regenerate === next.regenerate &&
 		prev.continueTurn === next.continueTurn &&
 		prev.turn.status === next.turn.status &&

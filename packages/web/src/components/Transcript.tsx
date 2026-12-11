@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { useLinger } from "@/lib/steady";
-import { buildSegments } from "@/lib/transcript/build";
+import { buildSegments, turnDiffFor } from "@/lib/transcript/build";
 import { resetItems } from "@/lib/transcript/disclosure";
 import { useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { liveStatus, transcriptRows } from "@/lib/transcript/rows";
@@ -422,6 +422,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					<TurnFooter
 						turn={row.turn}
 						tools={turnTools(row.turn)}
+						turnDiff={turnDiffFor(row.turn, session.tools, session.turnDiffs)}
 						last={last}
 						regenerate={last ? requestRegenerate : undefined}
 						continueTurn={last ? continueTurn : undefined}

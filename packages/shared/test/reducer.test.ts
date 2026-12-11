@@ -345,3 +345,15 @@ it("fills holes when a toolCall assistant_delta arrives at a non-zero contentInd
 		{ type: "toolCall", toolCallId: "tc1", name: "bash", args: {}, argsText: '{"cmd":"ls"}' },
 	]);
 });
+
+it("upserts turn diffs without mutating earlier snapshots", () => {
+	const initial = createEmptySessionState({ sessionId: "s", cwd: "/" });
+	const first = { id: "a", toolCallIds: ["a"], files: [{ path: "x", diff: "+1 x" }] };
+	const next = applySessionEvent(initial, { type: "turn_diff", diff: first });
+	Object.freeze(next.turnDiffs);
+	const updated = { ...first, files: [] };
+	const last = applySessionEvent(next, { type: "turn_diff", diff: updated });
+	expect(initial.turnDiffs).toBeUndefined();
+	expect(next.turnDiffs).toEqual({ a: first });
+	expect(last.turnDiffs).toEqual({ a: updated });
+});
