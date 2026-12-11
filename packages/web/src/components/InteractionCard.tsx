@@ -136,7 +136,7 @@ export function InteractionCard({
 							{t("approval.justification", { reason: interaction.justification })}
 						</p>
 					)}
-					<div className="max-h-80 overflow-auto rounded-md bg-muted p-2">
+					<div className="argon-detail max-h-80 overflow-auto rounded-md bg-muted p-2">
 						{Preview ? (
 							<Preview view={view} diffs={interaction.diffs} />
 						) : (

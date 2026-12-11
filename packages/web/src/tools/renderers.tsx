@@ -136,7 +136,8 @@ function ScriptSource({ display }: { display: DisplayOf<"script"> }) {
 	const longest = Math.max(2, ...[...display.source.matchAll(/`+/g)].map((m) => m[0].length));
 	const fence = "`".repeat(longest + 1);
 	return (
-		<div className="max-h-80 overflow-auto text-xs [&_.argon-markdown]:my-0">
+		// No scroll of its own: the detail panel or approval preview around it is the one scroller.
+		<div className="text-xs [&_.argon-markdown]:my-0">
 			<Markdown text={`${fence}${display.language}\n${display.source}\n${fence}`} />
 		</div>
 	);

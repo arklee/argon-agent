@@ -425,10 +425,12 @@ body {
 
 /*
  * Inside a process detail panel only the panel scrolls (docs/transcript-redesign.md): blocks that cap their own
- * height elsewhere (code, output, diffs) grow to full height here. Unlayered, so it wins over the max-h utilities.
+ * height elsewhere (code, output, diffs) grow to full height here. Important, so it also wins over inline caps:
+ * Streamdown puts its code-block and table max-height (400px by default) in a style attribute.
  */
 .argon-detail * {
-	max-height: none;
+	/* biome-ignore lint/complexity/noImportantStyles: only !important beats Streamdown's inline max-height. */
+	max-height: none !important;
 }
 
 /*
