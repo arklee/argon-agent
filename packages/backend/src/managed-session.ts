@@ -858,6 +858,7 @@ export class ManagedSession {
 									},
 								]
 							: []),
+						// Subagent forks copy the parent's provider context up to the current user message.
 						{
 							name: "argon-request-context",
 							hidden: true,

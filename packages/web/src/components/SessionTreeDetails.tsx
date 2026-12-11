@@ -151,7 +151,7 @@ export function UsageSummaryGrid({
 	);
 }
 
-export function DetailSection({
+function DetailSection({
 	title,
 	defaultOpen = false,
 	action,

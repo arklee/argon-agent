@@ -2588,7 +2588,6 @@ export const en = {
 			turnTitle: "Turn details",
 			backToTurn: "Back",
 			response: "Assistant response",
-			usage: "Token usage",
 			turnStats: "This turn",
 			sessionStats: "Session to here",
 			steps: "Steps ({{count, number}})",

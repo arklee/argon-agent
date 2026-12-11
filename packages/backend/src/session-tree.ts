@@ -18,7 +18,7 @@ interface VisibleRawNode {
 	children: VisibleRawNode[];
 }
 
-const MAX_PAYLOAD_CHARS = 512_000;
+// Tool `details` are shown in the tree inspector: hide secrets and inline binary data.
 const SENSITIVE_KEYS =
 	/^(api_?key|authorization|access_?token|refresh_?token|id_?token|bearer_?token|token|secret|client_?secret|password|x[-_]api[-_]key|proxy[-_]authorization)$/i;
 
@@ -50,17 +50,13 @@ function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
 	return out;
 }
 
-function sanitizePayload(payload: unknown): { json: string; truncated: boolean } {
-	if (payload === undefined) return { json: "", truncated: false };
-	const clean = sanitizeValue(payload, new WeakSet());
-	let json: string;
+function detailsToJson(details: unknown): string {
+	const clean = sanitizeValue(details, new WeakSet());
 	try {
-		json = JSON.stringify(clean, null, 2) ?? "";
+		return JSON.stringify(clean, null, 2) ?? "";
 	} catch {
-		json = String(clean);
+		return String(clean);
 	}
-	if (json.length <= MAX_PAYLOAD_CHARS) return { json, truncated: false };
-	return { json: json.slice(0, MAX_PAYLOAD_CHARS), truncated: true };
 }
 
 const MAX_PREVIEW_LEN = 160;
@@ -232,7 +228,7 @@ function entryToStep(entry: SessionEntry, label?: string): SessionTreeStep {
 				case "toolResult": {
 					const { text, imageCount } = contentToText(msg.content);
 					const toolName = typeof msg.toolName === "string" ? msg.toolName : undefined;
-					const detailsJson = msg.details != null ? capFullText(sanitizePayload(msg.details).json) : undefined;
+					const detailsJson = msg.details != null ? capFullText(detailsToJson(msg.details)) : undefined;
 					const nestedCalls: SessionTreeNestedCall[] = Array.isArray(msg.nestedCalls?.calls)
 						? msg.nestedCalls.calls.map(
 								(call: AnyMessage): SessionTreeNestedCall => ({

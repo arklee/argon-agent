@@ -2530,7 +2530,6 @@ export const zhCN = {
 			turnTitle: "回合详情",
 			backToTurn: "返回",
 			response: "助手回复",
-			usage: "Token 用量",
 			turnStats: "本轮统计",
 			sessionStats: "会话累计到此",
 			steps: "内部步骤（{{count, number}}）",
