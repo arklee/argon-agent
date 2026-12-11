@@ -9,7 +9,11 @@ import { install } from "../src/remote/install/installer.ts";
 import { extractTar } from "../src/remote/install/tar.ts";
 
 // Keep GC tests independent of the host's procfs permissions (e.g. systemd --user on CI).
-const proc = vi.hoisted(() => ({ root: undefined as string | undefined, deniedPid: undefined as string | undefined }));
+const proc = vi.hoisted(() => ({
+	root: undefined as string | undefined,
+	deniedPid: undefined as string | undefined,
+	deniedCmdline: false,
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs/promises")>();
 	const redirect = (path: unknown) =>
@@ -20,7 +24,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		...fs,
 		readdir: (...args: Parameters<typeof fs.readdir>) => fs.readdir(redirect(args[0]) as (typeof args)[0], args[1]),
 		lstat: (...args: Parameters<typeof fs.lstat>) => fs.lstat(redirect(args[0]) as (typeof args)[0], args[1]),
-		readFile: (...args: Parameters<typeof fs.readFile>) => fs.readFile(redirect(args[0]) as (typeof args)[0], args[1]),
+		readFile: (...args: Parameters<typeof fs.readFile>) => {
+			if (proc.deniedCmdline && proc.deniedPid && args[0] === `/proc/${proc.deniedPid}/cmdline`)
+				return Promise.reject(Object.assign(new Error("procfs access denied"), { code: "EACCES", syscall: "open" }));
+			return fs.readFile(redirect(args[0]) as (typeof args)[0], args[1]);
+		},
 		readlink: (...args: Parameters<typeof fs.readlink>) => {
 			if (proc.deniedPid && args[0] === `/proc/${proc.deniedPid}/exe`)
 				return Promise.reject(
@@ -37,6 +45,7 @@ const cleanup: string[] = [];
 afterEach(async () => {
 	proc.root = undefined;
 	proc.deniedPid = undefined;
+	proc.deniedCmdline = false;
 	for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true });
 });
 async function directory() {
@@ -230,17 +239,43 @@ describe.skipIf(process.platform === "win32")("runtime activation", () => {
 		expect((await readdir(join(home, "releases"))).sort()).toEqual([version, "3.0.0", "4.0.0"]);
 	});
 	it.skipIf(process.platform !== "linux")(
-		"keeps all releases when a same-user executable cannot be inspected",
+		"keeps all releases when neither the executable nor the command line of a process can be read",
 		async () => {
 			proc.root = await directory();
 			await mkdir(join(proc.root, "123"));
 			await writeFile(join(proc.root, "123/status"), "Name:\tsystemd\n");
 			proc.deniedPid = "123";
+			proc.deniedCmdline = true;
 			const { home, stage } = await fixture();
 			for (const v of [version, "2.0.0", "3.0.0", "4.0.0"]) await install(await stage(v));
 			expect((await readdir(join(home, "releases"))).sort()).toEqual([version, "2.0.0", "3.0.0", "4.0.0"]);
 		},
 	);
+	it.skipIf(process.platform !== "linux")(
+		"falls back to the command line of a non-dumpable process (systemd --user)",
+		async () => {
+			proc.root = await directory();
+			await mkdir(join(proc.root, "123"));
+			await writeFile(join(proc.root, "123/cmdline"), "/usr/lib/systemd/systemd\0--user\0");
+			proc.deniedPid = "123";
+			const { home, stage } = await fixture();
+			for (const v of [version, "2.0.0", "3.0.0", "4.0.0"]) await install(await stage(v));
+			expect((await readdir(join(home, "releases"))).sort()).toEqual(["3.0.0", "4.0.0"]);
+			await writeFile(
+				join(proc.root, "123/cmdline"),
+				`${join(home, "releases", "3.0.0", "node/bin/node")}\0${join(home, "releases", "3.0.0", "app/main.mjs")}\0`,
+			);
+			for (const v of ["5.0.0", "6.0.0"]) await install(await stage(v));
+			expect((await readdir(join(home, "releases"))).sort()).toEqual(["3.0.0", "5.0.0", "6.0.0"]);
+		},
+	);
+	it("collects when owner.lock is left over from a stopped service", async () => {
+		proc.root = await directory();
+		const { home, stage } = await fixture();
+		await writeFile(join(home, "run/owner.lock"), "", { mode: 0o600 });
+		for (const v of [version, "2.0.0", "3.0.0"]) await install(await stage(v));
+		expect((await readdir(join(home, "releases"))).sort()).toEqual(["2.0.0", "3.0.0"]);
+	});
 	it.skipIf(process.platform !== "linux")(
 		"retains an old runtime used by a process without service metadata",
 		async () => {

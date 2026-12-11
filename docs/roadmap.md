@@ -145,5 +145,4 @@
 - [ ] 已卸载且不是当前查看的会话被删除后，前端 mirror 里仍保留它的旧状态，直到刷新页面（只占内存）
 - [ ] backend 全局异常兜底未做：把错误归属到具体会话；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md)）
 - [ ] 0.1.40 起 backend 启动时会删除旧的 `$ARGON_HOME/traces/`（请求追踪已移除），几个版本后删掉这段清理代码（`registry.ts`）
-- [ ] 远程 / WSL 运行时的 `$ARGON_HOME/releases/` 从不清理旧版本，每个约 350 MB（实测 15 个版本共 5.1 GB）；部署新版本后应只保留当前和上一个
 - [ ] 编辑器保存前的 agent 提示只按 cwd 判断是否有会话在运行，没精确到本轮工具改过的文件（见 [editor.md](editor.md)“与 agent 的关系”）

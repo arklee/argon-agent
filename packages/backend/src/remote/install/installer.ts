@@ -49,7 +49,9 @@ async function releaseLink(home: string): Promise<string | undefined> {
 }
 
 /** Protect runtimes still starting (before service.json) and old bridge/CLI processes as well.
- * A missing/unreadable procfs makes collection unsafe; installation itself can still succeed. */
+ * A missing/unreadable procfs makes collection unsafe; installation itself can still succeed.
+ * Non-dumpable processes (e.g. `systemd --user`, which keeps a capability) hide their exe link even
+ * from the same uid; their command line stays readable, so a release path is looked for there instead. */
 async function inUse(releases: string): Promise<Set<string> | undefined> {
 	const versions = new Set<string>();
 	if (process.platform !== "linux") return versions;
@@ -58,8 +60,18 @@ async function inUse(releases: string): Promise<Set<string> | undefined> {
 			if (!/^\d+$/.test(pid)) continue;
 			try {
 				if ((await lstat(`/proc/${pid}`)).uid !== process.getuid?.()) continue;
-				const executable = await readlink(`/proc/${pid}/exe`);
-				if (executable.startsWith(`${releases}/`)) versions.add(executable.slice(releases.length + 1).split("/")[0]!);
+				let paths: string[];
+				try {
+					paths = [await readlink(`/proc/${pid}/exe`)];
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code;
+					if (code !== "EACCES" && code !== "EPERM") throw error;
+					paths = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+				}
+				for (const path of paths) {
+					const at = path.indexOf(`${releases}/`);
+					if (at !== -1) versions.add(path.slice(at + releases.length + 1).split("/")[0]!);
+				}
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ESRCH") {
 					const status = await readFile(`/proc/${pid}/status`, "utf8").catch(() => "");
@@ -173,7 +185,8 @@ export async function install(options: InstallOptions) {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") canCollect = false;
 			// A service can hold owner.lock before publishing service.json. Don't collect in that window.
-			else if (await existing(join(home, "run/owner.lock"))) canCollect = false;
+			// The lock file itself stays after the service stops, so test the lock, not the file.
+			else if (await isHeld(join(home, "run/owner.lock")).catch(() => true)) canCollect = false;
 		}
 		// Reinstalling current must not forget the previously retained version.
 		if (canCollect && previous !== version) {
