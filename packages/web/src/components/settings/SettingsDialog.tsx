@@ -372,6 +372,25 @@ function FolderlessRootRow() {
 	);
 }
 
+/** Global Plan Mode toggle (decisions D50); only shown when the backend advertises the capability. */
+function PlanModeRow() {
+	const { t } = useTranslation();
+	const planModeSupported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("planMode"),
+	);
+	const argon = useSettings((s) => s.settings?.argon);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	if (!planModeSupported || !argon) return null;
+	return (
+		<Row label={t("settings.planMode.enable")} description={t("settings.planMode.enableDescription")}>
+			<Switch
+				checked={argon.planMode?.enabled !== false}
+				onCheckedChange={(checked) => void updateArgon({ planMode: { enabled: checked } })}
+			/>
+		</Row>
+	);
+}
+
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 
 function DefaultModel() {
@@ -735,6 +754,7 @@ function GeneralDefaults() {
 				>
 					<Toggle settingKey="enableSkillCommands" />
 				</ScopedRow>
+				{global && <PlanModeRow />}
 			</Group>
 			<Group title={t("settings.general.images")}>
 				<ScopedRow

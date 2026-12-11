@@ -1770,7 +1770,6 @@ export const zhCN = {
 			},
 		},
 		planMode: {
-			title: "Plan Mode",
 			enable: "Plan Mode",
 			enableDescription: "可以把对话切换到只读规划，先批准计划再动手修改。只对新对话生效。",
 		},

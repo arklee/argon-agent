@@ -1811,7 +1811,6 @@ export const en = {
 			},
 		},
 		planMode: {
-			title: "Plan Mode",
 			enable: "Plan Mode",
 			enableDescription:
 				"Lets you switch a conversation to read-only planning and approve the plan before changes are made. Applies to new conversations.",

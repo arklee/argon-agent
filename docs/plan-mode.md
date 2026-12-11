@@ -79,4 +79,4 @@ Plan Mode is on. The user wants a plan before any change is made.
 - `builtin:plan-mode` 扩展：从 `BUILTIN_EXTENSION_NAMES`、`DEFAULT_DISABLED_BUILTINS`、扩展页中移除。扩展策略里残留的 `builtin:plan-mode` 条目直接忽略。
 - 预设 feature `plan-mode`：从 `MODEL_FEATURES` 和内置预设的 `features` 中移除；用户配置里残留的 `features["plan-mode"]` 忽略。
 - 旧的 bash 白名单（`isReadOnlyPlanCommand`）、`propose_plan`、`argon:ui:serve` / `argon:ui:state` 的 `builtin:plan-mode` 命名空间。
-- 前端：审批改由 `InteractionCard` 渲染 `plan_approval`，开关插槽改为按能力 `planMode` 显示，读 `SessionState.planMode`；全局开关在 设置 → 预设 的 "Plan Mode" 组里。Profile / 引导里的 `plan-mode` 功能行保留给旧 backend 用（新 backend 不再列出这个 feature，该行自动隐藏）。
+- 前端：审批改由 `InteractionCard` 渲染 `plan_approval`，开关插槽改为按能力 `planMode` 显示，读 `SessionState.planMode`；全局开关在 设置 → 通用 的“对话”组里。Profile / 引导里的 `plan-mode` 功能行保留给旧 backend 用（新 backend 不再列出这个 feature，该行自动隐藏）。
