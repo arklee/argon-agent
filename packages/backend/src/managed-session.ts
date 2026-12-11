@@ -79,6 +79,7 @@ import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
 import { attributedBroker, InteractionBroker } from "./interactions.ts";
 import { createLogger } from "./log.ts";
+import { createVmCallGuardExtension } from "./vm-codemode/call-guard.ts";
 
 const log = createLogger("session");
 
@@ -711,7 +712,7 @@ export class ManagedSession {
 				resourceLoaderReloadOptions: {
 					resolveProjectTrust: resolveReloadTrust,
 				},
-				// The permission gate goes first so its tool_call handler runs before any other extension's.
+				// Call guards and argument normalization precede the permission gate; other extensions follow it.
 				resourceLoaderOptions: {
 					...(subagentConfig && !fork && subagentConfig.enableExtensions === false ? { noExtensions: true } : {}),
 					...(subagentConfig && !fork && subagentConfig.enableSkills === false ? { noSkills: true } : {}),
@@ -741,6 +742,8 @@ export class ManagedSession {
 						extensionUi.extension,
 						// Guards that block or normalize arguments run before the gate so approval reflects what executes.
 						...createPreApprovalExtensions(),
+						// pi stops tool_call dispatch at the first block, before approval can prompt.
+						createVmCallGuardExtension(),
 						permissionExtension,
 						createPresetExtension({
 							isEnabled: () => (!subagentConfig || Boolean(fork)) && deps.settings.get().presetsEnabled !== false,

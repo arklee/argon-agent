@@ -1,5 +1,5 @@
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
-index 1c1a141..7f76062 100644
+index 379db9e..9b541b2 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.js
 @@ -229,6 +229,7 @@ export class DefaultResourceLoader {
@@ -48,7 +48,7 @@ index 1c1a141..7f76062 100644
          // extension cannot be unloaded.
          const extensionPaths = (this.noExtensions ? cliEnabledExtensions : this.mergePaths(cliEnabledExtensions, enabledExtensions)).filter((path) => !path.startsWith(BUILTIN_PATH_PREFIX));
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
-index 1e5c7d1..79fa46e 100644
+index a8230b4..6c31732 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/resource-loader.d.ts
 @@ -93,6 +93,8 @@ export interface DefaultResourceLoaderOptions {
@@ -61,10 +61,10 @@ index 1e5c7d1..79fa46e 100644
          skills: Skill[];
          diagnostics: ResourceDiagnostic[];
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
-index 073dcb0..0a3deed 100644
+index cd92325..271aedc 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
-@@ -233,6 +233,43 @@ export function createMcpExtension(options = {}) {
+@@ -245,6 +245,43 @@ export function createMcpExtension(options = {}) {
          const emitChange = () => {
              for (const listener of listeners)
                  listener();
@@ -108,7 +108,7 @@ index 073dcb0..0a3deed 100644
          };
          const subscribe = (listener) => {
              listeners.add(listener);
-@@ -253,7 +290,9 @@ export function createMcpExtension(options = {}) {
+@@ -265,7 +302,9 @@ export function createMcpExtension(options = {}) {
                      continue;
                  }
                  registered.push({
@@ -119,7 +119,7 @@ index 073dcb0..0a3deed 100644
                      registeredConfig: JSON.stringify(config),
                  });
              }
-@@ -552,6 +591,9 @@ export function createMcpExtension(options = {}) {
+@@ -574,6 +613,9 @@ export function createMcpExtension(options = {}) {
                      return `Could not update ${entry.override ?? entry.source}: ${errorMessage(error)}`;
                  }
              }
@@ -129,7 +129,7 @@ index 073dcb0..0a3deed 100644
              server.entry = { ...entry, config: { ...entry.config, ...patch } };
              return undefined;
          };
-@@ -974,6 +1016,7 @@ export function createMcpExtension(options = {}) {
+@@ -996,6 +1038,7 @@ export function createMcpExtension(options = {}) {
              warnedUnreachable = false;
              waitedForStartup = false;
              sessionCwd = ctx.cwd;
@@ -137,7 +137,7 @@ index 073dcb0..0a3deed 100644
              modelRegistry = ctx.modelRegistry;
              session = new AbortController();
              const { signal } = session;
-@@ -1116,6 +1159,25 @@ export function createMcpExtension(options = {}) {
+@@ -1150,6 +1193,25 @@ export function createMcpExtension(options = {}) {
              emitChange();
              await Promise.all([...backgroundActions, ...closing.map((connection) => connection.close())]);
          });
@@ -164,7 +164,7 @@ index 073dcb0..0a3deed 100644
              description: "Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",
              getArgumentCompletions: (prefix) => {
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
-index 2ee96fa..1850569 100644
+index ba5ff5a..f5e1812 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
 @@ -46,6 +46,10 @@ export interface McpExtensionOptions {
@@ -179,7 +179,7 @@ index 2ee96fa..1850569 100644
       * How long the first prompt waits for servers with `direct` tools that are still connecting at
       * startup, in milliseconds. Their tools become available when they connect. Other servers are
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/config.js b/node_modules/@earendil-works/pi-coding-agent/dist/config.js
-index 8566260..c661ba0 100644
+index fc54807..01e9582 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/config.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/config.js
 @@ -489,7 +489,7 @@ const piConfigName = pkg.piConfig?.name;

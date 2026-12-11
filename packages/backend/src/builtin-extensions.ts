@@ -39,6 +39,7 @@ import { createTodoExtension } from "./todo.ts";
 import type { ResolvedAgentConfig } from "./tool-presets.ts";
 import { createTurnRecoveryExtension } from "./turn-recovery.ts";
 import { createVmCodemodeExtension, type VmCodemodeHooks } from "./vm-codemode/index.ts";
+import { createVmPromptGuardExtension } from "./vm-codemode/prompt-guard.ts";
 import { createNativeWebSearchExtension } from "./web-search/index.ts";
 
 async function loadLlamaExtension(): Promise<ExtensionFactory | undefined> {
@@ -219,5 +220,7 @@ export function createBuiltinExtensions(
 			replaceable: true,
 			builtin: true,
 		},
+		// Must follow codemode and MCP: both write pi-specific guidance that VM modes replace.
+		createVmPromptGuardExtension(),
 	];
 }

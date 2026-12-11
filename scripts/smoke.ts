@@ -26,8 +26,8 @@ function parseModel(ref: string): { provider: string; id: string } {
 const MARKER = "SMOKE-OK";
 const COMMAND = "echo argon > smoke.txt";
 const SANDBOXED = process.platform === "darwin";
-// "ask" needs the OS sandbox (decisions D15), which only exists on macOS; elsewhere sessions run in "auto".
-const SESSION_MODE = SANDBOXED ? "ask" : "auto";
+// "workspace-write" needs the OS sandbox (decisions D15), which only exists on macOS; elsewhere sessions run in "full-access".
+const SESSION_MODE = SANDBOXED ? "workspace-write" : "full-access";
 const ARGON_HOME = process.env.ARGON_HOME ?? join(homedir(), ".argon");
 const AUTH_PATH = join(ARGON_HOME, "agent", "auth.json");
 
@@ -342,7 +342,7 @@ async function main() {
 			assert.equal(state.items.filter((item) => item.kind === "user").length, 1, "Duplicate prompt added a user item");
 		});
 
-		// Writing inside the project is within the sandbox (or "auto" without one): it must run without asking.
+		// Writing inside the project is within the sandbox (or "full-access" without one): it must run without asking.
 		await check(SANDBOXED ? "Sandboxed bash" : "Bash", async (signal) => {
 			assert(cwd, "Missing temporary project");
 			await runPrompt(
@@ -390,8 +390,8 @@ async function main() {
 
 		await check("Write diff", async (signal) => {
 			assert(cwd, "Missing temporary project");
-			// Auto mode for this one call, so only the write tool's own behaviour is exercised.
-			await client().request("sessions.setPermissionMode", { sessionId, mode: "auto" });
+			// Full access for this one call, so only the write tool's own behaviour is exercised.
+			await client().request("sessions.setPermissionMode", { sessionId, mode: "full-access" });
 			try {
 				await runPrompt(
 					client(),

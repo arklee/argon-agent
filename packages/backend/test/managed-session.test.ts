@@ -5,6 +5,7 @@ import {
 	type AgentSessionRuntime,
 	type AgentSessionRuntimeDiagnostic,
 	createAgentSessionRuntime,
+	createAgentSessionServices,
 	type ModelRuntime,
 	type ResourceDiagnostic,
 	SessionManager,
@@ -20,6 +21,7 @@ import { AgentConfigStore, resolveAgentConfig } from "../src/tool-presets.ts";
 vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 	...(await importOriginal()),
 	createAgentSessionRuntime: vi.fn(),
+	createAgentSessionServices: vi.fn(),
 }));
 
 afterEach(() => vi.restoreAllMocks());
@@ -1122,4 +1124,22 @@ it("restores persisted turn diffs in the initial snapshot", async () => {
 	});
 	expect(managed.snapshot().state.turnDiffs).toEqual({ call: diff });
 	expect(managed.snapshot().state.items).toEqual([]);
+});
+
+it("registers the VM call guard before the permission gate", async () => {
+	const { sessionManager } = await loadSession();
+	const [factory] = vi.mocked(createAgentSessionRuntime).mock.calls.at(-1)!;
+	vi.spyOn(SettingsManager, "create").mockReturnValue(SettingsManager.inMemory());
+	const stop = new Error("Captured service options");
+	vi.mocked(createAgentSessionServices).mockRejectedValueOnce(stop);
+	await expect(factory({ cwd, agentDir: "/agent", sessionManager })).rejects.toBe(stop);
+	const factories = vi.mocked(createAgentSessionServices).mock.calls.at(-1)![0].resourceLoaderOptions!
+		.extensionFactories!;
+	const names = factories.map((extension) => extension.name);
+	const guardIndex = names.indexOf("argon-vm-call-guard");
+	expect(guardIndex).toBeGreaterThanOrEqual(0);
+	expect(guardIndex).toBeLessThan(names.indexOf("argon-permissions"));
+	// Built-ins load separately, after inline factories: this guard must stay inline.
+	expect(factories[guardIndex]).toMatchObject({ hidden: true });
+	expect(factories[guardIndex]).not.toHaveProperty("builtin", true);
 });
