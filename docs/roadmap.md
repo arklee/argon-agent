@@ -132,6 +132,8 @@
 
 ## 技术债与已知问题
 
+- [ ] 发版前依赖审计：`npm audit` 报告 23 项漏洞（7 low / 15 moderate / 1 high）；高危项为 electron-builder / node-gyp 间接依赖的 `tar@7.5.23`（仅开发依赖，0.1.40 已存在），需升级构建工具链并回归各平台打包
+
 - [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
