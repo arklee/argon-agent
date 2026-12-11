@@ -355,8 +355,10 @@ unix("gateway", () => {
 		process.kill(await f.pid(), "SIGKILL");
 		expect((await closed)[0]).toBe(4002);
 	});
-	it("closes renderer with 4001 when bridge stops sending", async () => {
-		const f = await fixture({ intervalMs: 30, timeoutMs: 180 });
+	it("closes renderer with 4001 when bridge stops sending", { timeout: 15_000 }, async () => {
+		// The gateway restarts the timeout after its own timer stalls for more than two intervals (sleep/resume).
+		// With a 30 ms interval, a busy CI runner stalls often enough that the timeout never fires.
+		const f = await fixture({ intervalMs: 150, timeoutMs: 600 });
 		const ws = await f.renderer();
 		const pid = await f.pid();
 		const closed = once(ws, "close");
