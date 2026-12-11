@@ -49,4 +49,17 @@ describe("LiveHttpBuffer", () => {
 		expect(buf.has("e3")).toBe(false);
 		expect(buf.get("e4")).toBeNull();
 	});
+
+	it("keeps schema objects under sensitive-looking keys", () => {
+		const buf = new LiveHttpBuffer();
+		buf.recordRequest({
+			tools: [{ parameters: { properties: { password: { type: "string" }, token: { type: "string" } } } }],
+			password: "hunter2",
+		});
+		buf.commitToEntry("e1");
+		const parsed = JSON.parse(buf.get("e1")?.payloadJson ?? "{}");
+		expect(parsed.tools[0].parameters.properties.password).toEqual({ type: "string" });
+		expect(parsed.tools[0].parameters.properties.token).toEqual({ type: "string" });
+		expect(parsed.password).toBe("[REDACTED]");
+	});
 });

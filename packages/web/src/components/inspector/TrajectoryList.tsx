@@ -1,31 +1,31 @@
 import type { SessionState, SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
 import {
-	ChevronDown,
 	ChevronRight,
-	ChevronsDownUp,
-	ChevronsUpDown,
 	CircleAlert,
 	CircleCheck,
 	CircleDashed,
 	CircleX,
 	Code2,
-	GitBranch,
-	GitCommitHorizontal,
 	Link2,
-	ListTree,
+	Loader2,
 	Maximize2,
-	Rows3,
+	MoreHorizontal,
 	Search,
 	Tag,
 	Wrench,
 	X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BranchPill } from "@/components/inspector/BranchPill";
+import { CODE_CONTAINER_TOOLS, isContinuedTurn, nodeTitle, toolCallTitle } from "@/components/inspector/labels";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import type { t as i18nT } from "@/i18n";
+import {
+	DropdownMenu,
+	DropdownMenuCheckboxItem,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { formatDuration, formatTokens } from "@/lib/format";
 import {
 	type ActiveTrajectoryRow,
@@ -40,21 +40,44 @@ import { cn } from "@/lib/utils";
 import { useSidePanel } from "@/stores/side-panel";
 import { useTreeView } from "@/stores/tree-view";
 
-const CODE_CONTAINER_TOOLS = new Set(["codemode", "exec", "run_code"]);
-
+/** Large inputs that barely hit the cache usually mean the prompt prefix changed. */
 function isLowCacheHit(usage: SessionTreeNode["totalUsage"], hitRate: number | undefined): boolean {
 	if (!usage || hitRate === undefined) return false;
-	const totalInput = usage.input + usage.cacheRead + usage.cacheWrite;
-	return totalInput >= 4000 && hitRate < 20;
+	return usage.input + usage.cacheRead + usage.cacheWrite >= 4000 && hitRate < 20;
 }
 
-function nodeDisplayTitle(node: SessionTreeNode, translate: typeof i18nT): string {
-	if (node.kind === "compaction") return translate("tree.milestone.compaction");
-	if (node.kind === "branch_summary") return translate("tree.milestone.branchSummary");
-	return node.userPreview ?? node.assistantPreview ?? translate("tree.emptyTurn");
+function formatDelta(delta: number): string {
+	return delta > 0 ? `+${formatTokens(delta)}` : `−${formatTokens(Math.abs(delta))}`;
 }
 
-function TurnCallsInline({
+/** Labelled metadata joined by dots; only anomalies get a colour. */
+function MetaLine({ parts, className }: { parts: ReactNode[]; className?: string }) {
+	const shown = parts.filter(Boolean);
+	if (shown.length === 0) return null;
+	return (
+		<div
+			className={cn("flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground tabular-nums", className)}
+		>
+			{shown.map((part, i) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: static, ordered parts
+				<span key={i} className="inline-flex items-center gap-1.5">
+					{i > 0 && <span aria-hidden="true">·</span>}
+					{part}
+				</span>
+			))}
+		</div>
+	);
+}
+
+function ToolIcon({ name, failed, done }: { name: string; failed?: boolean; done: boolean }) {
+	if (!done) return <CircleDashed className="size-3 shrink-0 text-muted-foreground" />;
+	if (failed) return <CircleX className="size-3 shrink-0 text-destructive" />;
+	if (CODE_CONTAINER_TOOLS.has(name)) return <Code2 className="size-3 shrink-0 text-muted-foreground" />;
+	return <CircleCheck className="size-3 shrink-0 text-muted-foreground/80" />;
+}
+
+/** The requests and tool calls of one turn, shown inline under its row. */
+function TurnCalls({
 	node,
 	selectedStepId,
 	selectedToolCallId,
@@ -69,96 +92,83 @@ function TurnCallsInline({
 }) {
 	const { t } = useTranslation();
 	const timeline = useMemo(() => buildTurnTimeline(node.steps), [node.steps]);
-	let llmIndex = 0;
+	let requestIndex = 0;
+	const rowClass = (selected: boolean) =>
+		cn(
+			"flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11.5px] transition-colors",
+			selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
+		);
 
 	return (
-		<div className="mt-1.5 space-y-1 border-l border-border/70 pl-2.5">
+		<div className="mt-0.5 mb-1 ml-[1.375rem] space-y-px border-l pl-2">
 			{timeline.map((item) => {
 				if (item.type === "llm") {
-					llmIndex += 1;
-					const hitRate = item.step.usage ? cacheHitPercent(item.step.usage) : undefined;
-					const isStepSelected = selectedStepId === item.step.entryId && !selectedToolCallId;
+					requestIndex += 1;
+					const step = item.step;
+					const hitRate = step.usage ? cacheHitPercent(step.usage) : undefined;
+					const lowHit = isLowCacheHit(step.usage, hitRate);
+					const text = step.fullText ? step.preview : undefined;
 					return (
-						<div key={item.step.entryId} className="space-y-0.5">
+						<div key={step.entryId}>
 							<button
 								type="button"
-								onClick={(e) => {
-									e.stopPropagation();
-									onSelectStep(item.step.entryId);
-								}}
-								className={cn(
-									"flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px] transition-colors",
-									isStepSelected ? "bg-primary/15 text-foreground" : "hover:bg-muted/70",
-								)}
+								onClick={() => onSelectStep(step.entryId)}
+								className={rowClass(selectedStepId === step.entryId && !selectedToolCallId)}
 							>
-								<GitCommitHorizontal className="size-3 shrink-0 text-primary" />
-								<span className="shrink-0 font-mono font-medium">REQ #{llmIndex}</span>
-								<span className="min-w-0 flex-1 truncate text-muted-foreground">
-									{item.step.preview || item.step.model || ""}
+								<span className="shrink-0 font-medium text-foreground/90">
+									{t("inspector.requestN", { index: requestIndex })}
 								</span>
-								{hitRate !== undefined && (
+								{(step.isError || step.aborted) && (
+									<CircleAlert
+										className={cn("size-3 shrink-0", step.isError ? "text-destructive" : "text-amber-500")}
+									/>
+								)}
+								<span className="min-w-0 flex-1 truncate text-muted-foreground">{text}</span>
+								{lowHit && hitRate !== undefined && (
 									<span
-										className={cn(
-											"shrink-0 font-mono text-[10px] tabular-nums",
-											isLowCacheHit(item.step.usage, hitRate)
-												? "text-amber-600 dark:text-amber-400"
-												: "text-emerald-600 dark:text-emerald-400",
-										)}
-										title={
-											isLowCacheHit(item.step.usage, hitRate) ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")
-										}
+										className="shrink-0 text-[11px] text-amber-600 tabular-nums dark:text-amber-400"
+										title={t("inspector.lowCacheHitHint")}
 									>
-										{hitRate}%
+										{t("inspector.metaCache", { percent: hitRate })}
 									</span>
 								)}
-								{item.step.durationMs !== undefined && item.step.durationMs > 0 && (
-									<span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-										{formatDuration(item.step.durationMs)}
+								{step.durationMs !== undefined && step.durationMs > 0 && (
+									<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+										{formatDuration(step.durationMs)}
 									</span>
 								)}
 							</button>
-
-							{item.calls.map(({ call, result }) => {
-								const isToolSelected = selectedToolCallId === call.id;
-								const argSummary = summarizeToolArgs(call.argsJson, 64);
-								const nestedCount = result?.nestedCalls?.length ?? 0;
+							{item.calls.map((pc) => {
+								const { title, via } = toolCallTitle(pc);
+								const nested = pc.result?.nestedCalls;
+								const single = nested?.length === 1 ? nested[0] : undefined;
+								const args = via
+									? single
+										? summarizeToolArgs(single.argsJson ?? "", 64)
+										: ""
+									: summarizeToolArgs(pc.call.argsJson, 64);
 								return (
 									<button
-										key={call.id}
+										key={pc.call.id}
 										type="button"
-										onClick={(e) => {
-											e.stopPropagation();
-											onSelectToolCall(item.step.entryId, call.id);
-										}}
-										className={cn(
-											"ml-2 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-[11px] transition-colors",
-											isToolSelected ? "bg-primary/15 text-foreground" : "hover:bg-muted/70",
-										)}
+										onClick={() => onSelectToolCall(step.entryId, pc.call.id)}
+										className={cn(rowClass(selectedToolCallId === pc.call.id), "pl-4")}
 									>
-										{!result ? (
-											<CircleDashed className="size-3 shrink-0 text-muted-foreground" />
-										) : result.isError ? (
-											<CircleX className="size-3 shrink-0 text-destructive" />
-										) : CODE_CONTAINER_TOOLS.has(call.name) ? (
-											<Code2 className="size-3 shrink-0 text-sky-500" />
-										) : (
-											<CircleCheck className="size-3 shrink-0 text-emerald-500" />
-										)}
-										<span className="shrink-0 font-mono font-medium">{call.name}</span>
-										{argSummary && (
-											<span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
-												{argSummary}
+										<ToolIcon name={pc.call.name} done={Boolean(pc.result)} failed={pc.result?.isError} />
+										<span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-foreground/90">
+											{title}
+										</span>
+										{via && (
+											<span className="shrink-0 text-[10.5px] text-muted-foreground">
+												{t("tools.via", { name: via })}
 											</span>
 										)}
-										{!argSummary && <span className="flex-1" />}
-										{nestedCount > 0 && (
-											<span className="shrink-0 rounded bg-muted px-1 py-0 text-[10px] text-muted-foreground tabular-nums">
-												+{nestedCount}
-											</span>
-										)}
-										{result?.durationMs !== undefined && result.durationMs > 0 && (
-											<span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-												{formatDuration(result.durationMs)}
+										<span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
+											{args}
+										</span>
+										{pc.result?.durationMs !== undefined && pc.result.durationMs > 0 && (
+											<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+												{formatDuration(pc.result.durationMs)}
 											</span>
 										)}
 									</button>
@@ -167,23 +177,15 @@ function TurnCallsInline({
 						</div>
 					);
 				}
-
 				if (item.step.kind === "user") return null;
-				const isStepSelected = selectedStepId === item.step.entryId && !selectedToolCallId;
 				return (
 					<button
 						key={item.step.entryId}
 						type="button"
-						onClick={(e) => {
-							e.stopPropagation();
-							onSelectStep(item.step.entryId);
-						}}
-						className={cn(
-							"flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-[11px] transition-colors",
-							isStepSelected ? "bg-primary/15 text-foreground" : "hover:bg-muted/70",
-						)}
+						onClick={() => onSelectStep(item.step.entryId)}
+						className={rowClass(selectedStepId === item.step.entryId && !selectedToolCallId)}
 					>
-						<Wrench className="size-3 shrink-0 text-amber-500" />
+						<Wrench className="size-3 shrink-0 text-muted-foreground" />
 						<span className="min-w-0 flex-1 truncate text-muted-foreground">
 							{item.step.preview || t("tree.stepKind.custom")}
 						</span>
@@ -194,8 +196,40 @@ function TurnCallsInline({
 	);
 }
 
+function Segmented<T extends string>({
+	value,
+	options,
+	onChange,
+}: {
+	value: T;
+	options: { value: T; label: string }[];
+	onChange: (value: T) => void;
+}) {
+	return (
+		<div className="inline-flex shrink-0 rounded-md bg-muted p-0.5 text-[11px]">
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					aria-pressed={value === option.value}
+					onClick={() => onChange(option.value)}
+					className={cn(
+						"rounded-[5px] px-2 py-0.5 transition-colors",
+						value === option.value
+							? "bg-background font-medium text-foreground shadow-xs"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{option.label}
+				</button>
+			))}
+		</div>
+	);
+}
+
 /**
- * Vertical trajectory / outline list designed for both narrow side panels and wide expanded views.
+ * The turns of the session as a flat list: the active branch (with branch switchers where it forks),
+ * or the whole tree as an outline. Narrow in the side panel; with columns when expanded to the main area.
  */
 export function TrajectoryList({
 	session,
@@ -229,12 +263,11 @@ export function TrajectoryList({
 	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 
 	const [query, setQuery] = useState("");
-	const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+	const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
 	const lastFocusNonceRef = useRef<number>(0);
 
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
 	const outlineRows = useMemo(() => (viewMode === "outline" ? buildOutlineRows(snapshot) : []), [snapshot, viewMode]);
-
 	const filteredActive = useMemo(() => filterTrajectoryNodes(activeRows, query), [activeRows, query]);
 	const filteredOutline = useMemo(() => filterTrajectoryNodes(outlineRows, query), [outlineRows, query]);
 
@@ -242,11 +275,11 @@ export function TrajectoryList({
 		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
 		if (focusRequest.nonce === lastFocusNonceRef.current) return;
 		lastFocusNonceRef.current = focusRequest.nonce;
-		const el = rowRefs.current.get(focusRequest.nodeId);
-		el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		rowRefs.current.get(focusRequest.nodeId)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	}, [focusRequest, session.sessionId]);
 
 	const mutationsDisabled = session.readOnly || session.status === "running" || session.compacting;
+	const searching = query.trim().length > 0;
 
 	const handleSelect = useCallback(
 		(nodeId: string, stepId?: string, toolCallId?: string) => {
@@ -256,205 +289,202 @@ export function TrajectoryList({
 		[selectNode, wide],
 	);
 
-	const renderActiveRow = (row: ActiveTrajectoryRow) => {
-		const { node, turnNumber, contextTokens, contextDelta, durationMs, siblings, activeSiblingIndex } = row;
-		const isSelected = selectedNodeId === node.id;
-		const isHighlighted = scrollHighlight === node.id;
-		const hitRate = node.totalUsage ? cacheHitPercent(node.totalUsage) : undefined;
-		const lowHit = isLowCacheHit(node.totalUsage, hitRate);
-		const isMilestone = node.kind === "compaction" || node.kind === "branch_summary";
+	const setRowRef = (id: string) => (el: HTMLElement | null) => {
+		if (el) rowRefs.current.set(id, el);
+		else rowRefs.current.delete(id);
+	};
 
-		if (isMilestone) {
-			return (
-				<div
-					key={node.id}
-					ref={(el) => {
-						if (el) rowRefs.current.set(node.id, el);
-						else rowRefs.current.delete(node.id);
-					}}
+	const renderMilestone = (row: ActiveTrajectoryRow) => {
+		const { node, siblings, activeSiblingIndex } = row;
+		const isSelected = selectedNodeId === node.id;
+		return (
+			<div key={node.id} ref={setRowRef(node.id)} className="flex items-center gap-2 px-1.5 py-1.5">
+				<span className="h-px flex-1 bg-border" />
+				<button
+					type="button"
+					onClick={() => handleSelect(node.id)}
 					className={cn(
-						"group flex items-center gap-2 rounded-md border border-dashed px-2.5 py-1.5 text-[11px] transition-colors",
+						"shrink-0 rounded-full px-2 py-0.5 text-[11px] transition-colors",
 						isSelected
-							? "border-primary bg-primary/10 text-foreground"
-							: "border-border/80 bg-muted/20 text-muted-foreground hover:bg-muted/40",
+							? "bg-accent text-accent-foreground"
+							: "text-muted-foreground hover:bg-muted hover:text-foreground",
 					)}
 				>
-					<button
-						type="button"
-						onClick={() => handleSelect(node.id)}
-						className="flex min-w-0 flex-1 items-center gap-2 text-left"
-					>
-						<GitBranch className="size-3 shrink-0" />
-						<span className="truncate font-medium">{nodeDisplayTitle(node, t)}</span>
-					</button>
-					{siblings && siblings.length > 1 && (
-						<BranchPill
-							sessionId={session.sessionId}
-							siblings={siblings}
-							activeIndex={activeSiblingIndex ?? 0}
-							disabled={mutationsDisabled}
-						/>
-					)}
-				</div>
-			);
-		}
+					{nodeTitle(node, t)}
+				</button>
+				<span className="h-px flex-1 bg-border" />
+				{siblings && siblings.length > 1 && (
+					<BranchPill
+						sessionId={session.sessionId}
+						siblings={siblings}
+						activeIndex={activeSiblingIndex ?? 0}
+						disabled={mutationsDisabled}
+					/>
+				)}
+			</div>
+		);
+	};
 
-		const isExpanded = Boolean(expandedNodeIds[node.id]) || expandCalls || query.trim().length > 0;
-		const hasInnerSteps = node.llmCallCount > 0 || node.toolCallCount > 0;
+	const renderTurn = (row: ActiveTrajectoryRow) => {
+		const { node, turnNumber, contextTokens, contextDelta, durationMs, siblings, activeSiblingIndex } = row;
+		if (node.kind === "compaction" || node.kind === "branch_summary") return renderMilestone(row);
+
+		const isSelected = selectedNodeId === node.id && !selectedStepId && !selectedToolCallId;
+		const containsSelection = selectedNodeId === node.id;
+		const isHighlighted = scrollHighlight === node.id;
+		const isRunning = node.isActiveLeaf && session.status === "running";
+		const hitRate = node.totalUsage ? cacheHitPercent(node.totalUsage) : undefined;
+		const lowHit = isLowCacheHit(node.totalUsage, hitRate);
+		const hasInner = node.llmCallCount > 0 || node.toolCallCount > 0;
+		const isExpanded = hasInner && (Boolean(expandedNodeIds[node.id]) || expandCalls || searching);
+		const continued = isContinuedTurn(node);
+
+		const cachePart =
+			hitRate !== undefined ? (
+				<span
+					key="cache"
+					className={cn(lowHit && "text-amber-600 dark:text-amber-400")}
+					title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
+				>
+					{t("inspector.metaCache", { percent: hitRate })}
+				</span>
+			) : null;
 
 		return (
-			<div
-				key={node.id}
-				ref={(el) => {
-					if (el) rowRefs.current.set(node.id, el);
-					else rowRefs.current.delete(node.id);
-				}}
-				className={cn(
-					"group rounded-lg border px-2.5 py-2 transition-colors",
-					isSelected
-						? "border-primary/60 bg-primary/8"
-						: isHighlighted
-							? "border-sky-500/60 bg-sky-500/5"
-							: "border-border/70 bg-background hover:border-border hover:bg-muted/30",
+			<div key={node.id} ref={setRowRef(node.id)} className="relative">
+				{node.isActiveLeaf && (
+					<span aria-hidden="true" className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-primary" />
 				)}
-			>
-				<div className={cn("flex items-start gap-1.5", wide && "items-center gap-3")}>
-					{hasInnerSteps ? (
+				<div
+					className={cn(
+						"group flex items-start gap-0.5 rounded-md py-1.5 pr-1.5 pl-1 transition-colors",
+						isSelected ? "bg-accent" : isHighlighted ? "bg-muted/70" : "hover:bg-muted/50",
+					)}
+				>
+					{hasInner ? (
 						<button
 							type="button"
 							onClick={() => toggleNodeExpanded(node.id)}
-							className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+							aria-expanded={isExpanded}
 							aria-label={isExpanded ? t("inspector.collapseCalls") : t("inspector.expandCalls")}
+							className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground"
 						>
-							{isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+							<ChevronRight className={cn("size-3.5 transition-transform", isExpanded && "rotate-90")} />
 						</button>
 					) : (
-						<span className="mt-0.5 size-4 shrink-0" />
+						<span className="size-[18px] shrink-0" />
 					)}
 
 					<button
 						type="button"
 						onClick={() => handleSelect(node.id)}
-						className="flex min-w-0 flex-1 flex-col text-left"
+						className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
 					>
-						<div className="flex w-full min-w-0 flex-1 items-center gap-1.5">
-							{turnNumber !== undefined && (
-								<span className="shrink-0 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">
-									#{turnNumber}
+						<span className="w-5 shrink-0 pt-px text-right text-[11px] text-muted-foreground tabular-nums">
+							{turnNumber}
+						</span>
+						<span className="min-w-0 flex-1">
+							<span className="flex min-w-0 items-center gap-1.5">
+								<span
+									className={cn(
+										"min-w-0 flex-1 truncate text-[13px] leading-5",
+										continued ? "text-muted-foreground italic" : "text-foreground",
+									)}
+								>
+									{continued && <span className="not-italic">↳ </span>}
+									{nodeTitle(node, t)}
 								</span>
-							)}
-							{(node.isError || node.aborted) && (
-								<CircleAlert className={cn("size-3 shrink-0", node.isError ? "text-destructive" : "text-amber-500")} />
-							)}
-							<span className="min-w-0 flex-1 truncate text-xs font-medium">{nodeDisplayTitle(node, t)}</span>
-							{node.label && (
-								<span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
-									<Tag className="size-2.5" />
-									<span className="max-w-16 truncate">{node.label}</span>
-								</span>
-							)}
-						</div>
-
-						{!wide && (
-							<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground tabular-nums">
-								{node.toolCallCount > 0 && <span>{t("inspector.toolsShort", { count: node.toolCallCount })}</span>}
-								{contextTokens !== undefined && (
-									<span className="font-mono">
-										{formatTokens(contextTokens)}
-										{contextDelta !== undefined && contextDelta !== 0 && (
-											<span
-												className={cn(
-													"ml-0.5",
-													contextDelta < 0 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
-												)}
-											>
-												(
-												{contextDelta > 0
-													? `+${formatTokens(contextDelta)}`
-													: `-${formatTokens(Math.abs(contextDelta))}`}
-												)
-											</span>
-										)}
-									</span>
+								{isRunning && <Loader2 className="size-3 shrink-0 animate-spin text-primary" />}
+								{!isRunning && (node.isError || node.aborted) && (
+									<CircleAlert
+										className={cn("size-3 shrink-0", node.isError ? "text-destructive" : "text-amber-500")}
+									/>
 								)}
-								{hitRate !== undefined && (
-									<span
-										className={cn(
-											"font-mono",
-											lowHit ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
-										)}
-										title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
-									>
-										{hitRate}%
+								{node.label && (
+									<span className="inline-flex max-w-24 shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-px text-[10.5px] text-primary">
+										<Tag className="size-2.5 shrink-0" />
+										<span className="truncate">{node.label}</span>
 									</span>
 								)}
 								{durationMs !== undefined && durationMs > 0 && (
-									<span className="font-mono">{formatDuration(durationMs)}</span>
+									<span
+										className={cn("shrink-0 text-[11px] text-muted-foreground tabular-nums", wide && "@2xl:hidden")}
+									>
+										{formatDuration(durationMs)}
+									</span>
 								)}
-							</div>
-						)}
+							</span>
+							{
+								<MetaLine
+									className={cn("mt-0.5", wide && "@2xl:hidden")}
+									parts={[
+										node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : null,
+										contextTokens !== undefined ? (
+											<span key="context">
+												{t("inspector.metaContext", { tokens: formatTokens(contextTokens) })}
+												{contextDelta !== undefined && contextDelta !== 0 && (
+													<span className="ml-1 opacity-75">{formatDelta(contextDelta)}</span>
+												)}
+											</span>
+										) : null,
+										cachePart,
+									]}
+								/>
+							}
+						</span>
 					</button>
 
-					{wide && siblings && siblings.length > 1 && (
-						<div className="shrink-0">
-							<BranchPill
-								sessionId={session.sessionId}
-								siblings={siblings}
-								activeIndex={activeSiblingIndex ?? 0}
-								disabled={mutationsDisabled}
-							/>
-						</div>
-					)}
-
 					{wide && (
-						<div className="flex shrink-0 items-center gap-4 font-mono text-[11px] text-muted-foreground tabular-nums">
-							<span className="w-16 text-right">
-								{node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : "—"}
+						<div className="hidden shrink-0 items-center gap-3 pt-0.5 text-[12px] text-muted-foreground tabular-nums @2xl:flex">
+							<span className="w-14 text-right">{node.toolCallCount > 0 ? node.toolCallCount : "—"}</span>
+							<span className="w-16 text-right text-foreground/85">
+								{contextTokens !== undefined ? formatTokens(contextTokens) : "—"}
 							</span>
-							<span className="w-24 text-right">{contextTokens !== undefined ? formatTokens(contextTokens) : "—"}</span>
+							<span className="w-16 text-right">
+								{contextDelta !== undefined && contextDelta !== 0 ? formatDelta(contextDelta) : "—"}
+							</span>
 							<span
-								className={cn(
-									"w-12 text-right",
-									lowHit ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
-								)}
-								title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
+								className={cn("w-14 text-right", lowHit && "text-amber-600 dark:text-amber-400")}
+								title={lowHit ? t("inspector.lowCacheHitHint") : undefined}
 							>
 								{hitRate !== undefined ? `${hitRate}%` : "—"}
 							</span>
-							<span className="w-14 text-right">
+							<span className="w-16 text-right">
 								{durationMs !== undefined && durationMs > 0 ? formatDuration(durationMs) : "—"}
 							</span>
 						</div>
 					)}
 
-					{!wide && node.isOnActivePath && (
-						<button
-							type="button"
-							onClick={() => requestScrollChat(session.sessionId, node.entryIds)}
-							className="mt-0.5 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
-							title={t("inspector.locateInChat")}
-						>
-							<Link2 className="size-3" />
-						</button>
-					)}
-
-					{!wide && siblings && siblings.length > 1 && (
-						<div className="shrink-0">
+					<div
+						className={cn("flex shrink-0 items-center gap-0.5 pt-px", wide && "@2xl:w-20 @2xl:justify-end @2xl:pt-0")}
+					>
+						{node.isOnActivePath && (
+							<button
+								type="button"
+								onClick={() => requestScrollChat(session.sessionId, node.entryIds)}
+								className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+								title={t("inspector.locateInChat")}
+								aria-label={t("inspector.locateInChat")}
+							>
+								<Link2 className="size-3" />
+							</button>
+						)}
+						{siblings && siblings.length > 1 && (
 							<BranchPill
 								sessionId={session.sessionId}
 								siblings={siblings}
 								activeIndex={activeSiblingIndex ?? 0}
 								disabled={mutationsDisabled}
 							/>
-						</div>
-					)}
+						)}
+					</div>
 				</div>
 
-				{isExpanded && hasInnerSteps && (
-					<TurnCallsInline
+				{isExpanded && (
+					<TurnCalls
 						node={node}
-						selectedStepId={isSelected ? selectedStepId : undefined}
-						selectedToolCallId={isSelected ? selectedToolCallId : undefined}
+						selectedStepId={containsSelection ? selectedStepId : undefined}
+						selectedToolCallId={containsSelection ? selectedToolCallId : undefined}
 						onSelectStep={(stepId) => handleSelect(node.id, stepId)}
 						onSelectToolCall={(stepId, callId) => handleSelect(node.id, stepId, callId)}
 					/>
@@ -466,69 +496,62 @@ export function TrajectoryList({
 	const renderOutlineRow = (row: OutlineRow) => {
 		const { node, depth, turnNumber, contextTokens } = row;
 		const isSelected = selectedNodeId === node.id;
+		const indent = Math.min(depth, 8) * 14;
 		return (
 			<button
 				key={node.id}
 				type="button"
-				ref={(el) => {
-					if (el) rowRefs.current.set(node.id, el as unknown as HTMLDivElement);
-					else rowRefs.current.delete(node.id);
-				}}
+				ref={setRowRef(node.id)}
 				onClick={() => handleSelect(node.id)}
-				style={{ paddingLeft: `${8 + Math.min(depth, 8) * 14}px` }}
+				style={{ paddingLeft: `${8 + indent}px` }}
 				className={cn(
-					"relative flex w-full items-center gap-1.5 rounded-md py-1.5 pr-2 text-left text-xs transition-colors",
-					isSelected
-						? "bg-primary/12 text-foreground"
-						: node.isOnActivePath
-							? "hover:bg-muted/50"
-							: "text-muted-foreground opacity-75 hover:bg-muted/40 hover:opacity-100",
+					"relative flex w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-[12.5px] transition-colors",
+					isSelected ? "bg-accent" : "hover:bg-muted/50",
+					!node.isOnActivePath && !isSelected && "text-muted-foreground",
 				)}
 			>
 				{depth > 0 && (
 					<span
 						aria-hidden="true"
-						style={{ left: `${4 + Math.min(depth, 8) * 14 - 8}px` }}
-						className="absolute top-0 bottom-0 w-px bg-border/70"
+						style={{ left: `${indent - 2}px` }}
+						className="absolute top-0 bottom-0 w-px bg-border"
 					/>
 				)}
 				<span
 					className={cn(
-						"size-2 shrink-0 rounded-full",
+						"size-1.5 shrink-0 rounded-full",
 						node.isActiveLeaf
 							? "bg-primary ring-2 ring-primary/25"
 							: node.isOnActivePath
-								? "bg-primary/70"
+								? "bg-primary/60"
 								: "bg-muted-foreground/40",
 					)}
 				/>
 				{turnNumber !== undefined && (
-					<span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">#{turnNumber}</span>
+					<span className="w-5 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">{turnNumber}</span>
 				)}
-				<span className="min-w-0 flex-1 truncate font-medium">{nodeDisplayTitle(node, t)}</span>
+				<span className="min-w-0 flex-1 truncate">{nodeTitle(node, t)}</span>
 				{node.label && (
-					<span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.25 text-[10px] text-primary">
+					<span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-px text-[10.5px] text-primary">
 						<Tag className="size-2.5" />
 						{node.label}
 					</span>
 				)}
 				{contextTokens !== undefined && (
-					<span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-						{formatTokens(contextTokens)}
-					</span>
+					<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatTokens(contextTokens)}</span>
 				)}
 			</button>
 		);
 	};
 
-	const emptyList = viewMode === "trajectory" ? filteredActive.length === 0 : filteredOutline.length === 0;
+	const rows = viewMode === "trajectory" ? filteredActive : filteredOutline;
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
-				<div className="relative min-w-32 flex-1">
+		<div className="@container flex min-h-0 flex-1 flex-col">
+			<div className="flex items-center gap-1.5 px-3 pt-2 pb-1.5">
+				<div className="relative min-w-0 flex-1">
 					<Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-					<Input
+					<input
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 						onKeyDown={(e) => {
@@ -538,8 +561,9 @@ export function TrajectoryList({
 								setQuery("");
 							}
 						}}
-						placeholder={t("inspector.searchPlaceholder")}
-						className="h-7 pr-6 pl-7 text-xs"
+						placeholder={t("inspector.filterPlaceholder")}
+						aria-label={t("inspector.searchPlaceholder")}
+						className="h-7 w-full rounded-md bg-muted/60 pr-6 pl-7 text-xs outline-none placeholder:text-muted-foreground focus:bg-muted focus-visible:ring-1 focus-visible:ring-ring"
 					/>
 					{query && (
 						<button
@@ -552,73 +576,76 @@ export function TrajectoryList({
 						</button>
 					)}
 				</div>
-
-				<div className="flex items-center gap-0.5">
-					{viewMode === "trajectory" && (
-						<Button
-							variant={expandCalls ? "secondary" : "ghost"}
-							size="icon-xs"
-							onClick={toggleExpandCalls}
-							title={expandCalls ? t("inspector.collapseCalls") : t("inspector.expandCalls")}
-							aria-pressed={expandCalls}
-						>
-							{expandCalls ? <ChevronsDownUp /> : <ChevronsUpDown />}
-						</Button>
-					)}
-					<Button
-						variant={viewMode === "outline" ? "secondary" : "ghost"}
-						size="icon-xs"
-						onClick={() => setViewMode(viewMode === "trajectory" ? "outline" : "trajectory")}
-						title={viewMode === "trajectory" ? t("inspector.viewOutline") : t("inspector.viewTrajectory")}
-						aria-pressed={viewMode === "outline"}
-					>
-						{viewMode === "outline" ? <Rows3 /> : <ListTree />}
-					</Button>
-					<Button
-						variant={syncWithChat ? "secondary" : "ghost"}
-						size="icon-xs"
-						onClick={toggleSyncWithChat}
-						title={t("tree.syncWithChat")}
-						aria-pressed={syncWithChat}
-					>
-						<Link2 />
-					</Button>
-					{!wide && (
+				<Segmented
+					value={viewMode}
+					onChange={setViewMode}
+					options={[
+						{ value: "trajectory", label: t("inspector.viewActive") },
+						{ value: "outline", label: t("inspector.viewTree") },
+					]}
+				/>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
 						<Button
 							variant="ghost"
 							size="icon-xs"
-							onClick={() => setTreeExpanded(session.sessionId)}
-							title={t("tree.expandToMain")}
+							aria-label={t("inspector.moreOptions")}
+							title={t("inspector.moreOptions")}
 						>
-							<Maximize2 />
+							<MoreHorizontal />
 						</Button>
-					)}
-				</div>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end" className="w-52">
+						<DropdownMenuCheckboxItem
+							checked={expandCalls}
+							disabled={viewMode !== "trajectory"}
+							onCheckedChange={toggleExpandCalls}
+						>
+							{t("inspector.expandAllCalls")}
+						</DropdownMenuCheckboxItem>
+						<DropdownMenuCheckboxItem checked={syncWithChat} onCheckedChange={toggleSyncWithChat}>
+							{t("inspector.syncScroll")}
+						</DropdownMenuCheckboxItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+				{!wide && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						onClick={() => setTreeExpanded(session.sessionId)}
+						title={t("tree.expandToMain")}
+						aria-label={t("tree.expandToMain")}
+					>
+						<Maximize2 />
+					</Button>
+				)}
 			</div>
 
 			{wide && viewMode === "trajectory" && filteredActive.length > 0 && (
-				<div className="flex items-center gap-3 border-b bg-muted/20 px-5 py-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-					<span className="flex-1">{t("inspector.colTurn")}</span>
-					<span className="w-16 text-right">{t("inspector.colTools")}</span>
-					<span className="w-24 text-right">{t("inspector.colContext")}</span>
-					<span className="w-12 text-right">{t("inspector.colCache")}</span>
-					<span className="w-14 text-right">{t("inspector.colTime")}</span>
+				<div className="hidden items-center gap-3 border-b px-4 pb-1.5 text-[11px] text-muted-foreground @2xl:flex">
+					<span className="flex-1 pl-11">{t("inspector.colTurn")}</span>
+					<span className="w-14 text-right">{t("inspector.colTools")}</span>
+					<span className="w-16 text-right">{t("inspector.colContext")}</span>
+					<span className="w-16 text-right">{t("inspector.colDelta")}</span>
+					<span className="w-14 text-right">{t("inspector.colCache")}</span>
+					<span className="w-16 text-right">{t("inspector.colTime")}</span>
+					<span className="w-20" />
 				</div>
 			)}
 
-			<div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+			<div className={cn("min-h-0 flex-1 overflow-y-auto px-2 pb-3", wide && "px-3")}>
 				{loading && !snapshot ? (
 					<div className="flex h-24 items-center justify-center text-xs text-muted-foreground">
 						{t("common.loading")}
 					</div>
-				) : emptyList ? (
+				) : rows.length === 0 ? (
 					<div className="flex h-24 items-center justify-center text-center text-xs text-muted-foreground">
-						{query.trim() ? t("inspector.noMatches") : t("tree.empty")}
+						{searching ? t("inspector.noMatches") : t("tree.empty")}
 					</div>
 				) : viewMode === "trajectory" ? (
-					<div className={cn("space-y-1.5", wide && "px-1")}>{filteredActive.map(renderActiveRow)}</div>
+					<div className="space-y-px">{filteredActive.map(renderTurn)}</div>
 				) : (
-					<div className="space-y-0.5">{filteredOutline.map(renderOutlineRow)}</div>
+					<div className="space-y-px">{filteredOutline.map(renderOutlineRow)}</div>
 				)}
 			</div>
 		</div>

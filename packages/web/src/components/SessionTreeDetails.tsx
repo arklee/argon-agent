@@ -6,7 +6,6 @@ import type {
 	UsageInfo,
 } from "@argon/shared";
 import {
-	ArrowLeft,
 	Brain,
 	ChevronDown,
 	ChevronRight,
@@ -21,13 +20,15 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { scriptSource, toolCallTitle } from "@/components/inspector/labels";
+import { Markdown } from "@/components/Markdown";
 import { CopyButton } from "@/components/MessageActions";
 import type { t as i18nT } from "@/i18n";
 import { formatCurrency, formatDuration, formatNumber, formatTokens, relativeTime } from "@/lib/format";
 import { cacheHitPercent } from "@/lib/tree-stats";
 import { type PairedToolCall, summarizeToolArgs, type TurnTimelineItem } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 export function stepKindLabel(kind: SessionTreeStep["kind"], translate: typeof i18nT): string {
 	switch (kind) {
@@ -59,24 +60,13 @@ export function StepKindIcon({ kind }: { kind: SessionTreeStep["kind"] }) {
 	}
 }
 
-function nestedStatusIcon(status: SessionTreeNestedCall["status"]) {
-	if (status === "ok") return <CircleCheck className="size-3 shrink-0 text-emerald-500" />;
-	if (status === "error") return <CircleX className="size-3 shrink-0 text-destructive" />;
-	return <CircleDashed className="size-3 shrink-0 text-muted-foreground" />;
-}
-
-function summarizeNestedCalls(calls: readonly SessionTreeNestedCall[]): string {
-	const counts = new Map<string, number>();
-	for (const call of calls) counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
-	return [...counts.entries()].map(([name, count]) => (count > 1 ? `${name} × ${count}` : name)).join(", ");
-}
-
 function ToolStatusIcon({ result, className }: { result?: SessionTreeStep; className?: string }) {
 	if (!result) return <CircleDashed className={cn("size-3 shrink-0 text-muted-foreground", className)} />;
 	if (result.isError) return <CircleX className={cn("size-3 shrink-0 text-destructive", className)} />;
 	return <CircleCheck className={cn("size-3 shrink-0 text-emerald-500", className)} />;
 }
 
+/** Label/value pairs for a turn or a request: context, cost, counts, tokens, cache. */
 export function UsageSummaryGrid({
 	usage,
 	contextTokens,
@@ -92,68 +82,43 @@ export function UsageSummaryGrid({
 }) {
 	const { t } = useTranslation();
 	const hitRate = usage ? cacheHitPercent(usage) : undefined;
+	const rows: [string, ReactNode][] = [];
+	if (contextTokens !== undefined) {
+		rows.push([
+			t("tree.usage.context"),
+			<>
+				{formatTokens(contextTokens)}
+				{contextDelta !== undefined && contextDelta !== 0 && (
+					<span className="ml-1 text-muted-foreground">
+						{contextDelta > 0 ? `+${formatTokens(contextDelta)}` : `−${formatTokens(Math.abs(contextDelta))}`}
+					</span>
+				)}
+			</>,
+		]);
+	}
+	if (usage) rows.push([t("tree.usage.cost"), formatCurrency(usage.costTotal)]);
+	if (llmCallCount !== undefined && llmCallCount > 0) rows.push([t("tree.usage.llmCalls"), formatNumber(llmCallCount)]);
+	if (toolCallCount !== undefined && toolCallCount > 0)
+		rows.push([t("tree.usage.toolCalls"), formatNumber(toolCallCount)]);
+	if (usage) {
+		rows.push([t("tree.usage.input"), formatTokens(usage.input)]);
+		rows.push([t("tree.usage.output"), formatTokens(usage.output)]);
+		rows.push([
+			t("tree.usage.cacheRead"),
+			`${formatTokens(usage.cacheRead)}${hitRate !== undefined ? ` · ${hitRate}%` : ""}`,
+		]);
+		if (usage.cacheWrite > 0) rows.push([t("tree.usage.cacheWrite"), formatTokens(usage.cacheWrite)]);
+	}
+	if (rows.length === 0) return null;
 	return (
-		<div className="grid grid-cols-2 gap-1.5 rounded-lg border bg-muted/20 p-2 font-mono text-[11px] tabular-nums">
-			{contextTokens !== undefined && (
-				<div>
-					<span className="text-muted-foreground">{t("tree.usage.context")}: </span>
-					<span>{formatTokens(contextTokens)}</span>
-					{contextDelta !== undefined && contextDelta !== 0 && (
-						<span
-							className={cn(
-								"ml-1 text-[10px]",
-								contextDelta < 0 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground",
-							)}
-						>
-							{contextDelta > 0 ? `+${formatTokens(contextDelta)}` : `-${formatTokens(Math.abs(contextDelta))}`}
-						</span>
-					)}
+		<dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-muted/40 px-3 py-2 text-xs tabular-nums">
+			{rows.map(([label, value]) => (
+				<div key={label} className="flex min-w-0 items-baseline justify-between gap-2">
+					<dt className="shrink-0 text-muted-foreground">{label}</dt>
+					<dd className="min-w-0 truncate text-right text-foreground">{value}</dd>
 				</div>
-			)}
-			{usage && (
-				<div>
-					<span className="text-muted-foreground">{t("tree.usage.cost")}: </span>
-					<span>{formatCurrency(usage.costTotal)}</span>
-				</div>
-			)}
-			{llmCallCount !== undefined && llmCallCount > 0 && (
-				<div>
-					<span className="text-muted-foreground">{t("tree.usage.llmCalls")}: </span>
-					<span>{formatNumber(llmCallCount)}</span>
-				</div>
-			)}
-			{toolCallCount !== undefined && toolCallCount > 0 && (
-				<div>
-					<span className="text-muted-foreground">{t("tree.usage.toolCalls")}: </span>
-					<span>{formatNumber(toolCallCount)}</span>
-				</div>
-			)}
-			{usage && (
-				<>
-					<div>
-						<span className="text-muted-foreground">{t("tree.usage.input")}: </span>
-						<span>{formatTokens(usage.input)}</span>
-					</div>
-					<div>
-						<span className="text-muted-foreground">{t("tree.usage.output")}: </span>
-						<span>{formatTokens(usage.output)}</span>
-					</div>
-					<div>
-						<span className="text-muted-foreground">{t("tree.usage.cacheRead")}: </span>
-						<span>
-							{formatTokens(usage.cacheRead)}
-							{hitRate !== undefined ? ` (${hitRate}%)` : ""}
-						</span>
-					</div>
-					{usage.cacheWrite > 0 && (
-						<div>
-							<span className="text-muted-foreground">{t("tree.usage.cacheWrite")}: </span>
-							<span>{formatTokens(usage.cacheWrite)}</span>
-						</div>
-					)}
-				</>
-			)}
-		</div>
+			))}
+		</dl>
 	);
 }
 
@@ -170,20 +135,20 @@ function DetailSection({
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	return (
-		<section className="rounded-lg border">
-			<div className="flex items-center justify-between gap-1 px-2.5 py-1.5">
+		<section>
+			<div className="flex min-h-6 items-center justify-between gap-1">
 				<button
 					type="button"
 					aria-expanded={open}
 					onClick={() => setOpen((v) => !v)}
-					className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-medium text-foreground"
+					className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
 				>
 					{open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
 					<span className="min-w-0 truncate">{title}</span>
 				</button>
 				{action}
 			</div>
-			{open && <div className="border-t p-2">{children}</div>}
+			{open && <div className="mt-1">{children}</div>}
 		</section>
 	);
 }
@@ -203,9 +168,7 @@ function DetailBlock({
 	return (
 		<section className="space-y-1">
 			<div className="flex min-h-6 items-center justify-between gap-2">
-				<h3 className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-					{title}
-				</h3>
+				<h3 className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">{title}</h3>
 				<div className="flex shrink-0 items-center gap-1.5">
 					{meta}
 					{copyText !== undefined && <CopyButton text={copyText} />}
@@ -220,8 +183,8 @@ function CodeView({ text, tone, className }: { text: string; tone?: "error"; cla
 	return (
 		<pre
 			className={cn(
-				"max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-2.5 font-mono text-[11px] leading-relaxed text-foreground",
-				tone === "error" && "border-destructive/30 bg-destructive/5 text-destructive",
+				"max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-foreground",
+				tone === "error" && "bg-destructive/8 text-destructive",
 				className,
 			)}
 		>
@@ -232,8 +195,19 @@ function CodeView({ text, tone, className }: { text: string; tone?: "error"; cla
 
 function ProseView({ text, className }: { text: string; className?: string }) {
 	return (
-		<div className={cn("max-h-80 overflow-y-auto rounded-lg border bg-muted/20 p-2.5", className)}>
+		<div className={cn("max-h-80 overflow-y-auto rounded-lg bg-muted/40 p-2.5", className)}>
 			<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">{text}</p>
+		</div>
+	);
+}
+
+/** Script source with syntax highlighting, rendered as a fenced block longer than any fence inside the code. */
+function ScriptView({ source, language }: { source: string; language: string }) {
+	const longest = Math.max(2, ...[...source.matchAll(/`+/g)].map((m) => m[0].length));
+	const fence = "`".repeat(longest + 1);
+	return (
+		<div className="max-h-96 overflow-auto text-xs [&_.argon-markdown]:my-0">
+			<Markdown text={`${fence}${language}\n${source}\n${fence}`} />
 		</div>
 	);
 }
@@ -243,7 +217,7 @@ function Chip({ children, className, title }: { children: ReactNode; className?:
 		<span
 			title={title}
 			className={cn(
-				"inline-flex max-w-full items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground",
+				"inline-flex max-w-full items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums",
 				className,
 			)}
 		>
@@ -261,20 +235,7 @@ function MetaRow({ label, children }: { label: string; children: ReactNode }) {
 	);
 }
 
-function BackButton({ onClick, label }: { onClick: () => void; label: string }) {
-	return (
-		<button
-			type="button"
-			onClick={onClick}
-			className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
-		>
-			<ArrowLeft className="size-3.5" />
-			{label}
-		</button>
-	);
-}
-
-/** Steps of a turn: each LLM call with the tool calls it made, and their results, nested under it. */
+/** Steps of a turn: each request with the tool calls it made nested under it. */
 export function TurnTimeline({
 	items,
 	onSelectStep,
@@ -285,9 +246,9 @@ export function TurnTimeline({
 	onSelectToolCall: (call: PairedToolCall) => void;
 }) {
 	const { t } = useTranslation();
-	let llmIndex = 0;
+	let requestIndex = 0;
 	return (
-		<div className="space-y-1.5">
+		<div className="space-y-2">
 			{items.map((item) => {
 				if (item.type === "step") {
 					const s = item.step;
@@ -296,124 +257,93 @@ export function TurnTimeline({
 							key={s.entryId}
 							type="button"
 							onClick={() => onSelectStep(s.entryId)}
-							className="flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors hover:bg-muted/50"
+							className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
 						>
-							<StepKindIcon kind={s.kind} />
-							<div className="min-w-0 flex-1">
-								<div className="font-medium text-foreground">
+							<span className="mt-0.5">
+								<StepKindIcon kind={s.kind} />
+							</span>
+							<span className="min-w-0 flex-1">
+								<span className="block font-medium text-foreground">
 									{s.kind === "tool_result" && s.toolNames?.[0] ? (
-										<span className="font-mono">{s.toolNames[0]}</span>
+										<span className="font-mono text-[11.5px]">{s.toolNames[0]}</span>
 									) : (
 										stepKindLabel(s.kind, t)
 									)}
-								</div>
-								<p className="truncate text-[11px] text-muted-foreground">{s.preview}</p>
-							</div>
+								</span>
+								<span className="block truncate text-[11.5px] text-muted-foreground">{s.preview}</span>
+							</span>
 						</button>
 					);
 				}
-				llmIndex++;
+				requestIndex++;
 				const s = item.step;
 				// The text the model wrote; without any, the tool rows below already say what it did.
 				const showPreview = Boolean(s.fullText) || (!s.thinking && item.calls.length === 0);
 				return (
-					<div key={s.entryId} className="overflow-hidden rounded-lg border">
+					<div key={s.entryId} className="rounded-lg bg-muted/30">
 						<button
 							type="button"
 							onClick={() => onSelectStep(s.entryId)}
-							className="flex w-full items-start gap-2 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/50"
+							className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/60"
 						>
-							<StepKindIcon kind="llm_call" />
-							<div className="min-w-0 flex-1">
-								<div className="flex items-center justify-between gap-2">
-									<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-										{t("tree.stepKind.llmCall")}
-										<span className="font-mono text-[10px] font-normal text-muted-foreground">#{llmIndex}</span>
-										{s.isError && <span className="text-[10px] text-destructive">{t("tree.errorBadge")}</span>}
-										{s.aborted && (
-											<span className="text-[10px] text-amber-600 dark:text-amber-400">{t("tree.abortedBadge")}</span>
-										)}
+							<span className="min-w-0 flex-1">
+								<span className="flex items-center gap-2">
+									<span className="font-medium text-foreground">
+										{t("inspector.requestN", { index: requestIndex })}
 									</span>
-									<span className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums text-muted-foreground">
-										{s.durationMs !== undefined && <span>{formatDuration(s.durationMs)}</span>}
+									{s.isError && <span className="text-[11px] text-destructive">{t("tree.errorBadge")}</span>}
+									{s.aborted && (
+										<span className="text-[11px] text-amber-600 dark:text-amber-400">{t("tree.abortedBadge")}</span>
+									)}
+									<span className="flex-1" />
+									<span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
 										{s.usage?.totalTokens ? <span>{formatTokens(s.usage.totalTokens)}</span> : null}
+										{s.durationMs !== undefined && <span>{formatDuration(s.durationMs)}</span>}
 									</span>
-								</div>
+								</span>
 								{s.thinking && !s.fullText && (
-									<p className="flex items-center gap-1 truncate text-[11px] italic text-muted-foreground">
+									<span className="mt-0.5 flex items-center gap-1 text-[11.5px] text-muted-foreground italic">
 										<Brain className="size-3 shrink-0" />
 										<span className="truncate">{s.thinking.replace(/\s+/g, " ")}</span>
-									</p>
+									</span>
 								)}
-								{showPreview && <p className="truncate text-[11px] text-muted-foreground">{s.preview}</p>}
-							</div>
+								{showPreview && (
+									<span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{s.preview}</span>
+								)}
+							</span>
 						</button>
 						{item.calls.length > 0 && (
-							<div className="divide-y border-t bg-muted/15">
+							<div className="space-y-px px-1 pb-1">
 								{item.calls.map((pc) => {
+									const { title, via } = toolCallTitle(pc);
 									const nested = pc.result?.nestedCalls;
-									if (nested && nested.length > 0) {
-										const single = nested.length === 1 ? nested[0] : undefined;
-										const title = single ? single.name : summarizeNestedCalls(nested);
-										const summary = single ? summarizeToolArgs(single.argsJson ?? "") : "";
-										return (
-											<div key={pc.call.id}>
-												<button
-													type="button"
-													onClick={() => onSelectToolCall(pc)}
-													className="flex w-full items-center gap-2 py-1.5 pr-2.5 pl-6 text-left text-[11px] transition-colors hover:bg-muted/60"
-												>
-													<ToolStatusIcon result={pc.result} />
-													<span className="shrink-0 font-mono font-medium text-foreground">{title}</span>
-													<span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-														{t("tools.via", { name: pc.call.name })}
-													</span>
-													<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{summary}</span>
-													{pc.result?.durationMs !== undefined && (
-														<span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-															{formatDuration(pc.result.durationMs)}
-														</span>
-													)}
-												</button>
-												{nested.length > 1 && (
-													<div className="divide-y divide-border/50 border-t border-border/40 bg-muted/10">
-														{nested.map((child) => (
-															<button
-																key={child.id}
-																type="button"
-																onClick={() => onSelectToolCall(pc)}
-																className="flex w-full items-center gap-2 py-1 pr-2.5 pl-10 text-left text-[10px] transition-colors hover:bg-muted/50"
-															>
-																{nestedStatusIcon(child.status)}
-																<span className="shrink-0 font-mono font-medium text-foreground/90">{child.name}</span>
-																<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
-																	{summarizeToolArgs(child.argsJson ?? "")}
-																</span>
-																{child.durationMs !== undefined && (
-																	<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-																		{formatDuration(child.durationMs)}
-																	</span>
-																)}
-															</button>
-														))}
-													</div>
-												)}
-											</div>
-										);
-									}
-									const summary = summarizeToolArgs(pc.call.argsJson);
+									const single = nested?.length === 1 ? nested[0] : undefined;
+									const summary = via
+										? single
+											? summarizeToolArgs(single.argsJson ?? "")
+											: ""
+										: summarizeToolArgs(pc.call.argsJson);
 									return (
 										<button
 											key={pc.call.id}
 											type="button"
 											onClick={() => onSelectToolCall(pc)}
-											className="flex w-full items-center gap-2 py-1.5 pr-2.5 pl-6 text-left text-[11px] transition-colors hover:bg-muted/60"
+											className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-background/80"
 										>
 											<ToolStatusIcon result={pc.result} />
-											<span className="shrink-0 font-mono font-medium text-foreground">{pc.call.name}</span>
-											<span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{summary}</span>
+											<span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-foreground">
+												{title}
+											</span>
+											{via && (
+												<span className="shrink-0 text-[10.5px] text-muted-foreground">
+													{t("tools.via", { name: via })}
+												</span>
+											)}
+											<span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
+												{summary}
+											</span>
 											{pc.result?.durationMs !== undefined && (
-												<span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+												<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
 													{formatDuration(pc.result.durationMs)}
 												</span>
 											)}
@@ -434,23 +364,25 @@ export function LlmCallDetail({
 	sessionId,
 	step,
 	calls,
-	onBack,
 	onSelectToolCall,
 }: {
 	sessionId?: string;
 	step: SessionTreeStep;
 	calls: PairedToolCall[];
-	onBack: () => void;
 	onSelectToolCall: (call: PairedToolCall) => void;
 }) {
 	const { t } = useTranslation();
 	const getLiveHttpExchange = useApp((s) => s.getLiveHttpExchange);
+	const hasLiveHttp =
+		useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.liveHttp");
+	// Only requests this backend process captured have a payload; older ones would always show "unavailable".
+	const showHttpTab = Boolean(sessionId) && hasLiveHttp && Boolean(step.hasLiveHttp);
 	const [tab, setTab] = useState<"detail" | "http">("detail");
 	const [httpLoading, setHttpLoading] = useState(false);
 	const [exchange, setExchange] = useState<LiveHttpExchange | null | undefined>(undefined);
 
 	useEffect(() => {
-		if (tab !== "http" || !sessionId || exchange !== undefined) return;
+		if (tab !== "http" || !sessionId || !showHttpTab || exchange !== undefined) return;
 		let cancelled = false;
 		setHttpLoading(true);
 		void getLiveHttpExchange(sessionId, step.entryId)
@@ -463,41 +395,37 @@ export function LlmCallDetail({
 		return () => {
 			cancelled = true;
 		};
-	}, [tab, sessionId, step.entryId, exchange, getLiveHttpExchange]);
+	}, [tab, sessionId, showHttpTab, step.entryId, exchange, getLiveHttpExchange]);
 
 	const text = step.fullText ?? (step.toolCalls?.length ? "" : step.preview);
 	return (
 		<div className="space-y-3.5">
-			<div className="flex items-center justify-between gap-2">
-				<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
-				{sessionId && (
-					<div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-[11px]">
-						<button
-							type="button"
-							onClick={() => setTab("detail")}
-							className={cn(
-								"rounded px-2 py-0.5 transition-colors",
-								tab === "detail" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
-							)}
-						>
-							{t("inspector.http.detailTab")}
-						</button>
-						<button
-							type="button"
-							onClick={() => setTab("http")}
-							className={cn(
-								"inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors",
-								tab === "http" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
-							)}
-						>
-							<span>{t("inspector.http.tab")}</span>
-							{step.hasLiveHttp && <span className="size-1.5 rounded-full bg-emerald-500" />}
-						</button>
-					</div>
-				)}
-			</div>
+			{showHttpTab && (
+				<div className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">
+					<button
+						type="button"
+						onClick={() => setTab("detail")}
+						className={cn(
+							"rounded-[5px] px-2 py-0.5 transition-colors",
+							tab === "detail" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
+						)}
+					>
+						{t("inspector.http.detailTab")}
+					</button>
+					<button
+						type="button"
+						onClick={() => setTab("http")}
+						className={cn(
+							"rounded-[5px] px-2 py-0.5 transition-colors",
+							tab === "http" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
+						)}
+					>
+						{t("inspector.http.tab")}
+					</button>
+				</div>
+			)}
 
-			{tab === "http" ? (
+			{showHttpTab && tab === "http" ? (
 				<div className="space-y-3">
 					{httpLoading ? (
 						<div className="rounded-lg border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
@@ -592,10 +520,9 @@ export function LlmCallDetail({
 
 					{calls.length > 0 && (
 						<DetailBlock title={t("tree.llm.toolCalls", { count: calls.length })}>
-							<div className="divide-y overflow-hidden rounded-lg border">
+							<div className="divide-y overflow-hidden rounded-lg bg-muted/30">
 								{calls.map((pc) => {
-									const nested = pc.result?.nestedCalls;
-									const title = nested && nested.length > 0 ? summarizeNestedCalls(nested) : pc.call.name;
+									const { title, via } = toolCallTitle(pc);
 									return (
 										<button
 											key={pc.call.id}
@@ -605,10 +532,12 @@ export function LlmCallDetail({
 										>
 											<div className="flex items-center gap-2">
 												<ToolStatusIcon result={pc.result} />
-												<span className="font-mono text-[11px] font-medium text-foreground">{title}</span>
-												{nested && nested.length > 0 && (
-													<span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-														{t("tools.via", { name: pc.call.name })}
+												<span className="min-w-0 truncate font-mono text-[11px] font-medium text-foreground">
+													{title}
+												</span>
+												{via && (
+													<span className="shrink-0 text-[10.5px] text-muted-foreground">
+														{t("tools.via", { name: via })}
 													</span>
 												)}
 												<span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -628,7 +557,7 @@ export function LlmCallDetail({
 						</DetailBlock>
 					)}
 
-					<div className="space-y-1 rounded-lg border p-2.5 text-[11px]">
+					<div className="space-y-1 px-0.5 text-[11px]">
 						<MetaRow label={t("tree.meta.entryId")}>{step.entryId}</MetaRow>
 						<MetaRow label={t("tree.meta.time")}>{new Date(step.timestamp).toLocaleString()}</MetaRow>
 					</div>
@@ -646,7 +575,7 @@ function useToolDefinition(name: string): AvailableToolInfo | undefined {
 function NestedCallsList({ calls }: { calls: SessionTreeNestedCall[] }) {
 	const { t } = useTranslation();
 	return (
-		<div className="divide-y overflow-hidden rounded-lg border">
+		<div className="divide-y overflow-hidden rounded-lg bg-muted/30">
 			{calls.map((nc) => (
 				<NestedCallRow key={nc.id} call={nc} />
 			))}
@@ -699,34 +628,15 @@ function NestedCallRow({ call }: { call: SessionTreeNestedCall }) {
 }
 
 /** Detail of one tool call: the tool's definition, the arguments the model sent, and what came back. */
-export function ToolCallDetail({
-	paired,
-	onBack,
-	onSelectLlm,
-}: {
-	paired: PairedToolCall;
-	onBack: () => void;
-	onSelectLlm: () => void;
-}) {
+export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 	const { t } = useTranslation();
 	const { call, result, llmStep } = paired;
 	const def = useToolDefinition(call.name);
 	const resultText = result ? (result.fullText ?? "") : undefined;
+	const script = scriptSource(call.name, call.argsJson);
 
 	return (
 		<div className="space-y-3.5">
-			<div className="flex items-center justify-between gap-2">
-				<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
-				<button
-					type="button"
-					onClick={onSelectLlm}
-					className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
-				>
-					<GitCommitHorizontal className="size-3.5" />
-					{t("tree.toolCall.openLlmCall")}
-				</button>
-			</div>
-
 			<div className="flex flex-wrap items-center gap-1.5">
 				<span className="inline-flex items-center gap-1.5 font-mono text-sm font-medium text-foreground">
 					<Wrench className="size-3.5 text-amber-500" />
@@ -748,9 +658,15 @@ export function ToolCallDetail({
 				)}
 			</div>
 
+			{script && (
+				<DetailBlock title={t("inspector.scriptSource")}>
+					<ScriptView source={script.source} language={script.language} />
+				</DetailBlock>
+			)}
+
 			{/* What the model was told about this tool. */}
 			<DetailSection
-				defaultOpen
+				defaultOpen={!script}
 				title={
 					<span className="inline-flex items-center gap-1.5">
 						{t("tree.toolCall.definition")}
@@ -785,10 +701,17 @@ export function ToolCallDetail({
 				)}
 			</DetailSection>
 
-			<DetailBlock title={t("tree.toolCall.arguments")} copyText={call.argsJson}>
-				{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
-				<CodeView text={call.argsJson === "{}" ? t("tree.toolCall.noArgs") : call.argsJson} />
-			</DetailBlock>
+			{script ? (
+				<DetailSection title={t("tree.toolCall.arguments")} action={<CopyButton text={call.argsJson} />}>
+					{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
+					<CodeView text={call.argsJson} />
+				</DetailSection>
+			) : (
+				<DetailBlock title={t("tree.toolCall.arguments")} copyText={call.argsJson}>
+					{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
+					<CodeView text={call.argsJson === "{}" ? t("tree.toolCall.noArgs") : call.argsJson} />
+				</DetailBlock>
+			)}
 
 			{result ? (
 				<DetailBlock
@@ -828,7 +751,7 @@ export function ToolCallDetail({
 				</DetailBlock>
 			)}
 
-			<div className="space-y-1 rounded-lg border p-2.5 text-[11px]">
+			<div className="space-y-1 px-0.5 text-[11px]">
 				<MetaRow label={t("tree.meta.toolCallId")}>{call.id}</MetaRow>
 				<MetaRow label={t("tree.meta.llmEntryId")}>{llmStep.entryId}</MetaRow>
 				{result && <MetaRow label={t("tree.meta.resultEntryId")}>{result.entryId}</MetaRow>}

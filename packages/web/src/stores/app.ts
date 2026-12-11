@@ -989,6 +989,7 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 	async getContextBreakdown(sessionId) {
+		if (!getClient().hasCapability("sessions.contextBreakdown")) return undefined;
 		try {
 			if (sessionId === get().activeSessionId) {
 				const loaded = await activeLoadedSessionId();
@@ -997,11 +998,11 @@ export const useApp = create<AppState>((set, get) => ({
 			}
 			return await getClient().request("sessions.getContextBreakdown", { sessionId });
 		} catch {
-			// Older backends without sessions.getContextBreakdown fall back to basic usage.
 			return undefined;
 		}
 	},
 	async getLiveHttpExchange(sessionId, entryId) {
+		if (!getClient().hasCapability("sessions.liveHttp")) return null;
 		try {
 			if (sessionId === get().activeSessionId) {
 				const loaded = await activeLoadedSessionId();

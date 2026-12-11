@@ -969,6 +969,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.autoCheckin",
 						"sessions.continue",
 						"sessions.tree",
+						"sessions.contextBreakdown",
+						"sessions.liveHttp",
 						"resources.manage",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),

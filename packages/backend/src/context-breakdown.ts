@@ -118,6 +118,23 @@ function percentOf(tokens: number, contextWindow: number): number | null {
 	return Math.round((tokens / contextWindow) * 1000) / 10;
 }
 
+function contextEntriesOf(entries: readonly SessionEntry[], compactionIdx: number): readonly SessionEntry[] {
+	const compaction = entries[compactionIdx];
+	if (compaction?.type !== "compaction") return entries;
+	const result: SessionEntry[] = [compaction];
+	let foundFirstKept = false;
+	for (let i = 0; i < compactionIdx; i++) {
+		const entry = entries[i];
+		if (!entry) continue;
+		if (entry.id === compaction.firstKeptEntryId) foundFirstKept = true;
+		if (!foundFirstKept) continue;
+		if (entry.type === "message" && (entry.message as { role?: string }).role === "system") continue;
+		result.push(entry);
+	}
+	result.push(...entries.slice(compactionIdx + 1));
+	return result;
+}
+
 function isMcpTool(tool: BreakdownToolInput): boolean {
 	return Boolean(tool.namespace?.startsWith("mcp__") || tool.source === "mcp");
 }
@@ -190,7 +207,8 @@ export function buildContextBreakdown(input: ContextBreakdownInput): ContextBrea
 		}
 	}
 
-	// 5. Active branch messages (from the last compaction entry onward)
+	// 5. Model-visible branch entries. Mirrors pi's buildContextEntries: the latest compaction entry,
+	// then the kept entries from its firstKeptEntryId (which precede it on the path), then everything after it.
 	let lastCompactionIdx = -1;
 	let lastCompactionAt: number | undefined;
 	for (let i = input.branchEntries.length - 1; i >= 0; i--) {
@@ -202,7 +220,7 @@ export function buildContextBreakdown(input: ContextBreakdownInput): ContextBrea
 			break;
 		}
 	}
-	const activeEntries = lastCompactionIdx >= 0 ? input.branchEntries.slice(lastCompactionIdx) : input.branchEntries;
+	const activeEntries = contextEntriesOf(input.branchEntries, lastCompactionIdx);
 	let rawMessagesTokens = 0;
 	let messageCount = 0;
 	for (const entry of activeEntries) {
@@ -264,11 +282,16 @@ export function buildContextBreakdown(input: ContextBreakdownInput): ContextBrea
 	const thresholdTokens = Math.max(0, contextWindow - reserveTokens);
 	const remainingTokens = totalTokens === null ? null : Math.max(0, thresholdTokens - totalTokens);
 
-	if (reserveTokens > 0) {
+	// Past the threshold the used tokens eat into the reserve; show only what is left so the bar never exceeds 100%.
+	const bufferTokens =
+		totalTokens !== null && contextWindow > 0
+			? Math.min(reserveTokens, Math.max(0, contextWindow - totalTokens))
+			: reserveTokens;
+	if (bufferTokens > 0) {
 		categories.push({
 			key: "autocompactBuffer",
-			tokens: reserveTokens,
-			percent: percentOf(reserveTokens, contextWindow),
+			tokens: bufferTokens,
+			percent: percentOf(bufferTokens, contextWindow),
 		});
 	}
 

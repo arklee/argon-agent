@@ -9,7 +9,6 @@ const storageKey = "argon.treeView";
 
 interface Stored {
 	syncWithChat: boolean;
-	summaryCollapsed: boolean;
 	viewMode: InspectorViewMode;
 	expandCalls: boolean;
 }
@@ -19,14 +18,12 @@ function read(): Stored {
 		const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Stored>;
 		return {
 			syncWithChat: raw.syncWithChat === true,
-			summaryCollapsed: raw.summaryCollapsed === true,
 			viewMode: raw.viewMode === "outline" ? "outline" : "trajectory",
 			expandCalls: raw.expandCalls === true,
 		};
 	} catch {
 		return {
 			syncWithChat: false,
-			summaryCollapsed: false,
 			viewMode: "trajectory",
 			expandCalls: false,
 		};
@@ -39,7 +36,6 @@ function write(state: Stored): void {
 			storageKey,
 			JSON.stringify({
 				syncWithChat: state.syncWithChat,
-				summaryCollapsed: state.summaryCollapsed,
 				viewMode: state.viewMode,
 				expandCalls: state.expandCalls,
 			}),
@@ -86,7 +82,6 @@ interface TreeViewState extends Stored {
 	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
 	clearSelection(): void;
 	toggleNodeExpanded(nodeId: string): void;
-	toggleSummaryCollapsed(): void;
 	setViewMode(mode: InspectorViewMode): void;
 	toggleExpandCalls(): void;
 	setSyncWithChat(sync: boolean): void;
@@ -164,10 +159,6 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 				else next[nodeId] = true;
 				return { expandedNodeIds: next };
 			});
-		},
-
-		toggleSummaryCollapsed() {
-			updateStored({ summaryCollapsed: !get().summaryCollapsed });
 		},
 
 		setViewMode(viewMode) {

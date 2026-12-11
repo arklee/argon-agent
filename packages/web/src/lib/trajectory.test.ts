@@ -125,6 +125,20 @@ describe("trajectory helpers", () => {
 		expect(latestLeafOf(byId, "t2a")).toBe("t3a-tail");
 	});
 
+	it("resolves activeLeafId as an entry id inside the leaf node", () => {
+		// Real snapshots: node ids are head entry ids, activeLeafId is the leaf (tail) entry id.
+		const t1 = makeNode("t1", null, { childIds: ["t2"], entryIds: ["t1", "t1-x"], tailEntryId: "t1-x" });
+		const t2 = makeNode("t2", "t1", { entryIds: ["t2", "t2-x", "t2-tail"], tailEntryId: "t2-tail" });
+		const rows = buildActiveTrajectory({
+			sessionId: "s-leaf",
+			activeLeafId: "t2-tail",
+			rootIds: ["t1"],
+			nodes: [t1, t2],
+			branchCount: 1,
+		});
+		expect(rows.map((r) => r.node.id)).toEqual(["t1", "t2"]);
+	});
+
 	it("flattens full tree into outline rows with indentation depth", () => {
 		const root = makeNode("r", null, { childIds: ["c1", "c2"], timestamp: 100 });
 		const c1 = makeNode("c1", "r", { childIds: ["g1"], timestamp: 200 });
@@ -140,12 +154,33 @@ describe("trajectory helpers", () => {
 		};
 
 		const outline = buildOutlineRows(snapshot);
+		// Depth grows only below the branch point at r; the single child g1 stays level with c1.
 		expect(outline.map((r) => [r.node.id, r.depth, r.turnNumber])).toEqual([
 			["r", 0, 1],
 			["c1", 1, 2],
-			["g1", 2, 3],
+			["g1", 1, 3],
 			["c2", 1, 2],
 		]);
+	});
+
+	it("keeps a linear conversation flat in the outline", () => {
+		const ids = Array.from({ length: 30 }, (_, i) => `t${i}`);
+		const nodes = ids.map((id, i) =>
+			makeNode(id, i === 0 ? null : (ids[i - 1] ?? null), {
+				childIds: i < ids.length - 1 ? [ids[i + 1] ?? ""] : [],
+				timestamp: 100 + i,
+			}),
+		);
+		const outline = buildOutlineRows({
+			sessionId: "linear",
+			activeLeafId: "t29",
+			rootIds: ["t0"],
+			nodes,
+			branchCount: 1,
+		});
+		expect(outline).toHaveLength(30);
+		expect(outline.every((r) => r.depth === 0)).toBe(true);
+		expect(outline[29]?.turnNumber).toBe(30);
 	});
 
 	it("computes cumulative session trajectory stats including compaction timestamp", () => {
@@ -220,6 +255,7 @@ describe("trajectory helpers", () => {
 		const spans = buildTimelineSpans(rows);
 		expect(spans).toHaveLength(2);
 		expect(spans[0]?.kind).toBe("llm");
+		expect(spans[0]?.requestIndex).toBe(1);
 		expect(spans[1]?.kind).toBe("tool");
 		expect(spans[1]?.label).toBe("bash");
 	});

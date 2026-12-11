@@ -881,6 +881,15 @@ export class ManagedSession {
 								pi.on("context_with_system", (event) => {
 									if (self) self.lastRequestContext = event.messages;
 								});
+							},
+						},
+						...builtinFactories,
+						...(!subagentConfig || fork || subagentConfig.enableMcp ? [mcp.extension] : []),
+						// Registered last so it records the payload after every other extension has rewritten it.
+						{
+							name: "argon-live-http",
+							hidden: true,
+							factory(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) {
 								pi.on("before_provider_request", (event) => {
 									self?.liveHttp.recordRequest(event.payload);
 									return undefined;
@@ -890,8 +899,6 @@ export class ManagedSession {
 								});
 							},
 						},
-						...builtinFactories,
-						...(!subagentConfig || fork || subagentConfig.enableMcp ? [mcp.extension] : []),
 					],
 				},
 			});

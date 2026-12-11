@@ -57,7 +57,11 @@ export function TimelineOverview({ sessionId, rows }: { sessionId: string; rows:
 							type="button"
 							onClick={() => handleSelect(span)}
 							style={{ width: `${widthPct}%` }}
-							title={`${span.label} · ${formatDuration(span.durationMs)}`}
+							title={`${
+								span.kind === "llm"
+									? t("inspector.requestN", { index: span.requestIndex ?? 1 })
+									: (span.label ?? t("inspector.tool"))
+							} · ${formatDuration(span.durationMs)}`}
 							className={cn(
 								"h-full min-w-[2px] rounded-[2px] transition-opacity hover:opacity-100",
 								span.isError ? "bg-destructive/85" : span.kind === "llm" ? "bg-primary/75" : "bg-amber-500/75",

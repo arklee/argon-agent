@@ -22,7 +22,8 @@ function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
 	}
 	const out: Record<string, unknown> = {};
 	for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-		if (SENSITIVE_KEYS.test(key) && val !== undefined) {
+		// Only scalar values are secrets; objects under such keys are structure (e.g. a tool schema's `password` property).
+		if (SENSITIVE_KEYS.test(key) && val !== undefined && val !== null && typeof val !== "object") {
 			out[key] = "[REDACTED]";
 		} else {
 			out[key] = sanitizeValue(val, seen);

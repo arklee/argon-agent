@@ -1,30 +1,97 @@
 import type { SessionState, SessionTreeSnapshot } from "@argon/shared";
-import { ArrowLeft, CopyPlus, GitBranch, Link2, Pencil, Play, Tag, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, CopyPlus, GitBranch, Link2, MoreHorizontal, Pencil, Play, Tag, X } from "lucide-react";
+import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { nodeTitle, toolCallTitle } from "@/components/inspector/labels";
 import { SessionContextCard } from "@/components/inspector/SessionContextCard";
 import {
 	LlmCallDetail,
-	StepKindIcon,
 	stepKindLabel,
 	ToolCallDetail,
 	TurnTimeline,
 	UsageSummaryGrid,
 } from "@/components/SessionTreeDetails";
 import { Button } from "@/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { relativeTime } from "@/lib/format";
-import { computeSessionTrajectoryStats, latestLeafOf } from "@/lib/trajectory";
+import { buildActiveTrajectory, buildOutlineRows, computeSessionTrajectoryStats, latestLeafOf } from "@/lib/trajectory";
 import { computePathStats, nodeContextTokens } from "@/lib/tree-stats";
 import { buildTurnTimeline, findToolCall } from "@/lib/tree-steps";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import { useTreeView } from "@/stores/tree-view";
 
+interface Crumb {
+	key: string;
+	label: string;
+	onClick?: () => void;
+	mono?: boolean;
+	/** Takes the leftover width and truncates first (the long turn title); other crumbs keep their size. */
+	flexible?: boolean;
+}
+
+function Breadcrumb({ crumbs }: { crumbs: Crumb[] }) {
+	return (
+		<nav className="flex min-w-0 flex-1 items-center gap-0.5 text-xs">
+			{crumbs.map((crumb, i) => {
+				const last = i === crumbs.length - 1;
+				return (
+					<Fragment key={crumb.key}>
+						{i > 0 && <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />}
+						{last || !crumb.onClick ? (
+							<span
+								className={cn(
+									"truncate px-1 py-0.5",
+									crumb.flexible ? "min-w-0" : "max-w-[40%] shrink-0",
+									last ? "font-medium text-foreground" : "text-muted-foreground",
+									crumb.mono && "font-mono text-[11.5px]",
+								)}
+								title={crumb.label}
+							>
+								{crumb.label}
+							</span>
+						) : (
+							<button
+								type="button"
+								onClick={crumb.onClick}
+								title={crumb.label}
+								className={cn(
+									"truncate rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+									crumb.flexible ? "min-w-0" : "shrink-0",
+									crumb.mono && "font-mono text-[11.5px]",
+								)}
+							>
+								{crumb.label}
+							</button>
+						)}
+					</Fragment>
+				);
+			})}
+		</nav>
+	);
+}
+
 /**
- * Node / step inspector.
- * - `mode="drawer"`: slides inside the narrow side panel with a Back button.
- * - `mode="sidebar"`: persistent right-hand inspector while the trajectory view is expanded in the main area.
+ * Detail of the selected turn, request or tool call.
+ * - `mode="drawer"`: replaces the list inside the side panel; the breadcrumb leads back up.
+ * - `mode="sidebar"`: the side panel next to the expanded trajectory in the main area.
+ * Esc goes up one level.
  */
 export function StepDetailDrawer({
 	session,
@@ -43,7 +110,6 @@ export function StepDetailDrawer({
 	const clearSelection = useTreeView((s) => s.clearSelection);
 	const loadTree = useTreeView((s) => s.loadTree);
 	const requestScrollChat = useTreeView((s) => s.requestScrollChat);
-
 	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 	const navigateSessionTree = useApp((s) => s.navigateSessionTree);
 	const setTreeEntryLabel = useApp((s) => s.setTreeEntryLabel);
@@ -52,135 +118,150 @@ export function StepDetailDrawer({
 	const [editingLabel, setEditingLabel] = useState(false);
 	const [labelDraft, setLabelDraft] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [confirmContinue, setConfirmContinue] = useState(false);
+	const containerRef = useRef<HTMLElement>(null);
 
-	const selectedNode = useMemo(() => {
-		if (!snapshot || !selectedNodeId) return undefined;
-		return snapshot.nodes.find((n) => n.id === selectedNodeId);
-	}, [snapshot, selectedNodeId]);
-
-	const selectedStep = useMemo(() => {
-		if (!selectedNode || !selectedStepId) return undefined;
-		return selectedNode.steps.find((s) => s.entryId === selectedStepId);
-	}, [selectedNode, selectedStepId]);
-
+	const selectedNode = useMemo(
+		() => (snapshot && selectedNodeId ? snapshot.nodes.find((n) => n.id === selectedNodeId) : undefined),
+		[snapshot, selectedNodeId],
+	);
+	const selectedStep = useMemo(
+		() => (selectedNode && selectedStepId ? selectedNode.steps.find((s) => s.entryId === selectedStepId) : undefined),
+		[selectedNode, selectedStepId],
+	);
 	const turnTimeline = useMemo(() => (selectedNode ? buildTurnTimeline(selectedNode.steps) : []), [selectedNode]);
+	const selectedToolCall = useMemo(
+		() =>
+			selectedNode && selectedToolCallId
+				? findToolCall(selectedNode.steps, { toolCallId: selectedToolCallId })
+				: undefined,
+		[selectedNode, selectedToolCallId],
+	);
+	const turnNumbers = useMemo(
+		() => new Map(buildOutlineRows(snapshot).map((row) => [row.node.id, row.turnNumber])),
+		[snapshot],
+	);
+	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
+	const sessionStats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
+	const pathStats = useMemo(
+		() => (snapshot && selectedNode ? computePathStats(snapshot, selectedNode.id) : undefined),
+		[snapshot, selectedNode],
+	);
 
+	// The request a step or tool call belongs to, numbered within the turn.
+	const requestStepId =
+		selectedToolCall?.llmStep.entryId ?? (selectedStep?.kind === "llm_call" ? selectedStep.entryId : undefined);
+	const requestIndex = useMemo(() => {
+		if (!requestStepId) return undefined;
+		const llmItems = turnTimeline.filter((item) => item.type === "llm");
+		const index = llmItems.findIndex((item) => item.step.entryId === requestStepId);
+		return index >= 0 ? index + 1 : undefined;
+	}, [turnTimeline, requestStepId]);
 	const selectedLlmCalls = useMemo(() => {
 		if (selectedStep?.kind !== "llm_call") return [];
 		const item = turnTimeline.find((entry) => entry.type === "llm" && entry.step.entryId === selectedStep.entryId);
 		return item?.type === "llm" ? item.calls : [];
 	}, [selectedStep, turnTimeline]);
 
-	const selectedToolCall = useMemo(() => {
-		if (!selectedNode || !selectedToolCallId) return undefined;
-		return findToolCall(selectedNode.steps, { toolCallId: selectedToolCallId });
-	}, [selectedNode, selectedToolCallId]);
-
-	const sessionStats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
-
-	const pathStats = useMemo(() => {
-		if (!snapshot || !selectedNode) return undefined;
-		return computePathStats(snapshot, selectedNode.id);
-	}, [snapshot, selectedNode]);
-
-	const prevScopeRef = useRef<string>("");
+	const selectionKey = `${selectedNodeId ?? ""}\0${selectedStepId ?? ""}\0${selectedToolCallId ?? ""}`;
 	const labelScope = `${selectedNode?.id ?? ""}\0${selectedStep?.entryId ?? ""}`;
 	const initialLabel = selectedStep?.label ?? selectedNode?.label ?? "";
+	const prevLabelScope = useRef("");
 	useEffect(() => {
-		if (prevScopeRef.current !== labelScope) {
-			prevScopeRef.current = labelScope;
+		if (prevLabelScope.current !== labelScope) {
+			prevLabelScope.current = labelScope;
 			setEditingLabel(false);
 		}
 		setLabelDraft(initialLabel);
 	}, [labelScope, initialLabel]);
 
+	// Keep keyboard focus in the detail so Esc works right after picking a row from the list.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: refocus whenever the selection changes.
+	useEffect(() => {
+		const el = containerRef.current;
+		if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+	}, [selectionKey]);
+
 	if (!selectedNode) {
-		if (mode === "sidebar") {
-			return (
-				<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-					<SessionContextCard session={session} stats={sessionStats} alwaysExpanded />
-					<div className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-xs text-muted-foreground">
-						<p className="font-medium text-foreground/80">{t("inspector.selectStepPrompt")}</p>
-						<p>{t("inspector.selectStepHint")}</p>
-					</div>
+		if (mode !== "sidebar") return null;
+		return (
+			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+				<SessionContextCard session={session} stats={sessionStats} defaultBreakdownOpen />
+				<div className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-xs text-muted-foreground">
+					<p className="font-medium text-foreground/80">{t("inspector.selectStepPrompt")}</p>
+					<p>{t("inspector.selectStepHint")}</p>
 				</div>
-			);
-		}
-		return null;
+			</div>
+		);
 	}
 
+	const node = selectedNode;
+	const atTurnLevel = !selectedStep && !selectedToolCall;
+	const turnNumber = turnNumbers.get(node.id);
 	const isRunning = session.status === "running" || session.compacting;
 	const mutationsDisabled = session.readOnly || isRunning || busy;
+	const activeIndex = activeRows.findIndex((row) => row.node.id === node.id);
+	const laterTurns =
+		activeIndex >= 0 ? activeRows.slice(activeIndex + 1).filter((row) => row.node.kind === "turn").length : 0;
+
+	const goUp = () => {
+		if (selectedToolCall) selectNode(node.id, selectedToolCall.llmStep.entryId);
+		else if (selectedStep) selectNode(node.id);
+		else clearSelection();
+	};
+
+	const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+		if (e.key !== "Escape" || e.nativeEvent.isComposing || confirmContinue) return;
+		e.stopPropagation();
+		goUp();
+	};
+
+	const leaveExpandedView = () => {
+		if (useSidePanel.getState().treeExpandedSessionId === session.sessionId) setTreeExpanded(undefined);
+	};
+
+	const navigate = async (targetId: string) => {
+		if (mutationsDisabled) return;
+		setBusy(true);
+		try {
+			const res = await navigateSessionTree(session.sessionId, { targetId });
+			if (res && !res.cancelled) {
+				await loadTree(session.sessionId);
+				leaveExpandedView();
+			}
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const byId = new Map(snapshot?.nodes.map((n) => [n.id, n]) ?? []);
-	const hasChildren = selectedNode.childIds.length > 0;
-	const jumpTargetId =
-		!selectedNode.isOnActivePath && hasChildren ? latestLeafOf(byId, selectedNode.id) : selectedNode.tailEntryId;
-
-	const finishNavigation = () => {
-		if (useSidePanel.getState().treeExpandedSessionId === session.sessionId) {
-			setTreeExpanded(undefined);
-		}
+	const switchToBranch = () => void navigate(latestLeafOf(byId, node.id));
+	const continueFromHere = () => {
+		if (node.isOnActivePath && laterTurns > 0) setConfirmContinue(true);
+		else void navigate(node.tailEntryId);
 	};
-
-	const handleJump = async () => {
-		if (mutationsDisabled) return;
-		setBusy(true);
-		try {
-			const res = await navigateSessionTree(session.sessionId, { targetId: jumpTargetId });
-			if (res && !res.cancelled) {
-				await loadTree(session.sessionId);
-				finishNavigation();
-			}
-		} finally {
-			setBusy(false);
-		}
+	const editAndResend = () => {
+		if (node.userEntryId) void navigate(node.userEntryId);
 	};
-
-	const handleBranchFromHere = async () => {
-		if (mutationsDisabled) return;
-		setBusy(true);
-		try {
-			const res = await navigateSessionTree(session.sessionId, { targetId: selectedNode.tailEntryId });
-			if (res && !res.cancelled) {
-				await loadTree(session.sessionId);
-				finishNavigation();
-			}
-		} finally {
-			setBusy(false);
-		}
-	};
-
-	const handleEditAndBranch = async () => {
-		if (mutationsDisabled || !selectedNode.userEntryId) return;
-		setBusy(true);
-		try {
-			const res = await navigateSessionTree(session.sessionId, { targetId: selectedNode.userEntryId });
-			if (res && !res.cancelled) {
-				await loadTree(session.sessionId);
-				finishNavigation();
-			}
-		} finally {
-			setBusy(false);
-		}
-	};
-
-	const handleClone = async () => {
+	const clone = async () => {
 		if (busy) return;
 		setBusy(true);
 		try {
-			await cloneBranch(session.sessionId, selectedNode.tailEntryId);
-			finishNavigation();
+			await cloneBranch(session.sessionId, node.tailEntryId);
+			leaveExpandedView();
 		} finally {
 			setBusy(false);
 		}
 	};
-
-	const handleSaveLabel = async () => {
+	const saveLabel = async () => {
 		if (mutationsDisabled) return;
-		const targetEntryId = selectedStep?.entryId ?? selectedNode.headEntryId;
 		setBusy(true);
 		try {
-			const ok = await setTreeEntryLabel(session.sessionId, targetEntryId, labelDraft.trim() || undefined);
+			const ok = await setTreeEntryLabel(
+				session.sessionId,
+				selectedStep?.entryId ?? node.headEntryId,
+				labelDraft.trim() || undefined,
+			);
 			if (ok) {
 				setEditingLabel(false);
 				await loadTree(session.sessionId);
@@ -190,61 +271,42 @@ export function StepDetailDrawer({
 		}
 	};
 
-	const contextTokens = nodeContextTokens(selectedNode);
+	const crumbs: Crumb[] = [];
+	if (mode === "drawer") crumbs.push({ key: "root", label: t("sidePanel.inspector"), onClick: clearSelection });
+	crumbs.push({
+		key: "turn",
+		label: turnNumber !== undefined ? `${turnNumber}  ${nodeTitle(node, t)}` : nodeTitle(node, t),
+		onClick: () => selectNode(node.id),
+		flexible: true,
+	});
+	if (requestStepId && requestIndex !== undefined) {
+		crumbs.push({
+			key: "request",
+			label: t("inspector.requestN", { index: requestIndex }),
+			onClick: () => selectNode(node.id, requestStepId),
+		});
+	} else if (selectedStep) {
+		crumbs.push({ key: "step", label: stepKindLabel(selectedStep.kind, t) });
+	}
+	if (selectedToolCall) crumbs.push({ key: "tool", label: toolCallTitle(selectedToolCall).title, mono: true });
+
+	const contextTokens = nodeContextTokens(node);
 	const contextDelta =
 		contextTokens !== undefined && pathStats?.previousContextTokens !== undefined
 			? contextTokens - pathStats.previousContextTokens
 			: undefined;
-
-	const nodeTitle =
-		selectedNode.kind === "compaction"
-			? t("tree.milestone.compaction")
-			: selectedNode.kind === "branch_summary"
-				? t("tree.milestone.branchSummary")
-				: (selectedNode.userPreview ?? selectedNode.assistantPreview ?? t("tree.emptyTurn"));
-
-	const headerTitle = selectedToolCall
-		? selectedToolCall.call.name
-		: selectedStep
-			? stepKindLabel(selectedStep.kind, t)
-			: nodeTitle;
+	const canNavigate = !session.readOnly;
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<div className="flex items-center gap-1.5 border-b px-3 py-2">
-				{mode === "drawer" ? (
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={clearSelection}
-						aria-label={t("inspector.backToList")}
-						title={t("inspector.backToList")}
-					>
-						<ArrowLeft />
-					</Button>
-				) : selectedStep || selectedToolCall ? (
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={() => selectNode(selectedNode.id)}
-						aria-label={t("tree.inspector.backToTurn")}
-						title={t("tree.inspector.backToTurn")}
-					>
-						<ArrowLeft />
-					</Button>
-				) : null}
-				<div className="min-w-0 flex-1">
-					<div className="flex items-center gap-1.5 truncate text-xs font-medium">
-						{selectedStep && <StepKindIcon kind={selectedStep.kind} />}
-						<span className="truncate">{headerTitle}</span>
-					</div>
-					{selectedNode.timestamp > 0 && (
-						<div className="text-[10px] text-muted-foreground tabular-nums">
-							{relativeTime(selectedNode.timestamp)}
-							{selectedNode.model ? ` · ${selectedNode.model}` : ""}
-						</div>
-					)}
-				</div>
+		<section
+			ref={containerRef}
+			aria-label={t("sidePanel.inspector")}
+			tabIndex={-1}
+			onKeyDown={onKeyDown}
+			className="flex min-h-0 flex-1 flex-col bg-background outline-none"
+		>
+			<div className="flex items-center gap-1 border-b px-2 py-1.5">
+				<Breadcrumb crumbs={crumbs} />
 				{mode === "sidebar" && (
 					<Button
 						variant="ghost"
@@ -258,159 +320,164 @@ export function StepDetailDrawer({
 				)}
 			</div>
 
-			<div className="flex flex-wrap items-center gap-1 border-b bg-muted/15 px-3 py-1.5">
-				{selectedNode.isOnActivePath && (
-					<Button
-						variant="outline"
-						size="xs"
-						className="h-6 gap-1 px-2 text-[11px]"
-						onClick={() => {
-							requestScrollChat(session.sessionId, selectedNode.entryIds);
-							finishNavigation();
-						}}
-					>
-						<Link2 className="size-3" />
-						<span>{t("inspector.locateInChat")}</span>
-					</Button>
-				)}
-				{!session.readOnly && (
-					<>
-						{(!selectedNode.isActiveLeaf || !selectedNode.isOnActivePath) && (
+			{atTurnLevel && (
+				<div className="flex items-center gap-1.5 px-3 pt-2.5">
+					<span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground tabular-nums">
+						{[node.timestamp > 0 ? relativeTime(node.timestamp) : undefined, node.model].filter(Boolean).join(" · ")}
+					</span>
+					{node.isOnActivePath ? (
+						<Button
+							variant="outline"
+							size="xs"
+							className="h-6 gap-1 px-2 text-[11px]"
+							onClick={() => {
+								requestScrollChat(session.sessionId, node.entryIds);
+								leaveExpandedView();
+							}}
+						>
+							<Link2 className="size-3" />
+							{t("inspector.locateInChat")}
+						</Button>
+					) : (
+						canNavigate && (
 							<Button
 								variant="outline"
 								size="xs"
 								className="h-6 gap-1 px-2 text-[11px]"
 								disabled={mutationsDisabled}
-								onClick={() => void handleJump()}
+								onClick={switchToBranch}
 							>
 								<Play className="size-3" />
-								<span>{t("tree.actions.jumpHere")}</span>
+								{t("inspector.actions.switchToBranch")}
 							</Button>
-						)}
-						<Button
-							variant="outline"
-							size="xs"
-							className="h-6 gap-1 px-2 text-[11px]"
-							disabled={mutationsDisabled}
-							onClick={() => void handleBranchFromHere()}
-						>
-							<GitBranch className="size-3" />
-							<span>{t("tree.actions.branchHere")}</span>
-						</Button>
-						{selectedNode.userEntryId && (
+						)
+					)}
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
 							<Button
-								variant="outline"
-								size="xs"
-								className="h-6 gap-1 px-2 text-[11px]"
-								disabled={mutationsDisabled}
-								onClick={() => void handleEditAndBranch()}
+								variant="ghost"
+								size="icon-xs"
+								aria-label={t("inspector.moreOptions")}
+								title={t("inspector.moreOptions")}
 							>
-								<Pencil className="size-3" />
-								<span>{t("tree.actions.editAndBranch")}</span>
+								<MoreHorizontal />
 							</Button>
-						)}
-						<Button
-							variant="outline"
-							size="xs"
-							className="h-6 gap-1 px-2 text-[11px]"
-							disabled={mutationsDisabled}
-							onClick={() => setEditingLabel((v) => !v)}
-						>
-							<Tag className="size-3" />
-							<span>{t("tree.actions.label")}</span>
-						</Button>
-					</>
-				)}
-				<Button
-					variant="outline"
-					size="xs"
-					className="h-6 gap-1 px-2 text-[11px]"
-					disabled={busy}
-					onClick={() => void handleClone()}
-				>
-					<CopyPlus className="size-3" />
-					<span>{t("tree.actions.clone")}</span>
-				</Button>
-			</div>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="w-52">
+							{canNavigate && !node.isActiveLeaf && (
+								<DropdownMenuItem disabled={mutationsDisabled} onSelect={continueFromHere}>
+									<GitBranch />
+									{t("inspector.actions.continueFromHere")}
+								</DropdownMenuItem>
+							)}
+							{canNavigate && node.userEntryId && (
+								<DropdownMenuItem disabled={mutationsDisabled} onSelect={editAndResend}>
+									<Pencil />
+									{t("inspector.actions.editAndResend")}
+								</DropdownMenuItem>
+							)}
+							{canNavigate && (
+								<DropdownMenuItem disabled={mutationsDisabled} onSelect={() => setEditingLabel(true)}>
+									<Tag />
+									{node.label ? t("inspector.actions.editLabel") : t("inspector.actions.addLabel")}
+								</DropdownMenuItem>
+							)}
+							{canNavigate && <DropdownMenuSeparator />}
+							<DropdownMenuItem disabled={busy} onSelect={() => void clone()}>
+								<CopyPlus />
+								{t("inspector.actions.cloneToNew")}
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
+			)}
 
 			{editingLabel && (
-				<div className="flex items-center gap-1.5 border-b bg-muted/20 px-3 py-2">
+				<div className="flex items-center gap-1.5 px-3 pt-2">
 					<Input
 						value={labelDraft}
 						onChange={(e) => setLabelDraft(e.target.value)}
 						onKeyDown={(e) => {
 							if (e.nativeEvent.isComposing) return;
-							if (e.key === "Enter") void handleSaveLabel();
-							if (e.key === "Escape") setEditingLabel(false);
+							if (e.key === "Enter") void saveLabel();
+							if (e.key === "Escape") {
+								e.stopPropagation();
+								setEditingLabel(false);
+							}
 						}}
 						placeholder={t("tree.labelPlaceholder")}
 						className="h-7 text-xs"
 						autoFocus
 					/>
-					<Button size="xs" disabled={mutationsDisabled} onClick={() => void handleSaveLabel()}>
+					<Button size="xs" disabled={mutationsDisabled} onClick={() => void saveLabel()}>
 						{t("common.save")}
-					</Button>
-					<Button variant="ghost" size="xs" onClick={() => setEditingLabel(false)}>
-						{t("common.cancel")}
 					</Button>
 				</div>
 			)}
 
-			<div className="min-h-0 flex-1 overflow-y-auto p-3">
+			<div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2.5 pb-4">
 				{selectedToolCall ? (
-					<ToolCallDetail
-						paired={selectedToolCall}
-						onBack={() => selectNode(selectedNode.id)}
-						onSelectLlm={() => selectNode(selectedNode.id, selectedToolCall.llmStep.entryId)}
-					/>
+					<ToolCallDetail paired={selectedToolCall} />
 				) : selectedStep?.kind === "llm_call" ? (
 					<LlmCallDetail
 						key={selectedStep.entryId}
 						sessionId={session.sessionId}
 						step={selectedStep}
 						calls={selectedLlmCalls}
-						onBack={() => selectNode(selectedNode.id)}
-						onSelectToolCall={(paired) => selectNode(selectedNode.id, selectedStep.entryId, paired.call.id)}
+						onSelectToolCall={(paired) => selectNode(node.id, selectedStep.entryId, paired.call.id)}
 					/>
 				) : selectedStep ? (
-					<div className="space-y-3 text-xs">
-						<div className="flex items-center justify-between gap-2">
-							<Button
-								variant="ghost"
-								size="xs"
-								className="h-6 gap-1 px-1.5 text-muted-foreground"
-								onClick={() => selectNode(selectedNode.id)}
-							>
-								<ArrowLeft className="size-3" />
-								<span>{t("tree.inspector.backToTurn")}</span>
-							</Button>
-							{selectedStep.timestamp > 0 && (
-								<span className="text-[11px] text-muted-foreground tabular-nums">
-									{relativeTime(selectedStep.timestamp)}
-								</span>
-							)}
-						</div>
-						<div className="rounded-lg border bg-muted/20 p-2.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
+					<div className="space-y-2 text-xs">
+						{selectedStep.timestamp > 0 && (
+							<p className="text-[11px] text-muted-foreground tabular-nums">{relativeTime(selectedStep.timestamp)}</p>
+						)}
+						<div className="rounded-lg bg-muted/40 p-2.5 whitespace-pre-wrap break-words text-xs leading-relaxed">
 							{selectedStep.fullText ?? selectedStep.preview}
 						</div>
 					</div>
 				) : (
 					<div className="space-y-3">
 						<UsageSummaryGrid
-							usage={selectedNode.totalUsage}
+							usage={node.totalUsage}
 							contextTokens={contextTokens}
 							contextDelta={contextDelta}
-							llmCallCount={selectedNode.llmCallCount}
-							toolCallCount={selectedNode.toolCallCount}
+							llmCallCount={node.llmCallCount}
+							toolCallCount={node.toolCallCount}
 						/>
 						<TurnTimeline
 							items={turnTimeline}
-							onSelectStep={(stepId) => selectNode(selectedNode.id, stepId)}
-							onSelectToolCall={(paired) => selectNode(selectedNode.id, paired.llmStep.entryId, paired.call.id)}
+							onSelectStep={(stepId) => selectNode(node.id, stepId)}
+							onSelectToolCall={(paired) => selectNode(node.id, paired.llmStep.entryId, paired.call.id)}
 						/>
 					</div>
 				)}
 			</div>
-		</div>
+
+			<Dialog open={confirmContinue} onOpenChange={setConfirmContinue}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>
+							{turnNumber !== undefined
+								? t("inspector.confirmContinue.title", { index: turnNumber })
+								: t("inspector.actions.continueFromHere")}
+						</DialogTitle>
+						<DialogDescription>{t("inspector.confirmContinue.description", { count: laterTurns })}</DialogDescription>
+					</DialogHeader>
+					<DialogFooter>
+						<Button variant="outline" onClick={() => setConfirmContinue(false)}>
+							{t("common.cancel")}
+						</Button>
+						<Button
+							onClick={() => {
+								setConfirmContinue(false);
+								void navigate(node.tailEntryId);
+							}}
+						>
+							{t("inspector.actions.continueFromHere")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+		</section>
 	);
 }

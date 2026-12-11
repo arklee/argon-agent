@@ -75,4 +75,73 @@ describe("context-breakdown", () => {
 		expect(buffer?.tokens).toBe(32_000);
 		expect(free?.tokens).toBe(268_000);
 	});
+
+	it("counts the kept entries that precede the latest compaction", () => {
+		const longText = "kept recent message ".repeat(200);
+		const base = {
+			sessionId: "s2",
+			systemPrompt: "",
+			agentsFiles: [],
+			skills: [],
+			allTools: [],
+			activeToolNames: [],
+			compactionSettings: { enabled: false, reserveTokens: 0, keepRecentTokens: 20_000 },
+			mode: { id: "classic", label: "Classic" },
+		};
+		const entries = (firstKeptEntryId: string) =>
+			[
+				{
+					type: "message",
+					id: "old",
+					parentId: null,
+					timestamp: "2026-12-12T00:00:00.000Z",
+					message: { role: "user", content: [{ type: "text", text: "summarized away ".repeat(200) }] },
+				},
+				{
+					type: "message",
+					id: "kept",
+					parentId: "old",
+					timestamp: "2026-12-12T00:01:00.000Z",
+					message: { role: "user", content: [{ type: "text", text: longText }] },
+				},
+				{
+					type: "compaction",
+					id: "cmp",
+					parentId: "kept",
+					timestamp: "2026-12-12T00:02:00.000Z",
+					summary: "Summary.",
+					firstKeptEntryId,
+					tokensBefore: 10_000,
+				},
+			] as unknown as SessionEntry[];
+
+		const messagesOf = (firstKept: string) =>
+			buildContextBreakdown({ ...base, branchEntries: entries(firstKept) }).categories.find(
+				(c) => c.key === "messages",
+			);
+		const withKept = messagesOf("kept");
+		const withoutKept = messagesOf("cmp");
+		expect(withKept?.count).toBe(2);
+		expect(withoutKept?.count).toBe(1);
+		expect(withKept?.tokens ?? 0).toBeGreaterThan((withoutKept?.tokens ?? 0) + estimateTextTokens(longText) - 1);
+	});
+
+	it("never lets used tokens plus the autocompact buffer exceed the window", () => {
+		const snapshot = buildContextBreakdown({
+			sessionId: "s3",
+			contextUsage: { tokens: 390_000, contextWindow: 400_000, percent: 97.5 },
+			systemPrompt: "prompt",
+			agentsFiles: [],
+			skills: [],
+			allTools: [],
+			activeToolNames: [],
+			branchEntries: [],
+			compactionSettings: { enabled: true, reserveTokens: 32_000, keepRecentTokens: 20_000 },
+			mode: { id: "classic", label: "Classic" },
+		});
+		const sum = snapshot.categories.reduce((acc, c) => acc + c.tokens, 0);
+		expect(sum).toBe(400_000);
+		expect(snapshot.categories.find((c) => c.key === "autocompactBuffer")?.tokens).toBe(10_000);
+		expect(snapshot.autocompact.reserveTokens).toBe(32_000);
+	});
 });

@@ -76,6 +76,10 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
  *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
  *   specific leaf (`sessions.clone { leafId }`).
+ * - "sessions.contextBreakdown": heuristic context composition and autocompact headroom
+ *   (`sessions.getContextBreakdown`).
+ * - "sessions.liveHttp": provider request payloads captured in the backend's memory
+ *   (`sessions.getLiveHttpExchange`, `SessionTreeStep.hasLiveHttp`).
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
@@ -128,6 +132,8 @@ export type Capability =
 	| "providers.accountPool"
 	| "sessions.continue"
 	| "sessions.tree"
+	| "sessions.contextBreakdown"
+	| "sessions.liveHttp"
 	| "resources.manage"
 	| "editor.text"
 	| "audio.transcribe"
@@ -704,7 +710,7 @@ export interface SessionTreeStep {
 	imageCount?: number;
 	/** `tool_result`: calls the tool made to other tools. */
 	nestedCalls?: SessionTreeNestedCall[];
-	/** `llm_call`: true when an in-memory live HTTP payload is available in the current backend process. */
+	/** `llm_call`: an in-memory HTTP payload is available in this backend process (`sessions.liveHttp`). */
 	hasLiveHttp?: boolean;
 }
 
@@ -2710,9 +2716,9 @@ export interface Methods {
 	"sessions.clone": { params: { sessionId: string; leafId?: string }; result: { sessionPath: string } };
 	/** Projected session tree for the visual mind-map view (`sessions.tree` capability). */
 	"sessions.getTree": { params: { sessionId: string }; result: SessionTreeSnapshot };
-	/** Heuristic context composition and autocompact headroom breakdown (`sessions.tree` capability). */
+	/** Heuristic context composition and autocompact headroom breakdown (`sessions.contextBreakdown` capability). */
 	"sessions.getContextBreakdown": { params: { sessionId: string }; result: ContextBreakdownSnapshot };
-	/** In-memory HTTP payload captured during this backend process (`sessions.tree` capability). */
+	/** In-memory HTTP payload captured during this backend process (`sessions.liveHttp` capability). */
 	"sessions.getLiveHttpExchange": {
 		params: { sessionId: string; entryId: string };
 		result: { exchange: LiveHttpExchange | null };

@@ -25,10 +25,9 @@ export interface ActiveTrajectoryRow {
 
 export interface OutlineRow {
 	node: SessionTreeNode;
+	/** Indentation level: grows only below a branch point, so a linear conversation stays flat. */
 	depth: number;
 	turnNumber?: number;
-	isLastChild: boolean;
-	ancestorGuides: boolean[];
 	contextTokens?: number;
 }
 
@@ -49,8 +48,10 @@ export interface TimelineSpan {
 	stepId?: string;
 	toolCallId?: string;
 	kind: "llm" | "tool";
-	label: string;
-	startMs: number;
+	/** Tool name for tool spans; LLM spans carry `requestIndex` and are labelled by the UI. */
+	label?: string;
+	/** 1-based index of the LLM request within its turn. */
+	requestIndex?: number;
 	durationMs: number;
 	isError?: boolean;
 }
@@ -148,9 +149,14 @@ export function buildActiveTrajectory(snapshot: SessionTreeSnapshot | undefined)
 	const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
 
 	const activeChain: SessionTreeNode[] = [];
-	if (snapshot.activeLeafId) {
+	// `activeLeafId` is a pi entry id, not a node id: find the node that holds it.
+	const leafEntryId = snapshot.activeLeafId;
+	const leafNode =
+		snapshot.nodes.find((n) => n.isActiveLeaf) ??
+		(leafEntryId ? snapshot.nodes.find((n) => n.id === leafEntryId || n.entryIds.includes(leafEntryId)) : undefined);
+	if (leafNode) {
 		const visited = new Set<string>();
-		let cursor = byId.get(snapshot.activeLeafId);
+		let cursor: SessionTreeNode | undefined = leafNode;
 		while (cursor && !visited.has(cursor.id)) {
 			visited.add(cursor.id);
 			activeChain.push(cursor);
@@ -219,42 +225,37 @@ export function buildOutlineRows(snapshot: SessionTreeSnapshot | undefined): Out
 	const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
 	const rows: OutlineRow[] = [];
 	const visited = new Set<string>();
+	const sortByTime = (ids: readonly string[]) =>
+		ids
+			.map((id) => byId.get(id))
+			.filter((n): n is SessionTreeNode => Boolean(n))
+			.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
 
-	const visit = (nodeId: string, depth: number, turnBase: number, isLastChild: boolean, ancestorGuides: boolean[]) => {
-		if (visited.has(nodeId)) return;
-		const node = byId.get(nodeId);
-		if (!node) return;
-		visited.add(nodeId);
+	// Iterative pre-order walk: long linear sessions are deep chains.
+	const stack: Array<{ node: SessionTreeNode; depth: number; turnBase: number }> = sortByTime(snapshot.rootIds)
+		.reverse()
+		.map((node) => ({ node, depth: 0, turnBase: 0 }));
+	while (stack.length > 0) {
+		const frame = stack.pop();
+		if (!frame || visited.has(frame.node.id)) continue;
+		const { node, depth, turnBase } = frame;
+		visited.add(node.id);
 
 		const nextTurn = node.kind === "turn" ? turnBase + 1 : turnBase;
 		rows.push({
 			node,
 			depth,
 			turnNumber: node.kind === "turn" ? nextTurn : undefined,
-			isLastChild,
-			ancestorGuides,
 			contextTokens: nodeContextTokens(node),
 		});
 
-		const children = node.childIds
-			.map((id) => byId.get(id))
-			.filter((n): n is SessionTreeNode => Boolean(n))
-			.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
-
-		const nextGuides = depth === 0 ? ancestorGuides : [...ancestorGuides, !isLastChild];
-		children.forEach((child, idx) => {
-			visit(child.id, depth + 1, nextTurn, idx === children.length - 1, nextGuides);
-		});
-	};
-
-	const roots = snapshot.rootIds
-		.map((id) => byId.get(id))
-		.filter((n): n is SessionTreeNode => Boolean(n))
-		.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
-
-	roots.forEach((root, idx) => {
-		visit(root.id, 0, 0, idx === roots.length - 1, []);
-	});
+		const children = sortByTime(node.childIds);
+		const childDepth = children.length > 1 ? depth + 1 : depth;
+		for (let i = children.length - 1; i >= 0; i--) {
+			const child = children[i];
+			if (child) stack.push({ node: child, depth: childDepth, turnBase: nextTurn });
+		}
+	}
 
 	return rows;
 }
@@ -340,11 +341,10 @@ export function filterTrajectoryNodes<T extends { node: SessionTreeNode }>(rows:
 
 /**
  * Extract ordered LLM and tool execution spans for the expanded timeline overview bar.
- * Falls back to sequential synthetic durations when step timestamps or durations are absent.
+ * Spans are laid out by duration only; a missing duration falls back to a small fixed width.
  */
 export function buildTimelineSpans(rows: readonly ActiveTrajectoryRow[]): TimelineSpan[] {
 	const spans: TimelineSpan[] = [];
-	let syntheticCursor = 0;
 
 	for (const { node } of rows) {
 		const timeline = buildTurnTimeline(node.steps);
@@ -352,24 +352,17 @@ export function buildTimelineSpans(rows: readonly ActiveTrajectoryRow[]): Timeli
 		for (const item of timeline) {
 			if (item.type === "llm") {
 				llmIndex += 1;
-				const dur = item.step.durationMs && item.step.durationMs > 0 ? item.step.durationMs : 400;
-				const start = item.step.timestamp > 0 ? item.step.timestamp : syntheticCursor;
 				spans.push({
 					id: `${node.id}:${item.step.entryId}`,
 					nodeId: node.id,
 					stepId: item.step.entryId,
 					kind: "llm",
-					label: `REQ #${llmIndex}`,
-					startMs: start,
-					durationMs: dur,
+					requestIndex: llmIndex,
+					durationMs: item.step.durationMs && item.step.durationMs > 0 ? item.step.durationMs : 400,
 					isError: item.step.isError || item.step.aborted,
 				});
-				syntheticCursor = Math.max(syntheticCursor + dur, start + dur);
 
 				for (const paired of item.calls) {
-					const toolDur = paired.result?.durationMs && paired.result.durationMs > 0 ? paired.result.durationMs : 250;
-					const toolStart =
-						paired.result?.timestamp && paired.result.timestamp > 0 ? paired.result.timestamp : syntheticCursor;
 					spans.push({
 						id: `${node.id}:${paired.call.id}`,
 						nodeId: node.id,
@@ -377,26 +370,20 @@ export function buildTimelineSpans(rows: readonly ActiveTrajectoryRow[]): Timeli
 						toolCallId: paired.call.id,
 						kind: "tool",
 						label: paired.call.name,
-						startMs: toolStart,
-						durationMs: toolDur,
+						durationMs: paired.result?.durationMs && paired.result.durationMs > 0 ? paired.result.durationMs : 250,
 						isError: paired.result?.isError,
 					});
-					syntheticCursor = Math.max(syntheticCursor + toolDur, toolStart + toolDur);
 				}
 			} else if (item.step.kind === "tool_result") {
-				const toolDur = item.step.durationMs && item.step.durationMs > 0 ? item.step.durationMs : 250;
-				const toolStart = item.step.timestamp > 0 ? item.step.timestamp : syntheticCursor;
 				spans.push({
 					id: `${node.id}:${item.step.entryId}`,
 					nodeId: node.id,
 					stepId: item.step.entryId,
 					kind: "tool",
-					label: item.step.toolNames?.[0] ?? "tool",
-					startMs: toolStart,
-					durationMs: toolDur,
+					label: item.step.toolNames?.[0],
+					durationMs: item.step.durationMs && item.step.durationMs > 0 ? item.step.durationMs : 250,
 					isError: item.step.isError,
 				});
-				syntheticCursor = Math.max(syntheticCursor + toolDur, toolStart + toolDur);
 			}
 		}
 	}

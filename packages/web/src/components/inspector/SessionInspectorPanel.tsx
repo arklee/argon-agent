@@ -71,7 +71,7 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<SessionContextCard session={session} stats={stats} />
+			<SessionContextCard session={session} stats={stats} variant={hasSelection ? "compact" : "full"} />
 			{hasSelection ? (
 				<StepDetailDrawer session={session} snapshot={snapshot} mode="drawer" />
 			) : (
@@ -94,8 +94,8 @@ export const SessionInspectorMainView = memo(
 		const itemCount = session.items.length;
 		const status = session.status;
 		const compacting = session.compacting;
+		// biome-ignore lint/correctness/useExhaustiveDependencies: reload when the transcript, status or compaction changes.
 		useEffect(() => {
-			if (itemCount < 0 && status === "idle" && compacting) return;
 			void loadTree(sessionId);
 		}, [sessionId, itemCount, status, compacting, loadTree]);
 
@@ -118,7 +118,7 @@ export const SessionInspectorMainView = memo(
 		return (
 			<div className="flex min-h-0 flex-1 flex-col bg-background">
 				<div className="flex items-center justify-between gap-3 border-b px-4 py-2">
-					<div className="flex items-center gap-3 text-xs">
+					<div className="flex min-w-0 items-center gap-3 truncate whitespace-nowrap text-xs">
 						<span className="font-semibold">{t("sidePanel.inspector")}</span>
 						<span className="font-mono text-[11px] text-muted-foreground tabular-nums">
 							{t("inspector.activityValue", {
