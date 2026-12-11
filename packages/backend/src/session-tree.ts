@@ -7,7 +7,6 @@ import type {
 	UsageInfo,
 } from "@argon/shared";
 import type { SessionTreeNode as PiSessionTreeNode, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { sanitizePayload } from "./trace-store.ts";
 import { contentToText, toUsage } from "./translate.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: structural read of pi AgentMessage union
@@ -17,6 +16,51 @@ interface VisibleRawNode {
 	entry: SessionEntry;
 	label?: string;
 	children: VisibleRawNode[];
+}
+
+const MAX_PAYLOAD_CHARS = 512_000;
+const SENSITIVE_KEYS =
+	/^(api_?key|authorization|access_?token|refresh_?token|id_?token|bearer_?token|token|secret|client_?secret|password|x[-_]api[-_]key|proxy[-_]authorization)$/i;
+
+function isLargeBinaryString(value: string): boolean {
+	if (value.startsWith("data:image/") && value.length > 256) return true;
+	if (value.length > 1024 && /^[A-Za-z0-9+/=_-]+$/.test(value)) return true;
+	return false;
+}
+
+function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
+	if (value === null || value === undefined) return value;
+	if (typeof value === "string") {
+		return isLargeBinaryString(value) ? `[binary/image omitted: ${value.length} chars]` : value;
+	}
+	if (typeof value !== "object") return value;
+	if (seen.has(value)) return "[Circular]";
+	seen.add(value);
+	if (Array.isArray(value)) {
+		return value.map((item) => sanitizeValue(item, seen));
+	}
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		if (SENSITIVE_KEYS.test(k) && v !== undefined) {
+			out[k] = "[REDACTED]";
+		} else {
+			out[k] = sanitizeValue(v, seen);
+		}
+	}
+	return out;
+}
+
+function sanitizePayload(payload: unknown): { json: string; truncated: boolean } {
+	if (payload === undefined) return { json: "", truncated: false };
+	const clean = sanitizeValue(payload, new WeakSet());
+	let json: string;
+	try {
+		json = JSON.stringify(clean, null, 2) ?? "";
+	} catch {
+		json = String(clean);
+	}
+	if (json.length <= MAX_PAYLOAD_CHARS) return { json, truncated: false };
+	return { json: json.slice(0, MAX_PAYLOAD_CHARS), truncated: true };
 }
 
 const MAX_PREVIEW_LEN = 160;
@@ -110,7 +154,7 @@ function canFoldIntoTurn(node: VisibleRawNode): boolean {
 	return role === "assistant" || role === "toolResult";
 }
 
-function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): SessionTreeStep {
+function entryToStep(entry: SessionEntry, label?: string): SessionTreeStep {
 	const timestamp = parseTimestamp(entry.timestamp);
 	switch (entry.type) {
 		case "message": {
@@ -183,7 +227,6 @@ function entryToStep(entry: SessionEntry, label?: string, hasTrace = false): Ses
 						...(isError ? { isError: true } : {}),
 						...(aborted ? { aborted: true } : {}),
 						...(usage ? { usage } : {}),
-						...(hasTrace ? { hasTrace: true } : {}),
 					};
 				}
 				case "toolResult": {
@@ -350,7 +393,6 @@ export function projectSessionTree(
 	roots: PiSessionTreeNode[],
 	activeLeafId: string | null,
 	sessionId: string,
-	tracedEntryIds?: ReadonlySet<string>,
 ): SessionTreeSnapshot {
 	const visibleRoots = roots.flatMap(flattenVisible).sort((a, b) => a.entry.timestamp.localeCompare(b.entry.timestamp));
 	const { activeVisibleIds, activeVisibleLeafId } = findActivePath(roots, activeLeafId);
@@ -379,7 +421,7 @@ export function projectSessionTree(
 			}
 		}
 
-		const steps = chain.map((item) => entryToStep(item.entry, item.label, Boolean(tracedEntryIds?.has(item.entry.id))));
+		const steps = chain.map((item) => entryToStep(item.entry, item.label));
 		const head = chain[0]!;
 		const tail = chain[chain.length - 1]!;
 		const id = head.entry.id;

@@ -13,7 +13,6 @@ import { dirname, join } from "node:path";
 import type {
 	AgentModeInfo,
 	AvailableToolInfo,
-	EntryTrace,
 	ExtensionToolView,
 	FileDiff,
 	Methods,
@@ -111,8 +110,6 @@ import { createAsyncSubagentExtension } from "./subagent/tools.ts";
 import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 import { type EscalationMode, evaluateToolCall, mergeEscalationMode } from "./tool-policy.ts";
 import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
-import { createTraceCaptureExtension } from "./trace-capture.ts";
-import { extractTraceFromCapture, type RawTraceCapture, SessionTraceStore } from "./trace-store.ts";
 import {
 	contentToText,
 	MESSAGE_TIMING_ENTRY,
@@ -120,7 +117,6 @@ import {
 	messageToItem,
 	projectHistory,
 	toolResultOutput,
-	toUsage,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createUIBridge } from "./ui-bridge.ts";
@@ -180,8 +176,6 @@ function extractImages(content: unknown): ImageData[] {
 export interface ManagedSessionDeps {
 	packageBunHost?: PackageBunHost;
 	agentDir: string;
-	/** Directory where per-session sidecar LLM request traces (`<sessionId>.jsonl`) are stored. */
-	tracesDir?: string;
 	modelRuntime: ModelRuntime;
 	/** Default permission mode and persisted "always allow" rules. */
 	settings: ArgonSettingsStore;
@@ -331,8 +325,6 @@ export class ManagedSession {
 		Promise<{ disposition: "started" | import("@argon/shared").SubagentSteerDisposition; subagentId: string }>
 	>();
 	private readonly extensionIds: Map<string, string>;
-	private readonly traceStore: SessionTraceStore;
-	private pendingTrace: RawTraceCapture | undefined;
 	private lastRequestContext?: unknown[];
 	private activeRunFirstUserTimestamp?: number;
 	private abortVmActive?: (reason?: string) => void;
@@ -356,7 +348,6 @@ export class ManagedSession {
 			extensionIds?: Map<string, string>;
 			modeRegistry?: ModeRegistry;
 			agentConfigStore?: AgentConfigStore;
-			tracesDir?: string;
 		} = {},
 	) {
 		const session = runtime.session;
@@ -364,9 +355,6 @@ export class ManagedSession {
 		this.extensionIds = options.extensionIds ?? new Map();
 		this.modeRegistry = options.modeRegistry ?? new ModeRegistry();
 		this.agentConfigStore = options.agentConfigStore;
-		this.traceStore = new SessionTraceStore(
-			options.tracesDir ? join(options.tracesDir, `${session.sessionId}.jsonl`) : undefined,
-		);
 		this.subagentConfig = options.subagent;
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
@@ -441,11 +429,6 @@ export class ManagedSession {
 		});
 		const writeDiffExtension = createWriteDiffExtension({
 			takeWriteDiff: (toolCallId) => self?.takeWriteDiff(toolCallId),
-		});
-		const traceCaptureExtension = createTraceCaptureExtension({
-			onContextWithSystem: (messages) => self?.captureContextWithSystem(messages),
-			onBeforeProviderRequest: (payload) => self?.captureBeforeProviderRequest(payload),
-			onAfterProviderResponse: (status, headers) => self?.captureAfterProviderResponse(status, headers),
 		});
 		const nestedDiffExtension = createNestedDiffExtension({
 			getNestedDiffs: (id) =>
@@ -875,7 +858,15 @@ export class ManagedSession {
 									},
 								]
 							: []),
-						traceCaptureExtension,
+						{
+							name: "argon-request-context",
+							hidden: true,
+							factory(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) {
+								pi.on("context_with_system", (event) => {
+									if (self) self.lastRequestContext = event.messages;
+								});
+							},
+						},
 						...builtinFactories,
 						...(!subagentConfig || fork || subagentConfig.enableMcp ? [mcp.extension] : []),
 					],
@@ -984,7 +975,6 @@ export class ManagedSession {
 				extensionIds,
 				modeRegistry,
 				agentConfigStore: deps.agentConfigStore,
-				tracesDir: deps.tracesDir,
 			},
 		);
 		if (planAvailable)
@@ -1672,12 +1662,7 @@ export class ManagedSession {
 			this.session.sessionManager.getTree(),
 			this.session.sessionManager.getLeafId(),
 			this.sessionId,
-			this.traceStore.tracedIds(),
 		);
-	}
-
-	getEntryTrace(entryId: string): EntryTrace | null {
-		return this.traceStore.get(entryId);
 	}
 
 	async navigateToEntry(params: {
@@ -2276,7 +2261,6 @@ export class ManagedSession {
 		await this.trustRefresh?.catch(() => undefined);
 		// AgentSessionRuntime.dispose() emits session_shutdown (needed by MCP to close child processes).
 		await this.runtime.dispose();
-		await this.traceStore.flush();
 		this.listeners.clear();
 	}
 
@@ -2971,43 +2955,9 @@ export class ManagedSession {
 		return { allow: false, reason };
 	}
 
-	captureContextWithSystem(messages: unknown[]): void {
-		this.lastRequestContext = messages;
-		this.pendingTrace = { contextMessages: messages, timestamp: Date.now() };
-	}
-
-	captureBeforeProviderRequest(payload: unknown): void {
-		this.pendingTrace = {
-			...this.pendingTrace,
-			payload,
-			timestamp: this.pendingTrace?.timestamp ?? Date.now(),
-		};
-	}
-
-	captureAfterProviderResponse(status: number, headers: Record<string, string>): void {
-		if (!this.pendingTrace) this.pendingTrace = { timestamp: Date.now() };
-		this.pendingTrace.status = status;
-		this.pendingTrace.responseHeaders = headers;
-	}
-
-	private previousTracedContextCount(parentId: string | null): number {
-		const manager = this.session.sessionManager;
-		let cursor = parentId;
-		while (cursor) {
-			const entry = manager.getEntry(cursor);
-			if (!entry) break;
-			if (entry.type === "compaction") return 0;
-			const trace = this.traceStore.get(cursor);
-			if (trace) return trace.contextMessages.length;
-			cursor = entry.parentId;
-		}
-		return 0;
-	}
-
 	private persistAssistantMetadata(
 		message: Extract<AgentSessionEvent, { type: "message_end" }>["message"],
 		timing: MessageTiming,
-		capture?: RawTraceCapture,
 	): void {
 		const manager = this.session.sessionManager;
 		// pi 1.7 emits message_end BEFORE synchronously appending its message. A microtask
@@ -3027,16 +2977,6 @@ export class ManagedSession {
 				if (!entry) {
 					log.warn("could not persist assistant timing: message entry not found");
 					return;
-				}
-				if (capture) {
-					const prevCount = this.previousTracedContextCount(entry.parentId);
-					const raw = message as { provider?: unknown; model?: unknown; usage?: unknown };
-					const trace = extractTraceFromCapture(entry.id, capture, prevCount, {
-						provider: typeof raw.provider === "string" ? raw.provider : undefined,
-						model: typeof raw.model === "string" ? raw.model : undefined,
-						usage: toUsage(raw.usage),
-					});
-					this.traceStore.record(trace);
 				}
 				manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...timing });
 			} catch (error) {
@@ -3074,7 +3014,6 @@ export class ManagedSession {
 			case "agent_settled": {
 				this.currentAssistantItemId = undefined;
 				this.firstAssistantDeltaAt = undefined;
-				this.pendingTrace = undefined;
 				const outcome: SessionRunOutcome = event.aborted || this.currentRunAssistantError ? "error" : "completed";
 				this.currentRunAssistantError = false;
 				this.emit({ type: "run_settled", aborted: event.aborted, outcome });
@@ -3167,9 +3106,7 @@ export class ManagedSession {
 							? {}
 							: { generationMs: Math.max(0, completedAt - this.firstAssistantDeltaAt) }),
 					};
-					const capture = this.pendingTrace;
-					this.pendingTrace = undefined;
-					this.persistAssistantMetadata(event.message, timing, capture);
+					this.persistAssistantMetadata(event.message, timing);
 				}
 				const item = this.decorateMessage(messageToItem(message, id, false, resolveToolSource, timing), event.message);
 				if (item) {

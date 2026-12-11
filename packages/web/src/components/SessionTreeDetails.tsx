@@ -1,4 +1,4 @@
-import type { EntryTrace, SessionTreeNestedCall, SessionTreeStep, TraceToolSummary, UsageInfo } from "@argon/shared";
+import type { AvailableToolInfo, SessionTreeNestedCall, SessionTreeStep, UsageInfo } from "@argon/shared";
 import {
 	ArrowLeft,
 	Brain,
@@ -7,14 +7,13 @@ import {
 	CircleCheck,
 	CircleDashed,
 	CircleX,
-	FileSearch,
 	GitBranch,
 	GitCommitHorizontal,
 	ImageIcon,
 	MessageSquare,
 	Wrench,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "@/components/MessageActions";
 import type { t as i18nT } from "@/i18n";
@@ -70,47 +69,6 @@ function ToolStatusIcon({ result, className }: { result?: SessionTreeStep; class
 	if (!result) return <CircleDashed className={cn("size-3 shrink-0 text-muted-foreground", className)} />;
 	if (result.isError) return <CircleX className={cn("size-3 shrink-0 text-destructive", className)} />;
 	return <CircleCheck className={cn("size-3 shrink-0 text-emerald-500", className)} />;
-}
-
-// Traces never change once recorded, so a found trace is cached for the page's lifetime.
-const traceCache = new Map<string, EntryTrace>();
-
-/** Load the captured request trace of an `llm_call` entry (null while loading or when none exists). */
-export function useEntryTrace(
-	sessionId: string,
-	entryId: string | undefined,
-	enabled = true,
-): { trace: EntryTrace | null; loading: boolean } {
-	const getEntryTrace = useApp((s) => s.getEntryTrace);
-	const key = entryId ? `${sessionId}:${entryId}` : undefined;
-	const [state, setState] = useState<{ key?: string; trace: EntryTrace | null; loading: boolean }>({
-		trace: null,
-		loading: false,
-	});
-
-	useEffect(() => {
-		if (!key || !entryId || !enabled) {
-			setState({ key, trace: null, loading: false });
-			return;
-		}
-		const cached = traceCache.get(key);
-		if (cached) {
-			setState({ key, trace: cached, loading: false });
-			return;
-		}
-		let cancelled = false;
-		setState({ key, trace: null, loading: true });
-		void getEntryTrace(sessionId, entryId).then((trace) => {
-			if (cancelled) return;
-			if (trace) traceCache.set(key, trace);
-			setState({ key, trace, loading: false });
-		});
-		return () => {
-			cancelled = true;
-		};
-	}, [getEntryTrace, sessionId, entryId, key, enabled]);
-
-	return state.key === key ? { trace: state.trace, loading: state.loading } : { trace: null, loading: Boolean(key) };
 }
 
 export function UsageSummaryGrid({
@@ -193,7 +151,7 @@ export function UsageSummaryGrid({
 	);
 }
 
-export function TraceSection({
+export function DetailSection({
 	title,
 	defaultOpen = false,
 	action,
@@ -365,9 +323,6 @@ export function TurnTimeline({
 									<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
 										{t("tree.stepKind.llmCall")}
 										<span className="font-mono text-[10px] font-normal text-muted-foreground">#{llmIndex}</span>
-										{s.hasTrace && (
-											<span title={t("tree.request.hasTrace")} className="size-1.5 rounded-full bg-emerald-500" />
-										)}
 										{s.isError && <span className="text-[10px] text-destructive">{t("tree.errorBadge")}</span>}
 										{s.aborted && (
 											<span className="text-[10px] text-amber-600 dark:text-amber-400">{t("tree.abortedBadge")}</span>
@@ -474,29 +429,17 @@ export function LlmCallDetail({
 	calls,
 	onBack,
 	onSelectToolCall,
-	onOpenContext,
 }: {
 	step: SessionTreeStep;
 	calls: PairedToolCall[];
 	onBack: () => void;
 	onSelectToolCall: (call: PairedToolCall) => void;
-	onOpenContext: () => void;
 }) {
 	const { t } = useTranslation();
 	const text = step.fullText ?? (step.toolCalls?.length ? "" : step.preview);
 	return (
 		<div className="space-y-3.5">
-			<div className="flex items-center justify-between gap-2">
-				<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
-				<button
-					type="button"
-					onClick={onOpenContext}
-					className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
-				>
-					<FileSearch className="size-3.5" />
-					{t("tree.llm.viewContext")}
-				</button>
-			</div>
+			<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
 
 			<div className="flex flex-wrap gap-1.5">
 				{step.model && <Chip className="text-foreground">{step.model}</Chip>}
@@ -520,7 +463,7 @@ export function LlmCallDetail({
 			{step.usage && <UsageSummaryGrid usage={step.usage} />}
 
 			{step.thinking && (
-				<TraceSection
+				<DetailSection
 					title={
 						<span className="inline-flex items-center gap-1.5">
 							<Brain className="size-3.5" />
@@ -532,7 +475,7 @@ export function LlmCallDetail({
 					<p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-[11px] italic leading-relaxed text-muted-foreground">
 						{step.thinking}
 					</p>
-				</TraceSection>
+				</DetailSection>
 			)}
 
 			{text ? (
@@ -587,43 +530,9 @@ export function LlmCallDetail({
 	);
 }
 
-/** Resolve the definition of a tool as the model saw it (request trace), else as currently registered. */
-function useToolDefinition(
-	sessionId: string,
-	llmStep: SessionTreeStep,
-	name: string,
-): { tool?: TraceToolSummary; source?: "request" | "registry"; sourcePath?: string; loading: boolean } {
-	const { trace, loading } = useEntryTrace(sessionId, llmStep.entryId, Boolean(llmStep.hasTrace));
-	const available = useApp((s) => s.availableTools);
-	const registered = available.find((tool) => tool.name === name);
-	const fromTrace = trace?.tools.find((tool) => tool.name === name);
-	if (fromTrace) {
-		return {
-			tool: {
-				...fromTrace,
-				...(!fromTrace.parametersJson && registered?.parametersJson
-					? { parametersJson: registered.parametersJson }
-					: {}),
-			},
-			source: "request",
-			...(registered?.sourcePath ? { sourcePath: registered.sourcePath } : {}),
-			loading: false,
-		};
-	}
-	if (registered) {
-		return {
-			tool: {
-				name: registered.name,
-				description: registered.description,
-				schemaChars: 0,
-				...(registered.parametersJson ? { parametersJson: registered.parametersJson } : {}),
-			},
-			source: "registry",
-			...(registered.sourcePath ? { sourcePath: registered.sourcePath } : {}),
-			loading: false,
-		};
-	}
-	return { loading: loading && Boolean(llmStep.hasTrace) };
+/** The tool's definition as currently registered (it may have changed since this call). */
+function useToolDefinition(name: string): AvailableToolInfo | undefined {
+	return useApp((s) => s.availableTools.find((tool) => tool.name === name));
 }
 
 function NestedCallsList({ calls }: { calls: SessionTreeNestedCall[] }) {
@@ -683,19 +592,17 @@ function NestedCallRow({ call }: { call: SessionTreeNestedCall }) {
 
 /** Detail of one tool call: the tool's definition, the arguments the model sent, and what came back. */
 export function ToolCallDetail({
-	sessionId,
 	paired,
 	onBack,
 	onSelectLlm,
 }: {
-	sessionId: string;
 	paired: PairedToolCall;
 	onBack: () => void;
 	onSelectLlm: () => void;
 }) {
 	const { t } = useTranslation();
 	const { call, result, llmStep } = paired;
-	const def = useToolDefinition(sessionId, llmStep, call.name);
+	const def = useToolDefinition(call.name);
 	const resultText = result ? (result.fullText ?? "") : undefined;
 
 	return (
@@ -734,49 +641,41 @@ export function ToolCallDetail({
 			</div>
 
 			{/* What the model was told about this tool. */}
-			<TraceSection
+			<DetailSection
 				defaultOpen
 				title={
 					<span className="inline-flex items-center gap-1.5">
 						{t("tree.toolCall.definition")}
-						{def.source && (
-							<span className="font-normal text-muted-foreground">
-								· {def.source === "request" ? t("tree.toolCall.fromRequest") : t("tree.toolCall.fromRegistry")}
-							</span>
-						)}
+						{def && <span className="font-normal text-muted-foreground">· {t("tree.toolCall.fromRegistry")}</span>}
 					</span>
 				}
-				action={def.tool?.description ? <CopyButton text={def.tool.description} /> : undefined}
+				action={def?.description ? <CopyButton text={def.description} /> : undefined}
 			>
-				{def.tool ? (
+				{def ? (
 					<div className="space-y-2">
-						{def.tool.description ? (
+						{def.description ? (
 							<p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-foreground">
-								{def.tool.description}
+								{def.description}
 							</p>
 						) : (
 							<p className="text-[11px] text-muted-foreground">{t("tree.toolCall.noDescription")}</p>
 						)}
-						{def.tool.parametersJson && (
-							<TraceSection title={t("tree.toolCall.schema")} action={<CopyButton text={def.tool.parametersJson} />}>
-								<CodeView text={def.tool.parametersJson} className="max-h-64 border-0 bg-transparent p-0 text-[10px]" />
-							</TraceSection>
+						{def.parametersJson && (
+							<DetailSection title={t("tree.toolCall.schema")} action={<CopyButton text={def.parametersJson} />}>
+								<CodeView text={def.parametersJson} className="max-h-64 border-0 bg-transparent p-0 text-[10px]" />
+							</DetailSection>
 						)}
 						{def.sourcePath && (
 							<p className="truncate font-mono text-[10px] text-muted-foreground" title={def.sourcePath}>
 								{t("tree.toolCall.registeredBy")}: {def.sourcePath}
 							</p>
 						)}
-						{def.source === "registry" && (
-							<p className="text-[10px] text-muted-foreground">{t("tree.toolCall.registryHint")}</p>
-						)}
+						<p className="text-[10px] text-muted-foreground">{t("tree.toolCall.registryHint")}</p>
 					</div>
 				) : (
-					<p className="text-[11px] text-muted-foreground">
-						{def.loading ? t("common.loading") : t("tree.toolCall.definitionUnavailable")}
-					</p>
+					<p className="text-[11px] text-muted-foreground">{t("tree.toolCall.definitionUnavailable")}</p>
 				)}
-			</TraceSection>
+			</DetailSection>
 
 			<DetailBlock title={t("tree.toolCall.arguments")} copyText={call.argsJson}>
 				{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
@@ -809,10 +708,10 @@ export function ToolCallDetail({
 			)}
 
 			{result?.detailsJson && (
-				<TraceSection title={t("tree.toolCall.details")} action={<CopyButton text={result.detailsJson} />}>
+				<DetailSection title={t("tree.toolCall.details")} action={<CopyButton text={result.detailsJson} />}>
 					<p className="mb-1.5 text-[10px] text-muted-foreground">{t("tree.toolCall.detailsHint")}</p>
 					<CodeView text={result.detailsJson} className="max-h-72 text-[10px]" />
-				</TraceSection>
+				</DetailSection>
 			)}
 
 			{result?.nestedCalls && result.nestedCalls.length > 0 && (

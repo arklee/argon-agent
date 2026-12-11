@@ -7,8 +7,8 @@
 ## 会话与对话
 
 - [ ] 对话过程行展开后的详情里加"在会话树中查看"，直达对应节点（[transcript-redesign.md](transcript-redesign.md) 第三节第 3 条）
-- [ ] 会话树上下文页二期：显示自动压缩阈值与预留；系统提示词按来源细分（基础 / AGENTS.md 等上下文文件 / Skills / 扩展追加），需要 backend 在组装时记录分段
-- [ ] 会话树后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、Trace 多 Provider 实测与磁盘保留/清理策略、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点（[session-tree.md](session-tree.md)）
+- [ ] 会话树回合详情重做：现在的概览 / 步骤信息杂乱，需要重新设计（0.1.40 已先移除请求追踪及依赖它的上下文、原始请求两页）
+- [ ] 会话树后续：带总结切回分支（Summarize & Jump，`sessions.navigateTree { summarize, customInstructions }`）、导图内节点筛选与搜索、消息 `< 1/2 >` 分支切换器旁直达会话树并聚焦节点（[session-tree.md](session-tree.md)）
 - [ ] 语义色 token（`--warning` / `--success` / `--info`），替换组件里写死的 amber / emerald / red / sky（约 35 个文件），并让每个方案给出协调的值
 - [ ] 文件链接后续（D22）：桌面版"在编辑器中打开 / 在访达中显示"（仅本机 backend，URL scheme 白名单）；提示词约定链接格式；agent 改了正在看的文件时提示刷新
 - [ ] 运行中说明文字先显示在回答位置、模型接着调用工具时又挪进过程区，布局会跳；考虑流式中的尾部文字先留在原位，确认是最终回答再归位
@@ -144,4 +144,6 @@
 - [ ] `scripts/*.ts` 不在任何 typecheck 里，协议改字段时冒烟脚本不会报错
 - [ ] 已卸载且不是当前查看的会话被删除后，前端 mirror 里仍保留它的旧状态，直到刷新页面（只占内存）
 - [ ] backend 全局异常兜底未做：把错误归属到具体会话；desktop 重启计数不清零、无退避（见 [process-isolation.md](process-isolation.md)）
+- [ ] 0.1.40 起 backend 启动时会删除旧的 `$ARGON_HOME/traces/`（请求追踪已移除），几个版本后删掉这段清理代码（`registry.ts`）
+- [ ] 远程 / WSL 运行时的 `$ARGON_HOME/releases/` 从不清理旧版本，每个约 350 MB（实测 15 个版本共 5.1 GB）；部署新版本后应只保留当前和上一个
 - [ ] 编辑器保存前的 agent 提示只按 cwd 判断是否有会话在运行，没精确到本轮工具改过的文件（见 [editor.md](editor.md)“与 agent 的关系”）

@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-ai/providers/faux";
 import type { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
-import { ManagedSession } from "../src/managed-session.ts";
+import type { ManagedSession } from "../src/managed-session.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 import { BUILTIN_AGENTS } from "../src/subagent/agents.ts";
@@ -53,7 +53,6 @@ it("keeps parent system, tools and completed messages in the fork request", asyn
 		expect(session.getAllTools().map((tool) => tool.name)).toContain("fork_probe");
 		expect(session.getActiveToolNames()).toContain("fork_probe");
 		const payloads: unknown[][] = [];
-		const capture = vi.spyOn(ManagedSession.prototype, "captureBeforeProviderRequest");
 		const respond =
 			(result: ReturnType<typeof fauxAssistantMessage>): FauxResponseFactory =>
 			async (context, options, _state, model) => {
@@ -79,9 +78,6 @@ it("keeps parent system, tools and completed messages in the fork request", asyn
 		await session.prompt("Earlier completed turn");
 		await session.prompt("Delegate current turn");
 		expect(payloads.length).toBeGreaterThanOrEqual(3);
-		expect(capture.mock.calls.length).toBeGreaterThanOrEqual(3);
-		expect(capture.mock.calls[1]?.[0]).toEqual(payloads[1]);
-		expect(capture.mock.calls[2]?.[0]).toEqual(payloads[2]);
 		const parentRequest = payloads[1]!;
 		const childRequest = payloads[2]!;
 		expect(JSON.stringify(parentRequest)).toContain("fork_probe");

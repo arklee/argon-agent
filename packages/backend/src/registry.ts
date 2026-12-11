@@ -3,7 +3,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
 	AgentConfig,
@@ -608,6 +608,7 @@ export class SessionRegistry {
 	}
 
 	static async create(options: RegistryOptions): Promise<SessionRegistry> {
+		SessionRegistry.cleanupLegacyTraces(options.argonHome);
 		const modelRuntime = await ModelRuntime.create({
 			authPath: join(options.agentDir, "auth.json"),
 			modelsPath: join(options.agentDir, "models.json"),
@@ -629,6 +630,13 @@ export class SessionRegistry {
 		await registry.migrateLegacyWebSearch().catch((error) => log.warn("Web search settings migration", error));
 		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
 		return registry;
+	}
+
+	private static cleanupLegacyTraces(argonHome: string): void {
+		// Request traces were removed in 0.1.40; delete their leftover sidecar files. Remove this after a few releases.
+		void rm(join(argonHome, "traces"), { recursive: true, force: true }).catch((error) =>
+			log.warn("Legacy trace cleanup", error),
+		);
 	}
 
 	private async migrateLegacyWebSearch(): Promise<void> {
@@ -759,7 +767,6 @@ export class SessionRegistry {
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
 		await unlink(sessionPath);
-		if (info.id) await unlink(join(this.options.argonHome, "traces", `${info.id}.jsonl`)).catch(() => undefined);
 		this.sessionIndex.invalidate();
 		await this.prefs.forget(sessionPath);
 		void this.uploadsGc.cleanDeletedSession(uploadKeys);
@@ -1132,7 +1139,6 @@ export class SessionRegistry {
 		const session = await ManagedSession.load(target, {
 			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
-			tracesDir: join(this.options.argonHome, "traces"),
 			modelRuntime: this.modelRuntime,
 			settings: this.options.settings,
 			agentConfigStore: this.agentConfig,

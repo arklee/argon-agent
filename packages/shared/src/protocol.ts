@@ -75,8 +75,6 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "sessions.tree": visual session tree inspection, navigation (`sessions.getTree`,
  *   `sessions.navigateTree`), entry bookmarking (`sessions.setEntryLabel`), and cloning from a
  *   specific leaf (`sessions.clone { leafId }`).
- * - "sessions.trace": per-LLM-call HTTP request/response trace inspection (`sessions.getEntryTrace`,
- *   `SessionTreeStep.hasTrace`).
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
@@ -129,7 +127,6 @@ export type Capability =
 	| "providers.accountPool"
 	| "sessions.continue"
 	| "sessions.tree"
-	| "sessions.trace"
 	| "resources.manage"
 	| "editor.text"
 	| "audio.transcribe"
@@ -690,8 +687,6 @@ export interface SessionTreeStep {
 	isError?: boolean;
 	aborted?: boolean;
 	usage?: UsageInfo;
-	/** A request/response trace exists for this `llm_call` (`sessions.trace`). */
-	hasTrace?: boolean;
 	/** `llm_call`: tool calls in the order the model sent them. */
 	toolCalls?: SessionTreeToolCall[];
 	/** `llm_call`: reasoning text, capped like `fullText`; "[redacted]" for redacted thinking blocks. */
@@ -743,49 +738,6 @@ export interface SessionTreeSnapshot {
 	rootIds: string[];
 	nodes: SessionTreeNode[];
 	branchCount: number;
-}
-
-export interface TraceContextMessage {
-	index: number;
-	role: string;
-	preview: string;
-	fullText?: string;
-	chars: number;
-	toolNames?: string[];
-	isNew: boolean;
-}
-
-export interface TraceToolSummary {
-	name: string;
-	description?: string;
-	schemaChars: number;
-	/** The tool's input JSON schema as sent to the provider, pretty-printed; capped like `fullText`. */
-	parametersJson?: string;
-}
-
-export interface TraceSizeBreakdown {
-	systemChars: number;
-	toolsChars: number;
-	historyChars: number;
-	newMessagesChars: number;
-	totalChars: number;
-}
-
-/** Captured model request/response trace for one `llm_call` session entry (`sessions.trace`). */
-export interface EntryTrace {
-	entryId: string;
-	timestamp: number;
-	provider?: string;
-	model?: string;
-	status?: number;
-	responseHeaders?: Record<string, string>;
-	usage?: UsageInfo;
-	systemPrompt?: string;
-	tools: TraceToolSummary[];
-	contextMessages: TraceContextMessage[];
-	breakdown: TraceSizeBreakdown;
-	payloadJson?: string;
-	payloadTruncated?: boolean;
 }
 
 /** Per-environment project preferences, stored on the backend. */
@@ -2702,11 +2654,6 @@ export interface Methods {
 	"sessions.setEntryLabel": {
 		params: { sessionId: string; entryId: string; label?: string };
 		result: Record<string, never>;
-	};
-	/** Fetch the captured LLM request/response trace for a session entry (`sessions.trace` capability). */
-	"sessions.getEntryTrace": {
-		params: { sessionId: string; entryId: string };
-		result: { trace: EntryTrace | null };
 	};
 	"providers.list": { params: Record<string, never>; result: { providers: ProviderInfo[] } };
 	/** Read plan, quota windows, resets and credits of a signed-in plugin provider (`providers.account`). */

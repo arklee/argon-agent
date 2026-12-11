@@ -159,7 +159,6 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.getTree": "exclusive",
 	"sessions.navigateTree": "exclusive",
 	"sessions.setEntryLabel": "exclusive",
-	"sessions.getEntryTrace": "exclusive",
 	"providers.list": "free",
 	"providers.accountUsage": "free",
 	"providers.checkin": "free",
@@ -638,9 +637,6 @@ export function createHandlers(
 			requireWritable(params.sessionId).setEntryLabel(params.entryId, params.label);
 			return empty;
 		},
-		"sessions.getEntryTrace": async (params) => ({
-			trace: registry.require(params.sessionId).getEntryTrace(params.entryId),
-		}),
 		"auth.config.get": async () => registry.readAuthText(),
 		"auth.config.set": ({ text, version }) => registry.writeAuthText(text, version),
 		"models.config.get": () => registry.modelsConfig.get(),
@@ -967,7 +963,6 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.autoCheckin",
 						"sessions.continue",
 						"sessions.tree",
-						"sessions.trace",
 						"resources.manage",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),

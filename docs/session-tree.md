@@ -1,6 +1,6 @@
-# 会话树导图与请求检查器设计（Session Tree & Request Inspector）
+# 会话树导图设计（Session Tree）
 
-本文档记录 Argon 会话树导图（第一期）与面向开发者的模型请求检查器（第二期预留接口）的设计方案。
+本文档记录 Argon 会话树导图的设计方案。
 
 ## 一、设计目标
 
@@ -11,7 +11,6 @@ pi 的 `SessionManager` 原生以树形结构保存会话（支持 `navigateTree
 1. **全局拓扑可见**：以自上而下的脑图形式展示会话全貌，高亮当前所处路径与活动叶子。
 2. **两级信息密度**：默认按“回合（Turn）”聚合成小巧卡片；需要深入排查时，可直接在卡片内或右侧详情里下钻查看单个内部步骤（User / LLM 调用 / 工具结果）。
 3. **先预览、再操作**：单击节点只在右侧滑出详情与动作栏，避免误点直接截断或切换当前上下文。
-4. **为请求检查器留口**：每一个展开后的 `llm_call` 步骤天然 1:1 对应一次发给模型的 HTTP 请求，一期就在数据结构和右侧详情 Tab 栏为二期“请求检查器”预留插槽。
 
 ---
 
@@ -66,13 +65,6 @@ pi 的 `SessionManager` 原生以树形结构保存会话（支持 `navigateTree
 
 ---
 
-## 六、二期：请求检查器（Request / Trace Inspector）
+## 六、已移除：请求检查器
 
-每个 `llm_call` 步骤都与一次模型 HTTP 请求 1:1 对应，现已接入完整的请求追踪与检查能力：
-
-1. **无侵入采集（`packages/backend/src/trace-capture.ts`）**：内置被动扩展 `argon-trace-capture` 监听 pi SDK 的 `context_with_system`、`before_provider_request` 与 `after_provider_response`，不修改消息与请求载荷。
-2. **脱敏与旁路存储（`packages/backend/src/trace-store.ts`）**：
-   - 敏感请求/响应头及密钥字段自动脱敏，超长 base64/图片二进制替换为摘要占位，单条载荷上限 512 KB。
-   - 按 `entryId` 写入 `$ARGON_HOME/traces/<sessionId>.jsonl`，不污染 pi 原生会话 `.jsonl`，删除会话时同步清理。
-   - 沿当前分支父链比对上一次被追踪请求的上下文长度（遇到 `compaction` 重置基线），计算每条消息的 `isNew` 增量标记及系统提示词 / 工具定义 / 历史 / 新增字符构成。
-3. **按需查询与展示**：协议提供 `"sessions.trace"` 能力与 `sessions.getEntryTrace { sessionId, entryId }` 方法；导图步骤行带追踪标识，右侧详情「请求详情」Tab 按需拉取并展示上下文构成条、新增消息、系统提示词、工具列表及脱敏后的原始 HTTP 载荷。
+二期曾按 `entryId` 旁路记录每次模型请求的完整载荷（`$ARGON_HOME/traces/`），供详情面板的“上下文”“原始请求”两页使用。每次请求都完整保存一遍上下文，文件约为会话本身的 16 倍，2026-12-11 移除；backend 启动时会删掉遗留的 `traces/` 目录。工具定义改为只显示当前注册信息。

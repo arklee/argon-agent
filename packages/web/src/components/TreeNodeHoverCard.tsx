@@ -262,12 +262,6 @@ export function TreeNodeHoverCard({
 								>
 									<StepKindIcon kind={step.kind} />
 									<span className="min-w-0 flex-1 truncate">{step.preview}</span>
-									{step.hasTrace && (
-										<span
-											title={t("tree.request.hasTrace")}
-											className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-										/>
-									)}
 									{step.usage?.totalTokens ? (
 										<span className="shrink-0 font-mono text-[10px] tabular-nums">
 											{formatTokens(step.usage.totalTokens)}

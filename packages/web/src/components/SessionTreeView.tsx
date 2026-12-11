@@ -25,7 +25,6 @@ import {
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "@/components/MessageActions";
-import { TreeContextTab, TreeRawTab } from "@/components/SessionTreeContext";
 import {
 	LlmCallDetail,
 	StepKindIcon,
@@ -1176,7 +1175,7 @@ function SessionTreeInspector({
 			</div>
 
 			<div className="flex border-b px-2" role="tablist">
-				{(["overview", "steps", "context", "raw"] as const).map((tab) => (
+				{(["overview", "steps"] as const).map((tab) => (
 					<button
 						key={tab}
 						type="button"
@@ -1198,9 +1197,8 @@ function SessionTreeInspector({
 			<div ref={inspectorScrollRef} className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
 				{inspectorTab === "overview" ? (
 					<TreeOverviewTab snapshot={snapshot} node={selectedNode} />
-				) : inspectorTab === "steps" ? (
+				) : (
 					<TreeStepsTab
-						sessionId={session.sessionId}
 						node={selectedNode}
 						step={selectedStep}
 						toolCall={selectedToolCall}
@@ -1210,21 +1208,6 @@ function SessionTreeInspector({
 							}
 							selectNode(selectedNode.id, entryId, toolCallId);
 						}}
-						onOpenContext={() => setInspectorTab("context")}
-					/>
-				) : inspectorTab === "context" ? (
-					<TreeContextTab
-						sessionId={session.sessionId}
-						node={selectedNode}
-						step={selectedToolCall?.llmStep ?? selectedStep}
-						fallbackContextWindow={session.contextUsage?.contextWindow}
-						onSelectStep={(entryId) => selectNode(selectedNode.id, entryId)}
-					/>
-				) : (
-					<TreeRawTab
-						sessionId={session.sessionId}
-						node={selectedNode}
-						step={selectedToolCall?.llmStep ?? selectedStep}
 					/>
 				)}
 			</div>
@@ -1410,9 +1393,6 @@ function TreeNodeCard({
 							>
 								<StepKindIcon kind={step.kind} />
 								<span className="min-w-0 flex-1 truncate">{step.preview}</span>
-								{step.hasTrace && (
-									<span title={t("tree.request.hasTrace")} className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-								)}
 								{step.usage?.totalTokens ? (
 									<span className="shrink-0 font-mono text-[10px] tabular-nums">
 										{formatTokens(step.usage.totalTokens)}
@@ -1428,19 +1408,15 @@ function TreeNodeCard({
 }
 
 function TreeStepsTab({
-	sessionId,
 	node,
 	step,
 	toolCall,
 	onSelectStep,
-	onOpenContext,
 }: {
-	sessionId: string;
 	node: SessionTreeNode;
 	step?: SessionTreeStep;
 	toolCall?: PairedToolCall;
 	onSelectStep: (entryId?: string, toolCallId?: string) => void;
-	onOpenContext: () => void;
 }) {
 	const { t } = useTranslation();
 	const timeline = useMemo(() => buildTurnTimeline(node.steps), [node.steps]);
@@ -1449,7 +1425,6 @@ function TreeStepsTab({
 	if (toolCall) {
 		return (
 			<ToolCallDetail
-				sessionId={sessionId}
 				paired={toolCall}
 				onBack={() => onSelectStep(undefined)}
 				onSelectLlm={() => onSelectStep(toolCall.llmStep.entryId)}
@@ -1465,7 +1440,6 @@ function TreeStepsTab({
 				calls={item?.type === "llm" ? item.calls : []}
 				onBack={() => onSelectStep(undefined)}
 				onSelectToolCall={selectToolCall}
-				onOpenContext={onOpenContext}
 			/>
 		);
 	}

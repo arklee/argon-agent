@@ -14,7 +14,6 @@ import {
 	type AgentModeInfo,
 	type AvailableToolInfo,
 	type ConnectionState,
-	type EntryTrace,
 	type EnvironmentInfo,
 	type ImageData,
 	type InteractionResponse,
@@ -99,7 +98,6 @@ interface AppState {
 	): Promise<{ cancelled: boolean; editorText?: string } | undefined>;
 	setTreeEntryLabel(sessionId: string, entryId: string, label?: string): Promise<boolean>;
 	cloneBranch(sessionId: string, leafId: string): Promise<void>;
-	getEntryTrace(sessionId: string, entryId: string): Promise<EntryTrace | null>;
 	models: ModelInfo[];
 	agentConfig: AgentConfigInfo | undefined;
 	presets: PresetInfo[];
@@ -1033,22 +1031,6 @@ export const useApp = create<AppState>((set, get) => ({
 			await activatePath(sessionPath);
 		} catch (e) {
 			toast.error(errorMessage(e));
-		}
-	},
-	async getEntryTrace(sessionId, entryId) {
-		try {
-			const c = getClient();
-			if (!c.hasCapability("sessions.trace")) return null;
-			if (sessionId === get().activeSessionId) {
-				const loaded = await activeLoadedSessionId();
-				if (!loaded) return null;
-				sessionId = loaded;
-			}
-			const { trace } = await c.request("sessions.getEntryTrace", { sessionId, entryId });
-			return trace;
-		} catch (e) {
-			toast.error(errorMessage(e));
-			return null;
 		}
 	},
 	async sendPrompt(text, streamingBehavior, images) {

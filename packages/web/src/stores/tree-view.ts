@@ -4,7 +4,7 @@ import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 
 export type TreeInspectorDock = "bottom" | "right";
-export type TreeInspectorTab = "overview" | "steps" | "context" | "raw";
+export type TreeInspectorTab = "overview" | "steps";
 
 export const TREE_INSPECTOR_DEFAULT_WIDTH = 360;
 export const TREE_INSPECTOR_MIN_WIDTH = 260;

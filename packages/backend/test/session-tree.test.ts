@@ -107,7 +107,7 @@ describe("projectSessionTree", () => {
 				toolName: "read",
 				durationMs: 25,
 				content: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
-				details: { image: `data:image/png;base64,${"A".repeat(2048)}`, note: "kept" },
+				details: { image: `data:image/png;base64,${"A".repeat(2048)}`, note: "kept", apiKey: "secret" },
 				nestedCalls: {
 					calls: [
 						{ id: "n1", name: "ls", arguments: { path: "." }, status: "ok", durationMs: 0 },
@@ -139,6 +139,8 @@ describe("projectSessionTree", () => {
 		});
 		expect(steps[1]?.detailsJson).toContain("[binary/image omitted:");
 		expect(steps[1]?.detailsJson).toContain('"note": "kept"');
+		expect(steps[1]?.detailsJson).toContain('"apiKey": "[REDACTED]"');
+		expect(steps[1]?.detailsJson).not.toContain("secret");
 		expect(steps[1]?.detailsJson).not.toContain("AAAA");
 		expect(steps[1]?.nestedCalls?.[1]).not.toHaveProperty("argsJson");
 	});

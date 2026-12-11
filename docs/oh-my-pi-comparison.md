@@ -47,7 +47,7 @@ OMP 采用**“强提示词约束 + 运行时硬拦截”**双重防线：
 
 - **OMP**：`packages/catalog/src/compat/rules/classes/*.kdl` 为每个模型系列（deepseek、qwen、glm、kimi、minimax、mimo、stepfun 等）声明兼容规则，从模型 id 推出系列和版本，**无论经哪个服务商转发都生效**。规则涵盖：开启思考的格式（`thinking-format`）、推理强度映射（`reasoning-effort-map` / `thinking-efforts`）、是否支持 developer 角色、思考内容能否跨服务商回放（`portable-reasoning`，见 `reasoning-carry.ts`）、是否开启思考死循环检测（`thinking-loop-guard`）等。
 - **pi 1.8**：`pi-ai` 的 `openai-completions.js` 只按 `provider` 名或 baseUrl 是否含 `deepseek.com`、`api.moonshot.`、`bigmodel.cn` 等识别。经硅基流动、百炼、自建 vLLM 或其他中转使用 DeepSeek / Kimi / GLM 时会被当作普通 OpenAI 接口：`thinkingFormat` 退回 `"openai"`，可能发错开启思考的参数；DeepSeek 要求的助手消息 `reasoning_content` 字段不会补上；`max_tokens` 字段也可能选错。这会直接影响多轮工具调用质量，且比提示词问题更隐蔽。
-- **Argon 可行做法**：按模型 id 推断 pi-ai 的 `compat`（`thinkingFormat`、`requiresReasoningContentOnAssistantMessages`、`maxTokensField` 等），在 `models-config.ts` 生成模型配置时填入（SDK 参数，无需补丁）。`magpie` 插件经 `MagpieHost` 调用 `runtime.registerNativeProvider` 注册，不经过 `models.json`，因此需将 `inferModelCompat` 抽成公共函数，在 `magpie-host.ts` 注册原生 provider 时对 `api === "openai-completions"` 且未显式声明 `compat` 的模型同步补全。落地前先用请求检查器确认常用国产模型经中转时实际发出的请求体。
+- **Argon 可行做法**：按模型 id 推断 pi-ai 的 `compat`（`thinkingFormat`、`requiresReasoningContentOnAssistantMessages`、`maxTokensField` 等），在 `models-config.ts` 生成模型配置时填入（SDK 参数，无需补丁）。`magpie` 插件经 `MagpieHost` 调用 `runtime.registerNativeProvider` 注册，不经过 `models.json`，因此需将 `inferModelCompat` 抽成公共函数，在 `magpie-host.ts` 注册原生 provider 时对 `api === "openai-completions"` 且未显式声明 `compat` 的模型同步补全。落地前先抓取请求体，确认常用国产模型经中转时实际发出的内容。
 - **排期**：P0 中的 `compat` 推断与预设推荐暂缓，待后续预设重构时一并落地。
 
 OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则，并在多个环节对模型做差异化处理：
@@ -112,7 +112,7 @@ OMP 在 `packages/catalog/src/compat/` 中维护了模型分类与兼容规则�
 
 ### 第二层：`pi-ai` / 服务商协议层（暂缓，按需维护）
 
-- **按模型 id 补全 `compat`**：不打 patch，走 SDK 参数（`models-config.ts` + `magpie-host.ts` 共享 `inferModelCompat`），待预设重构时一并评估；落地前先用请求检查器验证中转场景下的请求体。
+- **按模型 id 补全 `compat`**：不打 patch，走 SDK 参数（`models-config.ts` + `magpie-host.ts` 共享 `inferModelCompat`），待预设重构时一并评估；落地前先抓取请求体验证中转场景。
 - **流式事件后处理**（如思考死循环截断）：优先包装 `ApiProvider`，不打 patch。
 - **必须改 `pi-ai` 内部解析的**（如 DSML 泄漏还原、MiniMax 累积式 reasoning delta）：不提前迁移、不追求与 OMP 完全一致；真实高频踩坑时，将核心逻辑放在 Argon 仓库或 `packages/backend/vendor/`，配合 2–3 行薄 patch 接入，待上游支持后删除。
 - **编辑后即时 LSP 诊断 & `hashline`**：成本高或对国产模型收益有限，暂不引入。
