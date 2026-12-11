@@ -1866,9 +1866,12 @@ export const en = {
 			slotAppend: "Additional instructions",
 			slotAppendDescription: "Appended before project context and skills.",
 			slotPlaceholder: "Leave empty to use default",
+			slotPlaceholderNone: "Leave empty to add nothing",
 			slotPreamble: "System prompt",
 			slotPreambleDescription:
 				"Replaces pi's opening instructions while keeping AGENTS.md, skills, and tool guidelines.",
+			slotRules: "General rules",
+			slotRulesDescription: "Listed last in the rules, after the tools' own guidelines. One rule per line.",
 			slotUsingDefault: "Default — edit directly to customize",
 			sourceBuiltin: "Built-in",
 			sourceMcp: "MCP",

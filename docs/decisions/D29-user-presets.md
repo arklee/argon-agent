@@ -36,8 +36,8 @@
    	id: string;                 // 例如 "preamble" | "persona" | "append"
    	label: string;
    	description?: string;
-   	target: "customPrompt" | "append" | { section: string };
-   	defaultText?: string;       // 默认参考文案，用户可在此基础上修改
+   	target: "customPrompt" | "append" | "rules" | { section: string }; // "rules"：D46 2026-12-12 修订
+   	defaultText?: string;       // 没设置时使用的文本，用户可在此基础上修改；存空字符串表示清空
    }
 
    interface AgentPreset {

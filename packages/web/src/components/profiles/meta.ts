@@ -165,8 +165,11 @@ export function draftFields(
 	const slots: Record<string, string> = {};
 	for (const [key, value] of Object.entries(draft.slots)) {
 		const trimmed = value.trim();
-		if (!trimmed || (defaultBySlot.has(key) && trimmed === defaultBySlot.get(key))) continue;
-		slots[key] = value;
+		const defaultText = defaultBySlot.get(key) ?? "";
+		// Text equal to the default stays unset so it follows the default. A slot cleared while it has a default is
+		// kept as "" so the backend leaves the default out.
+		if (trimmed === defaultText) continue;
+		slots[key] = trimmed ? value : "";
 	}
 	const hasSlots = Object.keys(slots).length > 0;
 	return {

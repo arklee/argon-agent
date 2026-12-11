@@ -1530,7 +1530,16 @@ export interface ModePromptSlot {
 	id: string;
 	label: string;
 	description?: string;
-	target: "customPrompt" | "append" | { section: string };
+	/**
+	 * Where the text goes: `customPrompt` replaces the preamble, `append` adds to the addendum, `rules` replaces the
+	 * closing rules of the `<rules>` list (one rule per line, after the tools' own guidelines), `{ section }` writes
+	 * a whole section.
+	 */
+	target: "customPrompt" | "append" | "rules" | { section: string };
+	/**
+	 * Text used while the preset leaves the slot unset. A preset may store an empty string to leave a slot with a
+	 * default empty; for `customPrompt` an empty string means the default as well.
+	 */
 	defaultText?: string;
 }
 

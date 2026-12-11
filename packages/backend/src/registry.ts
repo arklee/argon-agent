@@ -514,19 +514,17 @@ export class SessionRegistry {
 				return undefined;
 			}
 		};
+		// SYSTEM.md is what an unset preamble uses, so it is the slot's default. APPEND_SYSTEM.md is not shown: pi adds
+		// it whatever the append slot holds, so editing or clearing it there would not do what the editor shows.
 		const systemMd = readOptional(join(this.options.agentDir, "SYSTEM.md"));
-		const appendMd = readOptional(join(this.options.agentDir, "APPEND_SYSTEM.md"));
-		const modes =
-			systemMd || appendMd
-				? rawModes.map((mode) => ({
-						...mode,
-						promptSlots: mode.promptSlots.map((slot) => {
-							if (slot.id === "preamble" && systemMd) return { ...slot, defaultText: systemMd };
-							if (slot.id === "append" && appendMd) return { ...slot, defaultText: appendMd };
-							return slot;
-						}),
-					}))
-				: rawModes;
+		const modes = systemMd
+			? rawModes.map((mode) => ({
+					...mode,
+					promptSlots: mode.promptSlots.map((slot) =>
+						slot.id === "preamble" ? { ...slot, defaultText: systemMd } : slot,
+					),
+				}))
+			: rawModes;
 		const tools = session
 			? session.getAvailableTools()
 			: FALLBACK_TOOLS.map((tool) => ({ ...tool, feature: toolFeature(tool.name) }));

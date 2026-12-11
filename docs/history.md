@@ -245,6 +245,7 @@
 - [x] 子代理 UI 去重（2026-12-10）：完整列表和详情只在右侧面板；侧栏去掉上下拖动的分栏，选中后用 tab 条切换；输入框上方收成一行计数；结果通知改成 chip；称呼与描述相同时只显示一个
 - [x] D33 子代理：自定义开关、新 frontmatter 字段（display_name / color / disallowed_tools / memory / enabled）、持久记忆、运行名、插话、`@agent` direct 提及、宽松模型名
 - [x] 删除整段替换提示词（D29 2026-12-12 修订）：去掉预设 `prompt.force`、模式 `allowForcePrompt`、`renderForcePromptTemplate` 和设置页的“高级：整段替换系统提示词”；原因是 `forceSystemPrompt` 会丢掉 `mcp_servers` 以及 pi 1.9 的 `codemode` / `model` 段。已存的 `force` 读取时丢弃，不升协议版本
+- [x] “通用规则”提示词槽位（D46 2026-12-12 修订）：内置模式新增 `rules` 槽位，每行一条，默认是 pi 写死的两条（"Be concise…"、"Show file paths…"），渲染在 `<rules>` 末尾，可改写或清空（存空字符串）。槽位没设置时回退到 `defaultText`，修复在编辑器里保存“标准”预设会丢掉 Argon 开场白的问题。已写过附加指令的预设不受影响；`ModePromptSlot.target` 新增 `"rules"`，不升协议版本
 
 ## 对话界面打磨（设计见 decisions D21）
 

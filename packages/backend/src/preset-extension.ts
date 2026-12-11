@@ -1,6 +1,7 @@
 import type { AgentModeInfo, ModePromptSlot } from "@argon/shared";
 import type { BeforeAgentStartEvent, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { log } from "./log.ts";
+import { PI_CLOSING_RULES } from "./presets.ts";
 import { BUILTIN_MODES, type ResolvedAgentConfig } from "./tool-presets.ts";
 
 /** Event payload extensions emit on `pi.events` ("argon:mode:register") to register a mode (D29). */
@@ -38,7 +39,7 @@ function isValidSlot(raw: unknown): raw is ModePromptSlot {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
 	const s = raw as Record<string, unknown>;
 	if (typeof s.id !== "string" || !s.id.trim() || typeof s.label !== "string" || !s.label.trim()) return false;
-	if (s.target === "customPrompt" || s.target === "append") return true;
+	if (s.target === "customPrompt" || s.target === "append" || s.target === "rules") return true;
 	if (
 		s.target &&
 		typeof s.target === "object" &&
@@ -109,7 +110,10 @@ export function buildToolsSection(opts: BeforeAgentStartEvent["systemPromptOptio
 }
 
 /** Mirror Pi's `<rules>` section when `customPrompt` bypasses `buildSystemPromptSections`'s default branch. */
-export function buildRulesSection(opts: BeforeAgentStartEvent["systemPromptOptions"]): string {
+export function buildRulesSection(
+	opts: BeforeAgentStartEvent["systemPromptOptions"],
+	closingRules: readonly string[] = PI_CLOSING_RULES,
+): string {
 	const hidden = new Set(opts.hiddenTools);
 	const declaredTools = opts.selectedTools.filter((name) => !hidden.has(name));
 	const rules: string[] = [];
@@ -140,8 +144,7 @@ export function buildRulesSection(opts: BeforeAgentStartEvent["systemPromptOptio
 		for (const rule of opts.toolGuidelines[name] ?? []) addRule(rule);
 	}
 	for (const rule of opts.promptGuidelines) addRule(rule);
-	addRule("Be concise in your responses");
-	addRule("Show file paths clearly when working with files");
+	for (const rule of closingRules) addRule(rule);
 	return rules.map((rule) => `- ${rule}`).join("\n");
 }
 
@@ -163,19 +166,38 @@ export function createPresetExtension(options: {
 				if (!options.isEnabled()) return;
 				const preset = options.getPreset();
 				const mode = options.modes.get(preset.mode ?? "classic");
-				const slots = preset.prompt?.slots;
-				if (!mode || mode.promptSlots.length === 0 || !slots) return;
+				if (!mode || mode.promptSlots.length === 0) return;
+				const opts = event.systemPromptOptions;
+				const hadRules = opts.sections.rules !== undefined;
+				let setCustomPrompt = false;
+				let hasRulesSlot = false;
+				let closingRules: readonly string[] = PI_CLOSING_RULES;
 				for (const slot of mode.promptSlots) {
-					const raw = slots[slot.id];
-					const text = typeof raw === "string" ? raw.trim() : "";
+					const stored = preset.prompt?.slots?.[slot.id];
+					let text = (stored === undefined ? (slot.defaultText ?? "") : stored).trim();
+					if (slot.target === "customPrompt" && (stored === undefined || !text)) {
+						if (opts.customPrompt) continue;
+						text = (slot.defaultText ?? "").trim();
+					}
+					if (slot.target === "rules") {
+						hasRulesSlot = true;
+						closingRules = text
+							.split("\n")
+							.map((line) =>
+								line
+									.trim()
+									.replace(/^[-*•](\s+|$)/, "")
+									.trim(),
+							)
+							.filter(Boolean);
+						continue;
+					}
 					if (!text) continue;
 					if (slot.target === "customPrompt") {
 						event.systemPromptOptions.customPrompt = text;
+						setCustomPrompt = true;
 						if (!event.systemPromptOptions.sections.tools) {
 							event.systemPromptOptions.sections.tools = buildToolsSection(event.systemPromptOptions);
-						}
-						if (!event.systemPromptOptions.sections.rules) {
-							event.systemPromptOptions.sections.rules = buildRulesSection(event.systemPromptOptions);
 						}
 					} else if (slot.target === "append") {
 						event.systemPromptOptions.appendSystemPrompt = event.systemPromptOptions.appendSystemPrompt
@@ -184,6 +206,9 @@ export function createPresetExtension(options: {
 					} else if (typeof slot.target === "object" && slot.target.section) {
 						event.systemPromptOptions.sections[slot.target.section] = text;
 					}
+				}
+				if (!hadRules && (setCustomPrompt || (hasRulesSlot && !opts.customPrompt))) {
+					opts.sections.rules = buildRulesSection(opts, closingRules);
 				}
 			});
 		},

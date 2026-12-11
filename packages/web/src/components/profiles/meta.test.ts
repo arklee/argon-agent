@@ -21,3 +21,24 @@ it("preserves VM state choices in save and preset overrides, even across mode sw
 		}
 	}
 });
+
+it("saves only slots that differ from their default, keeping a cleared default as empty", () => {
+	const mode = {
+		id: "classic",
+		label: "Classic",
+		description: "",
+		promptSlots: [
+			{ id: "preamble", label: "System prompt", target: "customPrompt" as const, defaultText: "Default opener" },
+			{ id: "rules", label: "General rules", target: "rules" as const, defaultText: "- Be concise" },
+			{ id: "append", label: "Additional instructions", target: "append" as const },
+		],
+	};
+	const draft = draftFromDefaults({ mode: "classic" });
+	const slotsOf = (slots: Record<string, string>) => draftFields({ ...draft, slots }, mode).prompt?.slots;
+	expect(slotsOf({ preamble: " Default opener\n", rules: "- Be concise", append: "" })).toBeUndefined();
+	expect(slotsOf({ rules: "  " })).toEqual({ rules: "" });
+	expect(slotsOf({ rules: "- Answer in Chinese", append: "Extra" })).toEqual({
+		rules: "- Answer in Chinese",
+		append: "Extra",
+	});
+});

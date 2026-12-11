@@ -431,18 +431,21 @@ export function PromptTab({
 				const defaultText = slot.defaultText ?? "";
 				const value = draft.slots[slot.id] ?? defaultText;
 				const modified = value.trim() !== defaultText.trim();
-				const label =
+				const builtinText =
 					slot.id === "preamble"
-						? t("settings.presets.slotPreamble")
-						: slot.id === "append"
-							? t("settings.presets.slotAppend")
-							: slot.label;
-				const description =
-					slot.id === "preamble"
-						? t("settings.presets.slotPreambleDescription")
-						: slot.id === "append"
-							? t("settings.presets.slotAppendDescription")
-							: slot.description;
+						? [t("settings.presets.slotPreamble"), t("settings.presets.slotPreambleDescription")]
+						: slot.id === "rules"
+							? [t("settings.presets.slotRules"), t("settings.presets.slotRulesDescription")]
+							: slot.id === "append"
+								? [t("settings.presets.slotAppend"), t("settings.presets.slotAppendDescription")]
+								: undefined;
+				const label = builtinText?.[0] ?? slot.label;
+				const description = builtinText?.[1] ?? slot.description;
+				// Clearing the preamble falls back to the default; clearing any other slot leaves it out.
+				const placeholder =
+					slot.target === "customPrompt"
+						? t("settings.presets.slotPlaceholder")
+						: t("settings.presets.slotPlaceholderNone");
 				return (
 					<div key={slot.id} className="space-y-1">
 						<div className="flex items-center justify-between gap-2">
@@ -464,10 +467,10 @@ export function PromptTab({
 						{description && <p className="text-xs text-muted-foreground">{description}</p>}
 						<Textarea
 							aria-label={label}
-							rows={defaultText ? 8 : 3}
+							rows={slot.target === "customPrompt" && defaultText ? 8 : 3}
 							value={value}
 							onChange={(e) => onChange({ slots: { ...draft.slots, [slot.id]: e.target.value } })}
-							placeholder={t("settings.presets.slotPlaceholder")}
+							placeholder={placeholder}
 							className="font-mono text-xs"
 						/>
 					</div>

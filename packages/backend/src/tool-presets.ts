@@ -10,7 +10,7 @@ import type {
 	ModePromptSlot,
 } from "@argon/shared";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
-import { BUILTIN_PRESETS, DEFAULT_PREAMBLE_TEXT, defaultAgentConfig } from "./presets.ts";
+import { BUILTIN_PRESETS, DEFAULT_PREAMBLE_TEXT, DEFAULT_RULES_TEXT, defaultAgentConfig } from "./presets.ts";
 import { RequestError } from "./request-error.ts";
 
 export interface ResolvedAgentConfig extends AgentConfigInfo {
@@ -26,6 +26,13 @@ export const STANDARD_PROMPT_SLOTS: readonly ModePromptSlot[] = [
 		description: "Replaces pi's default opening instructions while keeping AGENTS.md, skills, and tool guidelines.",
 		target: "customPrompt",
 		defaultText: DEFAULT_PREAMBLE_TEXT,
+	},
+	{
+		id: "rules",
+		label: "General rules",
+		description: "Closing rules of the rules list, one per line, after the tools' own guidelines.",
+		target: "rules",
+		defaultText: DEFAULT_RULES_TEXT,
 	},
 	{
 		id: "append",
@@ -114,7 +121,7 @@ function sanitizePrompt(raw: unknown): AgentPresetPrompt | undefined {
 	if (obj.slots && typeof obj.slots === "object" && !Array.isArray(obj.slots)) {
 		const slots: Record<string, string> = {};
 		for (const [k, v] of Object.entries(obj.slots as Record<string, unknown>)) {
-			if (typeof v === "string" && v.trim()) slots[k] = v;
+			if (typeof v === "string") slots[k] = v.trim() ? v : "";
 		}
 		if (Object.keys(slots).length > 0) out.slots = slots;
 	}

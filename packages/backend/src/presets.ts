@@ -3,6 +3,12 @@ import type { AgentConfig, PresetInfo } from "@argon/shared";
 export const DEFAULT_PREAMBLE_TEXT =
 	"You are Argon, a coding agent working with the user in their project. Inspect relevant code before making changes, follow project instructions, and carry the requested work through verification. Use the available tools carefully, preserve unrelated changes, and explain results and remaining limitations clearly and concisely.";
 
+export const PI_CLOSING_RULES = [
+	"Be concise in your responses",
+	"Show file paths clearly when working with files",
+] as const;
+export const DEFAULT_RULES_TEXT = PI_CLOSING_RULES.map((rule) => `- ${rule}`).join("\n");
+
 export const CODEX_PREAMBLE_TEXT = [
 	"You are Argon, a practical coding agent working on the user's machine. Be precise, direct, and concise.",
 	"",

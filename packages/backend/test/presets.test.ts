@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { activeToolNames } from "../src/model-family.ts";
 import { buildRulesSection, createPresetExtension, ModeRegistry } from "../src/preset-extension.ts";
 import { DEEPSEEK_PREAMBLE_TEXT } from "../src/presets.ts";
-import { AgentConfigStore } from "../src/tool-presets.ts";
+import { AgentConfigStore, sanitizeAgentConfig } from "../src/tool-presets.ts";
 
 describe("AgentConfigStore", () => {
 	const dirs: string[] = [];
@@ -47,6 +47,16 @@ describe("AgentConfigStore", () => {
 			mode: "codex_vm",
 			vmStateMode: "per-call",
 		});
+	});
+
+	it("persists explicit empty slots and normalizes whitespace-only slots", async () => {
+		const home = await makeDir();
+		const store = new AgentConfigStore(home);
+		await store.save({ mode: "classic", prompt: { slots: { rules: "", preamble: "  ", append: " Keep spaces " } } });
+		const reloaded = new AgentConfigStore(home);
+		await reloaded.load();
+		expect(reloaded.get().prompt?.slots).toEqual({ rules: "", preamble: "", append: " Keep spaces " });
+		expect(sanitizeAgentConfig({ mode: "classic", prompt: { slots: {} } })?.prompt).toBeUndefined();
 	});
 
 	it("allows unrestricted presets to override their default mode", async () => {

@@ -11,22 +11,22 @@
 1. 条件规则：有 bash（或 PowerShell）、且 grep / find / ls 都没开时，加 "Use bash for file operations like ls, rg, find"（PowerShell 和两者都有时用对应的变体）。
 2. 每个已声明工具的 `toolGuidelines[name]`，来自工具定义的 `promptGuidelines`。被 `hiddenDeclarations` 隐藏的工具不输出。
 3. 全局 `promptGuidelines`。
-4. 写死的两条："Be concise in your responses"、"Show file paths clearly when working with files"。
+4. 写死的两条："Be concise in your responses"、"Show file paths clearly when working with files"。Argon 启用预设时，这两条改由预设的“通用规则”槽位提供（默认相同，可改写或清空），见 D46 2026-12-12 修订。
 
 `before_agent_start` 的所有 handler 都跑完以后，pi 才根据 `systemPromptOptions` 渲染（`runner.js` 的 `emitBeforeAgentStart`）。所以 handler 里改 `toolGuidelines` / `promptGuidelines` / `sections.rules` 都会生效；返回 `systemPrompt` 则会设置 `forceSystemPrompt`，替换整个提示词。
 
 ### 目前的规则来源
 
-| 来源                                                      | 位置                      | 进 `<rules>` 还是独立 section             |
-| --------------------------------------------------------- | ------------------------- | ----------------------------------------- |
-| pi read / edit / write / bash                             | pi 内置工具定义           | `<rules>`                                 |
-| ask、update_plan、apply_patch、web_run、subagent、browser | 各自的 `promptGuidelines` | `<rules>`                                 |
-| `file_links`                                              | `file-link-prompt.ts`     | 独立 section，只在主会话                  |
-| `read_line_numbers`                                       | `read-enhance.ts`         | 独立 section；扩展默认关闭                |
-| `plan_mode`                                               | `plan-mode.ts`            | 独立 section；属于模式说明，不归 rules 管 |
-| 预设提示词槽                                              | `preset-extension.ts`     | `customPrompt` / `append` / 指定 section  |
+| 来源                                                      | 位置                      | 进 `<rules>` 还是独立 section                           |
+| --------------------------------------------------------- | ------------------------- | ------------------------------------------------------- |
+| pi read / edit / write / bash                             | pi 内置工具定义           | `<rules>`                                               |
+| ask、update_plan、apply_patch、web_run、subagent、browser | 各自的 `promptGuidelines` | `<rules>`                                               |
+| `file_links`                                              | `file-link-prompt.ts`     | 独立 section，只在主会话                                |
+| `read_line_numbers`                                       | `read-enhance.ts`         | 独立 section；扩展默认关闭                              |
+| `plan_mode`                                               | `plan-mode.ts`            | 独立 section；属于模式说明，不归 rules 管               |
+| 预设提示词槽                                              | `preset-extension.ts`     | `customPrompt` / `append` / `rules` 末尾 / 指定 section |
 
-Codex VM / PTC 模式下，被折叠工具的规则不进 `<rules>`，而是写进 exec / run_code 的描述：dialect 用 `collectToolContracts` 从 `pi.getAllTools()` 和 `loadout.getPromptGuidelines` 读取。此时 `<rules>` 里通常只剩写死的两条。
+Codex VM / PTC 模式下，被折叠工具的规则不进 `<rules>`，而是写进 exec / run_code 的描述：dialect 用 `collectToolContracts` 从 `pi.getAllTools()` 和 `loadout.getPromptGuidelines` 读取。此时 `<rules>` 里通常只剩“通用规则”槽位的内容（默认是 pi 写死的两条）。
 
 ### 写规则的原则
 
