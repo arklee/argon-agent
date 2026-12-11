@@ -91,18 +91,17 @@ describe("createPresetExtension", () => {
 		expect(event.systemPromptOptions.sections.rules).toBe("CUSTOM_RULES");
 	});
 
-	it("returns rendered force prompt when prompt.force is set", () => {
+	it("ignores a legacy prompt.force and leaves the prompt structured", () => {
 		const handler = setup({
 			mode: "classic",
-			prompt: { force: "CWD={{cwd}} MODEL={{model}}" },
+			prompt: { force: "CWD={{cwd}}" } as ResolvedAgentConfig["prompt"],
 		});
 
 		const event = makeEvent();
-		const result = handler(event, { model: { provider: "deepseek", id: "deepseek-chat" } }) as
-			| { systemPrompt?: string }
-			| undefined;
+		const result = handler(event, {});
 
-		expect(result?.systemPrompt).toBe("CWD=/repo MODEL=deepseek/deepseek-chat");
+		expect(result).toBeUndefined();
+		expect((event.systemPromptOptions as { customPrompt?: string }).customPrompt).toBeUndefined();
 	});
 });
 

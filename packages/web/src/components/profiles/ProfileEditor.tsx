@@ -31,7 +31,7 @@ const TAB_FIELDS: Record<Tab, (keyof AgentConfigDraft)[]> = {
 	workMode: ["mode", "vmStateMode", "shellTool", "editTool"],
 	features: ["features"],
 	tools: ["include", "exclude"],
-	prompt: ["slots", "force"],
+	prompt: ["slots"],
 };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -423,7 +423,6 @@ export function PromptTab({
 	const { t } = useTranslation();
 	const modes = useApp((s) => s.agentModes);
 	const mode = modes.find((m) => m.id === draft.mode);
-	const [advanced, setAdvanced] = useState(Boolean(draft.force));
 	if (!mode || mode.promptSlots.length === 0)
 		return <p className="text-sm text-muted-foreground">{t("settings.presets.modeOwnsPrompt")}</p>;
 	return (
@@ -474,30 +473,6 @@ export function PromptTab({
 					</div>
 				);
 			})}
-			{mode.allowForcePrompt && (
-				<div>
-					<button
-						type="button"
-						onClick={() => setAdvanced((v) => !v)}
-						className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-					>
-						{advanced ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-						{t("settings.presets.advancedPrompt")}
-					</button>
-					{advanced && (
-						<div className="mt-2 space-y-1.5">
-							<p className="text-xs text-muted-foreground">{t("settings.presets.forcePromptHint")}</p>
-							<Textarea
-								rows={5}
-								value={draft.force}
-								onChange={(e) => onChange({ force: e.target.value })}
-								placeholder="{{tools}}\n\n{{contextFiles}}"
-								className="font-mono text-xs"
-							/>
-						</div>
-					)}
-				</div>
-			)}
 		</div>
 	);
 }

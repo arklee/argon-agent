@@ -42,7 +42,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		description: "Separate tools (read, bash, edit, write, …)",
 		builtin: true,
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
-		allowForcePrompt: true,
 	},
 	{
 		id: "codemode",
@@ -51,7 +50,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		builtin: true,
 		requiredTools: ["codemode"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
-		allowForcePrompt: true,
 	},
 	{
 		id: "codemode_only",
@@ -60,7 +58,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		builtin: true,
 		requiredTools: ["codemode"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
-		allowForcePrompt: true,
 	},
 	{
 		id: "codex_vm",
@@ -69,7 +66,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		builtin: true,
 		requiredTools: ["exec", "wait"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
-		allowForcePrompt: true,
 	},
 	{
 		id: "ptc",
@@ -78,7 +74,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		builtin: true,
 		requiredTools: ["run_code"],
 		promptSlots: [...STANDARD_PROMPT_SLOTS],
-		allowForcePrompt: true,
 	},
 	{
 		id: "passthrough",
@@ -87,7 +82,6 @@ export const BUILTIN_MODES: readonly AgentModeInfo[] = [
 		builtin: true,
 		ownsTools: true,
 		promptSlots: [],
-		allowForcePrompt: false,
 		unsandboxed: true,
 	},
 ];
@@ -124,7 +118,6 @@ function sanitizePrompt(raw: unknown): AgentPresetPrompt | undefined {
 		}
 		if (Object.keys(slots).length > 0) out.slots = slots;
 	}
-	if (typeof obj.force === "string" && obj.force.trim()) out.force = obj.force;
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 

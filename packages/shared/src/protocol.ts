@@ -1543,15 +1543,12 @@ export interface AgentModeInfo {
 	requiredTools?: string[];
 	ownsTools?: boolean;
 	promptSlots: ModePromptSlot[];
-	allowForcePrompt?: boolean;
 	unsandboxed?: boolean;
 }
 
 export interface AgentPresetPrompt {
 	/** Text overrides keyed by `ModePromptSlot.id`. */
 	slots?: Record<string, string>;
-	/** Advanced: full system prompt replacement (`forceSystemPrompt`), supporting template variables. */
-	force?: string;
 }
 
 export interface AgentPresetTools {

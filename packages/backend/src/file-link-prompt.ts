@@ -10,7 +10,7 @@ export function createFileLinkPromptExtension(): InlineExtension {
 		hidden: true,
 		factory(pi) {
 			pi.on("before_agent_start", (event) => {
-				// A forced prompt (e.g. a preset's `prompt.force`) ignores sections, so append to it instead.
+				// A prompt another extension forced ignores sections, so append to it instead.
 				const forced = event.systemPromptOptions.forceSystemPrompt;
 				if (forced !== undefined) {
 					return { systemPrompt: forced ? `${forced}\n\n${FILE_LINK_PROMPT}` : FILE_LINK_PROMPT };

@@ -51,7 +51,6 @@ interface AgentPresetRules {
 
 interface AgentPresetPrompt {
 	slots?: Record<string, string>;
-	force?: string;
 	rules?: AgentPresetRules; // 新增
 }
 
@@ -104,12 +103,11 @@ resolveRules(input: {
 ### 三个调用点
 
 1. **`preset-extension`**（`before_agent_start`）：
-   - 只在预设系统开启、没有 force、并且 `rules` 有内容时才接管。这样没改过 rules 的用户，提示词和现在完全一样。
+   - 只在预设系统开启、并且 `rules` 有内容时才接管。这样没改过 rules 的用户，提示词和现在完全一样。
    - 接管时把解析结果写回 `systemPromptOptions.toolGuidelines` / `promptGuidelines`，再用 `buildRulesSection` 生成 `sections.rules`。
    - `buildRulesSection` 增加参数，按 `builtin` 开关决定是否输出 `bash-file-ops`、`concise`、`file-paths`。全部开启时，输出必须和 pi 逐字一致（对拍测试继续守着）。
    - 已有的 `customPrompt` 槽也走同一条路径。
 2. **VM dialect**（`codex-vm.ts`、`ptc.ts`、`sdk-declarations.ts` 的 `collectToolContracts`）：工具规则改为从解析器取，不再直接读 `pi.getAllTools()` / `loadout.getPromptGuidelines`。拿到 `AgentConfig` 的方式和 `preset-extension` 一样，由 `managed-session` 注入一个 getter。
-3. **`prompt.force`**：`renderForcePromptTemplate` 增加 `{{rules}}` 变量，值是渲染好的规则列表（不带 `<rules>` 标签）。
 
 `file-link-prompt.ts` 读取 `builtin["file-links"]`，为 false 时不注入。
 
@@ -124,7 +122,6 @@ resolveRules(input: {
 - **通用**：`concise`、`file-paths`、`bash-file-ops` 三个开关，加上"追加规则"列表（增、删、改）。
 - **工具**：按 `effectiveRules` 列出已启用工具的规则。默认文本可以编辑或删除；改过的标"已修改"，有"恢复默认"。pi 内置工具的条目下提示"修改可能影响模型表现"。
 - **Argon**：`file-links` 开关。
-- 如果配置了 `prompt.force`，规则区提示"已被完整提示词覆盖，可在其中用 `{{rules}}` 引用"。
 
 界面文字走 i18n（`en.ts` / `zh-CN.ts`）；规则正文是给模型的，保留英文原文。
 

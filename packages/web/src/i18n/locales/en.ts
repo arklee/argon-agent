@@ -1807,7 +1807,6 @@ export const en = {
 				"Lets you switch a conversation to read-only planning and approve the plan before changes are made. Applies to new conversations.",
 		},
 		presets: {
-			advancedPrompt: "Advanced: full system prompt replacement",
 			builtin: "Built-in presets",
 			custom: "Custom presets",
 			customDescription: "Combine a mode, prompt slots, and tool selection into reusable presets.",
@@ -1847,8 +1846,6 @@ export const en = {
 			featureYielded: "Handed over to extensions in this mode",
 			featuresDescription: "Model-specific features. Changes take effect after the current turn.",
 			featuresSection: "Model-specific features",
-			forcePromptHint:
-				"Replaces the entire system prompt (resets prompt cache). Supported variables: {{tools}}, {{skills}}, {{contextFiles}}, {{cwd}}, {{date}}, {{model}}.",
 			id: "ID",
 			matchDescription:
 				"Used to pick a default preset for new sessions. Switching models mid-session does not silently switch presets.",

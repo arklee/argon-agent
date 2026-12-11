@@ -11,7 +11,6 @@ export interface ModeRegistrationPayload {
 	requiredTools?: string[];
 	ownsTools?: boolean;
 	promptSlots?: ModePromptSlot[];
-	allowForcePrompt?: boolean;
 	unsandboxed?: boolean;
 	activate?: (ctx: ExtensionContext) => void | Promise<void>;
 	deactivate?: (ctx: ExtensionContext) => void | Promise<void>;
@@ -31,7 +30,6 @@ function toModeInfo(mode: RegisteredMode): AgentModeInfo {
 		...(mode.requiredTools?.length ? { requiredTools: mode.requiredTools } : {}),
 		...(mode.ownsTools !== undefined ? { ownsTools: mode.ownsTools } : {}),
 		promptSlots: mode.promptSlots,
-		...(mode.allowForcePrompt !== undefined ? { allowForcePrompt: mode.allowForcePrompt } : {}),
 		...(mode.unsandboxed !== undefined ? { unsandboxed: mode.unsandboxed } : {}),
 	};
 }
@@ -86,7 +84,6 @@ export class ModeRegistry {
 			...(requiredTools?.length ? { requiredTools } : {}),
 			...(typeof p.ownsTools === "boolean" ? { ownsTools: p.ownsTools } : {}),
 			promptSlots,
-			...(typeof p.allowForcePrompt === "boolean" ? { allowForcePrompt: p.allowForcePrompt } : {}),
 			...(typeof p.unsandboxed === "boolean" ? { unsandboxed: p.unsandboxed } : {}),
 			...(typeof p.activate === "function" ? { activate: p.activate } : {}),
 			...(typeof p.deactivate === "function" ? { deactivate: p.deactivate } : {}),
@@ -100,37 +97,6 @@ export class ModeRegistry {
 	list(): AgentModeInfo[] {
 		return [...this.modes.values()].map(toModeInfo);
 	}
-}
-
-/** Interpolate template variables for advanced `forceSystemPrompt` overrides (decisions D29). */
-export function renderForcePromptTemplate(
-	template: string,
-	event: BeforeAgentStartEvent,
-	ctx: ExtensionContext,
-): string {
-	const opts = event.systemPromptOptions;
-	const hidden = new Set(opts.hiddenTools ?? []);
-	const visibleTools = opts.selectedTools.filter((name) => !hidden.has(name));
-	const toolsText = visibleTools
-		.map((name) => {
-			const snippet = opts.toolSnippets[name];
-			return snippet ? `- ${name}: ${snippet}` : `- ${name}`;
-		})
-		.join("\n");
-	const skillsText = opts.skills.map((s) => `- ${s.name}${s.description ? `: ${s.description}` : ""}`).join("\n");
-	const contextFilesText = opts.contextFiles.map((f) => `## ${f.path}\n\n${f.content}`).join("\n\n");
-	const modelText = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
-	const dateText = new Date().toISOString().slice(0, 10);
-
-	const vars: Record<string, string> = {
-		cwd: opts.cwd,
-		date: dateText,
-		model: modelText,
-		tools: toolsText,
-		skills: skillsText,
-		contextFiles: contextFilesText,
-	};
-	return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => (key in vars ? vars[key]! : match));
 }
 
 /** Mirror Pi's `<tools>` section when `customPrompt` bypasses `buildSystemPromptSections`'s default branch. */
@@ -193,14 +159,10 @@ export function createPresetExtension(options: {
 				options.modes.register(payload);
 			});
 
-			pi.on("before_agent_start", (event, ctx) => {
+			pi.on("before_agent_start", (event) => {
 				if (!options.isEnabled()) return;
 				const preset = options.getPreset();
 				const mode = options.modes.get(preset.mode ?? "classic");
-				const force = preset.prompt?.force?.trim();
-				if (force && mode?.allowForcePrompt !== false) {
-					return { systemPrompt: renderForcePromptTemplate(force, event, ctx) };
-				}
 				const slots = preset.prompt?.slots;
 				if (!mode || mode.promptSlots.length === 0 || !slots) return;
 				for (const slot of mode.promptSlots) {

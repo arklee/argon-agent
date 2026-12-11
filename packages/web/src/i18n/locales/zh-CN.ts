@@ -1766,7 +1766,6 @@ export const zhCN = {
 			enableDescription: "可以把对话切换到只读规划，先批准计划再动手修改。只对新对话生效。",
 		},
 		presets: {
-			advancedPrompt: "高级：整段替换系统提示词",
 			builtin: "内置预设",
 			custom: "自定义预设",
 			customDescription: "自由组合模式、提示词槽位与工具选择，创建可复用的预设。",
@@ -1803,8 +1802,6 @@ export const zhCN = {
 			featureYielded: "此模式下交给扩展",
 			featuresDescription: "和模型相关的功能。修改在当前这一轮结束后生效。",
 			featuresSection: "模型专属功能",
-			forcePromptHint:
-				"替换整条系统提示词（会重置提示词缓存）。可用模板变量：{{tools}}、{{skills}}、{{contextFiles}}、{{cwd}}、{{date}}、{{model}}。",
 			id: "ID",
 			matchDescription: "仅在新建会话时按初始模型自动匹配；会话中途切换模型不会静默更换预设。",
 			matchModels: "模型匹配",

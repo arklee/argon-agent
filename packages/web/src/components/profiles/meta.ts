@@ -117,7 +117,6 @@ export interface AgentConfigDraft {
 	include: string[];
 	exclude: string[];
 	slots: Record<string, string>;
-	force: string;
 	presetId?: string;
 	presetVersion?: number;
 }
@@ -135,7 +134,6 @@ export function draftFromDefaults(
 		include: [...(defaults.tools?.include ?? [])],
 		exclude: [...(defaults.tools?.exclude ?? [])],
 		slots: { ...defaults.prompt?.slots },
-		force: defaults.prompt?.force ?? "",
 		...extra,
 	};
 }
@@ -171,16 +169,13 @@ export function draftFields(
 		slots[key] = value;
 	}
 	const hasSlots = Object.keys(slots).length > 0;
-	const force = draft.force.trim();
 	return {
 		mode: draft.mode,
 		vmStateMode: draft.vmStateMode,
 		shellTool: draft.shellTool,
 		editTool: draft.editTool,
 		features: draft.features,
-		...(hasSlots || force
-			? { prompt: { ...(hasSlots ? { slots } : {}), ...(force ? { force: draft.force } : {}) } }
-			: {}),
+		...(hasSlots ? { prompt: { slots } } : {}),
 		...(draft.include.length || draft.exclude.length
 			? {
 					tools: {

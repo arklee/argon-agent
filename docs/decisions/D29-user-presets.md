@@ -45,7 +45,6 @@
    	mode: string;                 // "classic" | "codemode" | "codemode_only" | 扩展注册的模式 id
    	prompt?: {
    		slots?: Record<string, string>; // 按模式声明的 promptSlots 覆盖对应槽位
-   		force?: string;                 // 高级：整段替换（forceSystemPrompt，支持模板变量）
    	};
    	tools?: { include?: string[]; exclude?: string[] }; // 在基准工具集和模式必需工具之上增减
    	match?: { providers?: string[]; models?: string[] }; // 可选：新建会话时按模型自动匹配，中途切模型只提示
@@ -53,9 +52,9 @@
    ```
 
    内置的三种预设变成只读的预设数据。选择的方式和优先级沿用 D13 和 D16：会话 > 项目 > 全局，按会话切换，存在会话文件里，本轮结束后生效。
-2. **提示词由模式声明可定制的槽位，默认改结构化的 `systemPromptOptions`。** 模式在注册时通过 `promptSlots` 声明哪些部分允许用户定制（映射到 `customPrompt`、`appendSystemPrompt` 或某个具名 `sections[key]`），未暴露的核心协议段落由模式自己锁定；槽位为空等价于完全由模式接管提示词。由 Argon 的 inline extension 在 `before_agent_start` 里按槽位写入，这样 skills、AGENTS.md、其他扩展的工具规则和缓存都能保留。整段替换（`forceSystemPrompt`）只作为"高级"选项提供，并配上模板变量（`{{tools}}`、`{{skills}}`、`{{contextFiles}}`、`{{cwd}}` 等），避免用户写的整段提示词丢掉这些内容。不写 `SYSTEM.md` 文件，因为它是全局的，不跟会话走。
+2. **提示词由模式声明可定制的槽位，默认改结构化的 `systemPromptOptions`。** 模式在注册时通过 `promptSlots` 声明哪些部分允许用户定制（映射到 `customPrompt`、`appendSystemPrompt` 或某个具名 `sections[key]`），未暴露的核心协议段落由模式自己锁定；槽位为空等价于完全由模式接管提示词。由 Argon 的 inline extension 在 `before_agent_start` 里按槽位写入，这样 skills、AGENTS.md、其他扩展的工具规则和缓存都能保留。~~整段替换（`forceSystemPrompt`）只作为"高级"选项提供，并配上模板变量。~~ 2026-12-12 已删除，见末尾修订。不写 `SYSTEM.md` 文件，因为它是全局的，不跟会话走。
 3. **工具选择以 `pi.getAllTools()` 为准，并约定基准与保底策略。** 返回结果里已有来源、`exposure` 和 `namespace`，设置页按来源分组展示；无活跃会话时由内置工具与已启用扩展快照兜底，保存预设时保留当前未加载的工具名（标为"当前未加载"），避免临时禁用扩展或切项目时丢失配置。基准约定：替代型工具（如 `apply_patch`、`exec_command`、hashline 编辑）注册时设为 `defaultActive: false`，能力型扩展与 MCP 工具保持 `defaultActive: true`，这样 `include` / `exclude` 默认继承新安装的扩展工具，不会静默屏蔽。额外的工具一律通过扩展提供，预设只做选择。
-4. **模式可插拔，内置模式和第三方模式一视同仁。** 参照 `argon:mcp:*`，约定一条 `pi.events` 通道：扩展发送 `argon:mode:register { id, label, description, requiredTools, ownsTools, promptSlots, allowForcePrompt? }`，并实现 `activate` / `deactivate`。Argon 自带的传统模式和 codemode 也走这个接口注册。新模式（例如以后的 Code / Notebook）作为独立的 inline extension 实现，不改预设框架。
+4. **模式可插拔，内置模式和第三方模式一视同仁。** 参照 `argon:mcp:*`，约定一条 `pi.events` 通道：扩展发送 `argon:mode:register { id, label, description, requiredTools, ownsTools, promptSlots }`，并实现 `activate` / `deactivate`。Argon 自带的传统模式和 codemode 也走这个接口注册。新模式（例如以后的 Code / Notebook）作为独立的 inline extension 实现，不改预设框架。
 5. **每个会话只有一个工具和提示词的"所有者"。** 现在 Argon 自己会改启用的工具：codemode 预设的 `setActiveToolsByName` 校正，以及 D17 的 apply-patch 切换。第三方扩展也会改，两者在同一会话里会互相抢。模式声明了 `ownsTools`（或 `promptSlots` 为空）时，Argon 不再插手对应部分：不做预设校正，不做 apply-patch 切换，也不注入预设提示词。审批、`InteractionBroker`、工具显示（D13，不认识的工具退回通用卡片或 `script` 卡片）和会话状态仍由 Argon 负责。
 6. **整套预设系统可开关，并保留"交给扩展"模式。**
    - **总开关**：用户可在全局设置里直接关闭内置预设系统（关闭后 Argon 不介入工具集与系统提示词，不触发 apply-patch 切换，前端隐藏预设切换器），彻底让位给 pi 原生配置与用户自装的第三方扩展。
@@ -151,3 +150,5 @@
 - 父会话是“由扩展接管”时，子代理是否加载接管它的扩展取决于 agent 的扩展开关，结果没有定义。
 
 初步方向：agent 定义加可选的 `preset`（`"inherit"` 或预设 id），子代理完整套用预设（包括提示词，子代理专用的段落仍追加在后）；白名单作为调和函数的输入，而不是事后裁剪；接管模式下子代理要么加载同一套扩展，要么退回 `classic` 并在结果里注明。这比第 8 条“合并成同一套 schema”轻，做的时候再定。本次修订只做第 1 条里白名单对编辑工具的折算，保证子代理不会因为编辑工具切换而没有编辑工具。
+
+**修订（2026-12-12）：删除整段替换提示词（`prompt.force`）。** 预设的 `prompt.force` 和模式的 `allowForcePrompt` 一并删除，预设只能通过模式声明的槽位修改提示词。原因：整段替换走 pi 的 `forceSystemPrompt`，pi 发请求时只保留这段文本，丢掉所有动态段落。pi 1.8 已经会丢 `mcp_servers`；pi 1.9 把 codemode 可调用的工具清单移到 `codemode` 段，还加了 `model` 段，整段替换下这些也都会丢。模板变量补不全这些段落，而且文本每次变化都会让整段缓存失效。协议上两个字段都是可选的：旧前端在模式没有 `allowForcePrompt` 时本来就隐藏这个选项，所以不升 `PROTOCOL_VERSION`。已存预设里的 `force` 在读取时直接丢弃。`file-link-prompt` / `read-enhance` 对 `forceSystemPrompt` 的兜底保留，因为第三方扩展仍可能锁定提示词。

@@ -12,8 +12,8 @@ pi 系统提示词里的 `<rules>` 由 `buildRules` 拼出来：一条条件规�
 
 1. **预设和用户共用一套机制。** D44 之后只有一份全局 `AgentConfig`，内置预设是模板。`AgentPresetPrompt` 加一个可选字段 `rules`：模板里写的是默认值，用户在自己的配置里覆盖。不另做"预设规则"和"用户规则"两套。
 2. **按 key 定位，只存修改过的部分。** 按工具名覆盖该工具的规则（`[]` 表示删除）；内置规则用稳定 id 开关（`concise`、`file-paths`、`bash-file-ops`、`file-links`）；另有追加的全局规则。不按原文匹配，因为 pi 一升级改了措辞，原文匹配就会悄悄失效。没改过的条目继续跟随 pi 和 Argon 的默认文本。
-3. **Argon 接管 `<rules>` 的渲染。** 预设系统开启、没有被 `prompt.force` 锁定、并且配置了 `rules` 时，`preset-extension` 用已有的 `buildRulesSection`（pi 默认分支的照抄，有对拍测试守着）生成 `sections.rules`。这是在 inline extension 层面删掉写死规则的唯一办法，符合 D7 的优先级，不需要打补丁。没配置 `rules` 或 `presetsEnabled: false` 时不接管，提示词和现在一样。
-4. **一个解析器，三处共用。** 普通模式的 `<rules>`、两个 VM dialect 的工具描述、`prompt.force` 的 `{{rules}}` 模板变量，都从同一个解析结果取规则。这样各模式看到的规则一致。
+3. **Argon 接管 `<rules>` 的渲染。** 预设系统开启、并且配置了 `rules` 时，`preset-extension` 用已有的 `buildRulesSection`（pi 默认分支的照抄，有对拍测试守着）生成 `sections.rules`。这是在 inline extension 层面删掉写死规则的唯一办法，符合 D7 的优先级，不需要打补丁。没配置 `rules` 或 `presetsEnabled: false` 时不接管，提示词和现在一样。
+4. **一个解析器，两处共用。** 普通模式的 `<rules>` 和两个 VM dialect 的工具描述都从同一个解析结果取规则（原有的 `prompt.force` 已在 2026-12-12 删除，见 D29 修订）。这样各模式看到的规则一致。
 5. **范围**：
    - 只做全局一层，不做项目级覆盖（`.argon/`）。以后要加的话，按 key 逐层覆盖，结构不用改。
    - 子代理继承工具规则和追加的全局规则，不继承只对主会话有意义的 `file-links`。
@@ -30,6 +30,6 @@ pi 系统提示词里的 `<rules>` 由 `buildRules` 拼出来：一条条件规�
 - **按原文匹配来删改规则**：实现简单，但依赖 pi 和工具的措辞。一次升级就可能静默失效，放弃。
 - **只在钩子里改 `toolGuidelines` / `promptGuidelines`，不接管 `sections.rules`**：删不掉写死的两条，VM 模式也不生效，放弃。
 - **给 pi 打补丁，加 rules API**：违反 D7，放弃。扩展已经能做到的事，不改 pi。
-- **让用户直接编辑整段 `<rules>` 文本**：最灵活，但会把工具规则固定成旧文本，工具启用或停用后内容也对不上。整段替换已经有 `prompt.force` 可以用。
+- **让用户直接编辑整段 `<rules>` 文本**：最灵活，但会把工具规则固定成旧文本，工具启用或停用后内容也对不上。（整段替换的 `prompt.force` 已删除，见 D29 修订。）
 
 **重新评估的时机**：pi 提供正式的 rules API 或规则 ID 时；或者 pi 调整了 `buildRules` 的结构，对拍测试失败时。

@@ -1,15 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BeforeAgentStartEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { activeToolNames } from "../src/model-family.ts";
-import {
-	buildRulesSection,
-	createPresetExtension,
-	ModeRegistry,
-	renderForcePromptTemplate,
-} from "../src/preset-extension.ts";
+import { buildRulesSection, createPresetExtension, ModeRegistry } from "../src/preset-extension.ts";
 import { DEEPSEEK_PREAMBLE_TEXT } from "../src/presets.ts";
 import { AgentConfigStore } from "../src/tool-presets.ts";
 
@@ -147,32 +142,6 @@ describe("ModeRegistry & preset extension", () => {
 		expect(result).toBeUndefined();
 		expect(event.systemPromptOptions.customPrompt).toBe("Custom persona");
 		expect(event.systemPromptOptions.sections.notebook_extra).toBe("Extra section body");
-	});
-
-	it("renders forceSystemPrompt template variables", () => {
-		const event = {
-			type: "before_agent_start",
-			systemPrompt: "",
-			systemPromptOptions: {
-				cwd: "/workspace/app",
-				selectedTools: ["read", "bash"],
-				hiddenTools: ["bash"],
-				toolSnippets: { read: "Read file" },
-				toolGuidelines: {},
-				promptGuidelines: [],
-				appendSystemPrompt: "",
-				sections: {},
-				contextFiles: [{ path: "AGENTS.md", content: "Follow rules" }],
-				skills: [{ name: "deploy", description: "Deploy app" }],
-			},
-		} as unknown as BeforeAgentStartEvent;
-		const ctx = { model: { provider: "anthropic", id: "claude-opus" } } as unknown as ExtensionContext;
-
-		const rendered = renderForcePromptTemplate("CWD={{cwd}} MODEL={{model}}\n{{tools}}\n{{skills}}", event, ctx);
-		expect(rendered).toContain("CWD=/workspace/app MODEL=anthropic/claude-opus");
-		expect(rendered).toContain("- read: Read file");
-		expect(rendered).not.toContain("bash");
-		expect(rendered).toContain("- deploy: Deploy app");
 	});
 });
 
