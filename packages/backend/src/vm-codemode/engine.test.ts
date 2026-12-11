@@ -494,13 +494,15 @@ describe("scoped binding and reset regressions", () => {
 					const out = await tools.slow({});
 					text(out);
 				`,
-				timeoutMs: 90,
-				yieldTimeMs: 30,
+				// Both timers also run during worker startup, which can take tens of ms on a busy CI runner:
+				// keep them well above that so only the paused tool call can exceed them.
+				timeoutMs: 900,
+				yieldTimeMs: 300,
 				pauseTimersOnToolCalls: true,
 				tools: [{ name: "slow", exposed: "slow", readOnly: true }],
 				callTool: async () => {
-					// Exceeds both yieldTimeMs (30ms) and timeoutMs (90ms) while nested call is in flight.
-					await new Promise((r) => setTimeout(r, 140));
+					// Exceeds both yieldTimeMs and timeoutMs while the nested call is in flight.
+					await new Promise((r) => setTimeout(r, 1_400));
 					return { value: "finished" };
 				},
 			});
