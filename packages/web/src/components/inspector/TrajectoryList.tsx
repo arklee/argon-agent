@@ -8,6 +8,7 @@ import {
 	CircleCheck,
 	CircleDashed,
 	CircleX,
+	Code2,
 	GitBranch,
 	GitCommitHorizontal,
 	Link2,
@@ -38,6 +39,14 @@ import { buildTurnTimeline, summarizeToolArgs } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
 import { useSidePanel } from "@/stores/side-panel";
 import { useTreeView } from "@/stores/tree-view";
+
+const CODE_CONTAINER_TOOLS = new Set(["codemode", "exec", "run_code"]);
+
+function isLowCacheHit(usage: SessionTreeNode["totalUsage"], hitRate: number | undefined): boolean {
+	if (!usage || hitRate === undefined) return false;
+	const totalInput = usage.input + usage.cacheRead + usage.cacheWrite;
+	return totalInput >= 4000 && hitRate < 20;
+}
 
 function nodeDisplayTitle(node: SessionTreeNode, translate: typeof i18nT): string {
 	if (node.kind === "compaction") return translate("tree.milestone.compaction");
@@ -88,7 +97,17 @@ function TurnCallsInline({
 									{item.step.preview || item.step.model || ""}
 								</span>
 								{hitRate !== undefined && (
-									<span className="shrink-0 font-mono text-[10px] text-emerald-600 dark:text-emerald-400 tabular-nums">
+									<span
+										className={cn(
+											"shrink-0 font-mono text-[10px] tabular-nums",
+											isLowCacheHit(item.step.usage, hitRate)
+												? "text-amber-600 dark:text-amber-400"
+												: "text-emerald-600 dark:text-emerald-400",
+										)}
+										title={
+											isLowCacheHit(item.step.usage, hitRate) ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")
+										}
+									>
 										{hitRate}%
 									</span>
 								)}
@@ -120,6 +139,8 @@ function TurnCallsInline({
 											<CircleDashed className="size-3 shrink-0 text-muted-foreground" />
 										) : result.isError ? (
 											<CircleX className="size-3 shrink-0 text-destructive" />
+										) : CODE_CONTAINER_TOOLS.has(call.name) ? (
+											<Code2 className="size-3 shrink-0 text-sky-500" />
 										) : (
 											<CircleCheck className="size-3 shrink-0 text-emerald-500" />
 										)}
@@ -240,6 +261,7 @@ export function TrajectoryList({
 		const isSelected = selectedNodeId === node.id;
 		const isHighlighted = scrollHighlight === node.id;
 		const hitRate = node.totalUsage ? cacheHitPercent(node.totalUsage) : undefined;
+		const lowHit = isLowCacheHit(node.totalUsage, hitRate);
 		const isMilestone = node.kind === "compaction" || node.kind === "branch_summary";
 
 		if (isMilestone) {
@@ -356,7 +378,15 @@ export function TrajectoryList({
 									</span>
 								)}
 								{hitRate !== undefined && (
-									<span className="font-mono text-emerald-600 dark:text-emerald-400">{hitRate}%</span>
+									<span
+										className={cn(
+											"font-mono",
+											lowHit ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
+										)}
+										title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
+									>
+										{hitRate}%
+									</span>
 								)}
 								{durationMs !== undefined && durationMs > 0 && (
 									<span className="font-mono">{formatDuration(durationMs)}</span>
@@ -382,7 +412,13 @@ export function TrajectoryList({
 								{node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : "—"}
 							</span>
 							<span className="w-24 text-right">{contextTokens !== undefined ? formatTokens(contextTokens) : "—"}</span>
-							<span className="w-12 text-right text-emerald-600 dark:text-emerald-400">
+							<span
+								className={cn(
+									"w-12 text-right",
+									lowHit ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400",
+								)}
+								title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
+							>
 								{hitRate !== undefined ? `${hitRate}%` : "—"}
 							</span>
 							<span className="w-14 text-right">

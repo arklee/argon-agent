@@ -157,6 +157,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
 	"sessions.getTree": "exclusive",
+	"sessions.getContextBreakdown": "exclusive",
+	"sessions.getLiveHttpExchange": "exclusive",
 	"sessions.navigateTree": "exclusive",
 	"sessions.setEntryLabel": "exclusive",
 	"providers.list": "free",
@@ -632,6 +634,10 @@ export function createHandlers(
 			return registry.clone(params.sessionId, params.leafId);
 		},
 		"sessions.getTree": async (params) => registry.require(params.sessionId).getTree(),
+		"sessions.getContextBreakdown": async (params) => registry.require(params.sessionId).getContextBreakdown(),
+		"sessions.getLiveHttpExchange": async (params) => ({
+			exchange: registry.require(params.sessionId).getLiveHttpExchange(params.entryId),
+		}),
 		"sessions.navigateTree": async (params) => requireWritable(params.sessionId).navigateToEntry(params),
 		"sessions.setEntryLabel": async (params) => {
 			requireWritable(params.sessionId).setEntryLabel(params.entryId, params.label);

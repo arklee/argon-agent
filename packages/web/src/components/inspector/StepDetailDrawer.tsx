@@ -365,6 +365,8 @@ export function StepDetailDrawer({
 					/>
 				) : selectedStep?.kind === "llm_call" ? (
 					<LlmCallDetail
+						key={selectedStep.entryId}
+						sessionId={session.sessionId}
 						step={selectedStep}
 						calls={selectedLlmCalls}
 						onBack={() => selectNode(selectedNode.id)}

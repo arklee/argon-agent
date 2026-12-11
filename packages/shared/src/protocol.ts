@@ -704,6 +704,8 @@ export interface SessionTreeStep {
 	imageCount?: number;
 	/** `tool_result`: calls the tool made to other tools. */
 	nestedCalls?: SessionTreeNestedCall[];
+	/** `llm_call`: true when an in-memory live HTTP payload is available in the current backend process. */
+	hasLiveHttp?: boolean;
 }
 
 export type SessionTreeNodeKind = "turn" | "compaction" | "branch_summary" | "entry";
@@ -739,6 +741,65 @@ export interface SessionTreeSnapshot {
 	rootIds: string[];
 	nodes: SessionTreeNode[];
 	branchCount: number;
+}
+
+export interface ContextBreakdownItem {
+	name: string;
+	tokens: number;
+	detail?: string;
+}
+
+export type ContextBreakdownCategoryKey =
+	| "systemPrompt"
+	| "memoryFiles"
+	| "skills"
+	| "systemTools"
+	| "mcpTools"
+	| "messages"
+	| "autocompactBuffer"
+	| "freeSpace";
+
+export interface ContextBreakdownCategory {
+	key: ContextBreakdownCategoryKey;
+	tokens: number;
+	percent: number | null;
+	count?: number;
+	items?: ContextBreakdownItem[];
+}
+
+export interface ContextBreakdownSnapshot {
+	sessionId: string;
+	totalTokens: number | null;
+	contextWindow: number;
+	percent: number | null;
+	autocompact: {
+		enabled: boolean;
+		reserveTokens: number;
+		keepRecentTokens: number;
+		thresholdTokens: number;
+		remainingTokens: number | null;
+	};
+	lastCompactionAt?: number;
+	mode: {
+		id: string;
+		label: string;
+		foldedToolCount?: number;
+	};
+	categories: ContextBreakdownCategory[];
+	deferredTools?: {
+		count: number;
+		tokens: number;
+		items: ContextBreakdownItem[];
+	};
+}
+
+export interface LiveHttpExchange {
+	entryId: string;
+	capturedAt: number;
+	status?: number;
+	responseHeaders?: Record<string, string>;
+	payloadJson: string;
+	truncated?: boolean;
 }
 
 /** Per-environment project preferences, stored on the backend. */
@@ -2649,6 +2710,13 @@ export interface Methods {
 	"sessions.clone": { params: { sessionId: string; leafId?: string }; result: { sessionPath: string } };
 	/** Projected session tree for the visual mind-map view (`sessions.tree` capability). */
 	"sessions.getTree": { params: { sessionId: string }; result: SessionTreeSnapshot };
+	/** Heuristic context composition and autocompact headroom breakdown (`sessions.tree` capability). */
+	"sessions.getContextBreakdown": { params: { sessionId: string }; result: ContextBreakdownSnapshot };
+	/** In-memory HTTP payload captured during this backend process (`sessions.tree` capability). */
+	"sessions.getLiveHttpExchange": {
+		params: { sessionId: string; entryId: string };
+		result: { exchange: LiveHttpExchange | null };
+	};
 	/** Navigate the session tree to `targetId` (or its latest leaf when `toLatestLeaf` is true). Idle sessions only. */
 	"sessions.navigateTree": {
 		params: {

@@ -1,4 +1,10 @@
-import type { AvailableToolInfo, SessionTreeNestedCall, SessionTreeStep, UsageInfo } from "@argon/shared";
+import type {
+	AvailableToolInfo,
+	LiveHttpExchange,
+	SessionTreeNestedCall,
+	SessionTreeStep,
+	UsageInfo,
+} from "@argon/shared";
 import {
 	ArrowLeft,
 	Brain,
@@ -13,11 +19,11 @@ import {
 	MessageSquare,
 	Wrench,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "@/components/MessageActions";
 import type { t as i18nT } from "@/i18n";
-import { formatCurrency, formatDuration, formatNumber, formatTokens } from "@/lib/format";
+import { formatCurrency, formatDuration, formatNumber, formatTokens, relativeTime } from "@/lib/format";
 import { cacheHitPercent } from "@/lib/tree-stats";
 import { type PairedToolCall, summarizeToolArgs, type TurnTimelineItem } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
@@ -423,109 +429,211 @@ export function TurnTimeline({
 	);
 }
 
-/** Detail of one LLM call: what the model thought, said and asked to call. */
+/** Detail of one LLM call: what the model thought, said and asked to call, plus optional in-memory HTTP payload. */
 export function LlmCallDetail({
+	sessionId,
 	step,
 	calls,
 	onBack,
 	onSelectToolCall,
 }: {
+	sessionId?: string;
 	step: SessionTreeStep;
 	calls: PairedToolCall[];
 	onBack: () => void;
 	onSelectToolCall: (call: PairedToolCall) => void;
 }) {
 	const { t } = useTranslation();
+	const getLiveHttpExchange = useApp((s) => s.getLiveHttpExchange);
+	const [tab, setTab] = useState<"detail" | "http">("detail");
+	const [httpLoading, setHttpLoading] = useState(false);
+	const [exchange, setExchange] = useState<LiveHttpExchange | null | undefined>(undefined);
+
+	useEffect(() => {
+		if (tab !== "http" || !sessionId || exchange !== undefined) return;
+		let cancelled = false;
+		setHttpLoading(true);
+		void getLiveHttpExchange(sessionId, step.entryId)
+			.then((res) => {
+				if (!cancelled) setExchange(res);
+			})
+			.finally(() => {
+				if (!cancelled) setHttpLoading(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [tab, sessionId, step.entryId, exchange, getLiveHttpExchange]);
+
 	const text = step.fullText ?? (step.toolCalls?.length ? "" : step.preview);
 	return (
 		<div className="space-y-3.5">
-			<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
-
-			<div className="flex flex-wrap gap-1.5">
-				{step.model && <Chip className="text-foreground">{step.model}</Chip>}
-				{step.stopReason && (
-					<Chip
-						title={t("tree.llm.stopReason")}
-						className={cn(
-							step.isError && "bg-destructive/15 text-destructive",
-							step.aborted && "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-						)}
-					>
-						{t("tree.llm.stopReason")}: {step.stopReason}
-					</Chip>
-				)}
-				{step.durationMs !== undefined && <Chip title={t("tree.llm.duration")}>{formatDuration(step.durationMs)}</Chip>}
-				{step.label && (
-					<Chip className="bg-amber-500/15 font-sans text-amber-700 dark:text-amber-300">{step.label}</Chip>
-				)}
-			</div>
-
-			{step.usage && <UsageSummaryGrid usage={step.usage} />}
-
-			{step.thinking && (
-				<DetailSection
-					title={
-						<span className="inline-flex items-center gap-1.5">
-							<Brain className="size-3.5" />
-							{t("tree.llm.thinking")}
-						</span>
-					}
-					action={<CopyButton text={step.thinking} />}
-				>
-					<p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-[11px] italic leading-relaxed text-muted-foreground">
-						{step.thinking}
-					</p>
-				</DetailSection>
-			)}
-
-			{text ? (
-				<DetailBlock title={t("tree.llm.output")} copyText={text}>
-					{step.isError ? <CodeView text={text} tone="error" /> : <ProseView text={text} />}
-				</DetailBlock>
-			) : null}
-
-			{calls.length > 0 && (
-				<DetailBlock title={t("tree.llm.toolCalls", { count: calls.length })}>
-					<div className="divide-y overflow-hidden rounded-lg border">
-						{calls.map((pc) => {
-							const nested = pc.result?.nestedCalls;
-							const title = nested && nested.length > 0 ? summarizeNestedCalls(nested) : pc.call.name;
-							return (
-								<button
-									key={pc.call.id}
-									type="button"
-									onClick={() => onSelectToolCall(pc)}
-									className="block w-full px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
-								>
-									<div className="flex items-center gap-2">
-										<ToolStatusIcon result={pc.result} />
-										<span className="font-mono text-[11px] font-medium text-foreground">{title}</span>
-										{nested && nested.length > 0 && (
-											<span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
-												{t("tools.via", { name: pc.call.name })}
-											</span>
-										)}
-										<span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
-											{pc.result?.durationMs !== undefined && (
-												<span className="font-mono tabular-nums">{formatDuration(pc.result.durationMs)}</span>
-											)}
-											<ChevronRight className="size-3" />
-										</span>
-									</div>
-									<pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all pl-5 font-mono text-[10px] leading-relaxed text-muted-foreground">
-										{pc.call.argsJson === "{}" ? t("tree.toolCall.noArgs") : pc.call.argsJson}
-									</pre>
-								</button>
-							);
-						})}
+			<div className="flex items-center justify-between gap-2">
+				<BackButton onClick={onBack} label={t("tree.inspector.backToTurn")} />
+				{sessionId && (
+					<div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-[11px]">
+						<button
+							type="button"
+							onClick={() => setTab("detail")}
+							className={cn(
+								"rounded px-2 py-0.5 transition-colors",
+								tab === "detail" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
+							)}
+						>
+							{t("inspector.http.detailTab")}
+						</button>
+						<button
+							type="button"
+							onClick={() => setTab("http")}
+							className={cn(
+								"inline-flex items-center gap-1 rounded px-2 py-0.5 transition-colors",
+								tab === "http" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground",
+							)}
+						>
+							<span>{t("inspector.http.tab")}</span>
+							{step.hasLiveHttp && <span className="size-1.5 rounded-full bg-emerald-500" />}
+						</button>
 					</div>
-				</DetailBlock>
-			)}
-
-			<div className="space-y-1 rounded-lg border p-2.5 text-[11px]">
-				<MetaRow label={t("tree.meta.entryId")}>{step.entryId}</MetaRow>
-				<MetaRow label={t("tree.meta.time")}>{new Date(step.timestamp).toLocaleString()}</MetaRow>
+				)}
 			</div>
+
+			{tab === "http" ? (
+				<div className="space-y-3">
+					{httpLoading ? (
+						<div className="rounded-lg border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+							{t("common.loading")}
+						</div>
+					) : !exchange ? (
+						<div className="rounded-lg border border-dashed bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+							<p className="font-medium text-foreground/80">{t("inspector.http.unavailableTitle")}</p>
+							<p className="mt-1">{t("inspector.http.unavailableHint")}</p>
+						</div>
+					) : (
+						<>
+							<div className="flex flex-wrap items-center gap-1.5">
+								{exchange.status !== undefined && (
+									<Chip
+										className={cn(
+											exchange.status >= 400
+												? "bg-destructive/15 text-destructive"
+												: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+										)}
+									>
+										HTTP {exchange.status}
+									</Chip>
+								)}
+								<Chip>{relativeTime(exchange.capturedAt)}</Chip>
+								{exchange.truncated && (
+									<Chip className="bg-amber-500/15 text-amber-700 dark:text-amber-300">
+										{t("inspector.http.truncated")}
+									</Chip>
+								)}
+							</div>
+							{exchange.responseHeaders && Object.keys(exchange.responseHeaders).length > 0 && (
+								<DetailBlock
+									title={t("inspector.http.responseHeaders")}
+									copyText={JSON.stringify(exchange.responseHeaders, null, 2)}
+								>
+									<CodeView text={JSON.stringify(exchange.responseHeaders, null, 2)} />
+								</DetailBlock>
+							)}
+							<DetailBlock title={t("inspector.http.requestPayload")} copyText={exchange.payloadJson}>
+								<CodeView text={exchange.payloadJson} />
+							</DetailBlock>
+						</>
+					)}
+				</div>
+			) : (
+				<>
+					<div className="flex flex-wrap gap-1.5">
+						{step.model && <Chip className="text-foreground">{step.model}</Chip>}
+						{step.stopReason && (
+							<Chip
+								title={t("tree.llm.stopReason")}
+								className={cn(
+									step.isError && "bg-destructive/15 text-destructive",
+									step.aborted && "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+								)}
+							>
+								{t("tree.llm.stopReason")}: {step.stopReason}
+							</Chip>
+						)}
+						{step.durationMs !== undefined && (
+							<Chip title={t("tree.llm.duration")}>{formatDuration(step.durationMs)}</Chip>
+						)}
+						{step.label && (
+							<Chip className="bg-amber-500/15 font-sans text-amber-700 dark:text-amber-300">{step.label}</Chip>
+						)}
+					</div>
+
+					{step.usage && <UsageSummaryGrid usage={step.usage} />}
+
+					{step.thinking && (
+						<DetailSection
+							title={
+								<span className="inline-flex items-center gap-1.5">
+									<Brain className="size-3.5" />
+									{t("tree.llm.thinking")}
+								</span>
+							}
+							action={<CopyButton text={step.thinking} />}
+						>
+							<p className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-[11px] italic leading-relaxed text-muted-foreground">
+								{step.thinking}
+							</p>
+						</DetailSection>
+					)}
+
+					{text ? (
+						<DetailBlock title={t("tree.llm.output")} copyText={text}>
+							{step.isError ? <CodeView text={text} tone="error" /> : <ProseView text={text} />}
+						</DetailBlock>
+					) : null}
+
+					{calls.length > 0 && (
+						<DetailBlock title={t("tree.llm.toolCalls", { count: calls.length })}>
+							<div className="divide-y overflow-hidden rounded-lg border">
+								{calls.map((pc) => {
+									const nested = pc.result?.nestedCalls;
+									const title = nested && nested.length > 0 ? summarizeNestedCalls(nested) : pc.call.name;
+									return (
+										<button
+											key={pc.call.id}
+											type="button"
+											onClick={() => onSelectToolCall(pc)}
+											className="block w-full px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
+										>
+											<div className="flex items-center gap-2">
+												<ToolStatusIcon result={pc.result} />
+												<span className="font-mono text-[11px] font-medium text-foreground">{title}</span>
+												{nested && nested.length > 0 && (
+													<span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+														{t("tools.via", { name: pc.call.name })}
+													</span>
+												)}
+												<span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+													{pc.result?.durationMs !== undefined && (
+														<span className="font-mono tabular-nums">{formatDuration(pc.result.durationMs)}</span>
+													)}
+													<ChevronRight className="size-3" />
+												</span>
+											</div>
+											<pre className="mt-1 line-clamp-3 whitespace-pre-wrap break-all pl-5 font-mono text-[10px] leading-relaxed text-muted-foreground">
+												{pc.call.argsJson === "{}" ? t("tree.toolCall.noArgs") : pc.call.argsJson}
+											</pre>
+										</button>
+									);
+								})}
+							</div>
+						</DetailBlock>
+					)}
+
+					<div className="space-y-1 rounded-lg border p-2.5 text-[11px]">
+						<MetaRow label={t("tree.meta.entryId")}>{step.entryId}</MetaRow>
+						<MetaRow label={t("tree.meta.time")}>{new Date(step.timestamp).toLocaleString()}</MetaRow>
+					</div>
+				</>
+			)}
 		</div>
 	);
 }

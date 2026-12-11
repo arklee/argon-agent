@@ -13,8 +13,10 @@ import { dirname, join } from "node:path";
 import type {
 	AgentModeInfo,
 	AvailableToolInfo,
+	ContextBreakdownSnapshot,
 	ExtensionToolView,
 	FileDiff,
+	LiveHttpExchange,
 	Methods,
 	TranscriptItem,
 } from "@argon/shared";
@@ -71,6 +73,7 @@ import {
 	defaultEnabled,
 	sessionMcpOptions,
 } from "./builtin-extensions.ts";
+import { buildContextBreakdown } from "./context-breakdown.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
 import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
 import { displayHints, ExtensionRenderer } from "./extension-render.ts";
@@ -78,6 +81,7 @@ import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
 import { attributedBroker, InteractionBroker } from "./interactions.ts";
+import { LiveHttpBuffer } from "./live-http-buffer.ts";
 import { createLogger } from "./log.ts";
 import { createVmCallGuardExtension } from "./vm-codemode/call-guard.ts";
 
@@ -327,6 +331,7 @@ export class ManagedSession {
 		Promise<{ disposition: "started" | import("@argon/shared").SubagentSteerDisposition; subagentId: string }>
 	>();
 	private readonly extensionIds: Map<string, string>;
+	private readonly liveHttp = new LiveHttpBuffer();
 	private lastRequestContext?: unknown[];
 	private activeRunFirstUserTimestamp?: number;
 	private turnDiffTracker?: TurnDiffTracker;
@@ -875,6 +880,13 @@ export class ManagedSession {
 							factory(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) {
 								pi.on("context_with_system", (event) => {
 									if (self) self.lastRequestContext = event.messages;
+								});
+								pi.on("before_provider_request", (event) => {
+									self?.liveHttp.recordRequest(event.payload);
+									return undefined;
+								});
+								pi.on("after_provider_response", (event) => {
+									self?.liveHttp.recordResponse(event.status, event.headers);
 								});
 							},
 						},
@@ -1671,11 +1683,55 @@ export class ManagedSession {
 	}
 
 	getTree(): SessionTreeSnapshot {
-		return projectSessionTree(
+		const snapshot = projectSessionTree(
 			this.session.sessionManager.getTree(),
 			this.session.sessionManager.getLeafId(),
 			this.sessionId,
 		);
+		for (const node of snapshot.nodes) {
+			for (const step of node.steps) {
+				if (step.kind === "llm_call" && this.liveHttp.has(step.entryId)) {
+					step.hasLiveHttp = true;
+				}
+			}
+		}
+		return snapshot;
+	}
+
+	getContextBreakdown(): ContextBreakdownSnapshot {
+		const modeId = this.appliedConfig.mode ?? "classic";
+		const modeInfo = this.modeRegistry.get(modeId);
+		const tools = this.session.getAllTools().map((tool) => {
+			const namespace = tool.namespace?.name;
+			const rawSource = tool.sourceInfo?.source ?? "extension";
+			return {
+				name: tool.name,
+				description: tool.description,
+				parameters: tool.parameters,
+				namespace,
+				source: namespace?.startsWith("mcp__") ? "mcp" : rawSource,
+				exposure: tool.exposure,
+			};
+		});
+		return buildContextBreakdown({
+			sessionId: this.sessionId,
+			contextUsage: this.session.getContextUsage(),
+			systemPrompt: this.session.systemPrompt ?? "",
+			agentsFiles: this.session.resourceLoader.getAgentsFiles().agentsFiles,
+			skills: this.session.resourceLoader.getSkills().skills,
+			allTools: tools,
+			activeToolNames: this.session.getActiveToolNames(),
+			branchEntries: this.session.sessionManager.getBranch(),
+			compactionSettings: this.session.settingsManager.getCompactionSettings(this.session.model),
+			mode: {
+				id: modeId,
+				label: modeInfo?.label ?? modeId,
+			},
+		});
+	}
+
+	getLiveHttpExchange(entryId: string): LiveHttpExchange | null {
+		return this.liveHttp.get(entryId);
 	}
 
 	async navigateToEntry(params: {
@@ -2265,6 +2321,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.liveHttp.clear();
 		this.turnDiffTracker?.close();
 		await this.subagentManager?.dispose();
 		this.clearDisplayCache();
@@ -2997,6 +3054,7 @@ export class ManagedSession {
 					log.warn("could not persist assistant timing: message entry not found");
 					return;
 				}
+				this.liveHttp.commitToEntry(entry.id);
 				manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...timing });
 			} catch (error) {
 				log.error("could not persist assistant metadata", error);

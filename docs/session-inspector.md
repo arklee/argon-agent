@@ -1,6 +1,6 @@
 # 会话洞察与轨迹视图（Session Inspector）
 
-本文档记录 Argon 将原 2D「会话树导图」重构为「洞察（Insights）」面板的设计方案，包含已实施的 **Phase 1（上下同屏侧栏 + 宽屏轨迹主视图）** 与待实施的 **Phase 2（零存盘上下文构成、KV Cache 水位线、多预设适配、纯内存 HTTP Debug）**。
+本文档记录 Argon 将原 2D「会话树导图」重构为「洞察（Insights）」面板的设计方案，包含 **Phase 1（上下同屏侧栏 + 宽屏轨迹主视图）** 与 **Phase 2（零存盘上下文构成、KV Cache 增强、多预设适配、纯内存 HTTP Debug）**，均已实施。
 
 > 原 2D 脑图导图文档 [session-tree.md](session-tree.md) 已由本文档取代；后端 `sessions.getTree` 协议与 `projectSessionTree` 投影保留并复用。
 
@@ -37,7 +37,7 @@
 
 ---
 
-## 三、Phase 2：后续增强计划（待实施）
+## 三、Phase 2：增强能力（已实施）
 
 以下四项需求均建立在“**零额外磁盘存储**（或纯内存环缓冲）”原则之上，避免重蹈早期 `traces/` 占满 16× 磁盘空间的覆辙：
 
@@ -57,10 +57,10 @@
 - **前端展示**：在 `SessionContextCard` 中增加彩色分段进度条、自动压缩剩余空间提示，以及可展开查看具体名称/数量的明细列表。
 - **已知取舍**：冷打开历史会话时，系统提示词与工具目录反映当前配置而非历史某一轮的瞬时快照。
 
-### 2. KV Cache 命中率与前缀水位线
+### 2. KV Cache 命中率增强
 
-- **精确统计**：每条 `assistant` 消息的 `usage` 已持久化 `input`、`cacheRead`、`cacheWrite`、`output`，直接得出单步、单轮与全会话累计缓存命中率，并在输入框 `ContextMeter` 补充缓存命中摘要。
-- **前缀命中水位线**：利用 KV Cache 严格前缀匹配的特性（固定顺序：`Tools → System Prompt → 历史消息从旧到新 → 最新消息`），从前往后累加各段估算 token，在累计值达到最近一次请求 `cacheRead` 的位置在轨迹列表中绘制估算的 **KV Cache 边界线**，并在命中率骤降的请求上标色提示 Cache Bust。
+- **精确统计**：每条 `assistant` 消息的 `usage` 已持久化 `input`、`cacheRead`、`cacheWrite`、`output`，直接得出单步、单轮与全会话累计缓存命中率，并在输入框 `ContextMeter` 补充最近一次请求的缓存命中摘要。
+- **Cache Bust 提示**：在轨迹列表对大输入（`>= 4000`）但命中率低于 `20%` 的请求以琥珀色标出并提示可能发生缓存击穿（按用户决定跳过复杂的前缀估算水位线）。
 
 ### 3. 多预设模式适配（`classic` / `codemode` / `codemode_only` / `codex_vm` / `ptc`）
 

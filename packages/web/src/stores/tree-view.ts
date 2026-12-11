@@ -1,4 +1,4 @@
-import type { SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
+import type { ContextBreakdownSnapshot, SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
 import { create } from "zustand";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
@@ -68,6 +68,7 @@ let requestNonce = 0;
 interface TreeViewState extends Stored {
 	sessionId?: string;
 	snapshots: Record<string, SessionTreeSnapshot>;
+	breakdowns: Record<string, ContextBreakdownSnapshot>;
 	loading: boolean;
 	selectedNodeId?: string;
 	selectedStepId?: string;
@@ -81,6 +82,7 @@ interface TreeViewState extends Stored {
 
 	ensureSession(sessionId: string): void;
 	loadTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
+	loadContextBreakdown(sessionId: string): Promise<ContextBreakdownSnapshot | undefined>;
 	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
 	clearSelection(): void;
 	toggleNodeExpanded(nodeId: string): void;
@@ -105,6 +107,7 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		...read(),
 		sessionId: undefined,
 		snapshots: {},
+		breakdowns: {},
 		loading: false,
 		selectedNodeId: undefined,
 		selectedStepId: undefined,
@@ -126,16 +129,24 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			get().ensureSession(sessionId);
 			const hadSnapshot = Boolean(get().snapshots[sessionId]);
 			if (!hadSnapshot) set({ loading: true });
-			const snapshot = await useApp.getState().getSessionTree(sessionId);
-			if (snapshot) {
-				set((s) => ({
-					snapshots: { ...s.snapshots, [sessionId]: snapshot },
-					loading: false,
-				}));
-			} else {
-				set({ loading: false });
-			}
+			const [snapshot, breakdown] = await Promise.all([
+				useApp.getState().getSessionTree(sessionId),
+				useApp.getState().getContextBreakdown(sessionId),
+			]);
+			set((s) => ({
+				...(snapshot ? { snapshots: { ...s.snapshots, [sessionId]: snapshot } } : {}),
+				...(breakdown ? { breakdowns: { ...s.breakdowns, [sessionId]: breakdown } } : {}),
+				loading: false,
+			}));
 			return snapshot;
+		},
+
+		async loadContextBreakdown(sessionId) {
+			const breakdown = await useApp.getState().getContextBreakdown(sessionId);
+			if (breakdown) {
+				set((s) => ({ breakdowns: { ...s.breakdowns, [sessionId]: breakdown } }));
+			}
+			return breakdown;
 		},
 
 		selectNode(selectedNodeId, selectedStepId, selectedToolCallId) {

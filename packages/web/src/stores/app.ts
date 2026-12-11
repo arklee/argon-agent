@@ -14,9 +14,11 @@ import {
 	type AgentModeInfo,
 	type AvailableToolInfo,
 	type ConnectionState,
+	type ContextBreakdownSnapshot,
 	type EnvironmentInfo,
 	type ImageData,
 	type InteractionResponse,
+	type LiveHttpExchange,
 	type McpAction,
 	type McpExposure,
 	type Methods,
@@ -92,6 +94,8 @@ interface AppState {
 	forkMessage(sessionId: string, itemId: string): Promise<void>;
 	switchBranch(sessionId: string, itemId: string, direction: -1 | 1): Promise<void>;
 	getSessionTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
+	getContextBreakdown(sessionId: string): Promise<ContextBreakdownSnapshot | undefined>;
+	getLiveHttpExchange(sessionId: string, entryId: string): Promise<LiveHttpExchange | null>;
 	navigateSessionTree(
 		sessionId: string,
 		params: { targetId: string; toLatestLeaf?: boolean },
@@ -982,6 +986,32 @@ export const useApp = create<AppState>((set, get) => ({
 		} catch (e) {
 			toast.error(errorMessage(e));
 			return undefined;
+		}
+	},
+	async getContextBreakdown(sessionId) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return undefined;
+				sessionId = loaded;
+			}
+			return await getClient().request("sessions.getContextBreakdown", { sessionId });
+		} catch {
+			// Older backends without sessions.getContextBreakdown fall back to basic usage.
+			return undefined;
+		}
+	},
+	async getLiveHttpExchange(sessionId, entryId) {
+		try {
+			if (sessionId === get().activeSessionId) {
+				const loaded = await activeLoadedSessionId();
+				if (!loaded) return null;
+				sessionId = loaded;
+			}
+			const res = await getClient().request("sessions.getLiveHttpExchange", { sessionId, entryId });
+			return res.exchange;
+		} catch {
+			return null;
 		}
 	},
 	async navigateSessionTree(sessionId, params) {

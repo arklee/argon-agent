@@ -11,6 +11,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatCurrency, formatPercent, formatTokens } from "@/lib/format";
+import { cacheHitPercent } from "@/lib/tree-stats";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -52,6 +53,7 @@ export function ContextMeter({ session }: { session: SessionState }) {
 					: "text-muted-foreground";
 	const canCompact = !session.compacting && session.items.length > 0;
 	const last = session.lastUsage;
+	const lastCacheHit = last ? cacheHitPercent(last) : undefined;
 
 	return (
 		<DropdownMenu>
@@ -97,6 +99,14 @@ export function ContextMeter({ session }: { session: SessionState }) {
 											cost: formatCurrency(last.costTotal),
 										})
 									: t("context.tokens", { tokens: formatTokens(last.totalTokens) })}
+							</span>
+						</div>
+					)}
+					{last && lastCacheHit !== undefined && (
+						<div className="flex justify-between">
+							<span>{t("inspector.cacheHit")}</span>
+							<span className="tabular-nums text-emerald-600 dark:text-emerald-400">
+								{lastCacheHit}% ({formatTokens(last.cacheRead)})
 							</span>
 						</div>
 					)}
