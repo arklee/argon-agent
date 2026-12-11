@@ -24,6 +24,7 @@ import {
 	toPersistedFileAttachment,
 } from "@/lib/file-attachments";
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
+import { targetOf } from "@/lib/folderless";
 import { collapseLargeBlocks, expandPastes, type Paste, rememberSentFold } from "@/lib/pastes";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -230,7 +231,7 @@ export function Composer({ session }: { session: SessionState }) {
 			else if (builtin.name === "name") {
 				if (builtin.argument) void renameSession(builtin.argument);
 				else toast.warning(t("composer.nameUsage"));
-			} else if (builtin.name === "new") void createSession(session.cwd).catch(() => undefined);
+			} else if (builtin.name === "new") void createSession(targetOf(session)).catch(() => undefined);
 			return;
 		}
 		setSending(true);

@@ -11,7 +11,8 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
-import { basename, displayPath } from "@/lib/format";
+import { FOLDERLESS, targetOf } from "@/lib/folderless";
+import { displayPath, projectTitle } from "@/lib/format";
 import { expandPastes } from "@/lib/pastes";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { useApp } from "@/stores/app";
@@ -28,21 +29,23 @@ export function ProjectPicker({ session }: { session: SessionState }) {
 	const newSession = useApp((s) => s.newSession);
 	const promptAddProject = useApp((s) => s.promptAddProject);
 	const opening = useApp((s) => s.openingSession);
-	const scratchDir = environment?.scratchDir;
-	const groups = useMemo(
-		() => visibleProjects(groupByProject(sessions, projects, ""), false).filter((g) => g.cwd !== scratchDir),
-		[sessions, projects, scratchDir],
+	const canFolderless = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
 	);
-	const label = (cwd: string, name?: string) =>
-		cwd === scratchDir ? t("common.general") : name?.trim() || basename(cwd) || cwd;
-	const current = groups.find((g) => g.cwd === session.cwd);
-	const isScratch = session.cwd === scratchDir;
+	const groups = useMemo(
+		() => visibleProjects(groupByProject(sessions, projects, ""), false).filter((g) => g.cwd !== FOLDERLESS),
+		[sessions, projects],
+	);
+	const target = targetOf(session);
+	const folderless = target === FOLDERLESS;
+	const label = (cwd: string, name?: string) => name?.trim() || projectTitle(cwd, projects);
+	const current = groups.find((g) => g.cwd === target);
 
-	const switchTo = async (cwd: string) => {
-		if (cwd === session.cwd) return;
+	const switchTo = async (next: string) => {
+		if (next === target) return;
 		const envId = environment?.id;
 		const fromKey = draftKey(session);
-		await newSession(cwd);
+		await newSession(next);
 		// The old composer saves its text when it unmounts; hand that text to the new one.
 		await new Promise((resolve) => setTimeout(resolve));
 		const draft = loadDraft(envId, fromKey);
@@ -56,11 +59,11 @@ export function ProjectPicker({ session }: { session: SessionState }) {
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				disabled={opening}
-				title={displayPath(session.cwd, environment?.homeDir)}
+				title={folderless ? undefined : displayPath(session.cwd, environment?.homeDir)}
 				className="inline-flex max-w-72 items-center gap-1.5 rounded-full px-3 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
 			>
-				{isScratch ? <MessageSquare className="size-3.5 shrink-0" /> : <Folder className="size-3.5 shrink-0" />}
-				<span className="truncate">{label(session.cwd, current?.name)}</span>
+				{folderless ? <MessageSquare className="size-3.5 shrink-0" /> : <Folder className="size-3.5 shrink-0" />}
+				<span className="truncate">{label(target, current?.name)}</span>
 				<ChevronDown className="size-3.5 shrink-0 opacity-60" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="center" className="w-64">
@@ -75,18 +78,18 @@ export function ProjectPicker({ session }: { session: SessionState }) {
 							>
 								<Folder />
 								<span className="min-w-0 flex-1 truncate">{label(g.cwd, g.name)}</span>
-								{g.cwd === session.cwd && <Check className="ml-auto" />}
+								{g.cwd === target && <Check className="ml-auto" />}
 							</DropdownMenuItem>
 						))}
 					</>
 				)}
-				{scratchDir && (
+				{canFolderless && (
 					<>
 						{groups.length > 0 && <DropdownMenuSeparator />}
-						<DropdownMenuItem onSelect={() => void switchTo(scratchDir)}>
+						<DropdownMenuItem onSelect={() => void switchTo(FOLDERLESS)}>
 							<MessageSquare />
-							<span className="flex-1">{t("common.general")}</span>
-							{isScratch && <Check className="ml-auto" />}
+							<span className="flex-1">{t("common.noFolder")}</span>
+							{folderless && <Check className="ml-auto" />}
 						</DropdownMenuItem>
 					</>
 				)}

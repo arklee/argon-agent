@@ -39,6 +39,7 @@ export async function startBackend() {
 		settings,
 		argonHome: config.argonHome,
 		agentDir: config.agentDir,
+		documentsDir: config.documentsDir,
 	});
 	const server = await startServer(registry, config).catch(async (error) => {
 		await registry.dispose();

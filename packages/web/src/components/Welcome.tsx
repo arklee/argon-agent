@@ -8,7 +8,10 @@ export function Welcome() {
 	const { t } = useTranslation();
 	const environment = useApp((s) => s.environment);
 	const hasProjects = useApp((s) => s.sessions.length > 0 || s.projects.some((p) => p.addedAt && !p.hidden));
-	const canStartSession = hasProjects || Boolean(environment?.scratchDir);
+	const canFolderless = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
+	);
+	const canStartSession = hasProjects || canFolderless;
 	const newSession = useApp((s) => s.newSession);
 	const promptAddProject = useApp((s) => s.promptAddProject);
 	const opening = useApp((s) => s.openingSession);

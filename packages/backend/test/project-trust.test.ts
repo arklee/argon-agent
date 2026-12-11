@@ -207,13 +207,22 @@ it("lets user-level project_trust handlers decide undecided projects, after sess
 	}
 });
 
-it("keeps the backend-managed scratch directory trusted even when settings exist", async () => {
+it("does not ask to trust a folderless session's directory, even with settings in it", async () => {
 	vi.spyOn(SessionManager, "create").mockImplementation((path) => SessionManager.inMemory(path));
-	const scratchDir = join(root, "scratch");
-	addProjectSettings(scratchDir);
-	const registry = await SessionRegistry.create({ agentDir, argonHome: root, settings: new ArgonSettingsStore(root) });
+	const documentsDir = join(root, "Documents");
+	mkdirSync(documentsDir);
+	const registry = await SessionRegistry.create({
+		agentDir,
+		argonHome: root,
+		documentsDir,
+		settings: new ArgonSettingsStore(root),
+	});
 	try {
-		const session = await registry.create(scratchDir);
+		const first = await registry.createFolderless();
+		const dir = first.snapshot().state.cwd;
+		expect(first.snapshot().state.folderless).toBe(true);
+		addProjectSettings(dir);
+		const session = await registry.create(dir);
 		expect(session.snapshot().state.projectTrust).toEqual({ status: "not_required" });
 	} finally {
 		await registry.dispose();

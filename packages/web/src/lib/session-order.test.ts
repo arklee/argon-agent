@@ -1,5 +1,6 @@
 import type { SessionSummary } from "@argon/shared";
 import { describe, expect, it } from "vitest";
+import { FOLDERLESS } from "./folderless";
 import { collapsedSessions, groupByProject, pinnedSessions } from "./session-order";
 
 const session = (sessionId: string, archived?: boolean): SessionSummary => ({
@@ -106,5 +107,13 @@ describe("ordering by the user's last prompt", () => {
 		expect(groupByProject(archived, [], "").map((g) => g.cwd)).toEqual(["/a", "/b"]);
 		const pinned = [at("a1", "/a", 10, { pinnedAt: 1 }), ...base.slice(1)];
 		expect(groupByProject(pinned, [], "").map((g) => g.cwd)).toEqual(["/a", "/b"]);
+	});
+});
+
+describe("folderless search matching", () => {
+	it("matches folderless group by display name, not by the FOLDERLESS sentinel", () => {
+		const effective = [{ cwd: FOLDERLESS, addedAt: 1, name: "No folder" }];
+		expect(groupByProject([], effective, "argon")).toEqual([]);
+		expect(groupByProject([], effective, "no folder").map((g) => g.cwd)).toEqual([FOLDERLESS]);
 	});
 });

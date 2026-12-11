@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,14 +11,16 @@ describe("loadConfig", () => {
 		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("creates scratchDir under ARGON_HOME and exposes it on environment.scratchDir", () => {
-		const argonHome = mkdtempSync(join(tmpdir(), "argon-config-test-"));
-		dirs.push(argonHome);
+	it("reports the default folderless root under the documents directory the desktop passes", () => {
+		const base = mkdtempSync(join(tmpdir(), "argon-config-test-"));
+		dirs.push(base);
+		const documents = join(base, "Documents");
+		mkdirSync(documents);
 
-		const config = loadConfig({ ARGON_HOME: argonHome });
+		const config = loadConfig({ ARGON_HOME: join(base, "home"), ARGON_DOCUMENTS_DIR: documents });
 
-		expect(config.scratchDir).toBe(join(argonHome, "scratch"));
-		expect(config.environment.scratchDir).toBe(config.scratchDir);
-		expect(existsSync(config.scratchDir)).toBe(true);
+		expect(config.documentsDir).toBe(documents);
+		expect(config.environment.folderlessDefaultRoot).toBe(join(documents, "Argon"));
+		expect(existsSync(join(base, "home", "scratch"))).toBe(false);
 	});
 });

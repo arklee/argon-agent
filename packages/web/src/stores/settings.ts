@@ -734,8 +734,9 @@ export function openSettings(section?: SettingsSection, cwd?: string): void {
 		return;
 	}
 	const app = useApp.getState();
-	const active = app.activeSessionId ? app.sessionStates[app.activeSessionId]?.cwd : undefined;
-	useSettings.getState().show(section, active);
+	const state = app.activeSessionId ? app.sessionStates[app.activeSessionId] : undefined;
+	// A folderless session's directory is not a project: no project-level settings for it (D53).
+	useSettings.getState().show(section, state?.folderless ? undefined : state?.cwd);
 }
 
 /** Flows to show for a provider: running, or finished but not yet dismissed. */

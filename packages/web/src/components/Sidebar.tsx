@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { FOLDERLESS, targetOf } from "@/lib/folderless";
 import { basename, projectTitle, relativeTime, sessionTitle } from "@/lib/format";
 import { collapsedSessions, groupByProject, pinnedSessions, visibleProjects } from "@/lib/session-order";
 import { shortcutLabels } from "@/lib/shortcuts";
@@ -167,12 +168,11 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 	});
 	const openSession = useApp((s) => s.openSession);
 	const projects = useApp((s) => s.projects);
-	const scratchDir = useApp((s) => s.environment?.scratchDir);
 	const { actions, onCloseAutoFocus, deleteDialog } = useSessionActions(session, () => setEditing(true));
 	const title = sessionTitle(session);
 	const archiveLabel = t("sessionMenu.archive");
 	const canArchive = Boolean(session.sessionPath) && !session.running;
-	const projectLabel = showProject ? projectTitle(session.cwd, projects, scratchDir) : undefined;
+	const projectLabel = showProject ? projectTitle(targetOf(session), projects) : undefined;
 	// Archiving collapses the row first, then asks the backend; siblings slide up as the height animates to 0.
 	const [leaving, setLeaving] = useState(false);
 	const archive = async () => {
@@ -282,15 +282,14 @@ export function Sidebar() {
 	const search = useApp((s) => s.search);
 	const showHidden = useApp((s) => s.showHidden);
 	const updateProject = useApp((s) => s.updateProject);
-	const scratchDir = environment?.scratchDir;
-	// Built-in folderless project: always present when scratchDir is available, while preserving user prefs.
-	const effectiveProjects = useMemo(() => {
-		if (!scratchDir) return projects;
-		const existing = projects.find((p) => p.cwd === scratchDir);
-		if (existing?.addedAt) return projects;
-		if (existing) return projects.map((p) => (p.cwd === scratchDir ? { ...p, addedAt: 1 } : p));
-		return [...projects, { cwd: scratchDir, addedAt: 1 }];
-	}, [projects, scratchDir]);
+	const canFolderless = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
+	);
+	// "No folder" is always listed when the backend offers it, like an added project with no sessions yet.
+	const effectiveProjects = useMemo(
+		() => (canFolderless ? [...projects, { cwd: FOLDERLESS, addedAt: 1, name: t("common.noFolder") }] : projects),
+		[projects, canFolderless, t],
+	);
 	// Archived sessions are not listed here; they live in Settings → Archived sessions.
 	const all = useMemo(() => groupByProject(sessions, effectiveProjects, search), [sessions, effectiveProjects, search]);
 	const groups = visibleProjects(all, showHidden);
@@ -443,10 +442,9 @@ export function Sidebar() {
 								collapsible && !open
 									? collapsedSessions(group.sessions, COLLAPSED_SESSIONS, activeSessionId).length
 									: group.sessions.length;
-							const isScratch = Boolean(scratchDir && group.cwd === scratchDir);
-							const GroupIcon = isScratch ? MessageSquare : FolderOpen;
-							const displayName =
-								group.name?.trim() || (isScratch ? t("common.general") : basename(group.cwd) || group.cwd);
+							const folderless = group.cwd === FOLDERLESS;
+							const GroupIcon = folderless ? MessageSquare : FolderOpen;
+							const displayName = group.name?.trim() || projectTitle(group.cwd);
 							return (
 								<section key={group.cwd} className="mb-4">
 									{renamingCwd === group.cwd ? (
@@ -464,7 +462,7 @@ export function Sidebar() {
 												<div className="group/project flex items-center justify-between rounded-md py-1 pr-1 pl-2 data-[state=open]:bg-sidebar-accent/60">
 													<span
 														className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground/90"
-														title={group.name ? `${displayName}\n${group.cwd}` : group.cwd}
+														title={folderless ? undefined : group.name ? `${displayName}\n${group.cwd}` : group.cwd}
 													>
 														<GroupIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
 														<span className="truncate">{displayName}</span>
@@ -492,27 +490,36 @@ export function Sidebar() {
 												<ContextMenuItem onSelect={() => void newSession(group.cwd)}>
 													{t("sidebar.newSession")}
 												</ContextMenuItem>
-												<ContextMenuItem
-													onSelect={() => {
-														pendingRename.current = group.cwd;
-													}}
-												>
-													{t("sidebar.renameProject")}
-												</ContextMenuItem>
-												<ContextMenuItem onSelect={() => openSettings("general", group.cwd)}>
-													{t("sidebar.projectSettings")}
-												</ContextMenuItem>
-												<ContextMenuSeparator />
-												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, pinned: !group.pinned })}>
-													{group.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-												</ContextMenuItem>
-												<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}>
-													{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
-												</ContextMenuItem>
-												{!isScratch && group.addedAt !== undefined && group.sessions.length === 0 && !search && (
-													<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
-														{t("sidebar.remove")}
-													</ContextMenuItem>
+												{/* "No folder" is not a project: nothing to rename, configure, pin, hide or remove. */}
+												{!folderless && (
+													<>
+														<ContextMenuItem
+															onSelect={() => {
+																pendingRename.current = group.cwd;
+															}}
+														>
+															{t("sidebar.renameProject")}
+														</ContextMenuItem>
+														<ContextMenuItem onSelect={() => openSettings("general", group.cwd)}>
+															{t("sidebar.projectSettings")}
+														</ContextMenuItem>
+														<ContextMenuSeparator />
+														<ContextMenuItem
+															onSelect={() => void updateProject({ cwd: group.cwd, pinned: !group.pinned })}
+														>
+															{group.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+														</ContextMenuItem>
+														<ContextMenuItem
+															onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}
+														>
+															{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
+														</ContextMenuItem>
+														{group.addedAt !== undefined && group.sessions.length === 0 && !search && (
+															<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
+																{t("sidebar.remove")}
+															</ContextMenuItem>
+														)}
+													</>
 												)}
 											</ContextMenuContent>
 										</ContextMenu>

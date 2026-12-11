@@ -581,6 +581,9 @@ export class ArgonSettingsStore {
 				transcriptionSource: isTranscriptionSource(data.transcriptionSource) ? data.transcriptionSource : "auto",
 				transcriptionCustom: sanitizeCustomTranscriptionSettings(data.transcriptionCustom),
 				imageGen: sanitizeImageGenSettings(data.imageGen),
+				...(typeof data.folderlessRoot === "string" && data.folderlessRoot.trim()
+					? { folderlessRoot: data.folderlessRoot.trim() }
+					: {}),
 			};
 		} catch {
 			this.current = {
@@ -674,6 +677,8 @@ export class ArgonSettingsStore {
 				throw new RequestError("bad_request", "Invalid transcriptionCustom.model");
 			}
 		}
+		if (patch.folderlessRoot !== undefined && typeof patch.folderlessRoot !== "string")
+			throw new RequestError("bad_request", "Invalid folderlessRoot");
 		if (patch.imageGen !== undefined) {
 			if (!patch.imageGen || typeof patch.imageGen !== "object" || Array.isArray(patch.imageGen)) {
 				throw new RequestError("bad_request", "Invalid imageGen");
@@ -715,6 +720,11 @@ export class ArgonSettingsStore {
 					? this.current.imageGen
 					: sanitizeImageGenSettings({ ...this.current.imageGen, ...patch.imageGen }),
 		};
+		if (patch.folderlessRoot !== undefined) {
+			const trimmed = patch.folderlessRoot.trim();
+			if (trimmed) this.current.folderlessRoot = trimmed;
+			else delete this.current.folderlessRoot;
+		}
 		await this.save();
 	}
 

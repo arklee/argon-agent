@@ -1,12 +1,13 @@
 import type { SessionSummary } from "@argon/shared";
-import { ArchiveRestore, FolderOpen, Trash2 } from "lucide-react";
+import { ArchiveRestore, FolderOpen, MessageSquare, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSessionActions } from "@/components/SessionMenu";
 import { Group } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { basename, relativeTime, sessionTitle } from "@/lib/format";
+import { FOLDERLESS } from "@/lib/folderless";
+import { projectTitle, relativeTime, sessionTitle } from "@/lib/format";
 import { groupByProject } from "@/lib/session-order";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
@@ -82,22 +83,26 @@ export function ArchivedSection() {
 			{groups.length === 0 && (
 				<p className="py-8 text-center text-sm text-muted-foreground">{t("settings.archived.noMatch")}</p>
 			)}
-			{groups.map((group) => (
-				<section key={group.cwd} className="mb-6 last:mb-0">
-					<h3
-						className="mb-2 flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
-						title={group.cwd}
-					>
-						<FolderOpen className="size-3.5 shrink-0" />
-						<span className="truncate">{group.name?.trim() || basename(group.cwd) || group.cwd}</span>
-					</h3>
-					<Group>
-						{group.sessions.map((session) => (
-							<ArchivedRow key={session.sessionId} session={session} />
-						))}
-					</Group>
-				</section>
-			))}
+			{groups.map((group) => {
+				const folderless = group.cwd === FOLDERLESS;
+				const GroupIcon = folderless ? MessageSquare : FolderOpen;
+				return (
+					<section key={group.cwd} className="mb-6 last:mb-0">
+						<h3
+							className="mb-2 flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
+							title={folderless ? undefined : group.cwd}
+						>
+							<GroupIcon className="size-3.5 shrink-0" />
+							<span className="truncate">{group.name?.trim() || projectTitle(group.cwd)}</span>
+						</h3>
+						<Group>
+							{group.sessions.map((session) => (
+								<ArchivedRow key={session.sessionId} session={session} />
+							))}
+						</Group>
+					</section>
+				);
+			})}
 		</>
 	);
 }

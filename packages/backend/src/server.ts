@@ -44,6 +44,7 @@ import { FsOperations } from "./fs-operations.ts";
 import { searchFiles } from "./fs-search.ts";
 import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
+import type { ManagedSession } from "./managed-session.ts";
 
 const log = createLogger("server");
 
@@ -153,6 +154,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.setPinned": "exclusive",
 	"sessions.clearDiagnostics": "exclusive",
 	"sessions.delete": "exclusive",
+	"sessions.folderlessInfo": "exclusive",
 	"sessions.switchBranch": "exclusive",
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
@@ -507,8 +509,11 @@ export function createHandlers(
 		"subagents.delete": async (params) =>
 			registry.deleteSubagent(params.name, typeof params?.cwd === "string" ? params.cwd : undefined),
 		"sessions.create": async (params, conn) => {
-			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
-			const session = await registry.create(params.cwd);
+			let session: ManagedSession;
+			if ("folderless" in params && params.folderless === true) session = await registry.createFolderless();
+			else if ("cwd" in params && typeof params.cwd === "string" && params.cwd)
+				session = await registry.create(params.cwd);
+			else throw new RequestError("bad_request", "cwd or folderless is required");
 			const snapshot = session.clientSnapshot();
 			conn.attach(session.sessionId);
 			return snapshot;
@@ -621,6 +626,7 @@ export function createHandlers(
 			await registry.delete(params.sessionPath);
 			return empty;
 		},
+		"sessions.folderlessInfo": async (params) => registry.folderlessInfo(params.sessionPath),
 		"sessions.switchBranch": async (params) => {
 			await requireWritable(params.sessionId).switchBranch(params.itemId, params.direction);
 			return empty;
@@ -942,6 +948,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"webSearch.codex",
 						"heartbeat",
 						"onboarding",
+						"sessions.folderless",
 						"packages.manage",
 						"packages.search",
 						"upload.chunked",

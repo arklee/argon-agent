@@ -351,6 +351,27 @@ function TextSetting({
 // General
 // ---------------------------------------------------------------------------
 
+/** Where folderless sessions' folders go (decisions D53); a backend path, validated by the backend. */
+function FolderlessRootRow() {
+	const { t } = useTranslation();
+	const supported = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
+	);
+	const defaultRoot = useApp((s) => s.environment?.folderlessDefaultRoot);
+	const value = useSettings((s) => s.settings?.argon.folderlessRoot);
+	const updateArgon = useSettings((s) => s.updateArgon);
+	if (!supported) return null;
+	return (
+		<Row label={t("settings.general.folderlessRoot")} description={t("settings.general.folderlessRootDescription")}>
+			<TextSetting
+				value={value}
+				placeholder={defaultRoot}
+				onSave={(folderlessRoot) => void updateArgon({ folderlessRoot })}
+			/>
+		</Row>
+	);
+}
+
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 
 function DefaultModel() {
@@ -754,6 +775,7 @@ function GeneralDefaults() {
 						onSave={(shellCommandPrefix) => void update({ shellCommandPrefix })}
 					/>
 				</ScopedRow>
+				{global && <FolderlessRootRow />}
 				{global && <AgentEnvironmentRows />}
 			</Group>
 			{global && <SearchToolsSection />}

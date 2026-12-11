@@ -1,5 +1,6 @@
 import { t } from "@/i18n";
 import { latestNewSessionDraft } from "@/lib/drafts";
+import { FOLDERLESS, targetOf } from "@/lib/folderless";
 import { useSidePanel } from "@/stores/side-panel";
 /**
  * App store. Holds UI-facing state only; session state comes from the shared SessionMirror,
@@ -59,8 +60,11 @@ interface AppState {
 	promptAddProject(): Promise<void>;
 	/** Add a project folder (backend path) and start a session in it. */
 	addProject(cwd: string): Promise<void>;
-	/** New session in `cwd`, else the current project; with no project yet, asks for one. */
-	newSession(cwd?: string): Promise<void>;
+	/**
+	 * New session in `target` (a project's cwd, or FOLDERLESS from lib/folderless.ts), else the current project or
+	 * "No folder"; with neither available, asks for a project.
+	 */
+	newSession(target?: string): Promise<void>;
 	connection: ConnectionState | undefined;
 	environment: EnvironmentInfo | undefined;
 	sessions: SessionSummary[];
@@ -130,7 +134,8 @@ interface AppState {
 	inspectSubagentSession(sessionPath: string): Promise<SessionState | undefined>;
 	openSubagentSession(sessionPath: string): Promise<void>;
 	returnToParent(childSessionId: string): Promise<void>;
-	createSession(cwd: string): Promise<void>;
+	/** `target`: a project's cwd, or FOLDERLESS for a new folderless session. */
+	createSession(target: string): Promise<void>;
 	clearActiveSession(): void;
 	setMcpPanelOpen(open: boolean): void;
 	compact(customInstructions?: string): Promise<void>;
@@ -298,21 +303,25 @@ export const useApp = create<AppState>((set, get) => ({
 		await get().refreshProjects();
 		await get().createSession(cwd);
 	},
-	async newSession(cwd) {
+	async newSession(requested) {
 		const s = get();
 		if (s.openingSession) return;
 		// No folder asked for: the folder with an unsent new-session draft wins, so "New session" brings it back.
-		const target = cwd ?? latestNewSessionDraft(s.environment?.id) ?? currentProject() ?? s.environment?.scratchDir;
+		const target =
+			requested ??
+			usableTarget(latestNewSessionDraft(s.environment?.id)) ??
+			currentProject() ??
+			(s.hasCapability("sessions.folderless") ? FOLDERLESS : undefined);
 		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
 		// Already on an empty session there: reuse it instead of piling up blank ones.
-		if (target && active?.cwd === target && active.items.length === 0 && active.status === "idle") {
+		if (target && active && targetOf(active) === target && active.items.length === 0 && active.status === "idle") {
 			document.querySelector<HTMLTextAreaElement>("#argon-composer")?.focus();
 			return;
 		}
 		// A blank session left there earlier is not listed in the sidebar; go back to it rather than make another.
 		const blank = Object.values(s.sessionStates).find(
 			(state) =>
-				state.cwd === target &&
+				targetOf(state) === target &&
 				state.items.length === 0 &&
 				state.status === "idle" &&
 				!mirror?.isUnloaded(state.sessionId),
@@ -824,11 +833,11 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 
-	async createSession(cwd) {
+	async createSession(target) {
 		if (!mirror) return;
 		set({ openingSession: true });
 		try {
-			const state = await mirror.create(cwd);
+			const state = await mirror.create(target === FOLDERLESS ? { folderless: true } : { cwd: target });
 			set({ activeSessionId: state.sessionId });
 			const envId = get().environment?.id;
 			if (envId && state.sessionPath) localStorage.setItem(LAST_SESSION_KEY(envId), state.sessionPath);
@@ -1204,8 +1213,14 @@ export const useApp = create<AppState>((set, get) => ({
 function currentProject(): string | undefined {
 	const s = useApp.getState();
 	const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
-	if (active?.cwd) return active.cwd;
-	return visibleProjects(groupByProject(s.sessions, s.projects, ""), false)[0]?.cwd;
+	if (active?.cwd) return usableTarget(targetOf(active));
+	return usableTarget(visibleProjects(groupByProject(s.sessions, s.projects, ""), false)[0]?.cwd);
+}
+
+/** FOLDERLESS only works with backends that offer folderless sessions (e.g. not an older remote one). */
+function usableTarget(target: string | undefined): string | undefined {
+	if (target !== FOLDERLESS) return target;
+	return useApp.getState().hasCapability("sessions.folderless") ? target : undefined;
 }
 
 export function useActiveSession(): SessionState | undefined {

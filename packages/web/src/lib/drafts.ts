@@ -6,6 +6,7 @@
 
 import type { SessionState } from "@argon/shared";
 import { isPersistedFileAttachment, type PersistedFileAttachment } from "@/lib/file-attachments";
+import { targetOf } from "@/lib/folderless";
 import type { Paste } from "@/lib/pastes";
 
 const MAX_DRAFTS = 50;
@@ -27,12 +28,13 @@ const storageKey = (environmentId: string) => `argon.drafts.${environmentId}`;
  * A session with no messages yet keeps its draft per folder, not per file: the blank session behind the
  * new-session screen may be unloaded or recreated, and the text must still be there when the user comes back.
  */
-export function draftKey(session: Pick<SessionState, "sessionPath" | "cwd" | "items">): string {
-	if (session.items.length === 0 || !session.sessionPath) return `new:${session.cwd}`;
+export function draftKey(session: Pick<SessionState, "sessionPath" | "cwd" | "folderless" | "items">): string {
+	// Folderless: one draft for "No folder", not one per directory (each new session gets its own).
+	if (session.items.length === 0 || !session.sessionPath) return `new:${targetOf(session)}`;
 	return session.sessionPath;
 }
 
-/** The folder of the most recently edited new-session draft, if any. */
+/** The folder (or FOLDERLESS) of the most recently edited new-session draft, if any. */
 export function latestNewSessionDraft(environmentId: string | undefined): string | undefined {
 	if (!environmentId) return undefined;
 	let best: { cwd: string; at: number } | undefined;

@@ -1,4 +1,5 @@
 import type { ProjectPrefs, SessionSummary } from "@argon/shared";
+import { FOLDERLESS, targetOf } from "@/lib/folderless";
 
 /** When the user last sent something in the session: only their own sends move it in the list. */
 export function sessionRecency(session: SessionSummary): number {
@@ -10,6 +11,7 @@ export function compareSessions(a: SessionSummary, b: SessionSummary): number {
 	return sessionRecency(b) - sessionRecency(a) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
 }
 
+/** `cwd` is the group's key: a project's cwd, or FOLDERLESS for all folderless sessions. */
 interface ProjectGroup extends ProjectPrefs {
 	sessions: SessionSummary[];
 	latest: number;
@@ -27,12 +29,16 @@ export function groupByProject(
 	// A project's place comes from all its sessions, archived and pinned ones included, so archiving,
 	// pinning or searching never moves it; only a new prompt in it does.
 	const recency = new Map<string, number>();
-	for (const session of sessions)
-		recency.set(session.cwd, Math.max(recency.get(session.cwd) ?? 0, sessionRecency(session)));
+	for (const session of sessions) {
+		const key = targetOf(session);
+		recency.set(key, Math.max(recency.get(key) ?? 0, sessionRecency(session)));
+	}
 	// Added projects are listed even before their first session (while searching: when the path or alias matches).
 	for (const project of projects) {
 		const projectMatches =
-			!query || project.cwd.toLowerCase().includes(query) || Boolean(project.name?.toLowerCase().includes(query));
+			!query ||
+			(project.cwd !== FOLDERLESS && project.cwd.toLowerCase().includes(query)) ||
+			Boolean(project.name?.toLowerCase().includes(query));
 		if (options?.archived || !project.addedAt || !projectMatches) continue;
 		groups.set(project.cwd, {
 			...project,
@@ -44,16 +50,18 @@ export function groupByProject(
 		if (!!session.archived !== !!options?.archived) continue;
 		// Pinned sessions are listed apart (pinnedSessions), not under their project.
 		if (!options?.archived && session.pinnedAt !== undefined) continue;
-		const pref = prefs.get(session.cwd);
+		// Folderless sessions each have their own directory but share one group, keyed FOLDERLESS.
+		const key = targetOf(session);
+		const pref = prefs.get(key);
 		if (!matches(session, query, pref?.name)) continue;
-		const group = groups.get(session.cwd) ?? {
-			cwd: session.cwd,
+		const group = groups.get(key) ?? {
+			cwd: key,
 			...pref,
 			sessions: [],
-			latest: recency.get(session.cwd) ?? 0,
+			latest: recency.get(key) ?? 0,
 		};
 		group.sessions.push(session);
-		groups.set(session.cwd, group);
+		groups.set(key, group);
 	}
 	for (const group of groups.values()) group.sessions.sort(compareSessions);
 	return [...groups.values()].sort(

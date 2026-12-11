@@ -723,6 +723,7 @@ function startBackend(): void {
 			...(app.isPackaged && existsSync(join(process.resourcesPath, "search-tools"))
 				? { ARGON_BUNDLED_TOOLS: join(process.resourcesPath, "search-tools") }
 				: {}),
+			ARGON_DOCUMENTS_DIR: app.getPath("documents"),
 			ARGON_HOST: "127.0.0.1",
 			ARGON_PORT: backendUrl ? new URL(backendUrl).port : "0",
 			ARGON_TOKEN: token,

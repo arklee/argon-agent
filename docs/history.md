@@ -60,6 +60,7 @@
 - [x] 会话置顶（D16）：右键置顶/取消置顶，侧栏顶部独立的 Pinned 分区（`sessions.setPinned`，记在 `session-prefs.json`）
 - [x] 项目别名与目录选择器优化（2026-11-30）：`ProjectPrefs.name` 支持项目显示名称（侧栏项目右键“重命名…”内联编辑或“项目设置…”填写，清空恢复原文件夹名，侧栏/置顶/归档/设置范围同步展示并参与搜索）；应用内 `AddProjectDialog` 升级为 VS Code 风格输入实时筛选与路径跳转、高亮匹配、键盘上下/Tab/回车导航及显示隐藏目录开关（`fs.listDir.includeHidden`）
   - [x] 目录选择器回归修复（2026-11-30）：确认时解析手输路径，保留加载期间的输入和失败提示，修复焦点导航与双击添加，按后端能力显示隐藏目录开关。
+- [x] 无文件夹会话重做（D53，[folderless.md](folderless.md)）：每个会话由 backend 在可配置的根目录下建自己的目录（默认 `<文档>/Argon/<日期>/<HHmm>`），清单 `$ARGON_HOME/folderless.json` 记录建过的目录；删除最后一个使用它的会话时删目录（只删清单里、根目录之内、不是项目的目录），空会话卸载时删空目录，启动时回收一天以上无人引用的目录；能力 `sessions.folderless`（`sessions.create { folderless }`、`sessions.folderlessInfo`），删除确认框显示目录、文件数和大小；侧栏 / 项目选择器按 `folderless` 标记归组；设置 → 通用可改根目录。取代旧的共用 `$ARGON_HOME/scratch`
 
 ### 设置与账号
 

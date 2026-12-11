@@ -139,8 +139,9 @@ export class SessionMirror {
 		return () => this.editorTextListeners.delete(listener);
 	}
 
-	async create(cwd: string): Promise<SessionState> {
-		return this.adopt(await this.client.request("sessions.create", { cwd }));
+	/** `{ folderless: true }` needs the backend's "sessions.folderless" capability (decisions D53). */
+	async create(target: { cwd: string } | { folderless: true }): Promise<SessionState> {
+		return this.adopt(await this.client.request("sessions.create", target));
 	}
 
 	async open(sessionPath: string): Promise<SessionState> {

@@ -1,6 +1,6 @@
-import type { SessionSummary } from "@argon/shared";
+import type { MethodResult, SessionSummary } from "@argon/shared";
 import { Ellipsis } from "lucide-react";
-import { Fragment, type ReactNode, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,9 +26,9 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { sessionTitle } from "@/lib/format";
+import { displayPath, formatBytes, sessionTitle } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 export function SessionNameInput({
 	session,
@@ -147,6 +147,7 @@ export function useSessionActions(session: SessionSummary, onRename: () => void,
 		else setDeleting(true);
 		pending.current = undefined;
 	};
+	const folderlessDelete = useFolderlessDeleteInfo(deleting && session.folderless ? session.sessionPath : undefined);
 	const deleteDialog = (
 		<Dialog open={deleting} onOpenChange={setDeleting}>
 			<DialogContent>
@@ -155,12 +156,14 @@ export function useSessionActions(session: SessionSummary, onRename: () => void,
 					<DialogDescription>{t("sessionMenu.deleteDescription")}</DialogDescription>
 				</DialogHeader>
 				<p className="truncate text-sm">{sessionTitle(session)}</p>
+				<FolderlessDeleteNote state={folderlessDelete} />
 				<DialogFooter>
 					<Button variant="outline" onClick={() => setDeleting(false)}>
 						{t("common.cancel")}
 					</Button>
 					<Button
 						variant="destructive"
+						disabled={folderlessDelete.status === "loading"}
 						onClick={() => {
 							setDeleting(false);
 							void useApp.getState().deleteSession(session);
@@ -173,6 +176,70 @@ export function useSessionActions(session: SessionSummary, onRename: () => void,
 		</Dialog>
 	);
 	return { actions, onCloseAutoFocus, deleteDialog, requestDelete: () => setDeleting(true) };
+}
+
+type FolderlessInfo = MethodResult<"sessions.folderlessInfo">;
+
+type FolderlessDeleteState =
+	| { status: "idle" }
+	| { status: "loading" }
+	| { status: "ready"; info: FolderlessInfo }
+	| { status: "error" };
+
+function useFolderlessDeleteInfo(sessionPath: string | undefined): FolderlessDeleteState {
+	const [state, setState] = useState<FolderlessDeleteState>({ status: "idle" });
+	useEffect(() => {
+		if (!sessionPath) {
+			setState({ status: "idle" });
+			return;
+		}
+		let current = true;
+		setState({ status: "loading" });
+		getClient()
+			.request("sessions.folderlessInfo", { sessionPath })
+			.then(
+				(info) => current && setState({ status: "ready", info }),
+				() => current && setState({ status: "error" }),
+			);
+		return () => {
+			current = false;
+		};
+	}, [sessionPath]);
+	return state;
+}
+
+/** What deleting a folderless session does to its folder (decisions D53); asked when the dialog opens. */
+function FolderlessDeleteNote({ state }: { state: FolderlessDeleteState }) {
+	const { t } = useTranslation();
+	const homeDir = useApp((s) => s.environment?.homeDir);
+	if (state.status === "idle") return null;
+	if (state.status === "loading") {
+		return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
+	}
+	if (state.status === "error") {
+		return (
+			<div className="space-y-1 text-sm text-muted-foreground">
+				<p>{t("sessionMenu.deleteFolderFallback")}</p>
+				<p>{t("sessionMenu.deleteFolderOutside")}</p>
+			</div>
+		);
+	}
+	const { info } = state;
+	const dir = displayPath(info.dir, homeDir);
+	const summary =
+		info.sharedWith > 0
+			? t("sessionMenu.deleteFolderShared", { dir })
+			: t(info.truncated ? "sessionMenu.deleteFolderMore" : "sessionMenu.deleteFolder", {
+					dir,
+					count: info.files,
+					size: formatBytes(info.bytes),
+				});
+	return (
+		<div className="space-y-1 text-sm text-muted-foreground">
+			<p className="break-all">{summary}</p>
+			{info.sharedWith === 0 && <p>{t("sessionMenu.deleteFolderOutside")}</p>}
+		</div>
+	);
 }
 
 /** The session's actions behind a "…" button (chat header). */

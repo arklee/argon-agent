@@ -1,5 +1,6 @@
 import type { ProjectPrefs, SessionSummary } from "@argon/shared";
 import { getLanguage, t } from "@/i18n";
+import { FOLDERLESS } from "@/lib/folderless";
 
 export function basename(path: string): string {
 	const trimmed = path.replace(/[/\\]+$/, "");
@@ -7,11 +8,12 @@ export function basename(path: string): string {
 	return index === -1 ? trimmed : trimmed.slice(index + 1) || trimmed;
 }
 
-export function projectTitle(cwd: string, projects?: readonly ProjectPrefs[], scratchDir?: string): string {
-	const alias = projects?.find((p) => p.cwd === cwd)?.name?.trim();
+/** A project's name: its alias, else its folder name. `target` may be FOLDERLESS (lib/folderless.ts). */
+export function projectTitle(target: string, projects?: readonly ProjectPrefs[]): string {
+	if (target === FOLDERLESS) return t("common.noFolder");
+	const alias = projects?.find((p) => p.cwd === target)?.name?.trim();
 	if (alias) return alias;
-	if (scratchDir && cwd === scratchDir) return t("common.general");
-	return basename(cwd) || cwd;
+	return basename(target) || target;
 }
 
 export function dirname(path: string): string {

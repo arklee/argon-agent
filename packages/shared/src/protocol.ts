@@ -140,7 +140,9 @@ export type Capability =
 	| "audio.transcribe.services"
 	| "webSearch.services"
 	| "webSearch.codex"
-	| "onboarding";
+	| "onboarding"
+	/** Folderless sessions: `sessions.create { folderless }`, `sessions.folderlessInfo` (decisions D53). */
+	| "sessions.folderless";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -153,8 +155,11 @@ export interface EnvironmentInfo {
 	hostname: string;
 	platform: string;
 	homeDir: string;
-	/** Backend-managed shared working directory for folderless ("General") sessions. */
-	scratchDir?: string;
+	/**
+	 * Default parent directory of folderless sessions' directories, used when `ArgonSettings.folderlessRoot`
+	 * is unset (capability "sessions.folderless", decisions D53). Display only.
+	 */
+	folderlessDefaultRoot?: string;
 	argonVersion: string;
 	piVersion: string;
 	/** Whether the OS sandbox (decisions D15) works on the backend machine. */
@@ -306,6 +311,8 @@ export interface SessionSummary {
 	archived?: boolean;
 	/** When the session was pinned (epoch ms); pinned sessions are listed apart, newest pin first (D16). */
 	pinnedAt?: number;
+	/** The session works in its own backend-made directory, not a project (decisions D53). */
+	folderless?: true;
 }
 
 export type SessionStatus = "idle" | "running";
@@ -1544,6 +1551,11 @@ export interface ArgonSettings {
 	imageGen?: ImageGenSettings;
 	/** Plan Mode ("planMode", decisions D50). Read when a session is created; existing sessions keep their value. */
 	planMode?: PlanModeSettings;
+	/**
+	 * Parent directory for folderless sessions' directories (backend path, decisions D53). Unset or empty: the
+	 * default (`EnvironmentInfo.folderlessDefaultRoot`). Validated by `settings.update`.
+	 */
+	folderlessRoot?: string;
 }
 
 export interface PlanModeSettings {
@@ -1788,6 +1800,8 @@ export interface SessionState {
 	sessionId: string;
 	sessionPath?: string;
 	cwd: string;
+	/** `cwd` is the session's own backend-made directory, not a project (decisions D53). */
+	folderless?: true;
 	name?: string;
 	status: SessionStatus;
 	/** Outcome of the most recent settled run, cleared when a new run starts. */
@@ -2344,7 +2358,11 @@ export interface Methods {
 		result: { agent: SubagentInfo; agents: SubagentInfo[] };
 	};
 	"subagents.delete": { params: { name: string; cwd?: string }; result: { agents: SubagentInfo[] } };
-	"sessions.create": { params: { cwd: string }; result: SessionSnapshot };
+	/**
+	 * `folderless` (capability "sessions.folderless"): the backend makes the session's own directory under the
+	 * folderless root and uses it as cwd (decisions D53).
+	 */
+	"sessions.create": { params: { cwd: string } | { folderless: true }; result: SessionSnapshot };
 	"sessions.open": { params: { sessionPath: string }; result: SessionSnapshot };
 	/**
 	 * Start receiving events for a loaded session. With `sinceSeq` the backend replays missed events
@@ -2701,7 +2719,18 @@ export interface Methods {
 	/** Drop extension and model diagnostics. Resource problems stay until they are fixed (they are re-reported on reload). */
 	"sessions.clearDiagnostics": { params: { sessionId: string }; result: Record<string, never> };
 	/** Delete a session file (unloading it first). Only paths of listed sessions are accepted. */
+	/**
+	 * Deleting a folderless session also deletes its directory once no other session uses it (decisions D53).
+	 */
 	"sessions.delete": { params: { sessionPath: string }; result: Record<string, never> };
+	/**
+	 * What deleting a folderless session would remove (capability "sessions.folderless"). `sharedWith`: other
+	 * sessions using the directory (> 0: it stays). `truncated`: counting stopped early; files/bytes are lower bounds.
+	 */
+	"sessions.folderlessInfo": {
+		params: { sessionPath: string };
+		result: { dir: string; files: number; bytes: number; truncated?: true; sharedWith: number };
+	};
 	/** Show the previous/next sibling of a user message (its latest continuation). Idle sessions only. */
 	"sessions.switchBranch": {
 		params: { sessionId: string; itemId: string; direction: -1 | 1 };

@@ -36,6 +36,7 @@ import { AccountRegistry, baseProviderOf } from "./accounts.ts";
 import { AuthFlows } from "./auth-flows.ts";
 import { AutoCheckin } from "./auto-checkin.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
+import { FolderlessDirs } from "./folderless.ts";
 import { GitWatcher } from "./git.ts";
 import { GlobalExtensionHost } from "./global-extension-host.ts";
 import { configureHttpDispatcher, getProxyStatus } from "./http-proxy.ts";
@@ -190,6 +191,8 @@ export interface RegistryOptions {
 	/** Argon's own state directory (project preferences live here). */
 	argonHome: string;
 	settings: ArgonSettingsStore;
+	/** The user's documents directory (ARGON_DOCUMENTS_DIR), for the default folderless root (D53). */
+	documentsDir?: string;
 }
 
 export class SessionRegistry {
@@ -206,8 +209,12 @@ export class SessionRegistry {
 	private readonly uploadsGc: UploadsGc;
 	private readonly sessionIndex = new SessionIndex(sessionsDir());
 	private readonly prefs: SessionPrefs;
+	/** Folderless sessions' directories (decisions D53). */
+	readonly folderless: FolderlessDirs;
 	private readonly modelPrefs: ModelPrefs;
 	private trustRevision = 0;
+	private disposed = false;
+	private folderlessSweep?: Promise<void>;
 
 	readonly magpie: MagpieHost;
 	readonly autoCheckin: AutoCheckin;
@@ -272,6 +279,12 @@ export class SessionRegistry {
 			},
 		);
 		this.prefs = new SessionPrefs(options.argonHome);
+		this.folderless = new FolderlessDirs({
+			argonHome: options.argonHome,
+			documentsDir: options.documentsDir,
+			configuredRoot: () => options.settings.get().folderlessRoot,
+			projects: async () => (await this.listProjects()).map((project) => project.cwd),
+		});
 		this.modelPrefs = new ModelPrefs(options.argonHome);
 		const sessions = this.sessions;
 		const unloading = this.unloading;
@@ -475,6 +488,11 @@ export class SessionRegistry {
 	}
 
 	async updateSettings(update: { pi?: Partial<PiSettings>; argon?: Partial<ArgonSettings> }): Promise<void> {
+		const folderlessRoot = update.argon?.folderlessRoot;
+		if (typeof folderlessRoot === "string" && folderlessRoot.trim()) {
+			const problem = await this.folderless.rootProblem(folderlessRoot.trim());
+			if (problem) throw new RequestError("bad_request", `The folder for folderless sessions ${problem}`);
+		}
 		if (update.pi) await writePiSettings(this.options.agentDir, update.pi);
 		if (update.argon) await this.options.settings.update(update.argon);
 		if (update.argon?.proxy !== undefined) {
@@ -570,12 +588,9 @@ export class SessionRegistry {
 		return this.resolveTrust(cwd, defaultTrust.getDefaultProjectTrust()).trusted;
 	}
 
-	private isScratchDir(cwd: string): boolean {
-		return canonicalProjectPath(cwd) === canonicalProjectPath(join(this.options.argonHome, "scratch"));
-	}
-
 	private resolveTrust(cwd: string, defaultTrust: DefaultProjectTrust) {
-		if (this.isScratchDir(cwd)) return { trusted: true, info: { status: "not_required" as const } };
+		// A folderless session's directory is made by the backend: nothing in it the user has to trust (D53).
+		if (this.folderless.has(cwd)) return { trusted: true, info: { status: "not_required" as const } };
 		return resolveProjectTrust(cwd, this.projectTrustStore, this.sessionTrustDecisions, defaultTrust);
 	}
 
@@ -612,6 +627,8 @@ export class SessionRegistry {
 			modelsPath: join(options.agentDir, "models.json"),
 		});
 		const registry = new SessionRegistry(options, modelRuntime);
+		await registry.folderless.load().catch((error) => log.warn("Folderless manifest", error));
+		registry.folderlessSweep = registry.sweepFolderless();
 		await registry.agentConfig.load(options.settings.legacyDefaultToolPreset());
 		await registry.onboarding.load(async () => {
 			if (registry.agentConfig.hasStoredConfig()) return true;
@@ -744,6 +761,10 @@ export class SessionRegistry {
 			this.uploadsGc.sessionUnloaded();
 		}
 		this.broadcast({ type: "session_unloaded", sessionId });
+		// A blank folderless session never got a file: its directory goes with it while still empty (D53).
+		const { cwd, folderless } = session.snapshot().state;
+		if (folderless && !session.isReadOnly && !(session.sessionPath && existsSync(session.sessionPath)))
+			await this.releaseFolderless(cwd, { onlyIfEmpty: true });
 	}
 
 	/** Delete a session file. Only files pi lists as sessions are accepted, so clients cannot delete anything else. */
@@ -751,7 +772,9 @@ export class SessionRegistry {
 		// A new session has no file until its first reply: deleting it only unloads it.
 		const unsaved = [...this.sessions.values()].find((s) => s.sessionPath === sessionPath && !existsSync(sessionPath));
 		if (unsaved) {
+			const { cwd, folderless } = unsaved.snapshot().state;
 			await this.unload(unsaved.sessionId, true);
+			if (folderless) await this.releaseFolderless(cwd);
 			this.broadcast({ type: "sessions_changed" });
 			return;
 		}
@@ -768,7 +791,73 @@ export class SessionRegistry {
 		this.sessionIndex.invalidate();
 		await this.prefs.forget(sessionPath);
 		void this.uploadsGc.cleanDeletedSession(uploadKeys);
+		await this.releaseFolderless(info.cwd);
 		this.broadcast({ type: "sessions_changed" });
+	}
+
+	// -------------------------------------------------------------------------
+	// Folderless sessions (decisions D53, docs/folderless.md)
+
+	/** Sessions other than `except` whose cwd is `dir`: listed ones (not subagents') and loaded ones without a file. */
+	private async folderlessUsers(dir: string, except?: string): Promise<number> {
+		const key = canonicalProjectPath(dir);
+		const paths = new Set<string>();
+		for (const info of await this.sessionIndex.list()) {
+			if (info.path === except || isSubagentSessionPath(info.path, this.options.agentDir)) continue;
+			if (canonicalProjectPath(info.cwd) === key) paths.add(info.path);
+		}
+		let unsaved = 0;
+		for (const session of this.sessions.values()) {
+			if (session.isReadOnly || (session.sessionPath && paths.has(session.sessionPath))) continue;
+			if (session.sessionPath === except) continue;
+			if (canonicalProjectPath(session.snapshot().state.cwd) === key) unsaved++;
+		}
+		return paths.size + unsaved;
+	}
+
+	/** Delete a folderless directory no session uses any more. Never throws: the session is gone already. */
+	private async releaseFolderless(cwd: string, options: { onlyIfEmpty?: boolean } = {}): Promise<void> {
+		try {
+			if (!this.folderless.has(cwd)) return;
+			this.sessionIndex.invalidate();
+			if ((await this.folderlessUsers(cwd)) > 0) return;
+			await this.folderless.remove(cwd, options);
+		} catch (error) {
+			log.warn(`Deleting folderless directory ${cwd}`, error);
+		}
+	}
+
+	/** What deleting a folderless session would remove. */
+	async folderlessInfo(sessionPath: string) {
+		const loaded = [...this.sessions.values()].find((s) => s.sessionPath === sessionPath);
+		const cwd =
+			loaded?.snapshot().state.cwd ?? (await this.sessionIndex.list()).find((info) => info.path === sessionPath)?.cwd;
+		if (!cwd) throw new NotFoundError(`Not a known session: ${sessionPath}`);
+		if (!this.folderless.has(cwd)) throw new RequestError("bad_request", "Not a folderless session");
+		const [info, sharedWith] = await Promise.all([this.folderless.info(cwd), this.folderlessUsers(cwd, sessionPath)]);
+		return { ...info, sharedWith };
+	}
+
+	/** Make a folderless session's directory and start a session in it. */
+	async createFolderless(): Promise<ManagedSession> {
+		const dir = await this.folderless.create();
+		try {
+			return await this.create(dir);
+		} catch (error) {
+			await this.folderless.remove(dir, { onlyIfEmpty: true }).catch(() => undefined);
+			throw error;
+		}
+	}
+
+	/** Startup: delete registered directories no session uses (skipped when the listing fails). */
+	private async sweepFolderless(): Promise<void> {
+		try {
+			const cwds = (await this.sessionIndex.list()).map((info) => info.cwd);
+			if (this.disposed) return;
+			await this.folderless.sweep(cwds);
+		} catch (error) {
+			log.warn("Folderless sweep", error);
+		}
 	}
 
 	/** New session with the history before a user message; returns its path and the message text. */
@@ -807,7 +896,9 @@ export class SessionRegistry {
 	async listProjects(): Promise<ProjectPrefs[]> {
 		try {
 			const data = JSON.parse(await readFile(this.projectsPath, "utf8")) as { projects?: ProjectPrefs[] };
-			return Array.isArray(data.projects) ? data.projects : [];
+			if (!Array.isArray(data.projects)) return [];
+			const legacy = canonicalProjectPath(this.folderless.legacyDir);
+			return data.projects.filter((project) => canonicalProjectPath(project.cwd) !== legacy);
 		} catch {
 			return [];
 		}
@@ -892,6 +983,7 @@ export class SessionRegistry {
 				...(loaded?.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: this.prefs.pinnedAt(info.path),
 				...(this.prefs.isArchived(info.path) ? { archived: true } : {}),
+				...(this.folderless.has(info.cwd) ? { folderless: true as const } : {}),
 			});
 		}
 		// New sessions have no file until their first reply; show them once something happened in them
@@ -919,6 +1011,7 @@ export class SessionRegistry {
 				...(session.awaitingInput ? { awaitingInput: true } : {}),
 				pinnedAt: session.sessionPath ? this.prefs.pinnedAt(session.sessionPath) : undefined,
 				...(session.sessionPath && this.prefs.isArchived(session.sessionPath) ? { archived: true } : {}),
+				...(state.folderless ? { folderless: true as const } : {}),
 			});
 		}
 		// Only the user's own sends move a session (not the agent's replies); ties by id keep the order stable.
@@ -1109,6 +1202,8 @@ export class SessionRegistry {
 	}
 
 	async dispose(): Promise<void> {
+		this.disposed = true;
+		await this.folderlessSweep?.catch(() => undefined);
 		await this.searchTools.dispose().catch(() => undefined);
 		await this.packages.dispose();
 		await this.globalExtensions.dispose();
@@ -1142,8 +1237,9 @@ export class SessionRegistry {
 			agentConfigStore: this.agentConfig,
 			extensionConfig: this.extensionConfig,
 			sessionHost: this.sessionHost,
+			isFolderless: (cwd) => this.folderless.has(cwd),
 			resolveProjectTrust: (cwd, defaultTrust, extensions, onError) =>
-				this.isScratchDir(cwd)
+				this.folderless.has(cwd)
 					? Promise.resolve({ trusted: true, info: { status: "not_required" } })
 					: resolveProjectTrustWithExtensions(
 							cwd,

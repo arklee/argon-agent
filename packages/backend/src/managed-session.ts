@@ -200,6 +200,8 @@ export interface ManagedSessionDeps {
 	 * loads the target and tells clients to follow; Argon keeps one ManagedSession per session.
 	 */
 	sessionHost?: ExtensionSessionHost;
+	/** Whether `cwd` is a folderless session's own directory (decisions D53). */
+	isFolderless?(cwd: string): boolean;
 }
 
 export interface ExtensionSessionHost {
@@ -352,6 +354,7 @@ export class ManagedSession {
 		trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {},
 		options: {
 			readOnly?: boolean;
+			folderless?: boolean;
 			subagent?: SubagentRuntimeOptions;
 			extensionIds?: Map<string, string>;
 			modeRegistry?: ModeRegistry;
@@ -393,6 +396,7 @@ export class ManagedSession {
 			sessionPath: session.sessionFile,
 		});
 		if (this.readOnly) this.state.readOnly = true;
+		if (options.folderless) this.state.folderless = true;
 		if (options.subagent) {
 			this.state.parentSessionId = options.subagent.parentSessionId;
 			this.state.subagent = {
@@ -1001,6 +1005,7 @@ export class ManagedSession {
 			trust,
 			{
 				readOnly: isReadOnlyTarget,
+				folderless: deps.isFolderless?.(runtime.cwd) ?? false,
 				subagent: subagentConfig,
 				extensionIds,
 				modeRegistry,
