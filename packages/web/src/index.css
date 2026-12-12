@@ -391,7 +391,7 @@ body {
  */
 :root:not([data-platform="mac"]) {
 	--scrollbar-thumb: color-mix(in oklab, var(--foreground) 22%, transparent);
-	--scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 38%, transparent);
+	--scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 42%, transparent);
 }
 :root:not([data-platform="mac"]) ::-webkit-scrollbar {
 	width: 10px;
@@ -415,12 +415,18 @@ body {
 	min-height: 32px;
 	min-width: 32px;
 }
+/* Hide only the thumb, keeping the gutter stable and keyboard-focused regions discoverable. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+	:root:not([data-platform="mac"]) :where(:not(:hover, :focus-within))::-webkit-scrollbar-thumb {
+		background-color: transparent;
+	}
+}
 :root:not([data-platform="mac"]) ::-webkit-scrollbar-thumb:hover {
 	background-color: var(--scrollbar-thumb-hover);
+	border-width: 1px;
 }
-/* Boxes inside the transcript show their thumb only while the pointer is over them, like overlay scrollbars. */
-:root:not([data-platform="mac"]) .argon-chat :not(:hover)::-webkit-scrollbar-thumb {
-	background-color: transparent;
+:root:not([data-platform="mac"]) ::-webkit-scrollbar-thumb:active {
+	background-color: color-mix(in oklab, var(--foreground) 55%, transparent);
 }
 
 /*
