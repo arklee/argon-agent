@@ -6,6 +6,8 @@ import { fauxAssistantMessage, fauxProvider, getCurrentSystemMessage } from "@ea
 import { type AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ManagedSession, type ManagedSessionDeps } from "../src/managed-session.ts";
+import type { SessionRegistry } from "../src/registry.ts";
+import { createHandlers } from "../src/server.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 
 let home: string;
@@ -173,6 +175,49 @@ it("keeps an active run's prompt and tools intact and applies toggles to the nex
 	expect(prompts[1]).not.toContain(path);
 	session.setSkillEnabled(path, true);
 	expect(pi.systemPrompt).toContain(path);
+});
+
+it("reloads external skill changes only in the requested session, deferring during a run", async () => {
+	const disabled = await skill(agentDir, "disabled");
+	const other = await load();
+	const { session, pi, faux } = await loadWithModel();
+	const registry = { require: (id: string) => sessions.find((s) => s.sessionId === id) } as SessionRegistry;
+	const handler = createHandlers(registry, {} as never, {} as never)["sessions.reloadResources"];
+	const reload = () => handler({ sessionId: session.sessionId }, {} as never);
+	session.setSkillEnabled(disabled, false);
+	const before = session.snapshot();
+	const added = await skill(agentDir, "added");
+	expect(commands(session)).not.toContain("skill:added");
+	expect(await reload()).toEqual({ pending: false });
+	expect(session.eventsSince(before.seq)?.some(({ event }) => event.type === "skills_changed")).toBe(true);
+	expect(commands(session)).toContain("skill:added");
+	expect(commands(session)).not.toContain("skill:disabled");
+	expect(pi.systemPrompt).toContain(added);
+	expect(commands(other)).not.toContain("skill:added");
+
+	const requested = Promise.withResolvers<void>();
+	const reply = Promise.withResolvers<void>();
+	faux.setResponses([
+		async () => {
+			requested.resolve();
+			await reply.promise;
+			return fauxAssistantMessage("Done");
+		},
+	]);
+	const turn = pi.prompt("One");
+	await requested.promise;
+	try {
+		await rm(added);
+		expect(await reload()).toEqual({ pending: true });
+		expect(commands(session)).toContain("skill:added");
+	} finally {
+		reply.resolve();
+		await turn;
+	}
+	await vi.waitFor(() => expect(session.configRefreshPending).toBe(false));
+	expect(commands(session)).not.toContain("skill:added");
+	expect(pi.systemPrompt).not.toContain(added);
+	expect(session.snapshot().state.items).toContainEqual(expect.objectContaining({ kind: "user", text: "One" }));
 });
 
 it("only offers project skills under trust and revalidates overrides on reload", async () => {

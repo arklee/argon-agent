@@ -1,5 +1,5 @@
 import type { SessionSkill } from "@argon/shared";
-import { BookOpen, Search, Settings2 } from "lucide-react";
+import { BookOpen, RefreshCw, Search, Settings2 } from "lucide-react";
 import { memo, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toolbarButton } from "@/components/SessionControls";
@@ -59,6 +59,11 @@ export const SkillPicker = memo(function SkillPicker({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [filter, setFilter] = useState("");
+	const canReload = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.reloadResources"),
+	);
+	const reload = useApp((s) => s.reloadSessionResources);
+	const [reloading, setReloading] = useState(false);
 	const enabled = skills.filter((s) => s.enabled).length;
 	const title = t("skillPicker.title", { enabled, total: skills.length });
 	const query = filter.trim().toLowerCase();
@@ -111,10 +116,29 @@ export const SkillPicker = memo(function SkillPicker({
 						</p>
 					)}
 					{visible.map((skill) => (
-						<SkillRow key={skill.path} skill={skill} disabled={disabled} />
+						<SkillRow key={skill.path} skill={skill} disabled={disabled || reloading} />
 					))}
 				</div>
 				<p className="mt-1 border-t px-2 py-1.5 text-xs text-muted-foreground">{t("skillPicker.note")}</p>
+				{canReload && (
+					<Button
+						variant="ghost"
+						size="sm"
+						className="h-auto justify-start py-1.5 text-left whitespace-normal"
+						disabled={disabled || reloading}
+						aria-busy={reloading}
+						onClick={() => {
+							setReloading(true);
+							void reload().finally(() => setReloading(false));
+						}}
+					>
+						<RefreshCw className={reloading ? "animate-spin" : undefined} />
+						<span>
+							{t("skillPicker.reload")}
+							<span className="block text-xs font-normal text-muted-foreground">{t("skillPicker.reloadScope")}</span>
+						</span>
+					</Button>
+				)}
 				<Button
 					variant="ghost"
 					size="sm"

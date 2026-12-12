@@ -623,6 +623,11 @@ export const en = {
 		note: "Changes apply only to this session, starting next turn.",
 		pending: "Next turn",
 		pendingTitle: "Takes effect when the current run finishes",
+		reload: "Reload session resources",
+		reloadScope: "Skills, prompt templates, extensions and MCP",
+		reloaded: "Session resources reloaded.",
+		reloadPending: "Resources will reload when this session is idle.",
+		reloadFailed: "Could not reload session resources: {{error}}",
 		title: "Skills: {{enabled, number}} of {{total, number}} on",
 	},
 	mcp: {

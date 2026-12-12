@@ -59,6 +59,7 @@
 - [ ] 子代理预设校验（frontmatter、模型名、工具名）
 - [ ] 写入扩展 / agent 目录时单独审批（auto 模式下也一样），重载需用户同意
 - [ ] 切换 `subagents.customize` 时发 `resources_changed`，让"技能与资源"页刷新
+- [ ] 自动发现从 Argon 外部新增、修改或删除的技能：先支持仅刷新技能，避免保存文件时连带重启扩展和 MCP。当前可用顶栏“技能 → 重载会话资源”。
 - [ ] 扩展编写 skill 验收冒烟：计数器侧栏 tab；给用 SettingsList 的示例扩展加设置页；只读审查子代理；给语音输入扩展加输入框按钮（含远程 backend）；桌面打包和远程容器里能找到 skills 目录
 - [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
 - [ ] 内置浏览器 Chrome 扩展模式串联（D37）：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态、经扩展桥接的 CDP 握手实机验证

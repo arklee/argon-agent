@@ -86,6 +86,7 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "sessions.liveHttp": provider request payloads captured in the backend's memory
  *   (`sessions.getLiveHttpExchange`, `SessionTreeStep.hasLiveHttp`).
  * - "sessions.skills": per-session skill choices (`SessionState.skills`, `skills_changed`, `sessions.setSkillEnabled`).
+ * - "sessions.reloadResources": reload pi resources for one session without reloading other sessions.
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
@@ -146,6 +147,7 @@ export type Capability =
 	| "sessions.contextBreakdown"
 	| "sessions.liveHttp"
 	| "sessions.skills"
+	| "sessions.reloadResources"
 	| "resources.manage"
 	| "editor.text"
 	| "audio.transcribe"
@@ -2772,6 +2774,11 @@ export interface Methods {
 	"sessions.setSkillEnabled": {
 		params: { sessionId: string; path: string; enabled: boolean };
 		result: Record<string, never>;
+	};
+	/** Reload skills, prompts, extensions and MCP. A busy session defers the reload until idle. */
+	"sessions.reloadResources": {
+		params: { sessionId: string };
+		result: { pending: boolean };
 	};
 	/** `exposure` is required for the "exposure" action. Resolves when the action finished or started in the background. */
 	"sessions.mcpAction": {

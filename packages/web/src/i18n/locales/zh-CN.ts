@@ -615,6 +615,11 @@ export const zhCN = {
 		note: "仅影响此会话，从下一轮开始生效。",
 		pending: "下一轮生效",
 		pendingTitle: "当前这轮结束后生效",
+		reload: "重载会话资源",
+		reloadScope: "技能、提示词模板、扩展和 MCP",
+		reloaded: "已重载会话资源。",
+		reloadPending: "会话空闲后将自动重载资源。",
+		reloadFailed: "重载会话资源失败：{{error}}",
 		title: "技能：已开启 {{enabled, number}} / {{total, number}}",
 	},
 	mcp: {

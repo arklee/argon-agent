@@ -177,6 +177,7 @@ interface AppState {
 	setPermissionMode(mode: PermissionMode): Promise<void>;
 	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setSkillEnabled(path: string, enabled: boolean): Promise<void>;
+	reloadSessionResources(): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
 }
 
@@ -1273,6 +1274,18 @@ export const useApp = create<AppState>((set, get) => ({
 		await client
 			.request("sessions.setSkillEnabled", { sessionId, path, enabled })
 			.catch((e) => toast.error(errorMessage(e)));
+	},
+
+	async reloadSessionResources() {
+		const sessionId = await activeLoadedSessionId();
+		if (!sessionId || !client?.hasCapability("sessions.reloadResources")) return;
+		try {
+			const { pending } = await client.request("sessions.reloadResources", { sessionId });
+			if (pending) toast(t("skillPicker.reloadPending"));
+			else toast.success(t("skillPicker.reloaded"));
+		} catch (error) {
+			toast.error(t("skillPicker.reloadFailed", { error: errorMessage(error) }));
+		}
 	},
 
 	async mcpAction(server, action, exposure) {

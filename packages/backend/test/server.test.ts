@@ -87,6 +87,7 @@ it("negotiates ranges after authentication and answers application pings", async
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
 			capabilities: expect.arrayContaining([
 				"models.maxThinking",
+				"sessions.reloadResources",
 				"heartbeat",
 				"upload.chunked",
 				"interaction.ask",
