@@ -44,6 +44,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
+import { canSaveMax } from "@/lib/thinking-options";
 import {
 	clearUnseenSession,
 	type UnseenSessions,
@@ -1176,6 +1177,11 @@ export const useApp = create<AppState>((set, get) => ({
 	async setThinkingLevel(level) {
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
+		// A scoped model pattern can also request :max without going through the level picker.
+		if (level === "max" && !canSaveMax(client.connection)) {
+			toast.warning(t("thinking.maxRequiresUpgrade"));
+			return;
+		}
 		// The backend remembers it for the session's model (decisions D49).
 		await client.request("sessions.setThinkingLevel", { sessionId, level }).catch((e) => toast.error(errorMessage(e)));
 	},

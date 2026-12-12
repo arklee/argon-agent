@@ -11,6 +11,7 @@ function setup(register = registerCodexVmDialect) {
 	const registerTool = vi.fn();
 	const pending = new Map<string, Promise<void>>();
 	const tools = [{ name: "read", description: "local" }];
+	const registered = new Map<string, string>();
 	function connect(name: string) {
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		pending.set(name, promise);
@@ -19,7 +20,8 @@ function setup(register = registerCodexVmDialect) {
 		};
 		promise.then(clear, clear);
 		return {
-			resolve: () => {
+			resolve: (owner = name) => {
+				registered.set(`${name}__ping`, owner);
 				tools.push({ name: `${name}__ping`, description: "pong schema" });
 				resolve();
 			},
@@ -28,7 +30,7 @@ function setup(register = registerCodexVmDialect) {
 	}
 	const pi = {
 		registerTool,
-		getAllTools: () => [],
+		getAllTools: () => [...registered].map(([name, owner]) => ({ name, namespace: { name: owner } })),
 		getPendingNamespaces: () => [...pending].map(([name, ready]) => ({ namespace: { name }, ready })),
 	} as unknown as ExtensionAPI;
 	register(pi, engine);
@@ -77,6 +79,15 @@ for (const register of [registerCodexVmDialect, registerPtcDialect]) {
 		expect(executeTool).toHaveBeenCalledTimes(3);
 		expect(await run(`await ${call("undeclared")}`)).toContain("not a function");
 		expect(executeTool).toHaveBeenCalledTimes(3);
+	});
+	it(`${register.name}: a matching prefix cannot claim a tool registered under another namespace`, async () => {
+		const { run, connect, updates, executeTool } = setup(register);
+		const slow = connect("mcp__slow");
+		const result = run(`await ${call("slow")}`);
+		await vi.waitFor(() => expect(updates).toEqual([["mcp__slow"]]));
+		slow.resolve("mcp__other");
+		expect(await result).toMatch(/Unknown tool|No callable tools/);
+		expect(executeTool).not.toHaveBeenCalled();
 	});
 	it(`${register.name}: startup failure becomes a catchable guest error, not a host exception`, async () => {
 		const { run, connect, updates, executeTool } = setup(register);
@@ -174,11 +185,15 @@ it("PTC deadline cancels pending calls without late execution", async () => {
 	expect(executeTool).not.toHaveBeenCalled();
 });
 
-it("matches namespace tools by declared namespace, as the bindings group them", () => {
-	// Server "docs.v2": pi names the namespace mcp__docs.v2 but the tool mcp__docs_v2__search.
-	const tool = { name: "mcp__docs_v2__search", namespace: { name: "mcp__docs.v2" } };
-	expect(hasNamespaceTools([tool], "mcp__docs.v2")).toBe(true);
-	expect(hasNamespaceTools([tool], "mcp__docs_v2")).toBe(false);
-	expect(hasNamespaceTools([{ name: "mcp__docs__search" }], "mcp__docs")).toBe(true);
-	expect(hasNamespaceTools([{ name: "mcp__docsearch__x" }], "mcp__docs")).toBe(false);
+it("joins callable tools to registered namespace metadata without granting access to hidden tools", () => {
+	const name = "mcp__docs__v2__search";
+	const pi = {
+		getAllTools: () => [
+			{ name, namespace: { name: "mcp__docs__v2" } },
+			{ name: "mcp__docs__hidden", namespace: { name: "mcp__docs" } },
+		],
+	} as unknown as ExtensionAPI;
+	expect(hasNamespaceTools(pi, [{ name }], "mcp__docs__v2")).toBe(true);
+	expect(hasNamespaceTools(pi, [{ name }], "mcp__docs")).toBe(false);
+	expect(hasNamespaceTools(pi, [{ name: "mcp__docs__legacy" }], "mcp__docs")).toBe(true);
 });

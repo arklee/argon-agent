@@ -945,6 +945,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					instanceId,
 					capabilities: [
 						"models.catalogRefresh",
+						"models.maxThinking",
 						"providers.builtinModels",
 						"audio.transcribe",
 						"audio.transcribe.services",

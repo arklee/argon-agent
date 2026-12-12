@@ -2485,6 +2485,7 @@ export const en = {
 		off: "Off",
 		xhigh: "Extra high",
 		max: "Maximum",
+		maxRequiresUpgrade: "Maximum (requires a newer backend)",
 		unsupported: "{{level}} (unsupported by this model)",
 	},
 	subagents: {

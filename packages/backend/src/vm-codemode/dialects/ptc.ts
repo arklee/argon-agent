@@ -1,13 +1,13 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import { READ_ONLY_TOOLS } from "../../permissions.ts";
 import type { VmEngine } from "../engine.ts";
-import { connecting, hasNamespaceTools, namespaceResolver, pendingServers } from "../pending.ts";
+import { connecting, hasNamespaceTools, namespaceResolver, pendingServers, toolMetadata } from "../pending.ts";
 import {
 	collectToolContracts,
 	formatToolSdkDeclarations,
+	mcpNamespace,
 	normalizeGuidelines,
 	sanitizeJsIdentifier,
 } from "../sdk-declarations.ts";
@@ -31,12 +31,6 @@ const ptcInstructions = (stateMode: VmStateMode) =>
 		"- Show selected values and images with `inspect(...values)`; return values are discarded.",
 		"- Passing an unmodified tool result directly to `inspect(result)` displays the tool's formatted text output; inspect `{ ...result }` or a field to view raw structure.",
 	].join("\n");
-
-function isReadOnlyTool(tool: AgentTool): boolean {
-	if (READ_ONLY_TOOLS.has(tool.name)) return true;
-	const annotations = (tool as { annotations?: { readOnlyHint?: boolean } }).annotations;
-	return annotations?.readOnlyHint === true;
-}
 
 export function buildPtcDescription(loadout: ToolLoadout, stateMode: VmStateMode = "scoped-repl"): string {
 	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
@@ -79,28 +73,34 @@ export function registerPtcDialect(
 			const prefixes = [...pending.keys()]
 				.map((namespace) => ({ namespace, prefix: `${sanitizeJsIdentifier(namespace)}__` }))
 				.sort((a, b) => b.prefix.length - a.prefix.length);
-			const dynamic = (name: string) =>
-				prefixes.find(({ prefix }) => name.startsWith(prefix) && name.length > prefix.length)?.namespace;
+			// Only names absent from the initial bindings need prefix inference. After discovery
+			// prefer the real owner, even when several pending server names share the same prefix.
+			const dynamic = (name: string) => {
+				const candidate = prefixes.find(({ prefix }) => name.startsWith(prefix) && name.length > prefix.length);
+				if (!candidate) return undefined;
+				const declared = pi.getAllTools().find((t) => t.name === name)?.namespace;
+				if (!declared) return candidate.namespace;
+				const owner = mcpNamespace(name, declared);
+				return owner && pending.has(owner) && name.startsWith(`${sanitizeJsIdentifier(owner)}__`) ? owner : undefined;
+			};
 			const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 120_000, 1_000), 600_000);
 			const maxToolCalls = Math.max(32, Math.floor((timeoutMs / 60_000) * 1024));
-			const guidelines = new Map(
-				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
-			);
+			const metadata = toolMetadata(pi);
 			const bindings: VmToolBinding[] = ctx.tools
 				.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name))
 				.map((t) => ({
 					name: t.name,
 					exposed: sanitizeJsIdentifier(t.name),
 					description: t.description.trim(),
-					guidelines: guidelines.get(t.name) ?? [],
-					readOnly: !dynamic(t.name) && isReadOnlyTool(t),
+					guidelines: normalizeGuidelines(metadata.get(t.name)?.promptGuidelines),
+					readOnly: READ_ONLY_TOOLS.has(t.name) || metadata.get(t.name)?.annotations?.readOnlyHint === true,
 				}));
 
 			const allowed = new Set(bindings.map((t) => t.name));
 			const outcome = await engine.run({
 				dynamicPrefixes: prefixes.map((p) => p.prefix),
-				namespaceFor: dynamic,
-				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(ctx.tools, ns)),
+				namespaceFor: (name) => (allowed.has(name) ? undefined : dynamic(name)),
+				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(pi, ctx.tools, ns)),
 				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				code: params.code,
 				stateMode: getStateMode(),
@@ -118,10 +118,7 @@ export function registerPtcDialect(
 				async callTool(name, args, callSignal) {
 					callSignal.throwIfAborted();
 					if (!allowed.has(name)) {
-						const ns = dynamic(name);
-						const tool = ctx.tools.find((t) => t.name === name);
-						const declared = (tool as { namespace?: { name?: string } } | undefined)?.namespace?.name;
-						if (!ns || !tool || (declared && declared !== ns) || CODEMODE_WRAPPER_TOOLS.has(name))
+						if (!dynamic(name) || !ctx.tools.some((t) => t.name === name) || CODEMODE_WRAPPER_TOOLS.has(name))
 							throw new Error(`Unknown tool "${name}"`);
 					}
 					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });

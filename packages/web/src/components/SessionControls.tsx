@@ -21,7 +21,8 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { thinkingLevelLabel } from "@/lib/format";
+import { thinkingPreferenceLabel } from "@/lib/format";
+import { canSaveMax, selectableLevels } from "@/lib/thinking-options";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -51,7 +52,10 @@ export function ModelPicker({ session }: { session: SessionState }) {
 export function ThinkingPicker({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const setThinkingLevel = useApp((s) => s.setThinkingLevel);
-	if (session.availableThinkingLevels.length <= 1) return null;
+	const supportsMax = useApp((s) => canSaveMax(s.connection));
+	const levels = selectableLevels(session.availableThinkingLevels, supportsMax);
+	// A restored max session on a legacy backend can still switch to its only other level.
+	if (!levels.length || (levels.length === 1 && levels[0] === session.thinkingLevel)) return null;
 	return (
 		<Select value={session.thinkingLevel} onValueChange={(v) => void setThinkingLevel(v)}>
 			<SelectTrigger
@@ -60,14 +64,16 @@ export function ThinkingPicker({ session }: { session: SessionState }) {
 				className={`${toolbarButton} gap-1 border-none bg-transparent shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted/50 [&_svg]:size-3.5`}
 			>
 				{/* Explicit label: Radix fills an empty SelectValue a frame late, which jolts the toolbar on remount. */}
-				<SelectValue>{session.thinkingLevel ? thinkingLevelLabel(session.thinkingLevel, t) : null}</SelectValue>
+				<SelectValue>
+					{session.thinkingLevel ? thinkingPreferenceLabel(session.thinkingLevel, t, supportsMax) : null}
+				</SelectValue>
 			</SelectTrigger>
 			<SelectContent position="popper" align="end">
 				<SelectGroup>
 					<SelectLabel>{t("chat.thinking")}</SelectLabel>
-					{session.availableThinkingLevels.map((level) => (
+					{levels.map((level) => (
 						<SelectItem key={level} value={level}>
-							{thinkingLevelLabel(level, t)}
+							{thinkingPreferenceLabel(level, t, supportsMax)}
 						</SelectItem>
 					))}
 				</SelectGroup>

@@ -69,6 +69,59 @@ for (const mode of ["codex_vm", "ptc"] as const) {
 	);
 
 	it(
+		`${entry}: keeps docs and docs__v2 separate during and after discovery`,
+		() =>
+			vm(
+				async ({ script, waits, server }) => {
+					const result = script(`${print}(await ${ping("docs__v2")})`);
+					await expect.poll(() => waits.at(-1), { timeout: 5000 }).toEqual(["mcp__docs__v2"]);
+					await server("docs__v2").release();
+					expect((await result)?.text).toContain("pong");
+					expect(waits.at(-1)).toEqual([]);
+					await server("docs").release();
+					await server("docs").connected();
+					if (codex) {
+						const list = await script("text((await tools.mcp__docs()).tools.map(t => t.name))");
+						expect(list?.text).toContain("v2__lookup");
+						expect(list?.text).not.toContain("v2__ping");
+					}
+					expect((await script(`${print}(await ${ping("docs__v2")})`))?.text).toContain("pong");
+					expect(await server("docs__v2").calls()).toEqual(["ping", "ping"]);
+					expect(await server("docs").calls()).toEqual([]);
+				},
+				["docs", "docs__v2"],
+			),
+		20000,
+	);
+
+	if (!codex) {
+		it.each([
+			["docs__v2", "docs", "ping"],
+			["docs", "docs__v2", "v2__lookup"],
+		] as const)(
+			"PTC: a registered %s tool does not wait for %s",
+			(ready, slow, tool) =>
+				vm(
+					async ({ script, waits, server }) => {
+						await server(ready).release();
+						await server(ready).connected();
+						const result = script(`inspect(await tools.mcp__${ready}__${tool}({}))`);
+						// Release the unrelated server only after the first observable effect.
+						await expect
+							.poll(async () => waits.length > 0 || (await server(ready).calls()).length > 0, { timeout: 5000 })
+							.toBe(true);
+						await server(slow).fail();
+						expect((await result)?.text).toContain("pong");
+						expect(waits).toEqual([]);
+						expect(await server(ready).calls()).toEqual([tool]);
+					},
+					["docs", "docs__v2"],
+				),
+			20000,
+		);
+	}
+
+	it(
 		`${entry}: applies subagent restrictions to the resolved tool before it reaches the server`,
 		() =>
 			vm(async ({ script, waits, server, checkToolCall }) => {

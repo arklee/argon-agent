@@ -87,9 +87,10 @@ describe("dialects SDK & loadout descriptions", () => {
 	);
 
 	it("counts distinct MCP tools including namespace-only names", () => {
-		const namespace = { name: "mcp__github" };
-		const grouped = [{ ...fakeTool("search", "Search"), namespace }, tools[1]!];
-		const { bindings } = buildCodexBindings(grouped);
+		const grouped = [fakeTool("search", "Search"), tools[1]!];
+		const { bindings } = buildCodexBindings(grouped, (name) =>
+			name === "search" ? { name: "mcp__github" } : undefined,
+		);
 		expect(bindings[0]?.description).toContain("(2 tools)");
 	});
 

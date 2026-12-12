@@ -26,9 +26,9 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_COLOR_NAMES, agentColor } from "@/lib/agent-color";
-import { thinkingLevelLabel } from "@/lib/format";
+import { thinkingPreferenceLabel } from "@/lib/format";
 import { useAsyncSubagents } from "@/lib/subagents";
-import { thinkingOptions } from "@/lib/thinking-options";
+import { canSaveMax, thinkingOptions } from "@/lib/thinking-options";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
@@ -76,6 +76,7 @@ type ConfirmState = { kind: "delete" | "reset"; agent: SubagentInfo };
 export function SubagentsSection() {
 	const { t } = useTranslation();
 	const models = useApp((s) => s.models);
+	const supportsMax = useApp((s) => canSaveMax(s.connection));
 	const supported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents"),
 	);
@@ -277,11 +278,10 @@ export function SubagentsSection() {
 								const modelOverride = current.models?.[agent.name];
 								const saved = current.thinking?.[agent.name];
 								const thinkingOverride = saved ?? INHERIT_VALUE;
-								const thinking = thinkingOptions(models, modelOverride ?? agent.model, saved ?? agent.thinking);
-								const label = (level: string) =>
-									level === thinking.unsupported
-										? t("thinking.unsupported", { level: thinkingLevelLabel(level, t) })
-										: thinkingLevelLabel(level, t);
+								const thinking = thinkingOptions(models, modelOverride ?? agent.model, saved ?? agent.thinking, {
+									supportsMax,
+								});
+								const label = (level: string) => thinkingPreferenceLabel(level, t, supportsMax, thinking.unsupported);
 								const inheritThinkingLabel = agent.thinking
 									? t("settings.subagents.inheritWith", { value: label(agent.thinking) })
 									: t("settings.subagents.inherit");

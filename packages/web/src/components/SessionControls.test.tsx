@@ -3,10 +3,29 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { ThinkingPicker } from "./SessionControls";
 
-vi.mock("@/stores/app", () => ({ useApp: () => vi.fn() }));
+const app = vi.hoisted(() => ({
+	connection: { status: "connected", capabilities: ["models.maxThinking"] },
+	setThinkingLevel: vi.fn(),
+}));
+vi.mock("@/stores/app", () => ({ useApp: (selector: (state: typeof app) => unknown) => selector(app) }));
 vi.mock("@/components/ModelCombobox", () => ({ ModelCombobox: () => null }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+it("filters SDK max on a legacy backend but lets a restored max session switch down", () => {
+	const session = createEmptySessionState({ sessionId: "old", cwd: "/" });
+	app.connection.capabilities = [];
+	try {
+		const render = (thinkingLevel: string) =>
+			renderToStaticMarkup(
+				<ThinkingPicker session={{ ...session, thinkingLevel, availableThinkingLevels: ["low", "max"] }} />,
+			);
+		expect(render("low")).toBe("");
+		expect(render("max")).toContain("thinking.maxRequiresUpgrade");
+	} finally {
+		app.connection.capabilities = ["models.maxThinking"];
+	}
+});
 
 it("shows the effective level from session events across model changes", () => {
 	let session = createEmptySessionState({ sessionId: "test", cwd: "/" });

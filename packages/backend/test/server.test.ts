@@ -86,6 +86,7 @@ it("negotiates ranges after authentication and answers application pings", async
 			minProtocolVersion: MIN_PROTOCOL_VERSION,
 			// fs.tree, git and terminal depend on the machine (git installed, PTY module loadable).
 			capabilities: expect.arrayContaining([
+				"models.maxThinking",
 				"heartbeat",
 				"upload.chunked",
 				"interaction.ask",

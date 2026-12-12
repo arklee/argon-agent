@@ -3,10 +3,11 @@ import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import type { VmEngine } from "../engine.ts";
-import { connecting, hasNamespaceTools, namespaceResolver, pendingServers } from "../pending.ts";
+import { connecting, hasNamespaceTools, namespaceResolver, pendingServers, toolMetadata } from "../pending.ts";
 import {
 	collectToolContracts,
 	formatCodexToolSummary,
+	mcpNamespace,
 	normalizeGuidelines,
 	sanitizeJsIdentifier,
 } from "../sdk-declarations.ts";
@@ -35,7 +36,10 @@ interface McpServerGroup {
 	tools: Map<string, AgentTool>;
 }
 
-export function buildCodexBindings(callableTools: readonly AgentTool[]): {
+export function buildCodexBindings(
+	callableTools: readonly AgentTool[],
+	getNamespace: ToolLoadout["getNamespace"],
+): {
 	bindings: VmToolBinding[];
 	mcpServers: Map<string, McpServerGroup>;
 	directTools: Map<string, AgentTool>;
@@ -46,12 +50,7 @@ export function buildCodexBindings(callableTools: readonly AgentTool[]): {
 
 	for (const tool of callableTools) {
 		if (CODEMODE_WRAPPER_TOOLS.has(tool.name)) continue;
-		const nsName = (tool as { namespace?: { name?: string } }).namespace?.name;
-		const serverName = nsName?.startsWith("mcp__")
-			? nsName
-			: tool.name.startsWith("mcp__")
-				? tool.name.split("__").slice(0, 2).join("__")
-				: undefined;
+		const serverName = mcpNamespace(tool.name, getNamespace(tool.name));
 
 		if (serverName) {
 			let group = mcpServers.get(serverName);
@@ -141,7 +140,11 @@ export function registerCodexVmDialect(
 		},
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const pending = pendingServers(pi);
-			const { bindings, mcpServers, directTools } = buildCodexBindings(ctx.tools);
+			const metadata = toolMetadata(pi);
+			const { bindings, mcpServers, directTools } = buildCodexBindings(
+				ctx.tools,
+				(name) => metadata.get(name)?.namespace,
+			);
 			const servers = new Set([...mcpServers.keys(), ...pending.keys()]);
 			for (const name of pending.keys()) {
 				if (!mcpServers.has(name))
@@ -151,10 +154,8 @@ export function registerCodexVmDialect(
 						description: "MCP server connecting. Call () to list tools.",
 					});
 			}
-			const guidelines = new Map(
-				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
-			);
-			for (const binding of bindings) binding.guidelines = guidelines.get(binding.name) ?? [];
+			for (const binding of bindings)
+				binding.guidelines = normalizeGuidelines(metadata.get(binding.name)?.promptGuidelines);
 			const maxOutputChars =
 				params.max_output_tokens !== undefined ? Math.max(1000, Math.floor(params.max_output_tokens * 4)) : 64_000;
 
@@ -171,13 +172,15 @@ export function registerCodexVmDialect(
 				pauseTimersOnToolCalls: true,
 				tools: bindings,
 				namespaceFor: (name) => (servers.has(name) ? name : undefined),
-				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(ctx.tools, ns)),
+				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(pi, ctx.tools, ns)),
 				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				signal,
 				async callTool(name, args, callSignal) {
 					callSignal.throwIfAborted();
 					if (servers.has(name)) {
-						const mcpGroup = buildCodexBindings(ctx.tools).mcpServers.get(name);
+						// Discovery may have registered new tools while the script was waiting.
+						const current = toolMetadata(pi);
+						const mcpGroup = buildCodexBindings(ctx.tools, (tool) => current.get(tool)?.namespace).mcpServers.get(name);
 						if (!mcpGroup) throw new Error(`No callable tools on MCP server "${name}"`);
 						const req = (args && typeof args === "object" ? args : {}) as {
 							tool?: unknown;

@@ -3,6 +3,12 @@ import type { ToolLoadout, ToolNamespace } from "@earendil-works/pi-coding-agent
 
 const NON_IDENT = /[^A-Za-z0-9_$]/g;
 
+/** Server and tool names can both contain "__". Split only for legacy tools without a declaration. */
+export function mcpNamespace(name: string, declared?: ToolNamespace): string | undefined {
+	if (declared) return declared.name.startsWith("mcp__") ? declared.name : undefined;
+	return name.startsWith("mcp__") ? name.split("__", 2).join("__") : undefined;
+}
+
 /** Convert any tool or namespace name into a valid JavaScript identifier. */
 export function sanitizeJsIdentifier(name: string): string {
 	const cleaned = name.replace(NON_IDENT, "_");
@@ -154,11 +160,7 @@ export function formatCodexToolSummary(
 
 	for (const tool of [...tools].sort((a, b) => a.name.localeCompare(b.name))) {
 		const ns = getNamespace(tool.name);
-		const mcpName = ns?.name.startsWith("mcp__")
-			? ns.name
-			: tool.name.startsWith("mcp__")
-				? tool.name.split("__").slice(0, 2).join("__")
-				: undefined;
+		const mcpName = mcpNamespace(tool.name, ns);
 		if (mcpName) {
 			const entry = mcpServers.get(mcpName) ?? { description: ns?.description, count: 0 };
 			entry.count += 1;

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { sanitizeJsIdentifier } from "./sdk-declarations.ts";
+import { mcpNamespace, sanitizeJsIdentifier } from "./sdk-declarations.ts";
 
 type Entry = ReturnType<ExtensionAPI["getPendingNamespaces"]>[number];
 
@@ -21,15 +21,14 @@ export function connecting(pi: ExtensionAPI, flat = false) {
 		.join("");
 }
 
-/**
- * Whether a namespace has callable tools. Match the tool's declared namespace, as the bindings group
- * them: pi only replaces `-` in a namespace but every non-identifier character in a tool name.
- */
-export function hasNamespaceTools(tools: readonly { name: string }[], namespace: string): boolean {
-	return tools.some((tool) => {
-		const declared = (tool as { namespace?: { name?: string } }).namespace?.name;
-		return declared ? declared === namespace : tool.name.startsWith(`${namespace}__`);
-	});
+/** pi strips namespace metadata from ctx.tools. Use this index only for metadata, never for callability. */
+export function toolMetadata(pi: ExtensionAPI) {
+	return new Map(pi.getAllTools().map((tool) => [tool.name, tool]));
+}
+
+export function hasNamespaceTools(pi: ExtensionAPI, tools: readonly { name: string }[], namespace: string): boolean {
+	const metadata = toolMetadata(pi);
+	return tools.some(({ name }) => mcpNamespace(name, metadata.get(name)?.namespace) === namespace);
 }
 
 // A failed attempt can disappear from pi while the worker boots. Remember its reason,

@@ -61,9 +61,9 @@ import {
 	MIN_FONT_SIZE,
 	setFont,
 } from "@/lib/fonts";
-import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
+import { basename, displayPath, thinkingPreferenceLabel } from "@/lib/format";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
-import { thinkingOptions } from "@/lib/thinking-options";
+import { canSaveMax, thinkingOptions } from "@/lib/thinking-options";
 import { setTurnFoldMode, type TurnFoldMode, useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
@@ -671,12 +671,13 @@ function LinuxWindowGroup() {
 function GeneralDefaults() {
 	const { t } = useTranslation();
 	const models = useApp((s) => s.models);
+	const supportsMax = useApp((s) => canSaveMax(s.connection));
 	const { project, values: pi, update } = useScopedPi();
 	const updatePi = useSettings((s) => s.updatePi);
 	const argon = useSettings((s) => s.settings?.argon);
 	if (!pi || !argon) return <Loading />;
 	const global = project === undefined;
-	const thinking = thinkingOptions(models, pi.defaultModel, pi.defaultThinkingLevel, true);
+	const thinking = thinkingOptions(models, pi.defaultModel, pi.defaultThinkingLevel, { global: true, supportsMax });
 	const queueModes = [
 		{ value: "one-at-a-time", label: t("settings.general.oneAtATime") },
 		{ value: "all", label: t("settings.general.allAtOnce") },
@@ -699,10 +700,8 @@ function GeneralDefaults() {
 								placeholder={t("settings.general.notSet")}
 								options={thinking.levels.map((level) => ({
 									value: level,
-									label:
-										level === thinking.unsupported
-											? t("thinking.unsupported", { level: thinkingLevelLabel(level, t) })
-											: thinkingLevelLabel(level, t),
+									label: thinkingPreferenceLabel(level, t, supportsMax, thinking.unsupported),
+									disabled: !supportsMax && level === "max",
 								}))}
 								onChange={(defaultThinkingLevel) => void updatePi({ defaultThinkingLevel })}
 							/>

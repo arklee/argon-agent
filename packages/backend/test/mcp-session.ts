@@ -45,7 +45,10 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
 					error: { code: -32603, message: "sentinel discovery failed" } }) + "\\n");
 				return;
 			}
-			result = { tools: [{ name: "ping", description: "Sentinel ping", inputSchema: { type: "object", properties: {} } }] };
+			result = { tools: [
+				{ name: "ping", description: "Sentinel ping", inputSchema: { type: "object", properties: {} } },
+				{ name: "v2__lookup", description: "Lookup", inputSchema: { type: "object", properties: {} } },
+			] };
 			break;
 		case "tools/call":
 			fs.appendFileSync(gate + ".calls", request.params.name + "\\n");

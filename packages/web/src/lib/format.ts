@@ -108,6 +108,17 @@ export function thinkingLevelLabel(level: string, translate: typeof t): string {
 	return isKnownThinkingLevel(level) ? translate(`thinking.${level}`) : level;
 }
 
+export function thinkingPreferenceLabel(
+	level: string,
+	translate: typeof t,
+	supportsMax: boolean,
+	unsupported?: string,
+): string {
+	if (!supportsMax && level === "max") return translate("thinking.maxRequiresUpgrade");
+	const label = thinkingLevelLabel(level, translate);
+	return level === unsupported ? translate("thinking.unsupported", { level: label }) : label;
+}
+
 /** "12.3 MB"-style sizes (decimal units, like the download sizes people see elsewhere). */
 export function formatBytes(bytes: number): string {
 	if (bytes < 1000) return `${bytes} B`;

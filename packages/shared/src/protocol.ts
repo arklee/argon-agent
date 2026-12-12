@@ -66,6 +66,8 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   event, `sessions.setPlanMode`, `plan_approval` interactions, and `ArgonSettings.planMode`.
  * - "providers.builtinModels": `providers.save` on a built-in provider applies `models` (custom models added to, or
  *   replacing same-ID entries of, its catalog) and `CustomModelConfig.api`. Without it only `baseUrl` / `headers` apply.
+ * - "models.maxThinking": persists the `max` thinking level for models, defaults and subagent overrides.
+ *   Older backends may advertise `max` in a session even though they cannot remember that choice.
  * - "models.catalogRefresh": `models.refreshCatalog` (fetch the built-in model catalogs now, like `pi update --models`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
@@ -130,6 +132,7 @@ export type Capability =
 	| "subagents.async"
 	| "planMode"
 	| "models.catalogRefresh"
+	| "models.maxThinking"
 	| "providers.builtinModels"
 	| "providers.account"
 	| "providers.autoCheckin"
