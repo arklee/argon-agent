@@ -1,12 +1,13 @@
 /**
  * Tool display (decisions D13). The backend describes each call as a `ToolDisplay` (by meaning, not by
- * tool name); this registry picks the renderer: a per-tool override (source + name, or name alone)
+ * tool name); this registry picks the renderer: a per-tool override (source + name)
  * first, then the renderer for the display kind, then the generic one. Unknown kinds from a newer
  * backend therefore degrade to the generic card instead of failing.
  */
 
 import type { AssistantBlock, FileDiff, ToolCallState, ToolDisplay, TranscriptItem } from "@argon/shared";
 import type { ComponentType, ReactNode } from "react";
+import { create } from "zustand";
 
 /** Everything a renderer may need about one call. */
 export interface ToolView {
@@ -15,6 +16,7 @@ export interface ToolView {
 	source?: string;
 	display: ToolDisplay;
 	args: unknown;
+	argsText?: string;
 	/** Execution state; absent until the call starts. */
 	tool?: ToolCallState;
 	/** Calls this one made (e.g. from a codemode script), in order. */
@@ -51,23 +53,33 @@ export interface ToolRenderer {
 }
 
 const kindRenderers = new Map<string, ToolRenderer>();
-const overrides = new Map<string, ToolRenderer>();
+type Media = "imagegen" | "web_search";
 
-function overrideKey(name: string, source?: string): string {
-	return source === undefined ? name : `${source}\u0000${name}`;
+/** Row placement is a host decision. Activating or withdrawing a card must not regroup the transcript. */
+export function mediaKind(source?: string, name?: string): Media | undefined {
+	if (source !== "builtin") return;
+	if (name === "codex_imagegen") return "imagegen";
+	if (name === "web_run" || name === "web_search" || name === "url_context") return "web_search";
+}
+
+/** One atomic set of native presentations, keyed by exact (source, name) via mediaKind. */
+const useMedia = create<{ current?: Record<Media, ToolRenderer> }>(() => ({}));
+
+export function publishMedia(current: Record<Media, ToolRenderer>) {
+	useMedia.setState({ current });
+	return () => {
+		if (useMedia.getState().current === current) useMedia.setState({ current: undefined });
+	};
+}
+
+export function useMediaRenderer(view: ToolView) {
+	const kind = mediaKind(view.source, view.name);
+	return useMedia((s) => kind && s.current?.[kind]);
 }
 
 /** Renderer for one display kind. */
 export function registerKindRenderer(kind: ToolDisplay["kind"], renderer: ToolRenderer): void {
 	kindRenderers.set(kind, renderer);
-}
-
-/**
- * Special-case one tool. With `source`, only that tool from that source (pi's sourceInfo.source), so
- * same-named tools from different presets stay apart; without it, the tool name from any source.
- */
-export function registerToolRenderer(name: string, renderer: ToolRenderer, source?: string): void {
-	overrides.set(overrideKey(name, source), renderer);
 }
 
 let extensionViewRenderer: ToolRenderer | undefined;
@@ -80,15 +92,16 @@ export function setExtensionViewRenderer(renderer: ToolRenderer): void {
 	extensionViewRenderer = renderer;
 }
 
-/** The renderer for the call, ignoring any extension view. */
-export function baseRendererFor(view: ToolView): ToolRenderer {
-	const renderer =
-		(view.source !== undefined ? overrides.get(overrideKey(view.name, view.source)) : undefined) ??
-		overrides.get(overrideKey(view.name)) ??
-		kindRenderers.get(view.display.kind) ??
-		kindRenderers.get("generic");
+export function kindRendererFor(view: ToolView): ToolRenderer {
+	const renderer = kindRenderers.get(view.display.kind) ?? kindRenderers.get("generic");
 	if (!renderer) throw new Error("No generic tool renderer registered");
 	return renderer;
+}
+
+/** The renderer for the call, ignoring any extension view. */
+export function baseRendererFor(view: ToolView): ToolRenderer {
+	const kind = mediaKind(view.source, view.name);
+	return (kind && useMedia.getState().current?.[kind]) ?? kindRendererFor(view);
 }
 
 export function rendererFor(view: ToolView): ToolRenderer {
@@ -102,6 +115,29 @@ export type ToolCallRef = Pick<ToolCallState, "toolCallId" | "name" | "args" | "
 	argsText?: string;
 };
 
+/** Calls a script made are listed as steps of their own, never nested here (D45). */
+export function viewFor(call: ToolCallRef, tool?: ToolCallState): ToolView {
+	const args = tool?.args ?? call.args;
+	const source = call.source ?? tool?.source ?? tool?.recordedSource;
+	const mismatch =
+		tool &&
+		(tool.toolCallId !== call.toolCallId ||
+			tool.name !== call.name ||
+			(tool.source !== undefined && tool.source !== source) ||
+			(tool.recordedSource !== undefined && tool.recordedSource !== source));
+	return {
+		toolCallId: call.toolCallId,
+		name: call.name,
+		source: mismatch ? undefined : source,
+		display: displayFor(call.name, args, call.display ?? tool?.display, call.argsText),
+		args,
+		argsText: call.argsText,
+		tool,
+		children: [],
+		renderChildren: () => null,
+	};
+}
+
 /**
  * The standalone output of a finished call, shown outside process folds, with the same view the call's
  * card resolves (source override, inferred display). Undefined while the call has nothing to show.
@@ -111,17 +147,7 @@ export function artifactFor(
 	tool: ToolCallState | undefined,
 ): { view: ToolView; Artifact: ComponentType<{ view: ToolView }> } | undefined {
 	if (tool?.status !== "done" || !tool.imageCount) return undefined;
-	const args = tool.args ?? call.args;
-	const view: ToolView = {
-		toolCallId: call.toolCallId,
-		name: call.name,
-		source: call.source ?? tool.source,
-		display: displayFor(call.name, args, call.display ?? tool.display, call.argsText),
-		args,
-		tool,
-		children: [],
-		renderChildren: () => null,
-	};
+	const view = viewFor(call, tool);
 	const Artifact = rendererFor(view).Artifact;
 	return Artifact ? { view, Artifact } : undefined;
 }

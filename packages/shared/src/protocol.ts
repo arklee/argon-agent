@@ -1959,6 +1959,8 @@ export type SessionEvent =
 	| {
 			type: "tool_started";
 			toolCallId: string;
+			/** Package source at execution time, never inferred from the registry during replay. */
+			recordedSource?: string;
 			name: string;
 			args: unknown;
 			/** Nested calls only (see ToolCallState.parentToolCallId). */
@@ -1966,10 +1968,20 @@ export type SessionEvent =
 			display?: ToolDisplay;
 			source?: string;
 	  }
-	| { type: "tool_updated"; toolCallId: string; output: string; display?: ToolDisplay; waitingNamespaces?: string[] }
+	| {
+			type: "tool_updated";
+			toolCallId: string;
+			output: string;
+			display?: ToolDisplay;
+			waitingNamespaces?: string[];
+			/** Present only after pi has selected the executable tool and approved the call. */
+			recordedSource?: string;
+	  }
 	| {
 			type: "tool_ended";
 			toolCallId: string;
+			/** Package source at execution time, never inferred from the registry during replay. */
+			recordedSource?: string;
 			isError: boolean;
 			output: string;
 			imageCount: number;

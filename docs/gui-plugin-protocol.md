@@ -1,6 +1,6 @@
 # GUI 插件协议与实现规范
 
-**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–7 节区分 Web 内部实现与草案，不是公开 API 承诺。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
+**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–6 节仅供 Web 内部使用，第 7 节是可选的公开接口。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
 
 “必须”表示合入条件，“可”表示实现选择。下文的 TypeScript 是同一份工作区契约的节选，非外部模块要导入的运行时代码。
 
@@ -211,12 +211,15 @@ const todo = {
 
 **待定**：哪些操作需要公用命令？哪些状态需要持久化，如何分区、迁移旧偏好并支持回退？
 
-## 7. UI4–UI5：渲染器与对话数据源（草案）
+## 7. UI4：渲染器与只读对话
 
-让插件复用[原生展示](gui-plugin-migration.md#ui4)，用[子代理](gui-plugin-migration.md#ui5)验证同一套展示能换用独立第三方数据适配器。
+受信模块按属性检测 `gui.renderers`、`gui.Conversation`。旧模块和 iframe 继续使用原入口。宿主始终持有原文、附件、折叠、消息定位和审批区。关闭或替换可选 UI 不代答待决交互。
 
-- 同名工具不能仅凭名称接管其他来源的记录。来源不明、渲染失败或插件卸载时，原有记录仍可读。
-- 审批区由宿主管理，插件不能遮挡、替换或代答。视图关闭后仍可处理待决交互。
-- 数据源只提供摘要时就显示摘要；不支持发送或停止时不显示对应入口，不退回普通 prompt。外部路径不授予会话访问权，展示只读子会话不改变操作所属的父会话。
+- [渲染器](../packages/gui-sdk/src/renderers.ts)只在激活期间注册。按展示会话的有效声明和 hash 过滤，遇到冲突、离线、同步中、pi 自绘、撤销或组件出错时回到原生展示。仅给组件当前记录的副本。自定义消息的 `customType` 必须等于模块 namespace 或使用其加冒号的前缀。此规则仅用于选择接收模块，不能认证发送者。
+- 外部工具按 `npm:` 或 `git:` 的完整来源和工具名匹配。保留字面前缀与版本或 ref，不接收裸 HTTPS、SSH 地址和带凭据的来源。[后端](../packages/backend/src/managed-session.ts)在工具选择和审批通过后确认包来源。顶层调用核对请求快照与当前实现，嵌套调用在出队时核对来源。将调用关联到实际结果条目，保存为 `argon.tool_sources`。[回放](../packages/backend/src/translate.ts)校验条目、调用 id 和工具名。事件及快照新增可选 `recordedSource`，协议版本不变。仅有工具表推断的来源、缺字段、来源冲突或嵌套调用无法关联到同一结果时，不交给外部组件。
+- 搜索和图片卡片由内置清单激活，使用 [builtin 来源和工具名](../packages/web/src/tools/registry.ts)匹配。保留宿主的过程分组，插件撤销或旧记录无法确认内置来源时，展开通用卡片仍可查看结果和图片。
+- [对话组件](../packages/gui-sdk/src/conversation.ts)接受本次激活签发的会话 scope 和稳定的数据源。宿主先订阅再读不可变快照，按 id 投影带时间的用户、助手和通知文本。替换数据源、撤销 scope 或卸载时停止订阅。无效快照可重试或等待下一次通知。复用原生轮次、虚拟列表和流式显示，不接收外部文件路径、工具或会话操作。可写原生会话的输入、草稿、编辑和分叉仍由宿主管理。
 
-**待定**：怎样判定渲染器适用于哪条记录？复用对话最少需要哪些数据？数据源如何声明可用动作、更新内容和释放订阅？
+## 8. UI5：子代理数据源（草案）
+
+用[子代理](gui-plugin-migration.md#ui5)验证同一套展示能换用独立第三方数据适配器。数据源只提供摘要时就显示摘要；不支持发送或停止时不显示对应入口，不退回普通 prompt。外部路径不授予会话访问权，展示只读子会话不改变操作所属的父会话。

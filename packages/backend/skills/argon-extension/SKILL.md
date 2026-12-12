@@ -1,6 +1,6 @@
 ---
 name: argon-extension
-description: Write a pi extension that also adds GUI to Argon (this app) — a side panel tab, a settings page, a composer button or status bar — and talks to it. Use when the user asks to create an extension, plugin or add-on for Argon, or asks for any new button, panel or setting in Argon's interface.
+description: Write a pi extension that adds GUI to Argon and talks to it. Use for extensions, plugins, side panel tabs, settings, composer buttons, status bars, read-only conversations, or custom tool and message renderers.
 ---
 
 # Writing an Argon extension
@@ -13,6 +13,7 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 - Argon's GUI API: [references/extension-ui.md](references/extension-ui.md) (in Chinese; the code is the contract).
 - Types: [references/argon-extension.d.ts](references/argon-extension.d.ts).
 - Start from [references/argon-ui-counter/](references/argon-ui-counter/): `index.ts` (backend), `client.js` (sandbox), `ui.mjs` (legacy trusted module). Point `module` at [scoped.mjs](references/argon-ui-counter/scoped.mjs) instead for the new scoped API.
+- See [conversation.mjs](references/argon-ui-counter/conversation.mjs) for a read-only conversation driven by the extension's state.
 
 ## Decide before writing
 
@@ -47,7 +48,14 @@ Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_
 | `composer.action`  | button in the composer toolbar | yes            | no               |
 | `composer.status`  | bar above the composer         | yes            | no               |
 
-There is no API yet to read or write the composer's text, and pi's `ctx.ui.getEditorText` / `setEditorText` do nothing in Argon. If a feature needs it, tell the user instead of working around it.
+The trusted module has no direct access to the composer draft. On backends with `editor.text`, pi's `ctx.ui.getEditorText()` reads the last reported draft, `setEditorText` replaces it and `pasteToEditor` inserts at the caret.
+
+## Conversation and renderers
+
+Check `host.gui?.Conversation` and `host.gui?.renderers` separately. Both are optional on version 1 hosts and available only in trusted modules. Preserve a text fallback.
+
+- To show a read-only conversation, pass the session slot's `scope` and a stable `source` to `gui.Conversation`. Keep snapshots immutable, preserve message ids when streaming, and return a cleanup function from `subscribe`. The host owns approvals and the actual chat session.
+- During activation, use `gui.renderers.tool` for one exact `npm:…` or `git:…` source and tool name. Match the literal installation string, including any version or ref. Bare HTTPS and SSH URLs do not qualify. Argon requires the backend's call-time `recordedSource`. Old records without it use the native display. Use `gui.renderers.message` for a custom message named after your namespace or `namespace:subtype`. Treat message text as untrusted input. The namespace is a routing convention and does not authenticate the sender. Handle missing arguments and output. Existing pi rendering takes precedence. See [the renderer examples](references/extension-ui.md#工具与自定义消息的渲染器).
 
 ## After writing
 

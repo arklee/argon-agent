@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import scopedCounter from "../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs";
 import { setStderrLogging } from "../packages/backend/src/log.ts";
+import { smokeConversation } from "./gui-conversation-smoke.mjs";
 
 const fixtures = resolve("scripts/fixtures/gui-smoke");
 const counter = resolve("packages/backend/skills/argon-extension/references/argon-ui-counter");
@@ -746,6 +747,8 @@ async function smoke(page, temp) {
 			);
 			await page.getByRole("tab", { name: "Terminal", exact: true }).click();
 			await screen.filter({ hasText: "while-hidden" }).waitFor();
+			// Hovering the intentional conflict toast on reconnect pauses its dismiss timer.
+			await page.mouse.move(10, 600);
 			await page.evaluate(
 				() =>
 					new Promise((done) => {
@@ -859,9 +862,15 @@ async function smoke(page, temp) {
 		await inserted.press("ControlOrMeta+a");
 		await inserted.press("Backspace");
 		console.log("PASS Review inserts once after returning to the original composer without submitting");
+		await smokeConversation({ page, panel, requests, seeded, select, other: id });
 		await go.click();
 		await query.waitFor();
 		await page.evaluate(() => window.gui.disablePlugins());
+		await page.getByText("Probe notice: ready", { exact: true }).waitFor({ state: "detached" });
+		await page.getByText("Probe result: success", { exact: true }).waitFor({ state: "detached" });
+		await text(page, "success");
+		await page.getByRole("button", { name: "smoke.probe:progress" }).first().waitFor();
+		assert.equal(await page.evaluate(() => window.replay.subscribers()), 0);
 		await picker.waitFor({ state: "detached" });
 		await go.waitFor({ state: "detached" });
 		assert.equal(await link.getAttribute("aria-disabled"), "true");

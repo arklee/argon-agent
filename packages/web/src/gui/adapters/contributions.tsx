@@ -9,6 +9,8 @@ import { publishSlots, type Registration, removeSlot, type SlotLabel, type SlotO
 import { useApp } from "@/stores/app";
 import { GuiError } from "../runtime/lifecycle";
 import type { Bindings } from "./bindings";
+import { createConversation } from "./conversation";
+import { createRenderers } from "./renderers";
 
 function useSessionRef(id: string | undefined): SessionRef | undefined {
 	const cwd = useApp((s) => (id ? s.sessionStates[id]?.cwd : undefined));
@@ -97,6 +99,8 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 		publishSlots([...pending.values()]);
 	});
 	const gui: Gui = {
+		Conversation: createConversation(bindings),
+		renderers: createRenderers(bindings, owner),
 		signal: instance.signal,
 		onDispose: instance.onDispose,
 		useT() {

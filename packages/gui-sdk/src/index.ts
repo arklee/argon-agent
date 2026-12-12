@@ -1,5 +1,10 @@
 /** Public GUI contracts (D57). External clients get all runtime values from activate(host). */
 import type * as React from "react";
+import type { ConversationProps } from "./conversation.ts";
+import type { Renderers } from "./renderers.ts";
+
+export type * from "./conversation.ts";
+export type * from "./renderers.ts";
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 export type Dispose = () => void;
@@ -53,6 +58,9 @@ export interface SlotMap {
 	);
 }
 export interface Gui {
+	/** Available since UI4. Feature-test independently on older hosts. */
+	readonly Conversation?: React.FunctionComponent<ConversationProps>;
+	readonly renderers?: Renderers;
 	readonly signal: AbortSignal;
 	add<K extends keyof SlotMap>(slot: K, item: SlotMap[K]): Dispose;
 	onDispose(cleanup: Dispose): Dispose;

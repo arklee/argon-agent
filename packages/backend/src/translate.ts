@@ -58,6 +58,35 @@ function compactionContent(details: unknown, summary: string): { remoteCheckpoin
 }
 
 export const MESSAGE_TIMING_ENTRY = "argon.message_timing";
+export const TOOL_SOURCES_ENTRY = "argon.tool_sources";
+
+export interface ToolSources {
+	toolCallId: string;
+	toolName: string;
+	calls: { id: string; name: string; source: string }[];
+}
+
+/** pi keeps the original installation string, which can contain credentials. Only
+ * public package names and repository paths (optionally pinned with @ref) may
+ * become renderer identities. Never strip credentials to invent a different identity. */
+export function isPackageSource(source: unknown): source is string {
+	if (typeof source !== "string") return false;
+	if (source.startsWith("npm:"))
+		return /^npm:(?:@[a-z0-9-][a-z0-9._~-]*\/)?[a-z0-9-][a-z0-9._~-]*(?:@[a-z0-9*~^][a-z0-9.+*_-]*)?$/i.test(source);
+	if (!source.startsWith("git:")) return false;
+	const repo = source.startsWith("git://") ? source : source.slice(4);
+	// Only the fixed git@host: SCP shorthand can have an @ before the repository path.
+	const path = repo.replace(/^(?:(?:https?|ssh|git):\/\/|git@[\w.-]+:|(?:github|gitlab|bitbucket):)/i, "");
+	return /^[a-z0-9.-]+(?::\d+)?(?:\/[\w.~+-]+)+(?:@[\w.+/-]+)?\/?$/i.test(path);
+}
+
+export function toolSourceHint(source: string | undefined): string | undefined {
+	if (!source) return undefined;
+	if (/^\s*(npm|git):/i.test(source)) return isPackageSource(source) ? source : undefined;
+	if (source.includes("://") || /^\s*github:/i.test(source))
+		return isPackageSource(`git:${source}`) ? source : undefined;
+	return source;
+}
 
 export interface MessageTiming {
 	completedAt: number;
@@ -84,7 +113,7 @@ function readMessageTiming(data: unknown): (MessageTiming & { messageEntryId: st
 	};
 }
 
-type ToolSourceResolver = (name: string) => string | undefined;
+type ToolSourceResolver = (name: string, toolCallId: string) => string | undefined;
 
 export function toAssistantBlocks(
 	content: AnyMessage[],
@@ -102,7 +131,7 @@ export function toAssistantBlocks(
 			const block: AssistantBlock = { type: "toolCall", toolCallId: part.id, name, args };
 			if (!streaming) {
 				block.display = describeToolCall(name, args);
-				const source = resolveToolSource?.(name);
+				const source = toolSourceHint(resolveToolSource?.(name, part.id));
 				if (source !== undefined) block.source = source;
 			}
 			blocks.push(block);
@@ -269,6 +298,7 @@ export interface HistoryProjection {
 	items: TranscriptItem[];
 	toolResults: Array<{
 		toolCallId: string;
+		recordedSource?: string;
 		isError: boolean;
 		output: string;
 		imageCount: number;
@@ -276,6 +306,57 @@ export interface HistoryProjection {
 		diffs?: FileDiff[];
 		display?: ToolDisplay;
 	}>;
+}
+
+/** Only an unambiguous call in the referenced result can vouch for an external renderer.
+ * pi stores all descendants on one toolResult, even when the parent is itself a built-in. */
+function recordedToolSources(entries: SessionEntry[]): Map<string, string> {
+	const sources = new Map<string, string>();
+	if (!entries.some((entry) => entry.type === "custom" && entry.customType === TOOL_SOURCES_ENTRY)) return sources;
+	const assistantCalls = new Map<string, string | null>();
+	const calls = new Map<string, { entryId: string; toolCallId: string; toolName: string; name: string } | null>();
+	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "assistant") {
+			for (const part of entry.message.content) {
+				if (part.type === "toolCall") assistantCalls.set(part.id, assistantCalls.has(part.id) ? null : part.name);
+			}
+		} else if (entry.type === "message" && entry.message.role === "toolResult") {
+			const { toolCallId, toolName, nestedCalls } = entry.message;
+			const register = (id: string, name: string) => {
+				calls.set(id, calls.has(id) ? null : { entryId: entry.id, toolCallId, toolName, name });
+			};
+			register(toolCallId, toolName);
+			for (const child of nestedCalls?.calls ?? []) register(child.id, child.name);
+		} else if (entry.type === "custom" && entry.customType === TOOL_SOURCES_ENTRY) {
+			const data = entry.data as (Partial<ToolSources> & { messageEntryId?: string }) | undefined;
+			if (!Array.isArray(data?.calls)) continue;
+			for (const record of data.calls) {
+				const call = calls.get(record?.id);
+				if (
+					!call ||
+					call.entryId !== data.messageEntryId ||
+					call.toolCallId !== data.toolCallId ||
+					call.toolName !== data.toolName ||
+					call.name !== record.name ||
+					!isPackageSource(record.source)
+				)
+					continue;
+				if (sources.has(record.id)) calls.set(record.id, null);
+				else sources.set(record.id, record.source);
+			}
+		}
+	}
+	for (const id of sources.keys()) {
+		const call = calls.get(id);
+		if (
+			!call ||
+			!calls.get(call.toolCallId) ||
+			assistantCalls.get(call.toolCallId) !== call.toolName ||
+			(id !== call.toolCallId && assistantCalls.has(id))
+		)
+			sources.delete(id);
+	}
+	return sources;
 }
 
 /**
@@ -290,6 +371,8 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 	const blockedTools = new Map<string, string>();
 	const callArgs = new Map<string, unknown>();
 	const timings = new Map<string, MessageTiming>();
+	const sources = recordedToolSources(entries);
+	const sourceFor: ToolSourceResolver = (name, id) => sources.get(id) ?? resolveToolSource?.(name, id);
 	for (const entry of entries) {
 		if (entry.type === "custom" && entry.customType === MESSAGE_TIMING_ENTRY) {
 			const timing = readMessageTiming(entry.data);
@@ -309,8 +392,10 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 				const message = entry.message;
 				if (message.role === "toolResult") {
 					const { output, imageCount } = toolResultOutput(message);
+					const recordedSource = sources.get(message.toolCallId);
 					toolResults.push({
 						toolCallId: message.toolCallId,
+						...(recordedSource ? { recordedSource } : {}),
 						isError: Boolean(message.isError),
 						output,
 						imageCount,
@@ -321,6 +406,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 							subagentDisplayFromResult(message),
 					});
 					for (const record of message.nestedCalls?.calls ?? []) {
+						const childSource = sources.get(record.id);
 						const diff = (message.details as { argonNestedDiffs?: Record<string, unknown> } | undefined)
 							?.argonNestedDiffs?.[record.id];
 						nestedToolEvents.push(
@@ -331,11 +417,13 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 								name: record.name,
 								args: record.arguments,
 								display: describeToolCall(record.name, record.arguments),
-								source: resolveToolSource?.(record.name),
+								source: toolSourceHint(sourceFor(record.name, record.id)),
+								...(childSource ? { recordedSource: childSource } : {}),
 							},
 							{
 								type: "tool_ended",
 								toolCallId: record.id,
+								...(childSource ? { recordedSource: childSource } : {}),
 								isError: record.status !== "ok",
 								imageCount: 0,
 								output:
@@ -349,7 +437,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 					}
 					break;
 				}
-				const item = messageToItem(message, entry.id, false, resolveToolSource, timings.get(entry.id));
+				const item = messageToItem(message, entry.id, false, sourceFor, timings.get(entry.id));
 				if (item) items.push(item);
 				break;
 			}

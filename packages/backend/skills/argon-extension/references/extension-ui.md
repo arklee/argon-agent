@@ -1,6 +1,6 @@
 # 扩展的 GUI 界面
 
-给 pi 扩展作者看：怎样让扩展在 Argon 的图形界面里加入自己的入口（右侧面板 tab、设置页分节），以及怎样和这些界面通信。完整示例在 [argon-ui-counter/](argon-ui-counter/index.ts)，类型见 [argon-extension.d.ts](argon-extension.d.ts)。
+本文介绍如何给 pi 扩展添加侧栏、设置和输入框入口，展示只读对话，自定义工具和消息的显示方式，以及与后端通信。完整示例在 [argon-ui-counter/](argon-ui-counter/index.ts)，类型见 [argon-extension.d.ts](argon-extension.d.ts)。
 
 在终端里用 pi 时，这些代码什么也不做：Argon 不在时，没有人发 `argon:ui:hello`，扩展也就不会注册任何东西。所以同一个扩展可以同时支持 pi CLI 和 Argon。
 
@@ -122,6 +122,50 @@ export default function activate(host) {
 - `scope.extension.useState()` 返回自己的最新快照；`useEvent(name, (data, name) => ...)` 只收临时事件，name 可为 undefined。所有 hook 放在组件顶层。调用 `scope.extension.call(method, params?)` 得到结果；入参限 JSON，校验结果和状态再用。不要混用旧版的自动选目标方法。
 - 捕获失败并检查 `error.code`：`stale` 丢弃；`forbidden/unavailable/offline/syncing` 不换目标；`unknown_outcome` 表示可能已经生效，先核对状态，不能自动重试。`invalid/conflict` 检查参数和注册，`failed` 报告失败。
 
+### 只读对话
+
+受信模块可以在会话插槽里用 `gui.Conversation` 展示自己的文本记录。即使已有 `host.gui`，也要先检查这个组件是否存在。旧端可以显示简短摘要。组件只展示数据源提交的内容，不能发送消息、控制审批或按路径打开会话。
+
+在[计数器示例](argon-ui-counter/index.ts)中把 `module` 指向 [conversation.mjs](argon-ui-counter/conversation.mjs)，即可查看可运行的例子。计数来自 `scope.extension.useState()`，点击按钮会更新同一条回答。按钮通过扩展自己的方法操作计数器。
+
+```js
+// 在会话插槽的组件中，scope 由宿主传入，source 由扩展提供。
+return gui.Conversation
+  ? React.createElement(gui.Conversation, { scope, source, compact: true })
+  : React.createElement("p", null, summary);
+```
+
+- 传入当前组件收到的会话 `scope`，不要自己拼一个对象或借用全局设置的作用域。容器应有明确高度，窄侧栏可以设置 `compact: true`。
+- 保持同一份数据源对象，例如用 `React.useMemo` 按作用域创建。换到另一段对话时更换数据源，宿主会重置视图。对象中的函数只在前端使用，跨端传输仍只传 JSON。
+- `source.getSnapshot()` 同步返回 `{ messages, running? }`。消息按显示顺序排列，每条包含唯一的非空字符串 `id`、`role`（`"user"`、`"assistant"` 或 `"notice"`）、`text` 和毫秒时间戳 `timestamp`。流式回答保持 id 和时间戳不变，用 `streaming: true` 更新全文。结束时清除回答的 `streaming` 和快照的 `running`。
+- 数据未变时返回同一个快照。更新时替换变动的消息对象、消息列表和快照，再逐个调用监听函数。用 `source.subscribe(listener)` 添加监听并同步返回取消订阅的函数。允许宿主重复挂载和卸载。切换会话、卸载或 `scope.signal` 中止时停止相关监听和定时器。
+
+### 工具与自定义消息的渲染器
+
+在受信模块的 `activate(host)` 中检查 `host.gui?.renderers`，在激活期间同步注册。两个注册方法分别返回撤销函数，卸载模块时也会自动撤销。只需一种时只注册那一种。
+
+```js
+export default function activate(host) {
+  const renderers = host.gui?.renderers;
+  if (!renderers) return;
+  const h = host.React.createElement;
+  renderers.tool({
+    source: "npm:example-catalog",
+    name: "catalog__search",
+    component: ({ tool }) => h("pre", null, tool.output ?? tool.argsText ?? tool.status),
+  });
+  renderers.message({
+    customType: host.namespace + ":result",
+    component: ({ message }) => h("p", null, message.text ?? message.customType),
+  });
+}
+```
+
+- 工具按 pi 的 `sourceInfo.source` 和工具名精确匹配。将示例中的来源换成实际包的 `npm:…` 或 `git:…` 标识，保留原字符串的版本或 ref，例如 `npm:example-catalog@1` 只匹配这个版本。无 `git:` 前缀的 HTTPS、SSH 等地址不参与匹配。不要使用含凭据、查询参数或片段的 URL，这些来源不会记录。宿主还要求后端提供调用时记录的来源 `recordedSource`。旧后端或旧历史缺少这份记录时回退为通用展示，不能从现在安装的同名工具反推历史来源。
+- 传参过程中由宿主预览。开始执行并确认来源后，组件才可能收到单次调用的 `tool`。嵌套调用可以带 `parentToolCallId`，`argsText` 是可选的兼容字段。原始记录、附件和审批仍由宿主管理。
+- 消息按 pi 自定义消息的 `customType` 精确匹配。可用本扩展的 namespace 或以 `namespace:` 开头的子类型，不能使用旧记录占位名 `Extension`。宿主校验接收模块的声明，无法验证自定义消息的发送者。请将 `message.text` 视为不可信文本。`argon:ui:event` 是临时通知，不会生成这样的会话记录。
+- 宿主核对显示会话里的模块声明和版本。原生内容可以展开查看。来源不明、匹配冲突、渲染异常或插件卸载时保留原生显示。已有 pi 自绘内容时优先使用 pi 的输出。给旧版或未开启界面信任的连接保留可读的文本。
+
 ### 兼容：旧版注册示例
 
 ```js
@@ -155,6 +199,7 @@ export default function activate(host) {
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                           | `1`。以后只做新增，破坏性改动会提升版本号。                                                                                                                                                                                      |
 | `namespace`                         | 当前扩展的 namespace。                                                                                                                                                                                                           |
+| `gui?`                              | 绑定作用域的插槽和生命周期接口。只读对话与渲染器分别检查 `gui.Conversation` 和 `gui.renderers`。 |
 | `React`                             | 应用使用的 React。                                                                                                                                                                                                               |
 | `ui`                                | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
 | `registerSlot(slot, entry)`         | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。                                                                                                                                                                 |

@@ -1,6 +1,6 @@
 # Argon GUI 插件架构
 
-**UI0、UI1 已实现，UI2 和 UI3 仅供 Web 内部使用，其余为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**UI0–UI4 已实现，UI2 和 UI3 仅供 Web 内部使用，UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
 近期的主要收益是让宿主能独立重构。目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 
@@ -77,7 +77,7 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 ## 4. 怎样选扩展点
 
-除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，文件定位、Git 历史和新建终端使用 [UI3 内部命令](gui-plugin-protocol.md#6-ui3服务命令和存储)，都尚未迁出 Web。诊断和 MCP 在同一个内置清单声明，使用 Web 的内部标题栏插槽。外部模块仍只能注册四种公开插槽。
+除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，文件定位、Git 历史和新建终端使用 [UI3 内部命令](gui-plugin-protocol.md#6-ui3服务命令和存储)，都尚未迁出 Web。诊断和 MCP 在同一个内置清单声明，使用 Web 的内部标题栏插槽。受信模块可使用四种公开插槽，并按需使用 [UI4 消息和工具渲染器、只读对话](gui-plugin-protocol.md#7-ui4渲染器与只读对话)。
 
 | 要做的事                   | 使用的机制                       | Argon 的例子                            |
 | -------------------------- | -------------------------------- | --------------------------------------- |

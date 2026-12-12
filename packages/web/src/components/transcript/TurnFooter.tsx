@@ -15,8 +15,6 @@ import { turnChanges } from "@/lib/transcript/build";
 import { foldable } from "@/lib/transcript/rows";
 import type { Tools, Turn } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
-import { getClient, useApp } from "@/stores/app";
-import { useTreeView } from "@/stores/tree-view";
 
 /**
  * A failed request as one line in plain words ("Request failed: Rate limited · <provider's message>"), with
@@ -185,21 +183,19 @@ interface TurnFooterProps {
 	turnDiff?: TurnDiff;
 	/** The transcript's last turn: its actions show without hover. */
 	last: boolean;
+	locate?: (itemId: string) => void;
 	regenerate?: () => void;
 	/** Resume a failed or stopped last turn in place. */
 	continueTurn?: () => void;
 }
 
 /** Under a turn that is not running: failure or stop notice, then actions, time and changed files. */
-function TurnFooterView({ turn, tools, turnDiff, last, regenerate, continueTurn }: TurnFooterProps) {
+function TurnFooterView({ turn, tools, turnDiff, last, locate, regenerate, continueTurn }: TurnFooterProps) {
 	const { t } = useTranslation();
-	const sessionId = useApp((s) => s.activeSessionId);
-	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
 	const lastItem = turn.items.at(-1);
 	const replies = turn.entries.flatMap((entry) => (entry.type === "reply" ? [entry] : []));
 	const finals = replies.filter((reply) => reply.final);
 	const text = (finals.length ? finals : replies).map((reply) => reply.text).join("\n\n");
-	const canLocate = Boolean(sessionId && hasTree && lastItem);
 	const failed = turn.status === "failed";
 	return (
 		<div className="group">
@@ -226,12 +222,8 @@ function TurnFooterView({ turn, tools, turnDiff, last, regenerate, continueTurn 
 					)}
 				>
 					{text.trim() !== "" && <CopyButton text={text} />}
-					{canLocate && sessionId && lastItem && (
-						<IconAction
-							title={t("chat.locateInTree")}
-							icon={LocateFixed}
-							onClick={() => void useTreeView.getState().locateEntry(sessionId, lastItem.id)}
-						/>
+					{locate && lastItem && (
+						<IconAction title={t("chat.locateInTree")} icon={LocateFixed} onClick={() => locate(lastItem.id)} />
 					)}
 					{regenerate && !failed && <IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />}
 				</div>
@@ -245,6 +237,7 @@ export const TurnFooter = memo(
 	TurnFooterView,
 	(prev, next) =>
 		prev.last === next.last &&
+		prev.locate === next.locate &&
 		prev.turnDiff === next.turnDiff &&
 		prev.regenerate === next.regenerate &&
 		prev.continueTurn === next.continueTurn &&

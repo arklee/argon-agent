@@ -1,6 +1,5 @@
 /**
- * Default renderers, one per display kind (decisions D13), plus per-tool overrides registered with
- * registerToolRenderer (codex_imagegen).
+ * Host defaults per display kind (D13), plus revocable search and image cards (D57).
  */
 
 import type { FileDiff, SubagentRunItem, ToolDisplay } from "@argon/shared";
@@ -21,6 +20,7 @@ import {
 } from "@/components/subagents/SubagentRow";
 import { useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
+import type { Activation } from "@/gui/runtime/lifecycle";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
 import { backgroundSubagents, isActiveSubagent, openSubagent, useSubagent } from "@/lib/subagents";
 import { useTranscriptSessionId } from "@/lib/transcript/session-context";
@@ -29,8 +29,8 @@ import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import {
 	baseRendererFor,
+	publishMedia,
 	registerKindRenderer,
-	registerToolRenderer,
 	setExtensionViewRenderer,
 	type ToolRenderer,
 	type ToolView,
@@ -41,14 +41,16 @@ type DisplayOf<K extends ToolDisplay["kind"]> = Extract<ToolDisplay, { kind: K }
 
 const codeBlock = "argon-scroll-fade max-h-48 overflow-auto font-mono fs-code whitespace-pre-wrap break-all";
 
-function ArgsJson({ args }: { args: unknown }) {
-	if (args === undefined) return null;
-	return <pre className={cn(codeBlock, "text-muted-foreground")}>{JSON.stringify(args, null, 2)}</pre>;
+function ArgsJson({ view }: { view: ToolView }) {
+	// During a delta, the reducer holds an empty object until final arguments arrive.
+	const json = JSON.stringify(view.args, null, 2);
+	const text = json === undefined || (json === "{}" && view.argsText) ? view.argsText : json;
+	return text ? <pre className={cn(codeBlock, "text-muted-foreground")}>{text}</pre> : null;
 }
 
 /** Tool output and result images. Hidden for a finished change whose diff already says it all. */
 function Output({ view, hideWhenDone = false }: { view: ToolView; hideWhenDone?: boolean }) {
-	const sessionId = useApp((s) => s.activeSessionId);
+	const sessionId = useTranscriptSessionId();
 	const tool = view.tool;
 	if (!tool) return null;
 	const status = tool.status;
@@ -145,7 +147,7 @@ function ScriptSource({ display }: { display: DisplayOf<"script"> }) {
 
 /** Any kind can carry a diff (e.g. from an older backend without display); show it rather than drop it. */
 function DiffOrArgs({ view }: { view: ToolView }) {
-	return view.tool?.diffs?.length ? <Diffs diffs={view.tool.diffs} view={view} /> : <ArgsJson args={view.args} />;
+	return view.tool?.diffs?.length ? <Diffs diffs={view.tool.diffs} view={view} /> : <ArgsJson view={view} />;
 }
 
 registerKindRenderer("shell", {
@@ -174,7 +176,7 @@ registerKindRenderer("file_change", {
 			<Output view={view} hideWhenDone={Boolean(view.tool?.diffs?.length)} />
 		</>
 	),
-	Preview: ({ view, diffs }) => (diffs?.length ? <Diffs diffs={diffs} view={view} /> : <ArgsJson args={view.args} />),
+	Preview: ({ view, diffs }) => (diffs?.length ? <Diffs diffs={diffs} view={view} /> : <ArgsJson view={view} />),
 });
 
 registerKindRenderer("search", {
@@ -200,7 +202,7 @@ registerKindRenderer("generic", {
 			<Output view={view} hideWhenDone={Boolean(view.tool?.diffs?.length)} />
 		</>
 	),
-	Preview: ({ view, diffs }) => (diffs?.length ? <Diffs diffs={diffs} view={view} /> : <ArgsJson args={view.args} />),
+	Preview: ({ view, diffs }) => (diffs?.length ? <Diffs diffs={diffs} view={view} /> : <ArgsJson view={view} />),
 });
 
 function imagegenArgs(view: ToolView): { prompt?: string; path?: string } {
@@ -214,7 +216,7 @@ function imagegenArgs(view: ToolView): { prompt?: string; path?: string } {
 function ImagegenPrompt({ view }: { view: ToolView }) {
 	const { t } = useTranslation();
 	const { prompt, path } = imagegenArgs(view);
-	if (prompt === undefined) return <ArgsJson args={view.args} />;
+	if (prompt === undefined) return <ArgsJson view={view} />;
 	return (
 		<div className="space-y-1 text-xs">
 			<p className="whitespace-pre-wrap break-words">{prompt}</p>
@@ -233,7 +235,7 @@ function ImagegenInline({ view }: { view: ToolView }) {
 }
 
 function ImagegenArtifact({ view, className = "px-3 py-2" }: { view: ToolView; className?: string }) {
-	const sessionId = useApp((s) => s.activeSessionId);
+	const sessionId = useTranscriptSessionId();
 	const tool = view.tool;
 	if (tool?.status !== "done" || !tool.imageCount || !sessionId) return null;
 	return (
@@ -247,14 +249,14 @@ function ImagegenArtifact({ view, className = "px-3 py-2" }: { view: ToolView; c
 	);
 }
 
-registerToolRenderer("codex_imagegen", {
+const imagegenRenderer: ToolRenderer = {
 	Artifact: ImagegenArtifact,
 	summary: (view) => imagegenArgs(view).prompt?.split(/\r\n?|\n/, 1)[0] ?? view.display.summary ?? "",
 	Inline: ImagegenInline,
 	Body: ({ view }) => (
 		<>
 			<ImagegenPrompt view={view} />
-			{view.tool?.status !== "done" && <Output view={view} />}
+			{(view.tool?.status !== "done" || !view.tool.imageCount) && <Output view={view} />}
 		</>
 	),
 	Preview: ({ view }) => (
@@ -263,7 +265,7 @@ registerToolRenderer("codex_imagegen", {
 			<ImagegenPrompt view={view} />
 		</div>
 	),
-});
+};
 
 function webSearchDone(view: ToolView): { title: string; url: string }[] | undefined {
 	return view.tool?.status === "done" ? webSearchSources(view.tool.output ?? "") : undefined;
@@ -321,13 +323,13 @@ function WebSearchSources({ sources }: { sources: { title: string; url: string }
 const webSearchRenderer: ToolRenderer = {
 	pinned: true,
 	Trailing: WebSearchTrailing,
-	Preview: ({ view }) => <ArgsJson args={view.args} />,
+	Preview: ({ view }) => <ArgsJson view={view} />,
 	Body: ({ view }) => {
 		const sources = webSearchDone(view);
 		if (!sources) {
 			return (
 				<>
-					<ArgsJson args={view.args} />
+					<ArgsJson view={view} />
 					<Output view={view} />
 				</>
 			);
@@ -338,13 +340,17 @@ const webSearchRenderer: ToolRenderer = {
 				<div className="text-xs">
 					<Markdown text={view.tool?.output ?? ""} />
 				</div>
+				{view.tool?.imageCount ? <Output view={view} hideWhenDone /> : null}
 			</>
 		);
 	},
 };
-registerToolRenderer("web_run", webSearchRenderer);
-registerToolRenderer("web_search", webSearchRenderer);
-registerToolRenderer("url_context", webSearchRenderer);
+
+export function registerMediaRenderers(instance: Activation) {
+	instance.beforeCommit(() => {
+		instance.onDispose(publishMedia({ web_search: webSearchRenderer, imagegen: imagegenRenderer }));
+	});
+}
 
 function formatDuration(ms: number): string {
 	if (ms < 1000) return `${ms}ms`;

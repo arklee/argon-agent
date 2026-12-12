@@ -359,6 +359,7 @@
 - [x] UI3a：文件链接、Quick Open、全局搜索、Git、终端和评论通过同一份[文件定位契约](gui-plugin-protocol.md#6-ui3服务命令和存储)打开文件；切换目标或撤销注册使旧操作失效。补充版本与迟到结果测试、Chrome 链接及快捷键定位回归。未新增公开 API。
 - [x] UI3b：文件、终端和 Git 状态移出侧栏 store，按环境和目录隔离；[文件树命令](gui-plugin-protocol.md#6-ui3服务命令和存储)复用可撤销绑定。Chrome 验证旧换行偏好、Git 历史和 diff、真实 PTY 选择、隐藏输出及重连回放。未新增公开 API。
 - [x] UI3c：[终端、Review、文件和语音插入](../packages/web/src/lib/composer-insert.ts)按输入框实例撤销，MCP 和诊断改用[内置标题栏](../packages/web/src/gui/adapters/header.tsx)，配置与会话操作分开。Chrome 验证终端选区、批注返回、只读多仓库、linked worktree、诊断清空和真实 MCP 启停及断线草稿恢复，语音用模拟媒体流覆盖撤销。Git 写操作确认归入尚未实施的 G1。
+- [x] UI4：[工具与消息渲染器、只读对话](gui-plugin-protocol.md#7-ui4渲染器与只读对话)支持受信模块。记录外部工具执行来源，搜索和生图随内置清单装卸。同步作者声明和示例。
 
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement

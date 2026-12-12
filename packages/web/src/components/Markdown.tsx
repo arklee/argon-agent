@@ -51,7 +51,7 @@ function splitWhileStreaming(markdown: string): string[] {
  * Streamdown's link, except file links (decisions D22): those open in the file panel, resolved
  * against `cwd` (the active session's when absent), instead of the external-link dialog.
  */
-function markdownComponents(cwd: string | undefined, remoteName: string | undefined): Components {
+function markdownComponents(cwd: string | undefined, remoteName: string | undefined, allowFiles: boolean): Components {
 	const DefaultLink = defaultComponents.a;
 	const DefaultImg = defaultComponents.img;
 	return {
@@ -81,6 +81,7 @@ function markdownComponents(cwd: string | undefined, remoteName: string | undefi
 				}
 				return DefaultLink ? <DefaultLink {...props} /> : <a {...props} />;
 			}
+			if (!allowFiles) return <span title={target}>{props.children}</span>;
 			return (
 				<MarkdownFileLink target={target} cwd={cwd}>
 					{props.children}
@@ -118,6 +119,8 @@ interface MarkdownProps {
 	streaming?: boolean;
 	/** Base for relative file links; the active session's cwd when absent. */
 	cwd?: string;
+	/** Third-party conversation text carries no workspace authority, even for file:// links. */
+	allowFiles?: boolean;
 }
 
 /** Markdown that falls back to plain text if rendering fails (it never takes the transcript down with it). */
@@ -129,7 +132,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 	);
 });
 
-function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
+function MarkdownContent({ text, streaming, cwd, allowFiles = true }: MarkdownProps) {
 	const { t } = useTranslation();
 	const smooth = useSmoothText(text, Boolean(streaming));
 	const source = useMemo(() => normalizeMath(smooth.text), [smooth.text]);
@@ -148,7 +151,7 @@ function MarkdownContent({ text, streaming, cwd }: MarkdownProps) {
 	);
 	const remoteName = useRemoteEnvironmentName();
 	const shikiTheme = useShikiThemes();
-	const components = useMemo(() => markdownComponents(cwd, remoteName), [cwd, remoteName]);
+	const components = useMemo(() => markdownComponents(cwd, remoteName, allowFiles), [cwd, remoteName, allowFiles]);
 	const animating = Boolean(streaming) || smooth.pending;
 	return (
 		<Streamdown

@@ -26,6 +26,8 @@ export interface NativeHeader {
 }
 export type BuiltinDefinition =
 	| NativeHeader
+	/** Rendering stored images needs a host-owned attachment lookup. Never expose it as a general file service. */
+	| { readonly id: "media"; readonly renderers: true }
 	| {
 			readonly id: string;
 			readonly extensionId?: string;

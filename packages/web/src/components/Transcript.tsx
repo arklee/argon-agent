@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { useLinger } from "@/lib/steady";
+import { type TranscriptActions, transcriptActions } from "@/lib/transcript/actions";
 import { projectSegments, turnDiffFor } from "@/lib/transcript/build";
 import { transcriptCache } from "@/lib/transcript/cache";
 import { resetItems } from "@/lib/transcript/disclosure";
@@ -40,11 +41,12 @@ import { liveStatus, projectRows } from "@/lib/transcript/rows";
 import { TranscriptSessionContext } from "@/lib/transcript/session-context";
 import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
-import { getClient, useApp } from "@/stores/app";
+import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import { findTreeNodeForEntry, useTreeView } from "@/stores/tree-view";
 import { childToolsOf } from "@/tools/registry";
 
+const emptyTools: Tools = {};
 const isPinned = (call: CallRef) => isPinnedCall(call);
 const SCROLL_TO_BOTTOM_THRESHOLD = 80;
 
@@ -65,12 +67,17 @@ const ItemRow = memo(function ItemRow({
 	row,
 	idle,
 	branch,
+	cwd,
+	actions,
 }: {
 	row: Extract<Row, { kind: "user" | "notice" }>;
 	idle: boolean;
 	branch?: BranchPoint;
+	cwd?: string;
+	actions?: TranscriptActions;
 }) {
-	if (row.kind === "user") return <UserMessage item={row.item} canEdit={idle} branch={branch} />;
+	if (row.kind === "user")
+		return <UserMessage item={row.item} canEdit={idle} branch={branch} cwd={cwd} actions={actions} />;
 	return <Notice item={row.item} />;
 });
 
@@ -105,57 +112,107 @@ function previousShown(rows: readonly Row[], index: number): Row | undefined {
 }
 
 interface Projection {
-	id: string;
 	segments: ReturnType<typeof projectSegments>;
 	rows: ReturnType<typeof projectRows>;
 }
 
-export function Transcript({ session, compact = false }: { session: SessionState; compact?: boolean }) {
+interface Conversation {
+	items: readonly TranscriptItem[];
+	running: boolean;
+	compact?: boolean;
+}
+
+/** No affinity to an Argon session. The key only determines the lifetime of this virtual list. */
+export function ReadonlyTranscript({ id, items, running, compact }: Conversation & { id: string }) {
+	return <TranscriptView key={id} items={items} running={running} compact={compact} />;
+}
+
+export function Transcript({ session, compact }: { session: SessionState; compact?: boolean }) {
+	const connection = useApp((s) => s.connection);
+	const active = useApp(
+		(s) =>
+			s.activeSessionId === session.sessionId &&
+			!s.syncingSessions[session.sessionId] &&
+			!s.unloadedSessions[session.sessionId],
+	);
+	const actions = useMemo(
+		() => (active && !session.readOnly ? transcriptActions(session.sessionId, connection) : undefined),
+		[active, session.readOnly, session.sessionId, connection],
+	);
+	// The prompt just sent, until its real message arrives (it ends the previous turn at once, too).
+	const sending = useApp((s) => (s.sendingPrompt?.sessionId === session.sessionId ? s.sendingPrompt : undefined));
+	const sendingItem = useMemo((): Extract<TranscriptItem, { kind: "user" }> | undefined => {
+		if (!sending) return undefined;
+		const users = session.items.reduce((n, item) => n + Number(item.kind === "user"), 0);
+		if (users !== sending.userCount) return undefined;
+		return { kind: "user", id: "sending", text: sending.text, imageCount: 0, timestamp: Date.now() };
+	}, [sending, session.items]);
+	return (
+		<TranscriptView
+			key={session.sessionId}
+			items={session.items}
+			running={session.status === "running"}
+			compact={compact}
+			session={session}
+			sendingItem={sendingItem}
+			actions={actions}
+		/>
+	);
+}
+
+interface ViewProps extends Conversation {
+	session?: Pick<
+		SessionState,
+		| "sessionId"
+		| "cwd"
+		| "tools"
+		| "userBranches"
+		| "pendingInteractions"
+		| "retry"
+		| "compacting"
+		| "workingMessage"
+		| "turnDiffs"
+	>;
+	sendingItem?: Extract<TranscriptItem, { kind: "user" }>;
+	actions?: TranscriptActions;
+}
+
+/** Both sources use the same grouping, streaming, virtualization and scroll anchoring. */
+function TranscriptView({ items, running: active, compact, session, sendingItem, actions }: ViewProps) {
 	const { t } = useTranslation();
-	const editMessage = useApp((s) => s.editMessage);
+	const sessionId = session?.sessionId;
+	const sessionTools = session?.tools ?? emptyTools;
+	const compacting = session?.compacting ?? false;
 	const branches = useMemo(() => {
 		const points = new Map<string, BranchPoint>();
-		if (session.userBranches?.length) {
+		if (session?.userBranches?.length) {
 			let ordinal = 0;
-			for (const item of session.items) {
+			for (const item of items) {
 				if (item.kind !== "user") continue;
 				const point = session.userBranches[ordinal++];
 				if (point) points.set(item.id, point);
 			}
 		}
 		return points;
-	}, [session.items, session.userBranches]);
-	// The prompt just sent, until its real message arrives (it ends the previous turn at once, too).
-	const sending = useApp((s) => s.sendingPrompt);
-	const sendingItem = useMemo((): Extract<TranscriptItem, { kind: "user" }> | undefined => {
-		if (sending?.sessionId !== session.sessionId) return undefined;
-		const users = session.items.reduce((n, item) => n + Number(item.kind === "user"), 0);
-		if (users !== sending.userCount) return undefined;
-		return { kind: "user", id: "sending", text: sending.text, imageCount: 0, timestamp: Date.now() };
-	}, [sending, session.sessionId, session.items]);
+	}, [items, session?.userBranches]);
 	const sendingNow = sendingItem !== undefined;
 	const pendingApprovals = useMemo(
-		() => new Set(session.pendingInteractions.flatMap((i) => (i.kind === "tool_approval" ? [i.toolCallId] : []))),
-		[session.pendingInteractions],
+		() => new Set(session?.pendingInteractions.flatMap((i) => (i.kind === "tool_approval" ? [i.toolCallId] : []))),
+		[session?.pendingInteractions],
 	);
 	// Manual compaction runs while idle, so it gets the status line too.
-	const idle = session.status === "idle" && !session.compacting;
+	const idle = !active && !compacting;
 	// For drawing only: a run that ends and is continued right away (an extension resuming it) stays one run
 	// on screen, and a real end swaps the status line for the footer in one step. Actions use `idle`.
-	const running = useLinger(session.status === "running");
+	const running = useLinger(active);
 
 	const [choicesVersion, bumpChoices] = useReducer((n: number) => n + 1, 0);
-	const choices = useMemo(() => transcriptCache(session.sessionId), [session.sessionId]);
+	const choices = useMemo(() => transcriptCache(sessionId), [sessionId]);
 	const committed = useRef<Projection | undefined>(undefined);
 	const projection = useMemo(() => {
 		const prev = committed.current;
-		return projectSegments(
-			session.items,
-			session.tools,
-			{ running: running && !sendingNow, isPinned },
-			prev?.id === session.sessionId ? prev.segments : undefined,
-		);
-	}, [session.sessionId, session.items, session.tools, running, sendingNow]);
+		return projectSegments(items, sessionTools, { running: running && !sendingNow, isPinned }, prev?.segments);
+	}, [items, sessionTools, running, sendingNow]);
 	const segments = useMemo(
 		() => (sendingItem ? projection.segments.concat({ type: "item", item: sendingItem }) : projection.segments),
 		[projection, sendingItem],
@@ -164,14 +221,14 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		() =>
 			liveStatus(
 				{
-					status: running ? "running" : session.status,
-					compacting: session.compacting,
-					retry: session.retry,
-					workingMessage: session.workingMessage,
+					status: running ? "running" : "idle",
+					compacting,
+					retry: session?.retry,
+					workingMessage: session?.workingMessage,
 				},
 				sendingNow,
 			),
-		[running, session.status, session.compacting, session.retry, session.workingMessage, sendingNow],
+		[running, compacting, session?.retry, session?.workingMessage, sendingNow],
 	);
 	// The timer counts the stretch that runs: from the user message, or from the subagent results that resumed
 	// the turn (decisions D55).
@@ -181,32 +238,25 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		(running
 			? tail?.type === "turn" && tail.turn.status === "running"
 				? tail.turn.liveStartedAt
-				: session.items.findLast((item) => item.kind === "user")?.timestamp
+				: items.findLast((item) => item.kind === "user")?.timestamp
 			: undefined);
 	const foldMode = useTurnFoldMode();
 	const rowProjection = useMemo(() => {
 		const prev = committed.current;
-		return projectRows(
-			segments,
-			choices,
-			choicesVersion,
-			foldMode,
-			prev?.id === session.sessionId ? prev.rows : undefined,
-			status && { status, startedAt },
-		);
-	}, [segments, choices, choicesVersion, foldMode, session.sessionId, status, startedAt]);
+		return projectRows(segments, choices, choicesVersion, foldMode, prev?.rows, status && { status, startedAt });
+	}, [segments, choices, choicesVersion, foldMode, status, startedAt]);
 	useLayoutEffect(() => {
-		committed.current = { id: session.sessionId, segments: projection, rows: rowProjection };
-	}, [session.sessionId, projection, rowProjection]);
+		committed.current = { segments: projection, rows: rowProjection };
+	}, [projection, rowProjection]);
 	const rows = rowProjection.rows;
 
 	/** The tool states a row shows (its calls and the calls they made), so rows re-render only for their own. */
 	const toolsFor = (ids: Iterable<string>): Tools => {
 		const tools: Tools = Object.create(null);
 		const add = (id: string) => {
-			const tool = session.tools[id];
+			const tool = sessionTools[id];
 			if (tool) tools[id] = tool;
-			for (const child of childToolsOf(session.tools, id)) add(child.toolCallId);
+			for (const child of childToolsOf(sessionTools, id)) add(child.toolCallId);
 		};
 		for (const id of ids) add(id);
 		return tools;
@@ -243,7 +293,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 								: `call:${step.call.toolCallId}`,
 					);
 			}
-			resetItems(session.sessionId, items);
+			if (sessionId) resetItems(sessionId, items);
 		}
 		bumpChoices();
 	};
@@ -256,25 +306,22 @@ export function Transcript({ session, compact = false }: { session: SessionState
 
 	// The last reply can be regenerated by resending the user message before it.
 	const regenerate = useMemo(() => {
-		if (!idle) return undefined;
-		const lastAssistant = session.items.findLastIndex((i) => i.kind === "assistant");
-		const lastUser = session.items.findLastIndex((i) => i.kind === "user");
-		const user = session.items[lastUser];
+		if (!idle || !actions) return undefined;
+		const lastAssistant = items.findLastIndex((i) => i.kind === "assistant");
+		const lastUser = items.findLastIndex((i) => i.kind === "user");
+		const user = items[lastUser];
 		if (lastAssistant < lastUser || user?.kind !== "user") return undefined;
-		return () => void editMessage(user.id, user.text).catch(() => undefined);
-	}, [idle, session.items, editMessage]);
+		return () => void actions.edit(user.id, user.text).catch(() => undefined);
+	}, [idle, items, actions]);
 	// A failed or stopped last turn can instead be resumed in place, keeping its tool calls and file changes.
-	const continueTurnAction = useApp((s) => s.continueTurn);
-	const canContinue =
-		useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.continue");
 	const lastTurn = segments.findLast(
 		(segment): segment is Extract<Segment, { type: "turn" }> => segment.type === "turn",
 	);
 	const continueTurn = useMemo(() => {
-		if (!idle || !canContinue || !lastTurn || segments.at(-1) !== lastTurn) return undefined;
+		if (!idle || !lastTurn || segments.at(-1) !== lastTurn) return undefined;
 		if (lastTurn.turn.status !== "failed" && lastTurn.turn.status !== "stopped") return undefined;
-		return () => void continueTurnAction();
-	}, [idle, canContinue, lastTurn, segments, continueTurnAction]);
+		return actions?.resume;
+	}, [idle, lastTurn, segments, actions]);
 	const [confirmRegenerate, setConfirmRegenerate] = useState(false);
 	const requestRegenerate = useMemo(() => (regenerate ? () => setConfirmRegenerate(true) : undefined), [regenerate]);
 
@@ -303,12 +350,12 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		clearSmoothScroll();
 	};
 	useLayoutEffect(() => {
-		if (sending?.sessionId === session.sessionId) {
+		if (sendingItem) {
 			pinned.current = true;
 			clearSmoothScroll();
 			setShowScrollToBottom(false);
 		}
-	}, [sending, session.sessionId, clearSmoothScroll]);
+	}, [sendingItem, clearSmoothScroll]);
 	const cache = useMemo(() => choices.heights, [choices]);
 	useLayoutEffect(() => {
 		const handle = list.current;
@@ -364,7 +411,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	}, [count, clearSmoothScroll]);
 
 	// Bidirectional sync between chat transcript and session tree.
-	const scrollChatRequest = useTreeView((s) => s.scrollChatRequest);
+	const scrollChatRequest = useTreeView((s) =>
+		actions?.locate && s.scrollChatRequest?.sessionId === sessionId ? s.scrollChatRequest : undefined,
+	);
 	const suppressTreeSyncUntilRef = useRef(0);
 	const scrollSyncTimerRef = useRef<number | undefined>(undefined);
 	const rowsRef = useRef(rows);
@@ -380,7 +429,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	}, []);
 
 	useEffect(() => {
-		if (!scrollChatRequest || scrollChatRequest.sessionId !== session.sessionId) return;
+		if (!scrollChatRequest || scrollChatRequest.sessionId !== sessionId) return;
 		const idSet = new Set(scrollChatRequest.entryIds);
 		const targetIndex = rowsRef.current.findIndex((row) => rowHasEntry(row, idSet));
 		if (targetIndex < 0) return;
@@ -393,7 +442,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		pinned.current = false;
 		suppressTreeSyncUntilRef.current = performance.now() + 500;
 		list.current?.scrollToIndex(targetIndex, { align: "start", smooth: true });
-	}, [scrollChatRequest, session.sessionId]);
+	}, [scrollChatRequest, sessionId]);
 
 	const lastFooterKey = rows.findLast((row) => row.kind === "footer")?.key;
 	const renderRowContent = (row: Row) => {
@@ -405,6 +454,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					<ItemRow
 						row={row}
 						idle={idle && row.item !== sendingItem}
+						cwd={session?.cwd}
+						actions={actions}
 						branch={row.kind === "user" ? branches.get(row.item.id) : undefined}
 					/>
 				);
@@ -421,7 +472,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					/>
 				);
 			case "reply":
-				return <Markdown text={row.reply.text} streaming={row.reply.streaming} />;
+				return (
+					<Markdown text={row.reply.text} streaming={row.reply.streaming} cwd={session?.cwd} allowFiles={!!session} />
+				);
 			case "turnNotice":
 				return row.item.subagent ? <SubagentNoticeLine info={row.item.subagent} /> : <Notice item={row.item} />;
 			case "pinned":
@@ -432,8 +485,9 @@ export function Transcript({ session, compact = false }: { session: SessionState
 					<TurnFooter
 						turn={row.turn}
 						tools={turnTools(row.turn)}
-						turnDiff={turnDiffFor(row.turn, session.tools, session.turnDiffs)}
+						turnDiff={turnDiffFor(row.turn, sessionTools, session?.turnDiffs)}
 						last={last}
+						locate={actions?.locate}
 						regenerate={last ? requestRegenerate : undefined}
 						continueTurn={last ? continueTurn : undefined}
 					/>
@@ -492,7 +546,7 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				ref={scroller}
 				className="argon-chat min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable]"
 			>
-				<TranscriptSessionContext.Provider value={session.sessionId}>
+				<TranscriptSessionContext.Provider value={sessionId}>
 					<Virtualizer
 						cache={cache}
 						data={{ length: count }}
@@ -517,12 +571,12 @@ export function Transcript({ session, compact = false }: { session: SessionState
 							lastOffset.current = offset;
 							syncScrollToBottom(distance);
 
-							if (scrollSyncTimerRef.current === undefined) {
+							if (actions?.locate && sessionId && scrollSyncTimerRef.current === undefined) {
 								scrollSyncTimerRef.current = window.setTimeout(() => {
 									scrollSyncTimerRef.current = undefined;
 									if (performance.now() < suppressTreeSyncUntilRef.current) return;
 									const treeState = useTreeView.getState();
-									if (!treeState.syncWithChat) return;
+									if (!treeState.syncWithChat || useApp.getState().activeSessionId !== sessionId) return;
 									const panelState = useSidePanel.getState();
 									if (!(panelState.open && panelState.tab === "tree")) return;
 									const currentHandle = list.current;
@@ -530,11 +584,11 @@ export function Transcript({ session, compact = false }: { session: SessionState
 									const idx = currentHandle.findItemIndex(lastOffset.current + currentHandle.viewportSize * 0.35);
 									const entryId = rowEntryId(rowsRef.current, idx);
 									if (!entryId) return;
-									const node = findTreeNodeForEntry(treeState.snapshots[session.sessionId], entryId);
+									const node = findTreeNodeForEntry(treeState.snapshots[sessionId], entryId);
 									const current = treeState.scrollHighlight;
-									if (node && (current?.sessionId !== session.sessionId || current.nodeId !== node.id)) {
-										treeState.setScrollHighlight(session.sessionId, node.id);
-										treeState.requestFocusNode(session.sessionId, node.id);
+									if (node && (current?.sessionId !== sessionId || current.nodeId !== node.id)) {
+										treeState.setScrollHighlight(sessionId, node.id);
+										treeState.requestFocusNode(sessionId, node.id);
 									}
 								}, 100);
 							}

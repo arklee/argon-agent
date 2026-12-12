@@ -374,3 +374,32 @@ it("upserts turn diffs without mutating earlier snapshots", () => {
 	expect(next.turnDiffs).toEqual({ a: first });
 	expect(last.turnDiffs).toEqual({ a: updated });
 });
+
+it("distinguishes a package recorded at execution from the renderer hint on an old history", () => {
+	const start = { type: "tool_started", toolCallId: "t", name: "query", args: {}, source: "npm:other" } as const;
+	const end = { type: "tool_ended", toolCallId: "t", isError: false, output: "text", imageCount: 0 } as const;
+	const old = run([start, end]);
+	expect(old.tools.t?.recordedSource).toBeUndefined();
+	const partial = run([
+		start,
+		{ type: "tool_updated", toolCallId: "t", output: "stream", recordedSource: "npm:actual" },
+	]);
+	expect(partial.tools.t?.recordedSource).toBe("npm:actual");
+	expect(run([end], partial).tools.t?.recordedSource).toBe("npm:actual");
+	const running = run([{ ...start, recordedSource: "npm:actual" }]);
+	expect(run([start], running).tools.t?.recordedSource).toBeUndefined();
+	expect(run([end], running).tools.t?.recordedSource).toBe("npm:actual");
+	expect(run([{ ...end, recordedSource: "npm:actual" }]).tools.t?.recordedSource).toBe("npm:actual");
+	expect(old.tools.t?.source).toBe("npm:other");
+});
+
+it("drops previous results and renderer provenance when a tool call id is reused", () => {
+	const start = { type: "tool_started", toolCallId: "t", name: "query", args: {} } as const;
+	const old = run([
+		{ ...start, recordedSource: "npm:a", parentToolCallId: "p" },
+		{ type: "tool_ended", toolCallId: "t", isError: false, output: "private", imageCount: 1 },
+	]);
+	const next = run([{ ...start, recordedSource: "npm:b", args: { q: "new" } }], old);
+	expect(next.tools.t).toEqual({ toolCallId: "t", name: "query", args: { q: "new" }, status: "running" });
+	expect(old.tools.t?.output).toBe("private");
+});

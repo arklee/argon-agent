@@ -6,17 +6,25 @@ import { FileTag } from "@/components/Attachments";
 import { SessionImages } from "@/components/Images";
 import { CopyButton, IconAction, MessageEditor, Pencil } from "@/components/MessageActions";
 import { extractLeadingFileRefs } from "@/lib/file-attachments";
+import type { TranscriptActions } from "@/lib/transcript/actions";
+import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import type { UserItem } from "@/lib/transcript/types";
-import { getClient, useApp } from "@/stores/app";
-import { useTreeView } from "@/stores/tree-view";
 
-export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; item: UserItem; canEdit: boolean }) {
+export function UserMessage({
+	item,
+	canEdit,
+	branch,
+	cwd,
+	actions,
+}: {
+	branch?: BranchPoint;
+	item: UserItem;
+	canEdit: boolean;
+	cwd?: string;
+	actions?: TranscriptActions;
+}) {
 	const { t } = useTranslation();
-	const editMessage = useApp((s) => s.editMessage);
-	const sessionId = useApp((s) => s.activeSessionId);
-	const hasTree = useApp((s) => s.connection?.status === "connected") && getClient().hasCapability("sessions.tree");
-	const switchBranch = useApp((s) => s.switchBranch);
-	const forkMessage = useApp((s) => s.forkMessage);
+	const sessionId = useTranscriptSessionId();
 	const [editing, setEditing] = useState(false);
 	if (editing) {
 		return (
@@ -25,14 +33,15 @@ export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; i
 					initial={item.text}
 					onCancel={() => setEditing(false)}
 					onSubmit={async (text) => {
-						await editMessage(item.id, text);
+						// MessageEditor preserves the draft on a failed submit, including during a reconnect.
+						if (!(await actions?.edit(item.id, text))) throw new Error("Transcript is no longer editable");
 						setEditing(false);
 					}}
 				/>
 			</div>
 		);
 	}
-	const { refs, body } = extractLeadingFileRefs(item.text);
+	const { refs, body } = sessionId ? extractLeadingFileRefs(item.text) : { refs: [], body: item.text };
 	return (
 		<div className="group flex flex-col items-end">
 			{item.imageCount > 0 && sessionId && (
@@ -52,6 +61,7 @@ export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; i
 							name={ref.name}
 							title={ref.ref}
 							openTarget={ref.isDir ? undefined : ref.ref}
+							relativeTo={cwd}
 							isDir={ref.isDir}
 						/>
 					))}
@@ -63,41 +73,39 @@ export function UserMessage({ item, canEdit, branch }: { branch?: BranchPoint; i
 				</div>
 			)}
 			<div className="mt-1 flex items-center gap-1">
-				{branch && sessionId && (
+				{branch && actions && (
 					<div className="flex items-center text-xs tabular-nums text-muted-foreground">
 						<IconAction
 							title={t("chat.previousBranch")}
 							icon={ChevronLeft}
 							disabled={!canEdit || branch.index === 0}
-							onClick={() => void switchBranch(sessionId, item.id, -1)}
+							onClick={() => actions.switchBranch(item.id, -1)}
 						/>
 						{branch.index + 1} / {branch.count}
 						<IconAction
 							title={t("chat.nextBranch")}
 							icon={ChevronRight}
 							disabled={!canEdit || branch.index + 1 >= branch.count}
-							onClick={() => void switchBranch(sessionId, item.id, 1)}
+							onClick={() => actions.switchBranch(item.id, 1)}
 						/>
 					</div>
 				)}
 				<div className="flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
 					<CopyButton text={item.text} />
-					{sessionId && hasTree && item.id !== "sending" && (
-						<IconAction
-							title={t("chat.locateInTree")}
-							icon={LocateFixed}
-							onClick={() => void useTreeView.getState().locateEntry(sessionId, item.id)}
-						/>
+					{actions?.locate && item.id !== "sending" && (
+						<IconAction title={t("chat.locateInTree")} icon={LocateFixed} onClick={() => actions.locate?.(item.id)} />
 					)}
-					{sessionId && (
-						<IconAction title={t("chat.fork")} icon={GitFork} onClick={() => void forkMessage(sessionId, item.id)} />
+					{actions && item.id !== "sending" && (
+						<>
+							<IconAction title={t("chat.fork")} icon={GitFork} onClick={() => actions.fork(item.id)} />
+							<IconAction
+								title={canEdit ? t("chat.editAndResend") : t("chat.waitForTurn")}
+								icon={Pencil}
+								disabled={!canEdit}
+								onClick={() => setEditing(true)}
+							/>
+						</>
 					)}
-					<IconAction
-						title={canEdit ? t("chat.editAndResend") : t("chat.waitForTurn")}
-						icon={Pencil}
-						disabled={!canEdit}
-						onClick={() => setEditing(true)}
-					/>
 				</div>
 			</div>
 		</div>

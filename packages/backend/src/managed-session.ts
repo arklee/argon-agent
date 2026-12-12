@@ -121,11 +121,15 @@ import { type EscalationMode, evaluateToolCall, mergeEscalationMode } from "./to
 import { type AgentConfigStore, type ResolvedAgentConfig, resolveAgentConfig } from "./tool-presets.ts";
 import {
 	contentToText,
+	isPackageSource,
 	MESSAGE_TIMING_ENTRY,
 	type MessageTiming,
 	messageToItem,
 	projectHistory,
+	TOOL_SOURCES_ENTRY,
+	type ToolSources,
 	toolResultOutput,
+	toolSourceHint,
 	vmWaitingNamespaces,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
@@ -287,6 +291,7 @@ export class ManagedSession {
 	private shutdownRequested = false;
 	private displayRenderer = new ExtensionRenderer();
 	private toolViews = new Map<string, ToolViewRow>();
+	private readonly pendingToolSources = new Map<string, { source: string; confirmed: boolean }>();
 	private noticeViews = new Map<string, string[] | undefined>();
 	private disposeWidgets: () => void = () => {};
 	private updateEditorText: (text: string) => void = () => {};
@@ -1065,7 +1070,32 @@ export class ManagedSession {
 		self = managed;
 		if (!isReadOnlyTarget) managed.skills = skills;
 		managed.turnDiffTracker = turnDiffTracker;
-		installTurnDiffHook(managed.session, turnDiffTracker, () => managed.state.cwd);
+		installTurnDiffHook(
+			managed.session,
+			turnDiffTracker,
+			() => managed.state.cwd,
+			({ toolCall, context }, parentId) => {
+				const { id, name } = toolCall;
+				const candidate = managed.pendingToolSources.get(id);
+				const call = managed.state.tools[id];
+				if (!candidate || call?.name !== name || call.parentToolCallId !== parentId) return;
+				// pi 1.10 selects nested calls from the current callable registry after queueing.
+				// Direct calls instead use a request snapshot, possibly predating a registry refresh.
+				const current = managed.session.getAllTools().find((tool) => tool.name === name);
+				if (current?.sourceInfo?.source !== candidate.source) return;
+				if (parentId === undefined) {
+					const selected = context?.tools?.find((tool) => tool.name === name)?.execute;
+					if (
+						typeof selected !== "function" ||
+						selected !== managed.session.agent.state.tools.find((tool) => tool.name === name)?.execute
+					)
+						return;
+				}
+				return () => {
+					candidate.confirmed = true;
+				};
+			},
+		);
 		bindVmControls();
 		managed.subagentDeps = subagentDeps;
 		if (!isReadOnlyTarget) managed.state.subagents = [];
@@ -1806,7 +1836,7 @@ export class ManagedSession {
 		const modeInfo = this.modeRegistry.get(modeId);
 		const tools = this.session.getAllTools().map((tool) => {
 			const namespace = tool.namespace?.name;
-			const rawSource = tool.sourceInfo?.source ?? "extension";
+			const rawSource = toolSourceHint(tool.sourceInfo?.source) ?? "extension";
 			return {
 				name: tool.name,
 				description: tool.description,
@@ -2207,7 +2237,7 @@ export class ManagedSession {
 	getAvailableTools(): AvailableToolInfo[] {
 		return this.session.getAllTools().map((tool) => {
 			const namespace = tool.namespace?.name;
-			const rawSource = tool.sourceInfo?.source ?? "extension";
+			const rawSource = toolSourceHint(tool.sourceInfo?.source) ?? "extension";
 			const source = namespace?.startsWith("mcp__") ? "mcp" : rawSource;
 			let parametersJson: string | undefined;
 			try {
@@ -2663,6 +2693,7 @@ export class ManagedSession {
 	private clearDisplayCache(): void {
 		for (const row of this.toolViews.values()) for (const timer of Object.values(row.timers)) clearTimeout(timer);
 		this.toolViews.clear();
+		this.pendingToolSources.clear();
 		this.noticeViews.clear();
 	}
 
@@ -2812,7 +2843,7 @@ export class ManagedSession {
 		const history = projectHistory(entries, this.toolSourceResolver());
 		for (const entry of entries) {
 			if (entry.type === "custom") {
-				if (entry.customType === TURN_DIFF_ENTRY) continue;
+				if (entry.customType === TURN_DIFF_ENTRY || entry.customType === TOOL_SOURCES_ENTRY) continue;
 				const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
 				if (!renderer) continue;
 				if (!this.noticeViews.has(entry.id))
@@ -3153,12 +3184,12 @@ export class ManagedSession {
 		return { allow: false, reason };
 	}
 
-	private persistAssistantMetadata(
+	private persistMessageMetadata(
 		message: Extract<AgentSessionEvent, { type: "message_end" }>["message"],
-		timing: MessageTiming,
+		metadata: MessageTiming | ToolSources,
 	): void {
 		const manager = this.session.sessionManager;
-		// pi 1.7 emits message_end BEFORE synchronously appending its message. A microtask
+		// pi emits message_end BEFORE synchronously appending its message. A microtask
 		// runs after that append, before the agent loop resumes. Capture the manager and
 		// match the message object, not just the leaf: another listener may append metadata.
 		// Plain custom entries advance the parent chain but never enter model context;
@@ -3173,13 +3204,17 @@ export class ManagedSession {
 								.getBranch()
 								.findLast((candidate) => candidate.type === "message" && candidate.message === message);
 				if (!entry) {
-					log.warn("could not persist assistant timing: message entry not found");
+					log.warn("could not persist message metadata: message entry not found");
 					return;
 				}
-				this.liveHttp.commitToEntry(entry.id);
-				manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...timing });
+				if ("calls" in metadata) {
+					manager.appendCustomEntry(TOOL_SOURCES_ENTRY, { messageEntryId: entry.id, ...metadata });
+				} else {
+					this.liveHttp.commitToEntry(entry.id);
+					manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...metadata });
+				}
 			} catch (error) {
-				log.error("could not persist assistant metadata", error);
+				log.error("could not persist message metadata", error);
 			}
 		});
 	}
@@ -3211,6 +3246,7 @@ export class ManagedSession {
 				if (this.state.status !== "running") this.emit({ type: "run_started" });
 				return;
 			case "agent_settled": {
+				this.pendingToolSources.clear();
 				this.currentAssistantItemId = undefined;
 				this.firstAssistantDeltaAt = undefined;
 				const outcome: SessionRunOutcome = event.aborted || this.currentRunAssistantError ? "error" : "completed";
@@ -3291,8 +3327,26 @@ export class ManagedSession {
 				}
 			}
 			case "message_end": {
+				if (event.message.role === "toolResult") {
+					const { toolCallId, toolName, nestedCalls } = event.message;
+					const calls: ToolSources["calls"] = [];
+					const root = this.state.tools[toolCallId];
+					if (root?.recordedSource && root.name === toolName && root.parentToolCallId === undefined)
+						calls.push({ id: toolCallId, name: toolName, source: root.recordedSource });
+					// pi flattens descendants in start order, retaining the original parent only in live events.
+					if (nestedCalls) {
+						const parents = new Set([toolCallId]);
+						for (const { id, name } of nestedCalls.calls) {
+							const child = this.state.tools[id];
+							if (!child?.parentToolCallId || !parents.has(child.parentToolCallId) || child.name !== name) continue;
+							parents.add(id);
+							if (child.recordedSource) calls.push({ id, name, source: child.recordedSource });
+						}
+					}
+					if (calls.length) this.persistMessageMetadata(event.message, { toolCallId, toolName, calls });
+					return;
+				}
 				const message = event.message as { role: string };
-				if (message.role === "toolResult") return;
 				const id = message.role === "assistant" ? this.currentAssistantItemId : this.lastItemIdOfRole(message.role);
 				if (!id) return;
 				const resolveToolSource = message.role === "assistant" ? this.toolSourceResolver() : undefined;
@@ -3305,7 +3359,7 @@ export class ManagedSession {
 							? {}
 							: { generationMs: Math.max(0, completedAt - this.firstAssistantDeltaAt) }),
 					};
-					this.persistAssistantMetadata(event.message, timing);
+					this.persistMessageMetadata(event.message, timing);
 				}
 				const item = this.decorateMessage(messageToItem(message, id, false, resolveToolSource, timing), event.message);
 				if (item) {
@@ -3323,7 +3377,16 @@ export class ManagedSession {
 				}
 				return;
 			}
-			case "tool_execution_start":
+			case "tool_execution_start": {
+				const source = toolSourceHint(
+					this.session.getAllTools().find((tool) => tool.name === event.toolName)?.sourceInfo?.source,
+				);
+				// Start precedes tool selection, argument validation and approval. Never publish
+				// this hint as the recorded identity until the shared pre-execution hook confirms it.
+				const previous = this.state.tools[event.toolCallId];
+				if (isPackageSource(source) && (!previous || previous.status === "pending"))
+					this.pendingToolSources.set(event.toolCallId, { source, confirmed: false });
+				else this.pendingToolSources.delete(event.toolCallId);
 				this.startToolView(event.toolCallId, event.toolName, event.args);
 				this.emit({
 					type: "tool_started",
@@ -3334,12 +3397,14 @@ export class ManagedSession {
 						? {
 								parentToolCallId: event.parentToolCallId,
 								display: describeToolCall(event.toolName, event.args),
-								source: this.toolSourceResolver()(event.toolName),
+								source,
 							}
 						: {}),
 				});
 				return;
+			}
 			case "tool_execution_update": {
+				const candidate = this.pendingToolSources.get(event.toolCallId);
 				const row = this.toolViews.get(event.toolCallId);
 				if (row) {
 					row.result = event.partialResult;
@@ -3357,6 +3422,7 @@ export class ManagedSession {
 				this.emit({
 					type: "tool_updated",
 					toolCallId: event.toolCallId,
+					...(candidate?.confirmed ? { recordedSource: candidate.source } : {}),
 					output: waitingNamespaces && !output ? (this.state.tools[event.toolCallId]?.output ?? "") : output,
 					...(waitingNamespaces ? { waitingNamespaces } : {}),
 					...(display ? { display } : {}),
@@ -3364,6 +3430,8 @@ export class ManagedSession {
 				return;
 			}
 			case "tool_execution_end": {
+				const candidate = this.pendingToolSources.get(event.toolCallId);
+				this.pendingToolSources.delete(event.toolCallId);
 				const row = this.toolViews.get(event.toolCallId);
 				if (row) {
 					row.result = event.result;
@@ -3390,6 +3458,7 @@ export class ManagedSession {
 				this.emit({
 					type: "tool_ended",
 					toolCallId: event.toolCallId,
+					...(candidate?.confirmed ? { recordedSource: candidate.source } : {}),
 					isError: event.isError,
 					output,
 					imageCount,
@@ -3467,7 +3536,7 @@ export class ManagedSession {
 /** "npm:@scope/pkg" -> "@scope/pkg", "auto" -> "local". */
 function originLabel(source: string): string {
 	if (source === "auto") return "local";
-	return source.replace(/^npm:/, "").replace(/^extension:/, "");
+	return toolSourceHint(source.replace(/^extension:/, ""))?.replace(/^npm:/, "") ?? "extension";
 }
 
 export type { Interaction };

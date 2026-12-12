@@ -139,13 +139,17 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		}
 		case "tool_started": {
 			const prev = state.tools[event.toolCallId];
+			// Preview events can precede execution. A repeated id after execution is ambiguous:
+			// never pair a previous result or its attachments with another renderer.
+			const reused = prev !== undefined && prev.status !== "pending";
 			return {
 				...state,
 				tools: {
 					...state.tools,
 					[event.toolCallId]: {
-						...prev,
+						...(reused ? {} : prev),
 						toolCallId: event.toolCallId,
+						...(reused || event.recordedSource === undefined ? {} : { recordedSource: event.recordedSource }),
 						name: event.name,
 						args: event.args,
 						status: "running",
@@ -166,6 +170,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 					[event.toolCallId]: {
 						...prev,
 						output: event.output,
+						...(event.recordedSource === undefined ? {} : { recordedSource: event.recordedSource }),
 						...(event.waitingNamespaces !== undefined
 							? { waitingNamespaces: event.waitingNamespaces.length ? event.waitingNamespaces : undefined }
 							: {}),
@@ -185,6 +190,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 						// Keep fields set earlier (parent, display, source).
 						...prev,
 						toolCallId: event.toolCallId,
+						...(event.recordedSource === undefined ? {} : { recordedSource: event.recordedSource }),
 						name: prev?.name ?? "",
 						args: prev?.args,
 						status,

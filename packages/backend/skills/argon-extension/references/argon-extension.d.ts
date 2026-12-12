@@ -124,8 +124,58 @@ export interface SlotMap {
 		| ({ scope: "session" } & Item<SessionScope>)
 	);
 }
+
+/** Read-only conversation supplied by a trusted module. Times are Unix milliseconds. */
+export interface ConversationMessage {
+	readonly id: string;
+	readonly role: "user" | "assistant" | "notice";
+	readonly text: string;
+	readonly timestamp: number;
+	readonly streaming?: boolean;
+}
+export interface ConversationSnapshot {
+	readonly messages: readonly ConversationMessage[];
+	readonly running?: boolean;
+}
+export interface ConversationSource {
+	/** Return the same immutable object until the data changes. */
+	getSnapshot(): ConversationSnapshot;
+	subscribe(listener: () => void): Dispose;
+}
+export interface ConversationProps {
+	readonly scope: SessionScope;
+	readonly source: ConversationSource;
+	readonly compact?: boolean;
+}
+
+/** A single display record, with no access to the session or approval controls. */
+export interface ToolRecord {
+	readonly toolCallId: string;
+	readonly parentToolCallId?: string;
+	readonly name: string;
+	readonly source: string;
+	readonly args?: unknown;
+	readonly argsText?: string;
+	readonly status: "pending" | "running" | "done" | "error" | "blocked";
+	readonly output?: string;
+}
+export interface MessageRecord {
+	readonly id: string;
+	readonly customType: string;
+	readonly timestamp: number;
+	readonly text?: string;
+}
+export interface Renderers {
+	/** Exact pi package source (npm:… or git:…) plus tool name. */
+	tool(entry: { source: string; name: string; component: Component<{ tool: ToolRecord }> }): Dispose;
+	/** Use your namespace or namespace:subtype. */
+	message(entry: { customType: string; component: Component<{ message: MessageRecord }> }): Dispose;
+}
+
 export interface Gui {
 	readonly signal: AbortSignal;
+	readonly Conversation?: Component<ConversationProps>;
+	readonly renderers?: Renderers;
 	add<K extends keyof SlotMap>(slot: K, item: SlotMap[K]): Dispose;
 	onDispose(cleanup: Dispose): Dispose;
 	useT(): Text;

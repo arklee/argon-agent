@@ -1,10 +1,13 @@
 // Compile-only tests. The reference ships separately with the backend and needs no React dependency.
 import type {
 	ExtensionHost,
+	ConversationProps as ReferenceConversationProps,
 	Gui as ReferenceGui,
+	MessageRecord as ReferenceMessage,
 	Scope as ReferenceScope,
+	ToolRecord as ReferenceTool,
 } from "../../backend/skills/argon-extension/references/argon-extension.d.ts";
-import type { Gui, GuiHost, Scope } from "../src/index.ts";
+import type { ConversationProps, Gui, GuiHost, MessageRecord, Scope, ToolRecord } from "../src/index.ts";
 
 declare const gui: Gui;
 declare const external: ExtensionHost;
@@ -36,6 +39,51 @@ gui.add("composer.action", {
 		scope.owner.id satisfies string;
 		// @ts-expect-error a reference cannot be retargeted.
 		scope.owner.id = "another";
+		return null;
+	},
+});
+
+declare const props: ConversationProps;
+declare const referenceProps: ReferenceConversationProps;
+props satisfies ReferenceConversationProps;
+referenceProps satisfies ConversationProps;
+declare const tool: ToolRecord;
+declare const referenceTool: ReferenceTool;
+tool satisfies ReferenceTool;
+referenceTool satisfies ToolRecord;
+declare const message: MessageRecord;
+declare const referenceMessage: ReferenceMessage;
+message satisfies ReferenceMessage;
+referenceMessage satisfies MessageRecord;
+
+// @ts-expect-error UI4 is optional even when the host already has the scoped API.
+gui.Conversation(props);
+// @ts-expect-error Older scoped hosts can omit the renderer API.
+external.gui?.renderers.message({ customType: "org.example", component: () => null });
+if (scope.kind === "global") {
+	// @ts-expect-error Conversation is bound to a session slot.
+	gui.Conversation?.({ scope, source: props.source });
+}
+// @ts-expect-error A source must provide an unsubscribe callback.
+({ getSnapshot: () => ({ messages: [] }), subscribe() {} }) satisfies ConversationProps["source"];
+// @ts-expect-error Tool registration by name alone is ambiguous.
+gui.renderers?.tool({ name: "search", component: () => null });
+gui.renderers?.tool({
+	source: "npm:example",
+	name: "search",
+	component({ tool }) {
+		tool satisfies ReferenceTool;
+		// @ts-expect-error A renderer cannot change approvals.
+		tool.approve();
+		return null;
+	},
+});
+gui.renderers?.message({
+	customType: "org.example:result",
+	component({ message }) {
+		message satisfies ReferenceMessage;
+		// @ts-expect-error A renderer has no write access to chat history.
+		message.text = "edited";
 		return null;
 	},
 });

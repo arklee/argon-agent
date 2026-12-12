@@ -181,12 +181,14 @@ export function FileTag({
 	name,
 	title,
 	openTarget,
+	relativeTo,
 	isDir = false,
 	className,
 }: {
 	name: string;
 	title: string;
 	openTarget?: string;
+	relativeTo?: string;
 	isDir?: boolean;
 	className?: string;
 }) {
@@ -205,7 +207,7 @@ export function FileTag({
 			<button
 				type="button"
 				title={title}
-				onClick={() => files.open({ target: openTarget })}
+				onClick={() => files.open({ target: openTarget, relativeTo })}
 				className={cn(baseClass, "transition-colors hover:bg-muted")}
 			>
 				{icon}

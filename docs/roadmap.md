@@ -68,7 +68,6 @@
 
 见 [D57](decisions/D57-gui-plugin-sdk.md)、[架构设计](gui-plugins.md)、[协议与实现规范](gui-plugin-protocol.md)。按功能切换，不改 pi 生态兼容路线。
 
-- [ ] [UI4](gui-plugin-migration.md#ui4) 工具与消息渲染器、可复用对话组件、受控数据源与卸载回退
 - [ ] [UI5](gui-plugin-migration.md#ui5) 移除聊天和侧栏里的子代理专用分支，用独立测试扩展验证可替换数据源；有实际需求时再适配 pi-subagents
 
 ## 右侧面板与 Git

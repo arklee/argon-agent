@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Collapse } from "@/components/Collapse";
 import { SubagentNotice } from "@/components/subagents/SubagentNotice";
+import { MessagePresentation } from "@/gui/adapters/renderers";
 import type { NoticeItem } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +21,11 @@ const NOTICE_ICON = {
 export function Notice({ item }: { item: NoticeItem }) {
 	if (item.variant === "subagent" && item.subagent)
 		return <SubagentNotice info={item.subagent} fallbackTitle={item.title} />;
-	return <PlainNotice item={item} />;
+	return item.variant === "custom" ? (
+		<MessagePresentation item={item} fallback={<PlainNotice item={item} />} />
+	) : (
+		<PlainNotice item={item} />
+	);
 }
 
 function PlainNotice({ item }: { item: NoticeItem }) {

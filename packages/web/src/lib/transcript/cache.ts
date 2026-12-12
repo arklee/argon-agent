@@ -7,7 +7,9 @@ interface ViewCache {
 }
 const views = new Map<string, ViewCache>();
 
-export function transcriptCache(id: string): ViewCache {
+/** A controlled view owns its cache. Its source id can never collide with an Argon session id. */
+export function transcriptCache(id?: string): ViewCache {
+	if (id === undefined) return { turns: new Map(), groups: new Map() };
 	const view = views.get(id) ?? { turns: new Map<string, boolean>(), groups: new Map<string, boolean>() };
 	views.delete(id);
 	views.set(id, view);

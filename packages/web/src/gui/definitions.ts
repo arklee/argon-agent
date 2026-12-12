@@ -1,6 +1,7 @@
 import { catalog } from "@argon/gui-plugins";
 import type { AgentClient } from "@argon/shared";
 import { createExtensionHost, presentation } from "@/slots/host";
+import { registerMediaRenderers } from "@/tools/renderers";
 import { Bindings } from "./adapters/bindings";
 import { builtinServices } from "./adapters/builtin";
 import { createGui } from "./adapters/contributions";
@@ -14,6 +15,10 @@ export function builtinDefinitions(client: AgentClient): Definition[] {
 		id: `builtin:${definition.id}`,
 		revision: "bundled",
 		async activate(instance) {
+			if ("renderers" in definition) {
+				registerMediaRenderers(instance);
+				return;
+			}
 			if ("header" in definition) {
 				registerHeader(new Bindings(instance, client), definition);
 				return;

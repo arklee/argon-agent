@@ -4,13 +4,16 @@ import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat } from "@/components/DiffView";
 import { OpenFileButton } from "@/components/FileLink";
+import { RenderBoundary } from "@/components/RenderBoundary";
 import { CallIcon, type CallState, useToolVerb } from "@/components/ToolSummary";
 import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
+import { ToolPresentation } from "@/gui/adapters/renderers";
 import { basename, formatDuration } from "@/lib/format";
 import { useItemOpen } from "@/lib/transcript/disclosure";
 import type { CallRef } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
-import { rendererFor, type ToolView } from "@/tools";
+import { rendererFor, type ToolRenderer, type ToolView } from "@/tools";
+import { kindRendererFor, mediaKind, useMediaRenderer, viewFor } from "@/tools/registry";
 
 export interface ToolCallProps {
 	call: CallRef;
@@ -20,22 +23,9 @@ export interface ToolCallProps {
 	awaitingApproval?: boolean;
 }
 
-function buildView({ call, tool }: ToolCallProps): ToolView {
-	return {
-		toolCallId: call.toolCallId,
-		name: call.name,
-		source: call.source,
-		display: call.display,
-		args: tool?.args ?? call.args,
-		tool,
-		// Calls a script made are listed as steps of their own (decisions D45), never nested here.
-		children: [],
-		renderChildren: () => null,
-	};
-}
-
 /** Whether a call must stay in view outside process folds (images, search sources, subagents). */
 export function isPinnedCall(call: CallRef): boolean {
+	if (mediaKind(call.source, call.name)) return true;
 	const view = { name: call.name, source: call.source, display: call.display } as ToolView;
 	const renderer = rendererFor(view);
 	return renderer.pinned ?? Boolean(renderer.Inline);
@@ -135,7 +125,7 @@ function HeaderTarget({ view, active, summary }: { view: ToolView; active: boole
 	const target = rowTarget(view.display, summary, t);
 	return (
 		<>
-			<span className="shrink-0">{verb(view.display, view.name, active)}</span>
+			<span className="shrink-0">{verb(view.display, view.name, active, view.source)}</span>
 			<span
 				title={target.full}
 				className={cn("min-w-0 flex-1 truncate text-foreground/85", target.mono && "font-mono fs-code")}
@@ -147,6 +137,22 @@ function HeaderTarget({ view, active, summary }: { view: ToolView; active: boole
 }
 
 export function ToolCallCard(props: ToolCallProps) {
+	const view = viewFor(props.call, props.tool);
+	const media = useMediaRenderer(view);
+	const card = (renderer: ToolRenderer) => <ToolCard {...props} view={view} renderer={renderer} />;
+	if (!media) return card(rendererFor(view));
+	return (
+		<RenderBoundary
+			fallback={() => card(kindRendererFor(view))}
+			resetKey={media}
+			onError={() => console.warn("[GUI] renderer failed", "builtin:media")}
+		>
+			{card(rendererFor(view))}
+		</RenderBoundary>
+	);
+}
+
+function ToolCard(props: ToolCallProps & { view: ToolView; renderer: ToolRenderer }) {
 	const { t } = useTranslation();
 	const { tool, awaitingApproval, pinned = false } = props;
 	// Every call starts as one line; only the user opens it, so nothing grows by itself when a result
@@ -154,10 +160,9 @@ export function ToolCallCard(props: ToolCallProps) {
 	const [open, setOpen] = useItemOpen(`call:${props.call.toolCallId}`);
 	const status = tool?.status ?? "pending";
 	const diffs = tool?.diffs?.length ? tool.diffs : undefined;
-	const view = buildView(props);
-	const renderer = rendererFor(view);
+	const { view, renderer } = props;
 	const summary = renderer.summary?.(view) ?? view.display.summary ?? "";
-	const hasDetails = hasExpandableBody(view);
+	const hasDetails = hasExpandableBody(view) || (view.display.kind === "generic" && !!view.argsText);
 	const state = callState(tool, awaitingApproval);
 	const active = state === "pending" || state === "running";
 
@@ -170,7 +175,7 @@ export function ToolCallCard(props: ToolCallProps) {
 			onClick={() => hasDetails && setOpen(!open)}
 			className={cn("group/tool", PROCESS_ROW, hasDetails && PROCESS_ROW_HOVER)}
 		>
-			<CallIcon state={state} display={view.display} name={view.name} />
+			<CallIcon state={state} display={view.display} name={view.name} source={view.source} />
 			{state === "running" && tool?.waitingNamespaces?.length ? (
 				<ToolWaitLabel names={tool.waitingNamespaces} />
 			) : (
@@ -208,7 +213,11 @@ export function ToolCallCard(props: ToolCallProps) {
 	const body = (
 		<Collapse open={open && hasDetails}>
 			<div className={PROCESS_DETAIL}>
-				<renderer.Body view={view} />
+				{awaitingApproval ? (
+					<renderer.Body view={view} />
+				) : (
+					<ToolPresentation view={view} fallback={<renderer.Body view={view} />} />
+				)}
 				{tool?.durationMs !== undefined && status !== "running" && (
 					<div className="text-[0.85em] tabular-nums text-muted-foreground/70">
 						{t("tools.took", { duration: formatDuration(tool.durationMs) })}

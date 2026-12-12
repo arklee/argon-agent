@@ -7,7 +7,6 @@ export {
 	displayFor,
 	findToolCallBlock,
 	registerKindRenderer,
-	registerToolRenderer,
 	rendererFor,
 	type ToolCallRef,
 	type ToolRenderer,

@@ -7,6 +7,7 @@ Argon reports `ctx.mode === "tui"` and `ctx.hasUI === true`, then translates the
 - `pi.registerCommand`, `pi.registerTool`, events, `pi.sendMessage`: as in pi.
 - `ctx.ui.select` / `confirm` / `input` / `editor`: native dialogs. They survive reconnects, and the first answer from any client wins.
 - `ctx.ui.notify`, `setStatus`, `setWorkingMessage`, `setWidget`: shown in the app.
+- With `editor.text`, `ctx.ui.getEditorText()` reads the most recently reported composer draft. `setEditorText` replaces it and `pasteToEditor` inserts at the caret.
 - `ctx.ui.custom()` whose component renders a pi-tui `SettingsList` or `SelectList` (including submenus): a native settings panel or picker list.
 
 ## Works, shown as terminal output
@@ -16,7 +17,7 @@ Argon reports `ctx.mode === "tui"` and `ctx.hasUI === true`, then translates the
 
 ## Does nothing in Argon
 
-- `ctx.ui.getEditorText()` returns `""`; `setEditorText`, `setEditorComponent`, and the editor component are not supported.
+- `setEditorComponent` and access to the editor component.
 - Key bindings and raw terminal input (`onTerminalInput`).
 - Theme switching (`setTheme`, `getAllThemes`).
 - CLI flags.
@@ -28,3 +29,8 @@ An extension that depends on these needs Argon GUI instead (a `composer.action` 
 `sidePanel.tab`, `settings.section`, `composer.action`, `composer.status`, plus `call` / state / events between the extension and its UI. See the `argon-extension` skill.
 
 Use `hello.scope ?? "session"` and emit `contributes: []` even for module-only clients. Prefer `host.gui.add` with `{ scope }` components. For a migration, keep the local id, move state, events and calls together to `scope.extension`, and declare the settings scope explicitly. A global page requires its own global declaration and handler. Never look for another session if the scope expires. Use the old `registerSlot` version only inside a `!host.gui` branch, or leave the original TUI as fallback.
+
+For trusted modules, check each optional feature even on a host with `gui`.
+
+- Use `gui.Conversation` for a read-only transcript backed by the extension's own stable source. Pass the session slot's scope, expose immutable snapshots and unsubscribe on cleanup. Leave approvals to Argon.
+- Use `gui.renderers.tool` when the exact pi package source (`npm:…` or `git:…`) and tool name are known. Older records and backends without call-time `recordedSource` use the native display. Use `gui.renderers.message` for a custom message whose type is the extension namespace or `namespace:subtype`. Existing pi drawings take precedence. Keep the native text fallback readable if a source is unavailable, the module unloads or UI trust is off.

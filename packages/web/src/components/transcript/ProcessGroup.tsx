@@ -14,12 +14,14 @@ import { ThinkingBlock } from "@/components/ThinkingBlock";
 import { rowTarget, ToolCallCard, ToolWaitLabel } from "@/components/ToolCallCard";
 import { CallIcon, usePhrase, useToolVerb } from "@/components/ToolSummary";
 import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
+import { ToolPresentation } from "@/gui/adapters/renderers";
 import { useSteady } from "@/lib/steady";
 import { categoryOf } from "@/lib/transcript/build";
 import { useItemOpen } from "@/lib/transcript/disclosure";
 import type { CallRef, Group, Step, ToolCategory, Tools } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { rendererFor } from "@/tools";
+import { viewFor } from "@/tools/registry";
 
 /** The group's icon speaks for its weightiest kind of call. */
 const ICON_RANK: ToolCategory[] = ["edit", "command", "other", "search", "list", "read"];
@@ -65,7 +67,7 @@ function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" |
 					title={target.full}
 					className={cn("min-w-0 truncate text-foreground/85", target.mono && "font-mono fs-code")}
 				>
-					{verb(waiting.call.display, waiting.call.name, true)} {target.text}
+					{verb(waiting.call.display, waiting.call.name, true, waiting.call.source)} {target.text}
 				</span>
 			</>
 		);
@@ -101,7 +103,7 @@ function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" |
 	const lead = leadingCall(group.steps);
 	return (
 		<>
-			<CallIcon state="done" display={lead?.display} name={lead?.name} />
+			<CallIcon state="done" display={lead?.display} name={lead?.name} source={lead?.source} />
 			<span className="min-w-0 truncate">{phrase(counts)}</span>
 			{failed > 0 && <span className="-ml-1 shrink-0">{t("tools.failedCount", { count: failed })}</span>}
 		</>
@@ -109,21 +111,12 @@ function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" |
 }
 
 /** "The N steps above ran via codemode": opens the script and its output. */
-function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tools: Tools }) {
+function ScriptLine({ call, count, tools, pending }: { call: CallRef; count: number; tools: Tools; pending: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useItemOpen(`script:${call.toolCallId}`);
 	const tool = tools[call.toolCallId];
 	const status = tool?.status;
-	const view = {
-		toolCallId: call.toolCallId,
-		name: call.name,
-		source: call.source,
-		display: call.display,
-		args: tool?.args ?? call.args,
-		tool,
-		children: [],
-		renderChildren: () => null,
-	};
+	const view = viewFor(call, tool);
 	const { Body } = rendererFor(view);
 	return (
 		<div>
@@ -149,7 +142,7 @@ function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tool
 			</button>
 			<Collapse open={open}>
 				<div className={PROCESS_DETAIL}>
-					<Body view={view} />
+					{pending ? <Body view={view} /> : <ToolPresentation view={view} fallback={<Body view={view} />} />}
 				</div>
 			</Collapse>
 		</div>
@@ -169,7 +162,9 @@ function StepRow({ step, tools, pending }: { step: Step; tools: Tools; pending: 
 				/>
 			);
 		case "script":
-			return <ScriptLine call={step.call} count={step.count} tools={tools} />;
+			return (
+				<ScriptLine call={step.call} count={step.count} tools={tools} pending={pending.has(step.call.toolCallId)} />
+			);
 	}
 }
 

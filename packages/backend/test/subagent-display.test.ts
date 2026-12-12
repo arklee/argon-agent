@@ -6,6 +6,7 @@ it("links live Agent tool results to their subagent records", () => {
 	const emit = vi.fn();
 	Object.assign(managed, {
 		toolViews: new Map(),
+		pendingToolSources: new Map(),
 		state: { tools: { call: { args: { subagent_type: "Explore", description: "Trace flow" } } } },
 		emit,
 	});

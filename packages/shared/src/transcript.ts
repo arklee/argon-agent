@@ -223,6 +223,8 @@ export interface ToolCallState {
 	parentToolCallId?: string;
 	display?: ToolDisplay;
 	source?: string;
+	/** Source recorded at execution time. Older histories may only have the current registry hint. */
+	recordedSource?: string;
 	/** What the tool's own renderers (pi's renderCall / renderResult) draw, when it has them (decisions D27). */
 	extensionView?: ExtensionToolView;
 }

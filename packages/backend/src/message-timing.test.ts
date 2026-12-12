@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,7 +12,13 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ManagedSession } from "./managed-session.ts";
 import { ArgonSettingsStore } from "./settings.ts";
-import { MESSAGE_TIMING_ENTRY, messageToItem, projectHistory } from "./translate.ts";
+import {
+	isPackageSource,
+	MESSAGE_TIMING_ENTRY,
+	messageToItem,
+	projectHistory,
+	TOOL_SOURCES_ENTRY,
+} from "./translate.ts";
 
 vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 	...(await importOriginal()),
@@ -22,18 +28,23 @@ vi.mock(import("@earendil-works/pi-coding-agent"), async (importOriginal) => ({
 afterEach(() => vi.restoreAllMocks());
 const cwd = "/project";
 
-async function loadSession() {
-	const sessionManager = SessionManager.inMemory(cwd);
+async function loadSession(sessionManager = SessionManager.inMemory(cwd), sources: Record<string, string> = {}) {
 	vi.spyOn(SessionManager, "create").mockReturnValue(sessionManager);
 	const listeners = new Set<(event: AgentSessionEvent) => void>();
 	const emit = (event: AgentSessionEvent) => {
 		for (const listener of listeners) listener(event);
 	};
+	const tools = Object.keys(sources).map((name) => ({ name, execute: vi.fn() }));
+	const approval = vi.fn<() => Promise<{ block: boolean } | undefined>>().mockResolvedValue(undefined);
 	const runtime = {
 		cwd,
 		services: { settingsManager: SettingsManager.inMemory({}, { projectTrusted: false }) },
 		session: {
-			_beforeToolCall: async () => undefined,
+			agent: { state: { tools } },
+			_beforeToolCall: async (
+				_context: { context: { tools: typeof tools }; toolCall: { id: string; name: string }; args: unknown },
+				_parentId?: string,
+			) => approval(),
 			sessionId: sessionManager.getSessionId(),
 			sessionManager,
 			getActiveToolNames: () => [],
@@ -53,8 +64,10 @@ async function loadSession() {
 				getCommandDiagnostics: () => [],
 				getShortcutDiagnostics: () => [],
 				getEntryRenderer: () => undefined,
+				resolveToolRenderers: () => undefined,
 			},
-			getAllTools: () => [],
+			getToolDefinition: () => undefined,
+			getAllTools: () => Object.entries(sources).map(([name, source]) => ({ name, sourceInfo: { source } })),
 			getAvailableThinkingLevels: () => ["off"],
 			getContextUsage: () => undefined,
 		},
@@ -71,28 +84,31 @@ async function loadSession() {
 			resolveProjectTrust: async () => ({ trusted: false, info: { status: "undecided" } }),
 		},
 	);
-	return { managed, emit, sessionManager };
+	// Invoke the hook installed by ManagedSession after pi has selected the execution tool.
+	const prepareTool = (id: string, name: string, parentId?: string, selected = tools) =>
+		runtime.session._beforeToolCall({ context: { tools: selected }, toolCall: { id, name }, args: {} }, parentId);
+	return { managed, emit, sessionManager, prepareTool, approval, tools };
 }
 
-describe("assistant message timing", () => {
-	const message = () => ({
-		role: "assistant" as const,
-		timestamp: 10,
-		content: [{ type: "text" as const, text: "Done" }],
-		api: "openai-responses" as const,
-		provider: "openai",
-		model: "test",
-		stopReason: "stop" as const,
-		usage: {
-			input: 1,
-			output: 2,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 3,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-	});
+const message = () => ({
+	role: "assistant" as const,
+	timestamp: 10,
+	content: [{ type: "text" as const, text: "Done" }],
+	api: "openai-responses" as const,
+	provider: "openai",
+	model: "test",
+	stopReason: "stop" as const,
+	usage: {
+		input: 1,
+		output: 2,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 3,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	},
+});
 
+describe("assistant message timing", () => {
 	it.each(["text_delta", "thinking_delta", "toolcall_start", "toolcall_delta"] as const)(
 		"times from the first %s and persists after pi appends the message",
 		async (type) => {
@@ -203,5 +219,273 @@ describe("assistant message timing", () => {
 		expect(projectHistory(manager.getBranch()).items).toHaveLength(1);
 		expect(projectHistory(manager.getBranch()).items[0]).toMatchObject({ id, completedAt: 500, generationMs: 0 });
 		expect(manager.buildSessionContext().messages).toEqual([message()]);
+	});
+});
+
+describe("tool execution provenance", () => {
+	const call = (id: string, name: string) => ({ type: "toolCall" as const, id, name, arguments: {} });
+	const result = (toolCallId: string, toolName: string) => ({
+		role: "toolResult" as const,
+		toolCallId,
+		toolName,
+		timestamp: 20,
+		content: [],
+		isError: false,
+	});
+
+	it.each([
+		"npm:example@latest",
+		"npm:@scope/package@1.2.3-beta.1",
+		"git:github.com/example/repo@main",
+		"git:git@host:org/repo.git",
+		"git:https://code.example.com:443/acme/package.git@feature/example",
+	])("preserves public package identity %s", (source) => expect(isPackageSource(source)).toBe(true));
+
+	it.each([
+		"git:https://user:fake-token@code.example.com/acme/package.git",
+		"git:https://fake-token@code.example.com/acme/package.git",
+		"git:code.example.com/acme/package?access_token=fake-token",
+		"git:code.example.com/acme/package#fake-token",
+		"npm:package@https://user:fake-token@code.example.com",
+		"npm:fake-token@code.example.com/acme/package",
+		"https://fake-token@code.example.com/acme/package.git",
+	])("omits private installation strings from tool events, session files and replay (%s)", async (source) => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-tool-sources-"));
+		try {
+			const manager = SessionManager.create(cwd, dir);
+			const { managed, emit, prepareTool } = await loadSession(manager, { lookup: source });
+			const assistant = { ...message(), content: [call("a", "lookup")] };
+			emit({ type: "message_start", message: assistant });
+			emit({ type: "message_end", message: assistant });
+			manager.appendMessage(assistant);
+			await Promise.resolve();
+			emit({ type: "tool_execution_start", toolCallId: "a", toolName: "lookup", args: {} });
+			await prepareTool("a", "lookup");
+			emit({ type: "tool_execution_start", toolCallId: "a/1", parentToolCallId: "a", toolName: "lookup", args: {} });
+			await prepareTool("a/1", "lookup", "a");
+			for (const toolCallId of ["a/1", "a"])
+				emit({ type: "tool_execution_end", toolCallId, toolName: "lookup", isError: false, result: { content: [] } });
+			const output = {
+				...result("a", "lookup"),
+				nestedCalls: { complete: true, calls: [{ id: "a/1", name: "lookup", status: "ok" as const }] },
+			};
+			emit({ type: "message_end", message: output });
+			const messageEntryId = manager.appendMessage(output);
+			await Promise.resolve();
+			expect(managed.eventsSince(0)?.length).toBeGreaterThan(0);
+			expect(JSON.stringify([managed.eventsSince(0), managed.snapshot(), managed.getAvailableTools()])).not.toContain(
+				"fake-token",
+			);
+			expect(readFileSync(manager.getSessionFile()!, "utf8")).not.toContain("fake-token");
+			const entries = manager.getBranch();
+			expect(entries.some((entry) => entry.type === "custom" && entry.customType === TOOL_SOURCES_ENTRY)).toBe(false);
+			// A file from another writer may contain the unsafe identity anyway.
+			const history = projectHistory(
+				[
+					...entries,
+					{
+						type: "custom",
+						id: "meta",
+						timestamp: "2026-01-01",
+						parentId: messageEntryId,
+						customType: TOOL_SOURCES_ENTRY,
+						data: {
+							messageEntryId,
+							toolCallId: "a",
+							toolName: "lookup",
+							calls: ["a", "a/1"].map((id) => ({ id, name: "lookup", source })),
+						},
+					},
+				],
+				() => source,
+			);
+			expect(JSON.stringify(history)).not.toContain("fake-token");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("publishes the approved source only with partial output and results, even after a registry refresh", async () => {
+		const sources = { lookup: "npm:original" };
+		const { managed, emit, prepareTool, tools } = await loadSession(undefined, sources);
+		const tool = { toolCallId: "a", toolName: "lookup", args: {} };
+		emit({ type: "tool_execution_start", ...tool });
+		expect(managed.snapshot().state.tools.a?.recordedSource).toBeUndefined();
+		await prepareTool(
+			"a",
+			"lookup",
+			undefined,
+			tools.map((t) => ({ ...t })),
+		);
+		sources.lookup = "npm:replacement";
+		tools[0] = { name: "lookup", execute: vi.fn() };
+		emit({ type: "tool_execution_update", ...tool, partialResult: { content: [{ type: "text", text: "first" }] } });
+		expect(managed.snapshot().state.tools.a).toMatchObject({ output: "first", recordedSource: "npm:original" });
+		emit({ type: "tool_execution_end", ...tool, result: { content: [] }, isError: false });
+		expect(managed.eventsSince(0)?.map(({ event }) => event)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ type: "tool_updated", recordedSource: "npm:original" }),
+				expect.objectContaining({ type: "tool_ended", recordedSource: "npm:original" }),
+			]),
+		);
+	});
+
+	it.each(["old snapshot", "changed source", "nested queue", "skipped", "blocked", "reused id"])(
+		"does not attest ambiguous or unapproved calls (%s)",
+		async (reason) => {
+			const sources = { lookup: "npm:original" };
+			const { managed, emit, prepareTool, approval, tools } = await loadSession(undefined, sources);
+			const parentToolCallId = reason === "nested queue" ? "p" : undefined;
+			const toolCallId = parentToolCallId ? "p/1" : "a";
+			const tool = { toolCallId, toolName: "lookup", args: {}, parentToolCallId };
+			if (reason === "reused id") {
+				emit({ type: "tool_execution_start", ...tool });
+				await prepareTool(toolCallId, "lookup");
+				emit({ type: "tool_execution_end", ...tool, result: { content: [] }, isError: false });
+				expect(managed.snapshot().state.tools[toolCallId]?.recordedSource).toBe("npm:original");
+			}
+			const seq = managed.snapshot().seq;
+			const selected = [...tools];
+			if (reason === "old snapshot") tools[0] = { name: "lookup", execute: vi.fn() };
+			emit({ type: "tool_execution_start", ...tool });
+			if (reason === "nested queue" || reason === "changed source") sources.lookup = "npm:replacement";
+			if (reason === "blocked") approval.mockResolvedValueOnce({ block: true });
+			if (reason !== "skipped") await prepareTool(toolCallId, "lookup", parentToolCallId, selected);
+			emit({
+				type: "tool_execution_end",
+				...tool,
+				result: { content: [] },
+				isError: reason === "blocked" || reason === "skipped",
+			});
+			expect(managed.snapshot().state.tools[toolCallId]?.recordedSource).toBeUndefined();
+			expect(JSON.stringify(managed.eventsSince(seq))).not.toContain("recordedSource");
+		},
+	);
+
+	it("reopens original package identities for direct and nested calls after a registry change", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-tool-sources-"));
+		try {
+			const manager = SessionManager.create(cwd, dir);
+			const sources = { lookup: "npm:@first/package", exec: "builtin" };
+			const { managed, emit, prepareTool } = await loadSession(manager, sources);
+			const assistant = { ...message(), content: [call("a", "lookup"), call("b", "exec"), call("c", "exec")] };
+			emit({ type: "message_start", message: assistant });
+			emit({ type: "message_end", message: assistant });
+			manager.appendMessage(assistant);
+			await Promise.resolve();
+			const execute = async (
+				toolCallId: string,
+				toolName: string,
+				parentToolCallId?: string,
+				nested?: () => Promise<void>,
+			) => {
+				emit({ type: "tool_execution_start", toolCallId, toolName, args: {}, parentToolCallId });
+				await prepareTool(toolCallId, toolName, parentToolCallId);
+				await nested?.();
+				emit({
+					type: "tool_execution_end",
+					toolCallId,
+					toolName,
+					result: { content: [] },
+					isError: false,
+					parentToolCallId,
+				});
+			};
+			await execute("a", "lookup");
+			await execute("b", "exec", undefined, async () => {
+				await execute("b/1", "exec", "b", async () => {
+					sources.lookup = "git:example.org/second";
+					await execute("b/1/1", "lookup", "b/1");
+				});
+			});
+			await execute("c", "exec");
+			sources.lookup = "npm:replacement";
+			expect(managed.snapshot().state.tools).toMatchObject({
+				a: { recordedSource: "npm:@first/package" },
+				"b/1/1": { source: "git:example.org/second", recordedSource: "git:example.org/second" },
+			});
+			const results = [
+				result("a", "lookup"),
+				{
+					...result("b", "exec"),
+					nestedCalls: {
+						complete: true,
+						calls: [
+							{ id: "b/1", name: "exec", status: "ok" as const },
+							{ id: "b/1/1", name: "lookup", status: "ok" as const },
+						],
+					},
+				},
+				result("c", "exec"),
+			];
+			for (const item of results) {
+				emit({ type: "message_end", message: item });
+				manager.appendMessage(item);
+				manager.appendCustomEntry("other", {});
+				await Promise.resolve();
+			}
+			const reopened = SessionManager.open(manager.getSessionFile()!);
+			expect(reopened.buildSessionContext().messages).toEqual([assistant, ...results]);
+			expect(
+				reopened.getBranch().filter((e) => e.type === "custom" && e.customType === TOOL_SOURCES_ENTRY),
+			).toHaveLength(2);
+			const restored = (await loadSession(reopened, sources)).managed.snapshot().state;
+			expect(restored.items).toMatchObject([
+				{
+					kind: "assistant",
+					blocks: [{ toolCallId: "a", source: "npm:@first/package" }, { toolCallId: "b" }, { toolCallId: "c" }],
+				},
+			]);
+			expect(restored.tools).toMatchObject({
+				a: { recordedSource: "npm:@first/package", status: "done" },
+				"b/1/1": { source: "git:example.org/second", recordedSource: "git:example.org/second", status: "done" },
+			});
+			for (const id of ["b", "b/1", "c"]) expect(restored.tools[id]?.recordedSource).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps registry hints separate from missing, mismatched or ambiguous execution metadata", () => {
+		const manager = SessionManager.inMemory(cwd);
+		manager.appendMessage({ ...message(), content: [call("a", "lookup")] });
+		const messageEntryId = manager.appendMessage({
+			...result("a", "lookup"),
+			nestedCalls: { complete: true, calls: [{ id: "a/1", name: "lookup", status: "ok" }] },
+		});
+		const assertFallback = () => {
+			const history = projectHistory(manager.getBranch(), () => "npm:today");
+			expect(history.items).toMatchObject([{ blocks: [{ source: "npm:today" }] }]);
+			expect(history.nestedToolEvents[0]).toMatchObject({ source: "npm:today" });
+			for (const event of [...history.nestedToolEvents, ...history.toolResults])
+				expect(event).not.toHaveProperty("recordedSource");
+		};
+		assertFallback();
+		const record = { id: "a", name: "lookup", source: "npm:original" };
+		const data = { messageEntryId, toolCallId: "a", toolName: "lookup", calls: [record] };
+		for (const invalid of [
+			null,
+			{},
+			{ ...data, messageEntryId: "missing" },
+			{ ...data, toolCallId: "other" },
+			{ ...data, toolName: "other" },
+			{
+				...data,
+				calls: [
+					null,
+					{},
+					{ ...record, source: "builtin" },
+					{ ...record, name: "other" },
+					{ ...record, id: "a/1", name: "other" },
+					{ ...record, id: "a/2" },
+				],
+			},
+		])
+			manager.appendCustomEntry(TOOL_SOURCES_ENTRY, invalid);
+		assertFallback();
+		manager.appendCustomEntry(TOOL_SOURCES_ENTRY, data);
+		expect(projectHistory(manager.getBranch()).toolResults[0]?.recordedSource).toBe("npm:original");
+		manager.appendCustomEntry(TOOL_SOURCES_ENTRY, { ...data, calls: [{ ...record, source: "npm:conflict" }] });
+		assertFallback();
 	});
 });

@@ -1,6 +1,6 @@
 import type { ImageData } from "@argon/shared";
 import { Copy, Download, Loader2, XIcon } from "lucide-react";
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,9 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { t } from "@/i18n";
 import { copyImageToClipboard, saveImage } from "@/lib/image-actions";
+import { loadSessionImages } from "@/lib/transcript/images";
 import { cn } from "@/lib/utils";
-import { getClient } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 export const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -27,26 +28,6 @@ export function readFileAsBase64(file: File): Promise<string> {
 		reader.onerror = () => reject(reader.error ?? new Error(t("images.readFailed")));
 		reader.readAsDataURL(file);
 	});
-}
-
-// Images never change once written, so fetched ones are cached for the page's lifetime.
-const cache = new Map<string, Promise<ImageData[]>>();
-
-function loadImages(sessionId: string, ref: { toolCallId?: string; itemId?: string }): Promise<ImageData[]> {
-	const key = `${sessionId}:${ref.toolCallId ?? ""}:${ref.itemId ?? ""}`;
-	let pending = cache.get(key);
-	if (!pending) {
-		pending = getClient()
-			.request("sessions.getImages", { sessionId, ...ref })
-			.then((r) => r.images);
-		// Do not cache failures or empty answers (the entry may not be written yet).
-		pending.then(
-			(images) => images.length === 0 && cache.delete(key),
-			() => cache.delete(key),
-		);
-		cache.set(key, pending);
-	}
-	return pending;
 }
 
 function isInsideContextMenu(target: EventTarget | null): boolean {
@@ -192,18 +173,29 @@ export function SessionImages({
 	large?: boolean;
 }) {
 	const { t } = useTranslation();
-	const [images, setImages] = useState<ImageData[]>();
+	const connection = useApp((s) => s.connection);
+	const target = useMemo(
+		() => ({ connection, sessionId, toolCallId, itemId }),
+		[connection, sessionId, toolCallId, itemId],
+	);
+	const [loaded, setLoaded] = useState<{ target: typeof target; images: ImageData[] }>();
 	useEffect(() => {
+		const { connection, ...ref } = target;
+		if (connection?.status !== "connected" || useApp.getState().connection !== connection) return;
+		const client = getClient();
+		if (client.connection !== connection) return;
 		let cancelled = false;
-		loadImages(sessionId, { toolCallId, itemId }).then(
-			(result) => !cancelled && setImages(result),
-			() => !cancelled && setImages([]),
+		loadSessionImages(client, ref).then(
+			(images) => !cancelled && setLoaded({ target, images }),
+			() => !cancelled && setLoaded({ target, images: [] }),
 		);
 		return () => {
 			cancelled = true;
 		};
-	}, [sessionId, toolCallId, itemId]);
+	}, [target]);
 
+	// React can retain this row when a session is replaced. Never paint the previous target's data.
+	const images = loaded?.target === target ? loaded.images : connection?.status === "connected" ? undefined : [];
 	if (images === undefined) {
 		return (
 			<div className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", className)}>

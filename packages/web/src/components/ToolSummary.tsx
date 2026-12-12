@@ -23,6 +23,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { CategoryCount } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
+import { mediaKind } from "@/tools/registry";
 
 /** "Edited a file, read files, ran commands": the first three kinds, in order. */
 export function usePhrase(): (counts: readonly CategoryCount[]) => string {
@@ -59,7 +60,7 @@ type VerbKey =
 	| "subagent"
 	| "web_search";
 
-function verbKeyOf(display: ToolDisplay, name: string): VerbKey | undefined {
+function verbKeyOf(display: ToolDisplay, name: string, source?: string): VerbKey | undefined {
 	switch (display.kind) {
 		case "file_read":
 			return "file_read";
@@ -86,18 +87,16 @@ function verbKeyOf(display: ToolDisplay, name: string): VerbKey | undefined {
 		case "agent":
 			return "subagent";
 		case "generic":
-			if (name === "web_run" || name === "web_search" || name === "url_context") return "web_search";
-			if (name === "codex_imagegen") return "imagegen";
-			return undefined;
+			return mediaKind(source, name);
 	}
 }
 
 /** State-aware verb for a call's row ("Reading" -> "Read", "Editing" -> "Edited"). */
-export function useToolVerb(): (display: ToolDisplay, name: string, active?: boolean) => string {
+export function useToolVerb(): (display: ToolDisplay, name: string, active?: boolean, source?: string) => string {
 	const { t } = useTranslation();
 	return useCallback(
-		(display, name, active = false) => {
-			const key = verbKeyOf(display, name);
+		(display, name, active = false, source) => {
+			const key = verbKeyOf(display, name, source);
 			if (!key) return display.title || name;
 			return active ? t(`tools.activeVerb.${key}`) : t(`tools.verb.${key}`);
 		},
@@ -105,7 +104,7 @@ export function useToolVerb(): (display: ToolDisplay, name: string, active?: boo
 	);
 }
 
-function iconForDisplay(display?: ToolDisplay, name?: string): LucideIcon {
+function iconForDisplay(display?: ToolDisplay, name?: string, source?: string): LucideIcon {
 	if (!display) return Wrench;
 	switch (display.kind) {
 		case "shell":
@@ -125,10 +124,10 @@ function iconForDisplay(display?: ToolDisplay, name?: string): LucideIcon {
 		case "subagent":
 		case "agent":
 			return Bot;
-		case "generic":
-			if (name === "web_run" || name === "web_search" || name === "url_context") return Globe;
-			if (name === "codex_imagegen") return ImageIcon;
-			return Wrench;
+		case "generic": {
+			const media = mediaKind(source, name);
+			return media === "web_search" ? Globe : media === "imagegen" ? ImageIcon : Wrench;
+		}
 	}
 }
 
@@ -139,11 +138,13 @@ export function CallIcon({
 	state,
 	display,
 	name,
+	source,
 	className,
 }: {
 	state: CallState;
 	display?: ToolDisplay;
 	name?: string;
+	source?: string;
 	className?: string;
 }) {
 	const base = cn("size-3.5 shrink-0", className);
@@ -159,7 +160,7 @@ export function CallIcon({
 		case "blocked":
 			return <Ban className={cn(base, "text-amber-600 dark:text-amber-400")} />;
 		default: {
-			const Icon = iconForDisplay(display, name);
+			const Icon = iconForDisplay(display, name, source);
 			return <Icon className={cn(base, "text-muted-foreground")} />;
 		}
 	}

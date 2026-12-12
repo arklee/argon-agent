@@ -111,18 +111,31 @@ export function createTurnDiffExtension(tracker: TurnDiffTracker): InlineExtensi
 	};
 }
 
-/** pi's shared boundary for model and nested calls, after every extension has allowed execution. */
-export function installTurnDiffHook(session: unknown, tracker: TurnDiffTracker, cwd: () => string): void {
+interface PreparedCall {
+	toolCall: { id: string; name: string };
+	args: unknown;
+	context?: { tools?: { name: string; execute: unknown }[] };
+}
+
+/** One hook at pi's shared boundary for model and nested calls. Capture the selected tool
+ * before awaiting extensions, but only commit metadata and read files after approval. */
+export function installTurnDiffHook(
+	session: unknown,
+	tracker: TurnDiffTracker,
+	cwd: () => string,
+	capture?: (call: PreparedCall, parentId?: string) => (() => void) | undefined,
+): void {
 	const hooks = session as {
-		_beforeToolCall: (
-			context: { toolCall: { id: string; name: string }; args: unknown },
-			parentId?: string,
-		) => Promise<{ block?: boolean } | undefined>;
+		_beforeToolCall: (context: PreparedCall, parentId?: string) => Promise<{ block?: boolean } | undefined>;
 	};
 	const beforeToolCall = hooks._beforeToolCall.bind(session);
 	hooks._beforeToolCall = async (context, parentId) => {
+		const confirm = capture?.(context, parentId);
 		const result = await beforeToolCall(context, parentId);
-		if (!result?.block) await tracker.before(context.toolCall.id, context.toolCall.name, context.args, cwd());
+		if (!result?.block) {
+			await tracker.before(context.toolCall.id, context.toolCall.name, context.args, cwd());
+			confirm?.();
+		}
 		return result;
 	};
 }
