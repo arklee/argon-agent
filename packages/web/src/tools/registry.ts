@@ -320,11 +320,26 @@ export function findToolCallBlock(items: readonly TranscriptItem[], toolCallId: 
 	return undefined;
 }
 
+// The reducer replaces the tools record on change. Reuse one index across all turns and text deltas.
+const childrenByTools = new WeakMap<Record<string, ToolCallState>, Map<string, ToolCallState[]>>();
+
 /** Nested calls of `toolCallId`, ordered by their `<parent>/<n>` suffix. */
-export function childToolsOf(tools: Record<string, ToolCallState>, toolCallId: string): ToolCallState[] {
-	const prefix = `${toolCallId}/`;
-	const order = (tool: ToolCallState) => Number(tool.toolCallId.slice(prefix.length).split("/")[0]);
-	return Object.values(tools)
-		.filter((tool) => tool.parentToolCallId === toolCallId)
-		.sort((a, b) => order(a) - order(b) || a.toolCallId.localeCompare(b.toolCallId));
+export function childToolsOf(tools: Record<string, ToolCallState>, toolCallId: string): readonly ToolCallState[] {
+	let index = childrenByTools.get(tools);
+	if (!index) {
+		index = new Map<string, ToolCallState[]>();
+		for (const tool of Object.values(tools)) {
+			const parent = tool.parentToolCallId;
+			if (!parent) continue;
+			const siblings = index.get(parent);
+			if (siblings) siblings.push(tool);
+			else index.set(parent, [tool]);
+		}
+		for (const [parent, siblings] of index) {
+			const order = (tool: ToolCallState) => Number(tool.toolCallId.slice(parent.length + 1).split("/")[0]);
+			siblings.sort((a, b) => order(a) - order(b) || a.toolCallId.localeCompare(b.toolCallId));
+		}
+		childrenByTools.set(tools, index);
+	}
+	return index.get(toolCallId) ?? [];
 }

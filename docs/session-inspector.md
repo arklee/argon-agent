@@ -2,7 +2,7 @@
 
 本文档记录 Argon 将原 2D「会话树导图」重构为「洞察（Insights）」面板的设计方案，包含 **Phase 1（侧栏 + 宽屏轨迹主视图）** 与 **Phase 2（零存盘上下文构成、KV Cache 增强、多预设适配、纯内存 HTTP Debug）**。
 
-> 原 2D 脑图导图文档 [session-tree.md](session-tree.md) 已由本文档取代；后端 `sessions.getTree` 协议与 `projectSessionTree` 投影保留并复用。
+> 原 2D 脑图导图文档 [session-tree.md](session-tree.md) 已由本文档取代。后端声明 `sessions.treeSummary` 时，时间线和搜索用 `sessions.getTreeSummary`，详情抽屉再用 `sessions.getTreeNodeDetail` 取选中节点；条目序列失配时刷新摘要并最多重试一次。旧后端仍走 `sessions.getTree`，三者共用 `projectSessionTree` 投影。
 
 ---
 

@@ -1,4 +1,4 @@
-import type { SessionTreeNestedCall, SessionTreeNode } from "@argon/shared";
+import type { SessionTreeNestedCall, SessionTreeNodeSummary, SessionTreeStepSummary } from "@argon/shared";
 import type { t as i18nT } from "@/i18n";
 import { type PairedToolCall, summarizeToolArgs } from "@/lib/tree-steps";
 
@@ -15,12 +15,20 @@ const SUBAGENT_RESULTS = "<subagent_notification>";
  * The handles of the subagents whose results this entry handed to the model, or undefined for any other node.
  * The model resumes on its own after it, as the chat shows (decisions D55): drawn as a divider, not a turn.
  */
-export function subagentResultHandles(node: SessionTreeNode): string[] | undefined {
+export function subagentResultHandles(node: SessionTreeNodeSummary): string[] | undefined {
 	if (node.kind !== "entry") return undefined;
 	const step = node.steps.find((s) => s.kind === "custom" && s.preview.startsWith(SUBAGENT_RESULTS));
 	if (!step) return undefined;
-	return [...(step.fullText ?? step.preview).matchAll(/<agent [^>]*\bhandle="([^"]*)"/g)].map((m) =>
-		(m[1] ?? "")
+	return (
+		step.subagentHandles ??
+		Array.from(
+			("fullText" in step && typeof step.fullText === "string" ? step.fullText : step.preview).matchAll(
+				/<agent [^>]*\bhandle="([^"]*)"/g,
+			),
+			(m) => m[1] ?? "",
+		)
+	).map((handle) =>
+		handle
 			.replace(/&quot;/g, '"')
 			.replace(/&lt;/g, "<")
 			.replace(/&gt;/g, ">")
@@ -29,11 +37,11 @@ export function subagentResultHandles(node: SessionTreeNode): string[] | undefin
 }
 
 /** A turn started without a prompt of its own (e.g. "continue"): show what the assistant did instead. */
-export function isContinuedTurn(node: SessionTreeNode): boolean {
+export function isContinuedTurn(node: SessionTreeNodeSummary): boolean {
 	return node.kind === "turn" && (!node.userPreview || node.userPreview === EMPTY_USER_PREVIEW);
 }
 
-export function nodeTitle(node: SessionTreeNode, t: typeof i18nT): string {
+export function nodeTitle(node: SessionTreeNodeSummary, t: typeof i18nT): string {
 	if (node.kind === "compaction") return t("tree.milestone.compaction");
 	if (node.kind === "branch_summary") return t("tree.milestone.branchSummary");
 	const handles = subagentResultHandles(node);
@@ -70,8 +78,15 @@ export function scriptSource(name: string, argsJson: string): { source: string; 
 	}
 }
 
+function argumentHint(call: { argsHint?: string } | undefined) {
+	if (!call) return;
+	return (
+		call.argsHint ??
+		("argsJson" in call && typeof call.argsJson === "string" ? summarizeToolArgs(call.argsJson, 80) : undefined)
+	);
+}
 /** What a request did in a few words: "bash × 4", "read × 2, bash"; with the one call's arguments when alone. */
-export function requestSummary(calls: readonly PairedToolCall[]): {
+export function requestSummary(calls: readonly PairedToolCall<SessionTreeStepSummary>[]): {
 	tools: string;
 	args?: string;
 	script: boolean;
@@ -84,15 +99,15 @@ export function requestSummary(calls: readonly PairedToolCall[]): {
 		if (CODE_CONTAINER_TOOLS.has(pc.call.name)) script = true;
 		if (nested?.length) {
 			for (const nc of nested) names.push(nc.name);
-			only = nested.length === 1 ? (nested[0]?.argsJson ?? "") : undefined;
+			only = nested.length === 1 ? argumentHint(nested[0]) : undefined;
 		} else {
 			names.push(pc.call.name);
-			only = pc.call.argsJson;
+			only = argumentHint(pc.call);
 		}
 	}
 	const counts = new Map<string, number>();
 	for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
 	const tools = [...counts].map(([name, count]) => (count > 1 ? `${name} × ${count}` : name)).join(", ");
-	const args = names.length === 1 && only ? summarizeToolArgs(only, 80) : undefined;
+	const args = names.length === 1 && only ? only : undefined;
 	return { tools, ...(args ? { args } : {}), script };
 }

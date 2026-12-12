@@ -8,7 +8,7 @@ import type { BranchPoint, SessionState, TranscriptItem } from "@argon/shared";
 import { ArrowDown, CircleAlert } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua";
+import { Virtualizer, type VirtualizerHandle } from "virtua";
 import { Collapse } from "@/components/Collapse";
 import { Markdown } from "@/components/Markdown";
 import { RenderBoundary } from "@/components/RenderBoundary";
@@ -32,16 +32,18 @@ import {
 } from "@/components/ui/dialog";
 import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { useLinger } from "@/lib/steady";
-import { buildSegments, turnDiffFor } from "@/lib/transcript/build";
+import { projectSegments, turnDiffFor } from "@/lib/transcript/build";
+import { transcriptCache } from "@/lib/transcript/cache";
 import { resetItems } from "@/lib/transcript/disclosure";
 import { useTurnFoldMode } from "@/lib/transcript/fold-mode";
-import { liveStatus, transcriptRows } from "@/lib/transcript/rows";
+import { liveStatus, projectRows } from "@/lib/transcript/rows";
 import { TranscriptSessionContext } from "@/lib/transcript/session-context";
 import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import { findTreeNodeForEntry, useTreeView } from "@/stores/tree-view";
+import { childToolsOf } from "@/tools/registry";
 
 const isPinned = (call: CallRef) => isPinnedCall(call);
 const SCROLL_TO_BOTTOM_THRESHOLD = 80;
@@ -102,14 +104,11 @@ function previousShown(rows: readonly Row[], index: number): Row | undefined {
 	return undefined;
 }
 
-const rowCaches = new Map<string, CacheSnapshot>();
-
-interface Choices {
-	turns: Map<string, boolean>;
-	groups: Map<string, boolean>;
+interface Projection {
+	id: string;
+	segments: ReturnType<typeof projectSegments>;
+	rows: ReturnType<typeof projectRows>;
 }
-/** The user's open/closed choices, by session; kept while switching sessions. */
-const sessionChoices = new Map<string, Choices>();
 
 export function Transcript({ session, compact = false }: { session: SessionState; compact?: boolean }) {
 	const { t } = useTranslation();
@@ -128,16 +127,13 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	}, [session.items, session.userBranches]);
 	// The prompt just sent, until its real message arrives (it ends the previous turn at once, too).
 	const sending = useApp((s) => s.sendingPrompt);
-	const sendingItem = useMemo((): TranscriptItem | undefined => {
+	const sendingItem = useMemo((): Extract<TranscriptItem, { kind: "user" }> | undefined => {
 		if (sending?.sessionId !== session.sessionId) return undefined;
 		const users = session.items.reduce((n, item) => n + Number(item.kind === "user"), 0);
 		if (users !== sending.userCount) return undefined;
 		return { kind: "user", id: "sending", text: sending.text, imageCount: 0, timestamp: Date.now() };
 	}, [sending, session.sessionId, session.items]);
-	const items = useMemo(
-		() => (sendingItem ? [...session.items, sendingItem] : session.items),
-		[session.items, sendingItem],
-	);
+	const sendingNow = sendingItem !== undefined;
 	const pendingApprovals = useMemo(
 		() => new Set(session.pendingInteractions.flatMap((i) => (i.kind === "tool_approval" ? [i.toolCallId] : []))),
 		[session.pendingInteractions],
@@ -149,20 +145,21 @@ export function Transcript({ session, compact = false }: { session: SessionState
 	const running = useLinger(session.status === "running");
 
 	const [choicesVersion, bumpChoices] = useReducer((n: number) => n + 1, 0);
-	const choices = useMemo(() => {
-		let found = sessionChoices.get(session.sessionId);
-		if (!found) {
-			found = { turns: new Map(), groups: new Map() };
-			sessionChoices.set(session.sessionId, found);
-		}
-		return found;
-	}, [session.sessionId]);
-
+	const choices = useMemo(() => transcriptCache(session.sessionId), [session.sessionId]);
+	const committed = useRef<Projection | undefined>(undefined);
+	const projection = useMemo(() => {
+		const prev = committed.current;
+		return projectSegments(
+			session.items,
+			session.tools,
+			{ running: running && !sendingNow, isPinned },
+			prev?.id === session.sessionId ? prev.segments : undefined,
+		);
+	}, [session.sessionId, session.items, session.tools, running, sendingNow]);
 	const segments = useMemo(
-		() => buildSegments(items, session.tools, { running, isPinned }),
-		[items, session.tools, running],
+		() => (sendingItem ? projection.segments.concat({ type: "item", item: sendingItem }) : projection.segments),
+		[projection, sendingItem],
 	);
-	const sendingNow = sendingItem !== undefined;
 	const status = useMemo(
 		() =>
 			liveStatus(
@@ -187,28 +184,29 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				: session.items.findLast((item) => item.kind === "user")?.timestamp
 			: undefined);
 	const foldMode = useTurnFoldMode();
-	const rows = useMemo(() => {
-		void choicesVersion;
-		return transcriptRows(segments, choices, status && { status, startedAt }, foldMode);
-	}, [segments, choices, choicesVersion, status, startedAt, foldMode]);
+	const rowProjection = useMemo(() => {
+		const prev = committed.current;
+		return projectRows(
+			segments,
+			choices,
+			choicesVersion,
+			foldMode,
+			prev?.id === session.sessionId ? prev.rows : undefined,
+			status && { status, startedAt },
+		);
+	}, [segments, choices, choicesVersion, foldMode, session.sessionId, status, startedAt]);
+	useLayoutEffect(() => {
+		committed.current = { id: session.sessionId, segments: projection, rows: rowProjection };
+	}, [session.sessionId, projection, rowProjection]);
+	const rows = rowProjection.rows;
 
-	const nestedByParent = useMemo(() => {
-		const byParent = new Map<string, string[]>();
-		for (const tool of Object.values(session.tools)) {
-			if (!tool.parentToolCallId) continue;
-			const list = byParent.get(tool.parentToolCallId);
-			if (list) list.push(tool.toolCallId);
-			else byParent.set(tool.parentToolCallId, [tool.toolCallId]);
-		}
-		return byParent;
-	}, [session.tools]);
 	/** The tool states a row shows (its calls and the calls they made), so rows re-render only for their own. */
 	const toolsFor = (ids: Iterable<string>): Tools => {
 		const tools: Tools = Object.create(null);
 		const add = (id: string) => {
 			const tool = session.tools[id];
 			if (tool) tools[id] = tool;
-			for (const child of nestedByParent.get(id) ?? []) add(child);
+			for (const child of childToolsOf(session.tools, id)) add(child.toolCallId);
 		};
 		for (const id of ids) add(id);
 		return tools;
@@ -311,19 +309,13 @@ export function Transcript({ session, compact = false }: { session: SessionState
 			setShowScrollToBottom(false);
 		}
 	}, [sending, session.sessionId, clearSmoothScroll]);
-	const cache = useMemo(() => rowCaches.get(session.sessionId), [session.sessionId]);
+	const cache = useMemo(() => choices.heights, [choices]);
 	useLayoutEffect(() => {
 		const handle = list.current;
 		return () => {
-			if (!handle) return;
-			rowCaches.delete(session.sessionId);
-			rowCaches.set(session.sessionId, handle.cache);
-			if (rowCaches.size > 20) {
-				const oldest = rowCaches.keys().next().value;
-				if (oldest !== undefined) rowCaches.delete(oldest);
-			}
+			if (handle) choices.heights = handle.cache;
 		};
-	}, [session.sessionId]);
+	}, [choices]);
 	// When a running turn ends and folds by itself, its answer stays where it is on screen (a view pinned to
 	// the bottom already keeps it: the list follows the end).
 	const runningTurn = useRef<string>(undefined);

@@ -1,4 +1,4 @@
-import type { SessionState, SessionTreeSnapshot } from "@argon/shared";
+import type { SessionState, SessionTreeSummary } from "@argon/shared";
 import { ChevronRight, CopyPlus, GitBranch, Link2, MoreHorizontal, Pencil, Play, Tag, X } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -93,7 +93,7 @@ export function StepDetailDrawer({
 	mode,
 }: {
 	session: SessionState;
-	snapshot: SessionTreeSnapshot | undefined;
+	snapshot: SessionTreeSummary | undefined;
 	mode: "drawer" | "sidebar";
 }) {
 	const { t } = useTranslation();
@@ -115,10 +115,17 @@ export function StepDetailDrawer({
 	const [confirmContinue, setConfirmContinue] = useState(false);
 	const containerRef = useRef<HTMLElement>(null);
 
-	const selectedNode = useMemo(
+	const summary = useMemo(
 		() => (snapshot && selectedNodeId ? snapshot.nodes.find((n) => n.id === selectedNodeId) : undefined),
 		[snapshot, selectedNodeId],
 	);
+	const selectedNode = useTreeView((s) => s.details[session.sessionId]?.find((n) => n.id === selectedNodeId));
+	const loadDetail = useTreeView((s) => s.loadDetail);
+	const failed = useTreeView((s) => s.detailFailed);
+	const open = useSidePanel((s) => s.open);
+	useEffect(() => {
+		if (open && summary && !failed) void loadDetail(session.sessionId, summary.id);
+	}, [session.sessionId, summary, loadDetail, failed, open]);
 	const selectedStep = useMemo(
 		() => (selectedNode && selectedStepId ? selectedNode.steps.find((s) => s.entryId === selectedStepId) : undefined),
 		[selectedNode, selectedStepId],
@@ -174,8 +181,23 @@ export function StepDetailDrawer({
 	useEffect(() => {
 		const el = containerRef.current;
 		if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
-	}, [selectionKey]);
+	}, [selectionKey, selectedNode]);
 
+	if (!selectedNode && summary)
+		return (
+			<div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+				{failed ? (
+					<button type="button" onClick={() => void loadDetail(session.sessionId, summary.id)}>
+						{t("common.retry")}
+					</button>
+				) : (
+					t("common.loading")
+				)}
+				<Button variant="ghost" size="icon-xs" aria-label={t("common.close")} onClick={clearSelection}>
+					<X />
+				</Button>
+			</div>
+		);
 	if (!selectedNode) {
 		if (mode !== "sidebar") return null;
 		return (

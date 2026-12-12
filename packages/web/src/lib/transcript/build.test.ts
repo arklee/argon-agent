@@ -1,6 +1,122 @@
 import { describe, expect, it } from "vitest";
-import { buildSegments, categoryOf, summarizeCalls, thoughtTitle, turnCalls, turnChanges, turnDiffFor } from "./build";
+import {
+	buildSegments,
+	categoryOf,
+	projectSegments,
+	summarizeCalls,
+	thoughtTitle,
+	turnCalls,
+	turnChanges,
+	turnDiffFor,
+} from "./build";
+import { clearTranscriptCache, transcriptCache } from "./cache";
+import type { TurnFoldMode } from "./fold-mode";
+import { projectRows, transcriptRows } from "./rows";
 import type { AssistantItem, CallRef, NoticeItem, Tools, Turn } from "./types";
+
+describe("incremental projection", () => {
+	const user = (id: string) => ({ kind: "user" as const, id, text: id, imageCount: 0, timestamp: 1 });
+	const result = (held: boolean) =>
+		({
+			kind: "notice",
+			id: held ? "held" : "resume",
+			variant: "subagent",
+			title: "results",
+			timestamp: 11,
+			subagent: { event: "results", subagentIds: ["x"], held },
+		}) as NoticeItem;
+	function scenario() {
+		let prev: ReturnType<typeof projectSegments> | undefined;
+		let rows: ReturnType<typeof projectRows> | undefined;
+		const choices = { turns: new Map<string, boolean>(), groups: new Map<string, boolean>() };
+		const isPinned = (call: CallRef) => call.name === "pin";
+		function frame(
+			items: Parameters<typeof buildSegments>[0],
+			running = false,
+			tools: Tools = {},
+			version = 0,
+			mode: TurnFoldMode = "nextMessage",
+		) {
+			const options = { running, isPinned };
+			const full = buildSegments(items, tools, options);
+			prev = projectSegments(items, tools, options, prev);
+			expect(prev.segments).toEqual(full);
+			const live = running ? { status: { type: "working" as const }, startedAt: 10 } : undefined;
+			rows = projectRows(prev.segments, choices, version, mode, rows, live);
+			expect(rows.rows).toEqual(transcriptRows(full, choices, live, mode));
+			return { segments: prev.segments, rows: rows.rows };
+		}
+		return { choices, frame };
+	}
+	it.each(["aborted", "error", "stop"] as const)(
+		"reuses history through streaming, D55, %s, folding and branch replacement",
+		(stopReason) => {
+			const { choices, frame } = scenario();
+			const history = [user("u"), assistant("a", [thought("why"), text("answer")], { stopReason: "stop" })];
+			frame(history);
+			const resumed = [...history, result(false)];
+			frame(resumed, true);
+			const end = [...resumed, assistant("b", [text("second")], { stopReason })];
+			frame(end);
+			const base = [...end, result(false), result(true), user("v")];
+			frame(base, true);
+			const before = frame([...base, assistant("c", [text("x")], { streaming: true })], true);
+			const items = [...base, assistant("c", [text("xy")], { streaming: true })];
+			const after = frame(items, true);
+			expect(after.segments[1]).toBe(before.segments[1]);
+			expect(after.rows[1]).toBe(before.rows[1]);
+			expect(after.rows.find((r) => r.key === "reply-a:1")).toBeDefined();
+			frame(items);
+			choices.turns.set("a", true);
+			choices.groups.set("a:0", true);
+			frame(items, false, {}, 1);
+			frame(items, false, {}, 1, "never");
+			frame([user("branch"), ...items.slice(1)], false, {}, 1);
+			frame([]);
+		},
+	);
+	it("invalidates both script chains on insertion, approval, reparenting and removal", () => {
+		const { frame } = scenario();
+		const items = ["a", "b", "c"].flatMap((id) => [user(`u${id}`), assistant(id, [call(id, "codemode")])]);
+		const script = (toolCallId: string) => ({
+			toolCallId,
+			name: "codemode",
+			args: {},
+			status: "done" as const,
+			display: { kind: "script" as const, title: "script", language: "js", source: "" },
+		});
+		const base = { a: script("a"), b: script("b"), nested: { ...script("nested"), parentToolCallId: "a" } };
+		const first = frame(items, false, base);
+		const child = {
+			toolCallId: "child",
+			name: "pin",
+			args: {},
+			parentToolCallId: "nested",
+			status: "pending" as const,
+		};
+		frame(items, false, { ...base, child });
+		frame(items, false, { ...base, child: { ...child, status: "blocked" } });
+		const moved = frame(items, false, { ...base, child: { ...child, parentToolCallId: "b" } });
+		expect(moved.segments[5]).toBe(first.segments[5]);
+		frame(items, false, base);
+	});
+	it("keeps 20 recent views and detaches deleted or disconnected views", () => {
+		clearTranscriptCache();
+		const a = transcriptCache("a"),
+			b = transcriptCache("b");
+		for (let i = 0; i < 18; i++) transcriptCache(String(i));
+		expect(transcriptCache("a")).toBe(a);
+		transcriptCache("c");
+		expect(transcriptCache("b")).not.toBe(b);
+		expect(transcriptCache("a")).toBe(a);
+		clearTranscriptCache("a");
+		expect(transcriptCache("a")).not.toBe(a);
+		const c = transcriptCache("c");
+		clearTranscriptCache();
+		expect(transcriptCache("c")).not.toBe(c);
+		clearTranscriptCache();
+	});
+});
 
 const assistant = (id: string, blocks: AssistantItem["blocks"], extra: Partial<AssistantItem> = {}): AssistantItem => ({
 	kind: "assistant",

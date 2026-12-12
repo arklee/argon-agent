@@ -11,11 +11,13 @@ import {
 	GitWatcher,
 	gitAvailable,
 	gitCommitDiff,
+	gitCommitFiles,
 	gitDiff,
 	gitEnvironment,
 	gitLog,
 	gitRepositories,
 	gitStatus,
+	parseCommitFiles,
 	parseGitStatus,
 } from "./git.ts";
 
@@ -422,6 +424,9 @@ describe.skipIf(!installed)("historical commit diffs", () => {
 		const initial = await git(root, "rev-parse", "HEAD");
 		const first = await gitCommitDiff({ repoRoot: root, hash: initial });
 		expect(first.parent).toBeUndefined();
+		expect(await gitCommitFiles({ repoRoot: root, hash: initial })).toMatchObject({
+			files: [{ path: "first.txt", kind: "added", added: 1 }],
+		});
 		expect(first.diffs[0]).toMatchObject({ path: "first.txt", diff: expect.stringContaining("+old") });
 		await rename(join(root, "first.txt"), join(root, "renamed.txt"));
 		await writeFile(join(root, "binary.dat"), Buffer.from([0, 1, 2]));
@@ -430,6 +435,13 @@ describe.skipIf(!installed)("historical commit diffs", () => {
 		await writeFile(join(root, "renamed.txt"), "uncommitted secret\n");
 		const result = await gitCommitDiff({ repoRoot: root, hash });
 		expect(result.parent).toBe(initial);
+		expect(await gitCommitFiles({ repoRoot: root, hash })).toMatchObject({
+			parent: initial,
+			files: [
+				{ path: "binary.dat", binary: true },
+				{ path: "renamed.txt", kind: "renamed", origPath: "first.txt", added: 0, removed: 0 },
+			],
+		});
 		expect(result.diffs.map((d) => d.path).sort()).toEqual(["binary.dat", "renamed.txt"]);
 		expect(result.diffs.find((d) => d.path === "renamed.txt")?.diff).toContain("rename from first.txt");
 		expect(JSON.stringify(result)).not.toContain("uncommitted secret");
@@ -453,12 +465,47 @@ describe.skipIf(!installed)("historical commit diffs", () => {
 		await git(root, "merge", "--no-ff", "topic", "-m", "merge");
 		const result = await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") });
 		expect(result.parent).toBe(parent);
+		expect(await gitCommitFiles({ repoRoot: root, hash: result.hash })).toMatchObject({
+			parent,
+			files: [{ path: "topic" }],
+		});
 		expect(result.diffs.map((d) => d.path)).toEqual(["topic"]);
 		await git(root, "commit", "--allow-empty", "-m", "empty");
 		expect((await gitCommitDiff({ repoRoot: root, hash: await git(root, "rev-parse", "HEAD") })).diffs).toEqual([]);
 	});
+	it("keeps embedded tabs and newlines and drops truncated records", () => {
+		const path = "odd\tname\n";
+		expect(parseCommitFiles(`M\0${path}\0A\0partial`, `2\t1\t${path}\0`)).toMatchObject({
+			files: [{ path, added: 2, removed: 1 }],
+			truncated: true,
+		});
+	});
+	it.skipIf(process.platform === "win32")("pairs NUL-separated rename counts with the single-path patch", async () => {
+		await init(root);
+		const source = "from\tname";
+		const path = "to\nname";
+		await writeFile(join(root, source), "one\ntwo\nthree\n");
+		await commit();
+		await rename(join(root, source), join(root, path));
+		await writeFile(join(root, path), "one\ntwo\nfour\n");
+		await commit("rename");
+		const hash = await git(root, "rev-parse", "HEAD");
+		const listing = await gitCommitFiles({ repoRoot: root, hash });
+		expect(listing.files).toEqual([{ kind: "renamed", path, origPath: source, binary: false, added: 1, removed: 1 }]);
+		expect(listing.truncated).toBeUndefined();
+		const patch = await gitCommitDiff({ repoRoot: root, hash, path });
+		expect(patch.diffs).toEqual([{ path, diff: expect.stringContaining("+four") }]);
+	});
+	it("bounds manifest rows and discards an incomplete numstat rename", () => {
+		const result = parseCommitFiles("A\0a\0".repeat(10_001), "1\t0\ta\0".repeat(10_001));
+		expect(result.files).toHaveLength(10_000);
+		expect(result.truncated).toBe(true);
+		expect(parseCommitFiles("R100\0old\0new\0", "0\t0\t\0old\0new")).toEqual({ files: [], truncated: true });
+	});
 	it("rejects revision expressions and missing hashes, and bounds large patches", async () => {
 		await init(root);
+		await expect(gitCommitFiles({ repoRoot: root, hash: "HEAD~1" })).rejects.toMatchObject({ code: "bad_request" });
+		await expect(gitCommitFiles({ repoRoot: root, hash: "deadbeef" })).rejects.toMatchObject({ code: "not_found" });
 		await expect(gitCommitDiff({ repoRoot: root, hash: "--output=bad" })).rejects.toMatchObject({
 			code: "bad_request",
 		});

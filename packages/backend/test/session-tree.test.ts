@@ -116,7 +116,26 @@ describe("projectSessionTree", () => {
 				},
 			},
 		} as unknown as SessionEntry;
-		const steps = projectSessionTree([makeNode(assistant, [makeNode(result)])], "r", "s").nodes[0]!.steps;
+		const tree = [makeNode(assistant, [makeNode(result)])];
+		const steps = projectSessionTree(tree, "r", "s").nodes[0]!.steps;
+		const summary = projectSessionTree(tree, "r", "s", "summary");
+		expect(summary.nodes[0]?.steps).toMatchObject([
+			{
+				toolCalls: [
+					{ id: "tc", name: "read", argsHint: "a.ts", namespace: "files" },
+					{ id: "bad", name: "read" },
+				],
+			},
+			{
+				toolCallId: "tc",
+				nestedCalls: [
+					{ name: "ls", argsHint: "." },
+					{ name: "read", status: "error" },
+				],
+			},
+		]);
+		expect(JSON.stringify(summary)).not.toMatch(/fullText|thinking|detailsJson|argsJson|argsError|secret|failed|Plan/);
+		expect(projectSessionTree(tree, "r", "s", { nodeId: "a", entryIds: ["a", "r"] }).nodes[0]?.steps).toEqual(steps);
 		expect(steps[0]).toMatchObject({
 			thinking: "Plan\n\n[redacted]",
 			stopReason: "toolUse",
@@ -143,6 +162,66 @@ describe("projectSessionTree", () => {
 		expect(steps[1]?.detailsJson).not.toContain("secret");
 		expect(steps[1]?.detailsJson).not.toContain("AAAA");
 		expect(steps[1]?.nestedCalls?.[1]).not.toHaveProperty("argsJson");
+	});
+
+	it("bounds previews and hints without serializing unselected arguments or results", () => {
+		const timestamp = "2026-01-01T00:00:02Z";
+		const secret = "must-not-be-sent";
+		const text = "long ".repeat(4000);
+		const never = () => {
+			throw new Error("unselected detail accessed");
+		};
+		const assistant = makeNode({
+			...assistantEntry("a", "u", "", timestamp),
+			message: {
+				role: "assistant",
+				content: [
+					{ type: "toolCall", id: "x", name: "read", arguments: { path: text, toJSON: never } },
+					{ type: "toolCall", id: "y", name: "read", arguments: { token: secret } },
+				],
+			},
+		} as unknown as SessionEntry);
+		const result = toolResultEntry("r", "a", "read", text, timestamp);
+		if (result.type === "message") Object.defineProperty(result.message, "details", { get: never });
+		assistant.children.push(makeNode(result, [makeNode(userEntry("v", "r", "next", timestamp))]));
+		const roots = [makeNode(userEntry("u", null, text, timestamp), [assistant])];
+		const summary = projectSessionTree(roots, "v", "s", "summary");
+		expect(summary.nodes[0]?.userPreview).toHaveLength(160);
+		expect(summary.nodes[0]?.steps[1]?.toolCalls?.[0]?.argsHint).toHaveLength(80);
+		expect(JSON.stringify(summary)).not.toContain(secret);
+		expect(projectSessionTree(roots, "v", "s", { nodeId: "v", entryIds: ["v"] }).nodes).toMatchObject([
+			{ id: "v", parentId: "u" },
+		]);
+		for (const entryIds of [["u"], ["u", "r", "a"], ["u", "a", "r", "v"]]) {
+			expect(projectSessionTree(roots, "v", "s", { nodeId: "u", entryIds }).nodes).toEqual([]);
+		}
+	});
+
+	it("preserves subagent handles beyond the preview", () => {
+		const entry = {
+			type: "custom_message",
+			id: "n",
+			parentId: null,
+			timestamp: "2026-01-01T00:00:01Z",
+			display: true,
+			customType: "notice",
+			content: `<subagent_notification>${"x".repeat(180)}<agent handle="a&amp;b">`,
+		} as SessionEntry;
+		const summary = projectSessionTree([makeNode(entry)], "n", "s", "summary");
+		expect(summary.nodes[0]?.steps[0]?.subagentHandles).toEqual(["a&amp;b"]);
+	});
+
+	it("projects deep histories without recursive walks", () => {
+		const roots: PiSessionTreeNode[] = [];
+		let children = roots;
+		for (let i = 0; i < 10000; i++) {
+			const node = makeNode(userEntry(String(i), i ? String(i - 1) : null, "Hi", "2026-01-01T00:00:01Z"));
+			children.push(node);
+			children = node.children;
+		}
+		const summary = projectSessionTree(roots, "9999", "s", "summary");
+		expect(summary.nodes.at(-1)).toMatchObject({ id: "9999", isActiveLeaf: true });
+		expect(projectSessionTree(roots, "9999", "s", { nodeId: "9999", entryIds: ["9999"] }).nodes).toHaveLength(1);
 	});
 
 	it("folds linear user -> assistant/toolResult chains into single Turn nodes", () => {
@@ -215,6 +294,16 @@ describe("projectSessionTree", () => {
 		];
 
 		const projected = projectSessionTree(tree, "a2-b", "s1");
+		const summary = projectSessionTree(tree, "a2-b", "s1", "summary");
+		expect(summary).toEqual({
+			...projected,
+			nodes: projected.nodes.map((node, i) => ({ ...node, steps: summary.nodes[i]?.steps })),
+		});
+		for (const node of projected.nodes) {
+			expect(projectSessionTree(tree, "a2-b", "s1", { nodeId: node.id, entryIds: node.entryIds }).nodes).toEqual([
+				node,
+			]);
+		}
 		expect(projected.branchCount).toBe(2);
 		expect(projected.nodes).toHaveLength(3);
 

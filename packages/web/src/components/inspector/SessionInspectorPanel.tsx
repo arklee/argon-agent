@@ -12,7 +12,7 @@ import { buildActiveTrajectory, computeSessionTrajectoryStats } from "@/lib/traj
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
-import { useTreeView } from "@/stores/tree-view";
+import { useInspectorResource, useTreeView } from "@/stores/tree-view";
 
 /**
  * Only re-render the inspector when structural session fields change,
@@ -47,12 +47,7 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 	const snapshot = useTreeView((s) => (session ? s.snapshots[session.sessionId] : undefined));
 	const loading = useTreeView((s) => s.loading);
 	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
-	const loadTree = useTreeView((s) => s.loadTree);
-
-	useEffect(() => {
-		if (!session || treeExpandedSessionId === session.sessionId) return;
-		void loadTree(session.sessionId);
-	}, [session, treeExpandedSessionId, loadTree]);
+	useInspectorResource(session?.sessionId === treeExpandedSessionId ? undefined : session?.sessionId, "tree");
 
 	const stats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
 
@@ -92,17 +87,8 @@ export const SessionInspectorMainView = memo(
 		const { t } = useTranslation();
 		const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
 		const loading = useTreeView((s) => s.loading);
-		const loadTree = useTreeView((s) => s.loadTree);
+		useInspectorResource(session.sessionId, "tree");
 		const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
-
-		const sessionId = session.sessionId;
-		const itemCount = session.items.length;
-		const status = session.status;
-		const compacting = session.compacting;
-		// biome-ignore lint/correctness/useExhaustiveDependencies: reload when the transcript, status or compaction changes.
-		useEffect(() => {
-			void loadTree(sessionId);
-		}, [sessionId, itemCount, status, compacting, loadTree]);
 
 		useEffect(() => {
 			const onKeyDown = (e: KeyboardEvent) => {

@@ -1,4 +1,4 @@
-import type { SessionTreeNode, SessionTreeSnapshot, SessionTreeStep, UsageInfo } from "@argon/shared";
+import type { SessionTreeNodeSummary, SessionTreeStepSummary, SessionTreeSummary, UsageInfo } from "@argon/shared";
 import { cacheHitPercent, nodeContextTokens } from "./tree-stats";
 import { buildTurnTimeline } from "./tree-steps";
 
@@ -14,7 +14,7 @@ export interface BranchOption {
 }
 
 export interface ActiveTrajectoryRow {
-	node: SessionTreeNode;
+	node: SessionTreeNodeSummary;
 	turnNumber?: number;
 	contextTokens?: number;
 	contextDelta?: number;
@@ -24,7 +24,7 @@ export interface ActiveTrajectoryRow {
 }
 
 export interface OutlineRow {
-	node: SessionTreeNode;
+	node: SessionTreeNodeSummary;
 	/** Indentation level: grows only below a branch point, so a linear conversation stays flat. */
 	depth: number;
 	turnNumber?: number;
@@ -57,17 +57,17 @@ export interface TimelineSpan {
 }
 
 /** Walk down a branch from `startId`, picking the latest child at each split until reaching a leaf. */
-export function latestLeafOf(byId: ReadonlyMap<string, SessionTreeNode>, startId: string): string {
-	let current: SessionTreeNode | undefined = byId.get(startId);
+export function latestLeafOf(byId: ReadonlyMap<string, SessionTreeNodeSummary>, startId: string): string {
+	let current: SessionTreeNodeSummary | undefined = byId.get(startId);
 	if (!current) return startId;
 	const visited = new Set<string>([current.id]);
 	while (current.childIds.length > 0) {
-		const children: SessionTreeNode[] = current.childIds
+		const children: SessionTreeNodeSummary[] = current.childIds
 			.map((id) => byId.get(id))
-			.filter((n): n is SessionTreeNode => Boolean(n && !visited.has(n.id)));
+			.filter((n): n is SessionTreeNodeSummary => Boolean(n && !visited.has(n.id)));
 		if (children.length === 0) break;
 		children.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
-		const next: SessionTreeNode | undefined = children[children.length - 1];
+		const next: SessionTreeNodeSummary | undefined = children[children.length - 1];
 		if (!next) break;
 		visited.add(next.id);
 		current = next;
@@ -75,7 +75,7 @@ export function latestLeafOf(byId: ReadonlyMap<string, SessionTreeNode>, startId
 	return current.tailEntryId;
 }
 
-function countSubtreeTurns(byId: ReadonlyMap<string, SessionTreeNode>, startId: string): number {
+function countSubtreeTurns(byId: ReadonlyMap<string, SessionTreeNodeSummary>, startId: string): number {
 	const stack = [startId];
 	const visited = new Set<string>();
 	let turns = 0;
@@ -91,11 +91,11 @@ function countSubtreeTurns(byId: ReadonlyMap<string, SessionTreeNode>, startId: 
 	return turns;
 }
 
-function branchPreviewOf(node: SessionTreeNode): string {
+function branchPreviewOf(node: SessionTreeNodeSummary): string {
 	return node.userPreview ?? node.assistantPreview ?? node.label ?? "";
 }
 
-function nodeDurationMs(node: SessionTreeNode): number | undefined {
+function nodeDurationMs(node: SessionTreeNodeSummary): number | undefined {
 	let total = 0;
 	let hasAny = false;
 	for (const step of node.steps) {
@@ -114,13 +114,13 @@ function nodeDurationMs(node: SessionTreeNode): number | undefined {
 }
 
 function buildBranchOptions(
-	byId: ReadonlyMap<string, SessionTreeNode>,
+	byId: ReadonlyMap<string, SessionTreeNodeSummary>,
 	siblingIds: readonly string[],
 	activeNodeId: string,
 ): { siblings: BranchOption[]; activeSiblingIndex: number } {
 	const sorted = siblingIds
 		.map((id) => byId.get(id))
-		.filter((n): n is SessionTreeNode => Boolean(n))
+		.filter((n): n is SessionTreeNodeSummary => Boolean(n))
 		.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
 
 	const siblings: BranchOption[] = sorted.map((node) => ({
@@ -144,11 +144,11 @@ function buildBranchOptions(
  * Build the ordered list of nodes along the currently active branch from root to leaf,
  * enriching each node with turn numbers, context deltas, durations, and sibling branch options.
  */
-export function buildActiveTrajectory(snapshot: SessionTreeSnapshot | undefined): ActiveTrajectoryRow[] {
+export function buildActiveTrajectory(snapshot: SessionTreeSummary | undefined): ActiveTrajectoryRow[] {
 	if (!snapshot || snapshot.nodes.length === 0) return [];
 	const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
 
-	const activeChain: SessionTreeNode[] = [];
+	const activeChain: SessionTreeNodeSummary[] = [];
 	// `activeLeafId` is a pi entry id, not a node id: find the node that holds it.
 	const leafEntryId = snapshot.activeLeafId;
 	const leafNode =
@@ -156,7 +156,7 @@ export function buildActiveTrajectory(snapshot: SessionTreeSnapshot | undefined)
 		(leafEntryId ? snapshot.nodes.find((n) => n.id === leafEntryId || n.entryIds.includes(leafEntryId)) : undefined);
 	if (leafNode) {
 		const visited = new Set<string>();
-		let cursor: SessionTreeNode | undefined = leafNode;
+		let cursor: SessionTreeNodeSummary | undefined = leafNode;
 		while (cursor && !visited.has(cursor.id)) {
 			visited.add(cursor.id);
 			activeChain.push(cursor);
@@ -169,7 +169,7 @@ export function buildActiveTrajectory(snapshot: SessionTreeSnapshot | undefined)
 		let levelIds = snapshot.rootIds;
 		while (levelIds.length > 0) {
 			const active =
-				levelIds.map((id) => byId.get(id)).find((n): n is SessionTreeNode => Boolean(n?.isOnActivePath)) ??
+				levelIds.map((id) => byId.get(id)).find((n): n is SessionTreeNodeSummary => Boolean(n?.isOnActivePath)) ??
 				byId.get(levelIds[0] ?? "");
 			if (!active || visited.has(active.id)) break;
 			visited.add(active.id);
@@ -220,7 +220,7 @@ export function buildActiveTrajectory(snapshot: SessionTreeSnapshot | undefined)
 /**
  * Flatten the full session tree into a single-column vertical outline with indentation guides.
  */
-export function buildOutlineRows(snapshot: SessionTreeSnapshot | undefined): OutlineRow[] {
+export function buildOutlineRows(snapshot: SessionTreeSummary | undefined): OutlineRow[] {
 	if (!snapshot || snapshot.nodes.length === 0) return [];
 	const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
 	const rows: OutlineRow[] = [];
@@ -228,11 +228,11 @@ export function buildOutlineRows(snapshot: SessionTreeSnapshot | undefined): Out
 	const sortByTime = (ids: readonly string[]) =>
 		ids
 			.map((id) => byId.get(id))
-			.filter((n): n is SessionTreeNode => Boolean(n))
+			.filter((n): n is SessionTreeNodeSummary => Boolean(n))
 			.sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
 
 	// Iterative pre-order walk: long linear sessions are deep chains.
-	const stack: Array<{ node: SessionTreeNode; depth: number; turnBase: number }> = sortByTime(snapshot.rootIds)
+	const stack: Array<{ node: SessionTreeNodeSummary; depth: number; turnBase: number }> = sortByTime(snapshot.rootIds)
 		.reverse()
 		.map((node) => ({ node, depth: 0, turnBase: 0 }));
 	while (stack.length > 0) {
@@ -261,7 +261,7 @@ export function buildOutlineRows(snapshot: SessionTreeSnapshot | undefined): Out
 }
 
 /** Aggregate cumulative stats along the active branch from root to active leaf. */
-export function computeSessionTrajectoryStats(snapshot: SessionTreeSnapshot | undefined): SessionTrajectoryStats {
+export function computeSessionTrajectoryStats(snapshot: SessionTreeSummary | undefined): SessionTrajectoryStats {
 	if (!snapshot || snapshot.nodes.length === 0) {
 		return {
 			turnCount: 0,
@@ -312,7 +312,7 @@ export function computeSessionTrajectoryStats(snapshot: SessionTreeSnapshot | un
 	};
 }
 
-function stepMatchesQuery(step: SessionTreeStep, q: string): boolean {
+function stepMatchesQuery(step: SessionTreeStepSummary, q: string): boolean {
 	if (step.preview.toLowerCase().includes(q)) return true;
 	if (step.label?.toLowerCase().includes(q)) return true;
 	if (step.model?.toLowerCase().includes(q)) return true;
@@ -322,7 +322,7 @@ function stepMatchesQuery(step: SessionTreeStep, q: string): boolean {
 }
 
 /** Check whether a node matches a user search query. */
-export function nodeMatchesQuery(node: SessionTreeNode, query: string): boolean {
+export function nodeMatchesQuery(node: SessionTreeNodeSummary, query: string): boolean {
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
 	if (node.userPreview?.toLowerCase().includes(q)) return true;
@@ -333,7 +333,10 @@ export function nodeMatchesQuery(node: SessionTreeNode, query: string): boolean 
 }
 
 /** Filter a list of trajectory nodes by search query. */
-export function filterTrajectoryNodes<T extends { node: SessionTreeNode }>(rows: readonly T[], query: string): T[] {
+export function filterTrajectoryNodes<T extends { node: SessionTreeNodeSummary }>(
+	rows: readonly T[],
+	query: string,
+): T[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return [...rows];
 	return rows.filter((row) => nodeMatchesQuery(row.node, q));

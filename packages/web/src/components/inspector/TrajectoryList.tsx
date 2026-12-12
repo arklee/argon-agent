@@ -1,4 +1,4 @@
-import type { SessionState, SessionTreeNode, SessionTreeSnapshot, SessionTreeStep } from "@argon/shared";
+import type { SessionState, SessionTreeNodeSummary, SessionTreeStepSummary, SessionTreeSummary } from "@argon/shared";
 import {
 	Brain,
 	ChevronRight,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { VList, type VListHandle } from "virtua";
 import { BranchPill } from "@/components/inspector/BranchPill";
 import { isContinuedTurn, nodeTitle, requestSummary, subagentResultHandles } from "@/components/inspector/labels";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,7 @@ import { useTreeView } from "@/stores/tree-view";
 let lastFocusedNonce = 0;
 
 /** Large inputs that barely hit the cache usually mean the prompt prefix changed. */
-function isLowCacheHit(usage: SessionTreeNode["totalUsage"], hitRate: number | undefined): boolean {
+function isLowCacheHit(usage: SessionTreeNodeSummary["totalUsage"], hitRate: number | undefined): boolean {
 	if (!usage || hitRate === undefined) return false;
 	return usage.input + usage.cacheRead + usage.cacheWrite >= 4000 && hitRate < 20;
 }
@@ -86,7 +87,7 @@ function RequestIcon({
 	hasText,
 	hasCalls,
 }: {
-	step: SessionTreeStep;
+	step: SessionTreeStepSummary;
 	script: boolean;
 	hasText: boolean;
 	hasCalls: boolean;
@@ -112,7 +113,7 @@ function TurnRequests({
 	selectedToolCallId,
 	onSelectStep,
 }: {
-	node: SessionTreeNode;
+	node: SessionTreeNodeSummary;
 	wide: boolean;
 	selectedStepId?: string;
 	selectedToolCallId?: string;
@@ -156,7 +157,7 @@ function TurnRequests({
 				const { step, calls } = item;
 				const timing = timings.get(step.entryId) ?? {};
 				const summary = requestSummary(calls);
-				const text = step.fullText ? step.preview : undefined;
+				const text = step.hasText || ("fullText" in step && step.fullText) ? step.preview : undefined;
 				const hitRate = step.usage ? cacheHitPercent(step.usage) : undefined;
 				const lowHit = isLowCacheHit(step.usage, hitRate);
 				const start = timing.start ?? timing.toolStart;
@@ -204,9 +205,7 @@ function TurnRequests({
 									)}
 								</>
 							) : (
-								<span className="min-w-0 truncate text-muted-foreground italic">
-									{step.thinking?.replace(/\s+/g, " ") || step.preview}
-								</span>
+								<span className="min-w-0 truncate text-muted-foreground italic">{step.preview}</span>
 							)}
 						</span>
 						{lowHit && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
@@ -263,7 +262,7 @@ export function TrajectoryList({
 	wide = false,
 }: {
 	session: SessionState;
-	snapshot: SessionTreeSnapshot | undefined;
+	snapshot: SessionTreeSummary | undefined;
 	loading: boolean;
 	wide?: boolean;
 }) {
@@ -288,22 +287,25 @@ export function TrajectoryList({
 	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
 
 	const [query, setQuery] = useState("");
-	const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
+	const list = useRef<VListHandle>(null);
 
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
 	const outlineRows = useMemo(() => (viewMode === "outline" ? buildOutlineRows(snapshot) : []), [snapshot, viewMode]);
 	const filteredActive = useMemo(() => filterTrajectoryNodes(activeRows, query), [activeRows, query]);
 	const filteredOutline = useMemo(() => filterTrajectoryNodes(outlineRows, query), [outlineRows, query]);
+	const rows = viewMode === "trajectory" ? filteredActive : filteredOutline;
 
 	useEffect(() => {
 		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
 		if (focusRequest.nonce === lastFocusedNonce) return;
-		const row = rowRefs.current.get(focusRequest.nodeId);
-		if (!row) return;
+		const index = rows.findIndex((row) => row.node.id === focusRequest.nodeId);
+		if (index < 0 || !list.current) return;
 		// Module-wide, not per mount: the list remounts when the panel or session changes, and must not replay it.
 		lastFocusedNonce = focusRequest.nonce;
-		row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-	}, [focusRequest, session.sessionId]);
+		// Jump directly to distant turns instead of mounting every row along the way.
+		const distance = Math.abs(list.current.getItemOffset(index) - list.current.scrollOffset);
+		list.current.scrollToIndex(index, { align: "nearest", smooth: distance < list.current.viewportSize * 2 });
+	}, [focusRequest, session.sessionId, rows]);
 
 	const mutationsDisabled = session.readOnly || session.status === "running" || session.compacting;
 	const searching = query.trim().length > 0;
@@ -316,16 +318,11 @@ export function TrajectoryList({
 		[selectNode, wide],
 	);
 
-	const setRowRef = (id: string) => (el: HTMLElement | null) => {
-		if (el) rowRefs.current.set(id, el);
-		else rowRefs.current.delete(id);
-	};
-
 	const renderMilestone = (row: ActiveTrajectoryRow) => {
 		const { node, siblings, activeSiblingIndex } = row;
 		const isSelected = selectedNodeId === node.id;
 		return (
-			<div key={node.id} ref={setRowRef(node.id)} className="flex items-center gap-2 px-1.5 py-1.5">
+			<div className="flex items-center gap-2 px-1.5 py-1.5">
 				<span className="h-px flex-1 bg-border" />
 				<button
 					type="button"
@@ -380,7 +377,7 @@ export function TrajectoryList({
 			.join(" · ");
 
 		return (
-			<div key={node.id} ref={setRowRef(node.id)} className="relative">
+			<div className="relative">
 				{node.isActiveLeaf && (
 					<span aria-hidden="true" className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-primary" />
 				)}
@@ -521,9 +518,7 @@ export function TrajectoryList({
 		const indent = Math.min(depth, 8) * 14;
 		return (
 			<button
-				key={node.id}
 				type="button"
-				ref={setRowRef(node.id)}
 				onClick={() => handleSelect(node.id)}
 				style={{ paddingLeft: `${8 + indent}px` }}
 				className={cn(
@@ -565,8 +560,6 @@ export function TrajectoryList({
 			</button>
 		);
 	};
-
-	const rows = viewMode === "trajectory" ? filteredActive : filteredOutline;
 
 	return (
 		<div className="@container flex min-h-0 flex-1 flex-col">
@@ -655,21 +648,19 @@ export function TrajectoryList({
 				</div>
 			)}
 
-			<div className={cn("min-h-0 flex-1 overflow-y-auto px-2 pb-3", wide && "px-3")}>
-				{loading && !snapshot ? (
-					<div className="flex h-24 items-center justify-center text-xs text-muted-foreground">
-						{t("common.loading")}
-					</div>
-				) : rows.length === 0 ? (
-					<div className="flex h-24 items-center justify-center text-center text-xs text-muted-foreground">
-						{searching ? t("inspector.noMatches") : t("tree.empty")}
-					</div>
-				) : viewMode === "trajectory" ? (
-					<div className="space-y-px">{filteredActive.map(renderTurn)}</div>
-				) : (
-					<div className="space-y-px">{filteredOutline.map(renderOutlineRow)}</div>
-				)}
-			</div>
+			{rows.length === 0 ? (
+				<div className="flex h-24 items-center justify-center text-center text-xs text-muted-foreground">
+					{loading && !snapshot ? t("common.loading") : searching ? t("inspector.noMatches") : t("tree.empty")}
+				</div>
+			) : (
+				<VList<ActiveTrajectoryRow | OutlineRow> ref={list} data={rows} className="min-h-0 flex-1">
+					{(row, index) => (
+						<div key={row.node.id} className={cn(wide ? "px-3" : "px-2", index === rows.length - 1 ? "pb-3" : "pb-px")}>
+							{"depth" in row ? renderOutlineRow(row) : renderTurn(row)}
+						</div>
+					)}
+				</VList>
+			)}
 		</div>
 	);
 }

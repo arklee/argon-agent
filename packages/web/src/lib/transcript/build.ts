@@ -33,16 +33,34 @@ function brokeOff(item: AssistantItem): boolean {
 
 /** Builds transcript turns and standalone items from the authoritative item stream. */
 export function buildSegments(items: readonly TranscriptItem[], tools: Tools, options: BuildOptions): Segment[] {
+	return scan(items, tools, options, 0);
+}
+
+interface Boundary {
+	start: number;
+	end: number;
+	user: UserItem | undefined;
+	roots: string[];
+}
+
+function scan(
+	items: readonly TranscriptItem[],
+	tools: Tools,
+	options: BuildOptions,
+	index: number,
+	user?: UserItem,
+	bounds?: Boundary[],
+): Segment[] {
 	const segments: Segment[] = [];
-	let user: UserItem | undefined;
-	let index = 0;
 	while (index < items.length) {
+		const start = index;
 		const item = items[index];
 		if (!item) break;
 		if (item.kind !== "assistant") {
 			if (item.kind === "user") user = item;
 			segments.push({ type: "item", item });
 			index++;
+			bounds?.push({ start, end: index, user, roots: [] });
 			continue;
 		}
 		const parts: TurnPart[] = [];
@@ -53,6 +71,13 @@ export function buildSegments(items: readonly TranscriptItem[], tools: Tools, op
 			parts.push(next);
 			index++;
 		}
+		if (bounds) {
+			const roots: string[] = [];
+			for (const part of parts)
+				if (part.kind === "assistant")
+					for (const block of part.blocks) if (block.type === "toolCall") roots.push(block.toolCallId);
+			bounds.push({ start, end: index, user, roots });
+		}
 		segments.push({
 			type: "turn",
 			turn: buildTurn(parts, user, tools, options, options.running && index === items.length),
@@ -62,6 +87,80 @@ export function buildSegments(items: readonly TranscriptItem[], tools: Tools, op
 }
 
 type TurnPart = AssistantItem | NoticeItem;
+
+interface SegmentProjection {
+	items: readonly TranscriptItem[];
+	tools: Tools;
+	options: BuildOptions;
+	bounds: Boundary[];
+	segments: Segment[];
+}
+
+// A removed or reparented child can affect both its former script and its new one.
+function changedCalls(before: Tools, after: Tools) {
+	const dirty = new Set<string>();
+	for (const tools of [before, after]) {
+		const visited = new Set<string>();
+		for (const id of Object.keys(tools)) {
+			if (before[id] === after[id]) continue;
+			let parent: string | undefined = id;
+			while (parent && !visited.has(parent)) {
+				visited.add(parent);
+				dirty.add(parent);
+				parent = tools[parent]?.parentToolCallId;
+			}
+		}
+	}
+	return dirty;
+}
+
+/** Immutable, one-frame projection. As in Transcript, pinning must depend only on the call and its own tools. */
+export function projectSegments(
+	items: readonly TranscriptItem[],
+	tools: Tools,
+	options: BuildOptions,
+	previous?: SegmentProjection,
+): SegmentProjection {
+	const full = () => {
+		const bounds: Boundary[] = [];
+		return { items, tools, options, bounds, segments: scan(items, tools, options, 0, undefined, bounds) };
+	};
+	if (!previous || previous.options.isPinned !== options.isPinned || items.length < previous.items.length)
+		return full();
+	const old = previous.items;
+	let prefix = 0;
+	while (prefix < old.length && old[prefix] === items[prefix]) prefix++;
+	// Only an in-place replacement of the final assistant is a known streaming edit.
+	if (
+		prefix < old.length &&
+		(prefix !== old.length - 1 ||
+			old[prefix]?.kind !== "assistant" ||
+			items[prefix]?.kind !== "assistant" ||
+			items[prefix]?.id !== old[prefix]?.id)
+	)
+		return full();
+	const tail = previous.segments.at(-1);
+	const changed = prefix !== items.length;
+	// The old tail may absorb an assistant or a D55 result, or lose its running status.
+	const rebuild = tail?.type === "turn" && (changed || options.running !== previous.options.running);
+	const keep = previous.segments.length - Number(rebuild);
+	const bounds = previous.bounds.slice(0, keep);
+	const segments = previous.segments.slice(0, keep);
+	if (previous.tools !== tools) {
+		const dirty = changedCalls(previous.tools, tools);
+		for (const [i, b] of bounds.entries()) {
+			if (!b.roots.some((id) => dirty.has(id))) continue;
+			const parts = items.slice(b.start, b.end) as TurnPart[];
+			segments[i] = {
+				type: "turn",
+				turn: buildTurn(parts, b.user, tools, options, options.running && b.end === items.length),
+			};
+		}
+	}
+	const last = bounds.at(-1);
+	const suffix = scan(items, tools, options, last?.end ?? 0, last?.user, bounds);
+	return { items, tools, options, bounds, segments: segments.concat(suffix) };
+}
 
 /** One stretch of a turn: from its start (the user message, or the notice that resumed it) to its last message. */
 interface Stretch {

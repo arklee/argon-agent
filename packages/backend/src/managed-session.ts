@@ -41,6 +41,7 @@ import {
 	type SessionSnapshot,
 	type SessionState,
 	type SessionTreeSnapshot,
+	type SessionTreeSummary,
 	type SlashCommand,
 	type ThinkingLevel,
 	type TuiAction,
@@ -1713,11 +1714,14 @@ export class ManagedSession {
 		this.rebuildState();
 	}
 
-	getTree(): SessionTreeSnapshot {
+	getTree(mode?: { nodeId: string; entryIds: string[] }): SessionTreeSnapshot;
+	getTree(mode: "summary"): SessionTreeSummary;
+	getTree(mode?: "summary" | { nodeId: string; entryIds: string[] }): SessionTreeSummary {
 		const snapshot = projectSessionTree(
 			this.session.sessionManager.getTree(),
 			this.session.sessionManager.getLeafId(),
 			this.sessionId,
+			mode,
 		);
 		for (const node of snapshot.nodes) {
 			for (const step of node.steps) {

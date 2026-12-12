@@ -1,31 +1,34 @@
-import type { SessionTreeStep, SessionTreeToolCall } from "@argon/shared";
+import type { SessionTreeStep, SessionTreeStepSummary } from "@argon/shared";
 
 /** A tool call paired with the step that answered it (if that step is in the same node). */
-export interface PairedToolCall {
-	call: SessionTreeToolCall;
+export interface PairedToolCall<S extends SessionTreeStepSummary = SessionTreeStep> {
+	call: NonNullable<S["toolCalls"]>[number];
 	/** The `llm_call` step that issued the call. */
-	llmStep: SessionTreeStep;
-	result?: SessionTreeStep;
+	llmStep: S;
+	result?: S;
 }
 
-export type TurnTimelineItem =
-	| { type: "step"; step: SessionTreeStep }
-	| { type: "llm"; step: SessionTreeStep; calls: PairedToolCall[] };
+export type TurnTimelineItem<S extends SessionTreeStepSummary = SessionTreeStep> =
+	| { type: "step"; step: S }
+	| { type: "llm"; step: S; calls: PairedToolCall<S>[] };
 
 /**
  * Group a node's raw steps into a timeline where each LLM call carries its tool calls and their results.
  * Tool results whose call is not in this node (or old sessions without call ids) stay as standalone steps.
  */
-export function buildTurnTimeline(steps: readonly SessionTreeStep[]): TurnTimelineItem[] {
-	const resultsByCallId = new Map<string, SessionTreeStep>();
+export function buildTurnTimeline<S extends SessionTreeStepSummary>(steps: readonly S[]): TurnTimelineItem<S>[];
+export function buildTurnTimeline(
+	steps: readonly SessionTreeStepSummary[],
+): TurnTimelineItem<SessionTreeStepSummary>[] {
+	const resultsByCallId = new Map<string, SessionTreeStepSummary>();
 	for (const step of steps) {
 		if (step.kind === "tool_result" && step.toolCallId) resultsByCallId.set(step.toolCallId, step);
 	}
 	const paired = new Set<string>();
-	const items: TurnTimelineItem[] = [];
+	const items: TurnTimelineItem<SessionTreeStepSummary>[] = [];
 	for (const step of steps) {
 		if (step.kind === "llm_call") {
-			const calls = (step.toolCalls ?? []).map((call): PairedToolCall => {
+			const calls = (step.toolCalls ?? []).map((call): PairedToolCall<SessionTreeStepSummary> => {
 				const result = resultsByCallId.get(call.id);
 				if (result) paired.add(result.entryId);
 				return result ? { call, llmStep: step, result } : { call, llmStep: step };
@@ -92,7 +95,7 @@ export interface RequestTiming {
  * Times a request from its step (stamped when the message ended, `durationMs` back to its start) and its tool
  * results (stamped when each ended, `durationMs` back to its start). Tools that ran in parallel overlap.
  */
-export function requestTiming(item: Extract<TurnTimelineItem, { type: "llm" }>): RequestTiming {
+export function requestTiming(item: Extract<TurnTimelineItem<SessionTreeStepSummary>, { type: "llm" }>): RequestTiming {
 	const timing: RequestTiming = {};
 	const { step } = item;
 	if (step.durationMs !== undefined && step.timestamp > 0) {

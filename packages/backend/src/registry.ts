@@ -301,7 +301,7 @@ export class SessionRegistry {
 		this.uploadsGc = new UploadsGc({
 			uploadsRoot: join(options.argonHome, "uploads"),
 			listSessionFiles: async () => {
-				const listed = await this.sessionIndex.list();
+				const listed = await this.sessionIndex.list({ forCleanup: true });
 				const files = await listSessionFiles(sessionsDir());
 				// Sessions pi's listing does not cover: projects with their own `sessionDir`, and session
 				// files opened from elsewhere (e.g. by an extension's switchSession).
@@ -879,7 +879,7 @@ export class SessionRegistry {
 		}
 		const uploadKeys = await this.uploadsGc.readDeletedSession(sessionPath);
 		await unlink(sessionPath);
-		this.sessionIndex.invalidate();
+		this.sessionIndex.invalidate(sessionPath);
 		await this.prefs.forget(sessionPath);
 		void this.uploadsGc.cleanDeletedSession(uploadKeys);
 		await this.releaseFolderless(info.cwd);
@@ -893,7 +893,7 @@ export class SessionRegistry {
 	private async folderlessUsers(dir: string, except?: string): Promise<number> {
 		const key = canonicalProjectPath(dir);
 		const paths = new Set<string>();
-		for (const info of await this.sessionIndex.list()) {
+		for (const info of await this.sessionIndex.list({ forCleanup: true })) {
 			if (info.path === except || isSubagentSessionPath(info.path, this.options.agentDir)) continue;
 			if (canonicalProjectPath(info.cwd) === key) paths.add(info.path);
 		}
@@ -910,7 +910,6 @@ export class SessionRegistry {
 	private async releaseFolderless(cwd: string, options: { onlyIfEmpty?: boolean } = {}): Promise<void> {
 		try {
 			if (!this.folderless.has(cwd)) return;
-			this.sessionIndex.invalidate();
 			if ((await this.folderlessUsers(cwd)) > 0) return;
 			await this.folderless.remove(cwd, options);
 		} catch (error) {
@@ -943,7 +942,7 @@ export class SessionRegistry {
 	/** Startup: delete registered directories no session uses (skipped when the listing fails). */
 	private async sweepFolderless(): Promise<void> {
 		try {
-			const cwds = (await this.sessionIndex.list()).map((info) => info.cwd);
+			const cwds = (await this.sessionIndex.list({ forCleanup: true })).map((info) => info.cwd);
 			if (this.disposed) return;
 			await this.folderless.sweep(cwds);
 		} catch (error) {
@@ -1053,7 +1052,6 @@ export class SessionRegistry {
 	async list(cwd?: string): Promise<SessionSummary[]> {
 		const all = await this.sessionIndex.list();
 		const infos = cwd ? all.filter((info) => info.cwd === cwd) : all;
-		const prompts = await this.sessionIndex.lastPromptTimes(all.map((info) => info.path));
 		const byId = new Map<string, SessionSummary>();
 		for (const info of infos) {
 			const loaded = this.sessions.get(info.id);
@@ -1067,7 +1065,7 @@ export class SessionRegistry {
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				modifiedAt: info.modified.getTime(),
-				...withLastPrompt(prompts.get(info.path)),
+				...withLastPrompt(info.lastPromptAt),
 				loaded: Boolean(loaded),
 				running: loaded?.isListedRunning ?? false,
 				...(loaded?.lastRunOutcome ? { lastRunOutcome: loaded.lastRunOutcome } : {}),

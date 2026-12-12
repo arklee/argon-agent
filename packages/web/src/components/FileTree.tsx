@@ -15,7 +15,7 @@ import {
 	Search,
 	X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { VList, type VListHandle } from "virtua";
@@ -40,7 +40,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { addPathToComposer } from "@/lib/composer-insert";
 import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
-import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
+import { scheduleFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -66,7 +66,7 @@ interface Row {
  * The session cwd's files, loaded one directory at a time with fs.listDir (decisions D26). Expanded
  * directories are kept per cwd in the side-panel store; listings are kept while the tree is mounted.
  */
-export function FileTree({ cwd }: { cwd: string }) {
+export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boolean }) {
 	const { t } = useTranslation();
 	const tree = useApp((s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.tree"));
 	const includeIgnored = useApp(
@@ -115,74 +115,58 @@ export function FileTree({ cwd }: { cwd: string }) {
 	const canGlobalSearch = useCanGlobalSearch();
 	const vlistRef = useRef<VListHandle>(null);
 	const modalInputRef = useRef<HTMLInputElement>(null);
-	const connected = useApp((s) => s.connection?.status === "connected");
+	const connection = useApp((s) => s.connection);
+	const panelOpen = useSidePanel((s) => s.open);
+	const scheduler = useRef<ReturnType<typeof scheduleFileTree> | undefined>(undefined);
+	const refresh = () => scheduler.current?.refresh();
 
-	const fetchDir = useCallback(
-		async (path: string) => {
-			setDirs((current) => ({
-				...current,
-				[path]: { status: "loading", entries: current[path]?.status === "ready" ? current[path].entries : undefined },
-			}));
-			try {
-				const result = await getClient().request("fs.listDir", {
-					path,
-					dirsOnly: false,
-					tree,
-					...(includeIgnored ? { includeIgnored: true } : {}),
-				});
-				setDirs((current) => ({
-					...current,
-					[path]: { status: "ready", entries: result.entries, truncated: result.truncated },
-				}));
-			} catch (error) {
-				setDirs((current) => ({
-					...current,
-					[path]: { status: "error", message: error instanceof Error ? error.message : String(error) },
-				}));
-			}
-		},
-		[tree, includeIgnored],
-	);
-	// One listing per directory at a time; a refresh that lands mid-request reruns once afterwards.
-	const loader = useMemo(() => coalescer(fetchDir), [fetchDir]);
-	const load = loader.run;
-
-	// The root listing is requested by the cwd as given; entries under it carry backend paths.
-	useEffect(() => {
+	useLayoutEffect(() => {
 		setDirs({});
-		setRoot(cwd);
-		load(cwd);
-		return loader.reset;
-	}, [cwd, load, loader]);
+		setRoot(connection?.status === "connected" ? cwd : undefined);
+	}, [cwd, connection]);
 
-	// Load expanded directories restored from the store (switching back to this cwd).
-	useEffect(() => {
-		for (const path of expanded) if (!dirs[path]) load(path);
-	}, [expanded, dirs, load]);
+	useLayoutEffect(() => {
+		if (connection?.status !== "connected" || !panelOpen || !visible) return;
+		const client = getClient();
+		const controller = scheduleFileTree(
+			client,
+			cwd,
+			(id) => useApp.getState().sessionStates[id]?.cwd,
+			cwdPanel(useSidePanel.getState(), cwd).expanded,
+			async (path, isCurrent) => {
+				setDirs((current) => ({
+					...current,
+					[path]: { status: "loading", entries: current[path]?.status === "ready" ? current[path].entries : undefined },
+				}));
+				try {
+					const result = await client.request("fs.listDir", {
+						path,
+						dirsOnly: false,
+						tree,
+						...(includeIgnored ? { includeIgnored: true } : {}),
+					});
+					if (!isCurrent()) return;
+					setDirs((current) => ({
+						...current,
+						[path]: { status: "ready", entries: result.entries, truncated: result.truncated },
+					}));
+				} catch (error) {
+					if (!isCurrent()) return;
+					setDirs((current) => ({
+						...current,
+						[path]: { status: "error", message: error instanceof Error ? error.message : String(error) },
+					}));
+				}
+			},
+		);
+		scheduler.current = controller;
+		return () => {
+			controller.dispose();
+			scheduler.current = undefined;
+		};
+	}, [connection, panelOpen, visible, cwd, tree, includeIgnored]);
 
-	// Read through a ref so expanding or collapsing a directory does not resubscribe (and refresh everything).
-	const expandedRef = useRef(expanded);
-	expandedRef.current = expanded;
-	const refresh = useCallback(() => {
-		load(cwd);
-		for (const path of expandedRef.current) load(path);
-	}, [cwd, load]);
-
-	// Changes made through the file-management methods, by this client or another one.
-	const dirsRef = useRef(dirs);
-	dirsRef.current = dirs;
-	useEffect(() => {
-		if (!connected || !root) return;
-		return getClient().onGlobalEvent((event) => {
-			if (event.type !== "fs_changed") return;
-			for (const dir of event.directories) if (dir === root || dirsRef.current[dir]) load(dir);
-		});
-	}, [connected, root, load]);
-
-	useEffect(() => {
-		if (!connected) return;
-		return watchFileTree(getClient(), cwd, (id) => useApp.getState().sessionStates[id]?.cwd, refresh);
-	}, [connected, cwd, refresh]);
+	useLayoutEffect(() => scheduler.current?.expand(expanded), [expanded]);
 
 	const rows = useMemo(() => {
 		const out: Row[] = [];
@@ -206,7 +190,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 		return out;
 	}, [dirs, expanded, root, hideIgnored, filterQuery]);
 
-	const revealActiveFile = async () => {
+	const revealActiveFile = () => {
 		if (!activeFileResolved || !root) return;
 		if (!under(activeFileResolved, root)) return;
 		const rel = activeFileResolved.slice(root.length).replace(/^[\\/]+/, "");
@@ -216,7 +200,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 		for (let i = 0; i < parts.length - 1; i++) {
 			cur = joinPath(cur, parts[i]!);
 			setExpanded(cwd, cur, true);
-			if (!dirs[cur]) await load(cur);
 		}
 		setFocusedPath(activeFileResolved);
 		requestAnimationFrame(() => {
@@ -238,7 +221,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 			pathMoved(cwd, fromPath, path);
 			moveDrafts(cwd, fromPath, path);
 			setExpanded(cwd, toDir, true);
-			refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : String(error));
 		}
@@ -345,7 +327,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 			}
 			if (clipboard.mode === "cut") setClipboard(undefined);
 			toast(t("files.pasted"));
-			refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : String(error));
 		}
@@ -444,10 +425,11 @@ export function FileTree({ cwd }: { cwd: string }) {
 					}
 				}
 				setSelectedPaths(new Set());
+				// Backend operations already emit fs_changed; native trash bypasses the backend.
+				if (useTrash) refresh();
 				toast(t(useTrash ? "files.trashed" : "files.deleted"));
 			}
 			setModal(undefined);
-			refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -608,7 +590,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 								e.preventDefault();
 								if (!current.expanded) {
 									setExpanded(cwd, current.entry.path, true);
-									if (!current.dir) load(current.entry.path);
 								} else if (rows[idx + 1] && rows[idx + 1]!.depth > current.depth) {
 									setFocusedPath(rows[idx + 1]!.entry.path);
 								}
@@ -628,7 +609,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 								e.preventDefault();
 								if (current.entry.isDir) {
 									setExpanded(cwd, current.entry.path, !current.expanded);
-									if (!current.expanded && !current.dir) load(current.entry.path);
 								} else {
 									openFile(cwd, { target: current.entry.path, cwd, literal: true });
 								}
@@ -693,8 +673,14 @@ export function FileTree({ cwd }: { cwd: string }) {
 						) : rows.length === 0 ? (
 							<p className="px-4 py-6 text-center text-sm text-muted-foreground">{t("files.emptyDir")}</p>
 						) : (
-							<VList ref={vlistRef} className="flex-1 py-1 text-sm" role="tree" aria-label={t("files.tree")}>
-								{rows.map((row) => (
+							<VList
+								ref={vlistRef}
+								data={rows}
+								className="flex-1 py-1 text-sm"
+								role="tree"
+								aria-label={t("files.tree")}
+							>
+								{(row) => (
 									<TreeRow
 										key={row.entry.path}
 										row={row}
@@ -764,7 +750,6 @@ export function FileTree({ cwd }: { cwd: string }) {
 											selectionAnchor.current = row.entry.path;
 											if (row.entry.isDir) {
 												setExpanded(cwd, row.entry.path, !row.expanded);
-												if (!row.expanded && !row.dir) load(row.entry.path);
 											} else {
 												openFile(cwd, { target: row.entry.path, cwd, literal: true });
 											}
@@ -876,7 +861,7 @@ export function FileTree({ cwd }: { cwd: string }) {
 											</ContextMenuContent>
 										}
 									/>
-								))}
+								)}
 							</VList>
 						)}
 					</div>

@@ -16,6 +16,7 @@ import { RequestError } from "./request-error.ts";
 
 const MAX_OUTPUT = 4 * 1024 * 1024;
 const MAX_DIFF = 1024 * 1024;
+const MAX_COMMIT_FILES = 10_000;
 export function gitEnvironment(): NodeJS.ProcessEnv {
 	const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
 	for (const key of [
@@ -76,7 +77,7 @@ export function gitAvailable(): Promise<boolean> {
 	return available;
 }
 export async function gitCapabilities(): Promise<Capability[]> {
-	return (await gitAvailable()) ? ["fs.tree", "git", "git.commitDiff"] : ["fs.tree"];
+	return (await gitAvailable()) ? ["fs.tree", "git", "git.commitDiff", "git.commitFiles"] : ["fs.tree"];
 }
 
 /** One check-ignore call for the entire directory; outside Git (or without Git), no filtering. */
@@ -370,11 +371,7 @@ export async function gitDiff({ repoRoot, path, staged }: MethodParams<"git.diff
 	return { diffs, ...(truncated ? { truncated: true } : {}) };
 }
 /** Resolve only a hash, never a user-supplied revision expression or option. */
-export async function gitCommitDiff({
-	repoRoot,
-	hash,
-	path,
-}: MethodParams<"git.commitDiff">): Promise<MethodResult<"git.commitDiff">> {
+async function resolveCommit({ repoRoot, hash, path }: MethodParams<"git.commitDiff">) {
 	if (typeof hash !== "string" || !/^[0-9a-f]{4,64}$/i.test(hash))
 		throw new RequestError("bad_request", "Invalid commit hash");
 	validatePath(path);
@@ -387,6 +384,95 @@ export async function gitCommitDiff({
 	}
 	const parents = (await runGit(root, ["rev-list", "--parents", "-n", "1", commit, "--"])).stdout.trim().split(" ");
 	const parent = parents[1];
+	return { root, commit, parent };
+}
+
+// Ignore incomplete final records without splitting large outputs into hundreds of thousands of strings.
+function nulRecords(output: string) {
+	let cursor = 0;
+	return {
+		next() {
+			const end = output.indexOf("\0", cursor);
+			if (end < 0) return undefined;
+			const value = output.slice(cursor, end);
+			cursor = end + 1;
+			return value;
+		},
+		get done() {
+			return cursor === output.length;
+		},
+	};
+}
+
+// Both formats follow the same diff queue. Check the paths before pairing each record.
+export function parseCommitFiles(names: string, stats: string) {
+	const records = nulRecords(names);
+	const counts = nulRecords(stats);
+	const files: MethodResult<"git.commitFiles">["files"] = [];
+	while (!records.done && files.length < MAX_COMMIT_FILES) {
+		const kind = kinds[records.next()?.[0] ?? ""];
+		const moved = kind === "renamed" || kind === "copied";
+		const origPath = moved ? records.next() : undefined;
+		const path = records.next();
+		const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(counts.next() ?? "");
+		if (
+			!kind ||
+			!path ||
+			!match ||
+			(moved ? match[3] !== "" || counts.next() !== origPath || counts.next() !== path : match[3] !== path)
+		)
+			return { files, truncated: true };
+		validatePath(path);
+		validatePath(origPath);
+		const binary = match[1] === "-";
+		files.push({
+			path,
+			...(origPath ? { origPath } : {}),
+			kind,
+			binary,
+			added: binary ? 0 : Number(match[1]),
+			removed: binary ? 0 : Number(match[2]),
+		});
+	}
+	return { files, truncated: !records.done || !counts.done };
+}
+
+export async function gitCommitFiles(
+	params: MethodParams<"git.commitFiles">,
+): Promise<MethodResult<"git.commitFiles">> {
+	const { root, commit, parent } = await resolveCommit(params);
+	const read = (format: string) =>
+		runGit(
+			root,
+			[
+				"diff-tree",
+				"--no-commit-id",
+				"--root",
+				"-r",
+				"-M",
+				"--no-ext-diff",
+				"--no-textconv",
+				format,
+				"-z",
+				...(parent ? [parent] : []),
+				commit,
+				"--",
+			],
+			{ diff: true },
+		);
+	const [names, stats] = await Promise.all([read("--name-status"), read("--numstat")]);
+	const { files, truncated } = parseCommitFiles(names.stdout, stats.stdout);
+	return {
+		hash: commit,
+		...(parent ? { parent } : {}),
+		files,
+		...(truncated || names.truncated || stats.truncated ? { truncated: true } : {}),
+	};
+}
+
+export async function gitCommitDiff(params: MethodParams<"git.commitDiff">): Promise<MethodResult<"git.commitDiff">> {
+	const { path } = params;
+	const { root, commit, parent } = await resolveCommit(params);
 	const paths = path ? [path] : [];
 	if (parent && path) {
 		const records = (await runGit(root, ["diff", "--name-status", "-M", "-z", parent, commit, "--"])).stdout.split(

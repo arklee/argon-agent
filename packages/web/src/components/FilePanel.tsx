@@ -356,7 +356,7 @@ function FileWorkspace({
 			</div>
 			{!expanded && (
 				<div className={cn("flex min-h-0 flex-1 flex-col", file && "hidden")}>
-					<FileTree cwd={cwd} />
+					<FileTree cwd={cwd} visible={!file} />
 				</div>
 			)}
 			{file && <FilePanelContent key={file.key} file={file} sessionCwd={cwd} expanded={expanded} />}

@@ -117,6 +117,7 @@ export type Capability =
 	| "fs.search"
 	| "git"
 	| "git.commitDiff"
+	| "git.commitFiles"
 	| "terminal"
 	| "terminal.startDir"
 	| "terminal.rename"
@@ -140,6 +141,7 @@ export type Capability =
 	| "providers.accountPool"
 	| "sessions.continue"
 	| "sessions.tree"
+	| "sessions.treeSummary"
 	| "sessions.contextBreakdown"
 	| "sessions.liveHttp"
 	| "resources.manage"
@@ -763,6 +765,20 @@ export interface SessionTreeNode {
 	isOnActivePath: boolean;
 	isActiveLeaf: boolean;
 }
+
+/** Navigation and search metadata only. Fetch full steps for a selected node. */
+export type SessionTreeCallSummary = Pick<SessionTreeToolCall, "id" | "name" | "namespace"> & { argsHint?: string };
+export type SessionTreeStepSummary = Omit<
+	SessionTreeStep,
+	"fullText" | "thinking" | "detailsJson" | "toolCalls" | "nestedCalls"
+> & {
+	hasText?: boolean;
+	subagentHandles?: string[];
+	toolCalls?: SessionTreeCallSummary[];
+	nestedCalls?: (Omit<SessionTreeNestedCall, "argsJson" | "error"> & { argsHint?: string })[];
+};
+export type SessionTreeNodeSummary = Omit<SessionTreeNode, "steps"> & { steps: SessionTreeStepSummary[] };
+export type SessionTreeSummary = Omit<SessionTreeSnapshot, "nodes"> & { nodes: SessionTreeNodeSummary[] };
 
 export interface SessionTreeSnapshot {
 	sessionId: string;
@@ -2168,6 +2184,15 @@ export interface GitStatus {
 	truncated?: boolean;
 }
 
+export interface GitCommitFile {
+	path: string;
+	origPath?: string;
+	kind: GitChangeKind;
+	added: number;
+	removed: number;
+	binary: boolean;
+}
+
 export interface GitCommit {
 	hash: string;
 	shortHash: string;
@@ -2459,6 +2484,11 @@ export interface Methods {
 	"git.repositories": {
 		params: { cwd: string; scanSubdirs?: boolean };
 		result: { repositories: GitRepositoryRef[]; truncated?: boolean };
+	};
+	/** First-parent changes without patches. Requires git.commitFiles. */
+	"git.commitFiles": {
+		params: { repoRoot: string; hash: string };
+		result: { hash: string; parent?: string; files: GitCommitFile[]; truncated?: boolean };
 	};
 	/** not_found when `repoRoot` is no longer a repository. */
 	"git.status": { params: { repoRoot: string }; result: GitStatus };
@@ -2764,6 +2794,12 @@ export interface Methods {
 	"sessions.clone": { params: { sessionId: string; leafId?: string }; result: { sessionPath: string } };
 	/** Projected session tree for the visual mind-map view (`sessions.tree` capability). */
 	"sessions.getTree": { params: { sessionId: string }; result: SessionTreeSnapshot };
+	"sessions.getTreeSummary": { params: { sessionId: string }; result: SessionTreeSummary };
+	/** Null when the node disappeared or the ordered entry IDs no longer match. */
+	"sessions.getTreeNodeDetail": {
+		params: { sessionId: string; nodeId: string; entryIds: string[] };
+		result: SessionTreeNode | null;
+	};
 	/** Heuristic context composition and autocompact headroom breakdown (`sessions.contextBreakdown` capability). */
 	"sessions.getContextBreakdown": { params: { sessionId: string }; result: ContextBreakdownSnapshot };
 	/** In-memory HTTP payload captured during this backend process (`sessions.liveHttp` capability). */

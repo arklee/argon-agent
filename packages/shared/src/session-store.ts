@@ -31,6 +31,8 @@ export type SessionEditorTextListener = (
 
 export class SessionMirror {
 	private readonly tracked = new Map<string, Tracked>();
+	private readonly detaching = new Map<string, { sessionPath?: string; done: Promise<void> }>();
+	private readonly opening = new Set<{ sessionId?: string; sessionPath?: string }>();
 	private readonly listeners = new Set<SessionMirrorListener>();
 	private readonly notificationListeners = new Set<SessionNotificationListener>();
 	private readonly editorTextListeners = new Set<SessionEditorTextListener>();
@@ -55,6 +57,22 @@ export class SessionMirror {
 		);
 		this.disposers.push(
 			client.onConnectionChange((state) => {
+				if (state.status === "disconnected" || state.status === "failed") {
+					this.opening.clear();
+					this.detaching.clear();
+					// Invalidate pending replay/reopen callbacks, including ones racing a fast reconnect.
+					for (const [id, tracked] of this.tracked) {
+						if (!tracked.resyncing && !tracked.reopening) continue;
+						this.tracked.set(id, {
+							state: tracked.state,
+							seq: tracked.seq,
+							unloaded: tracked.unloaded,
+							resyncing: false,
+							buffered: [],
+						});
+					}
+					return;
+				}
 				if (state.status !== "connected") return;
 				if (this.wasConnected) {
 					const restarted =
@@ -92,6 +110,14 @@ export class SessionMirror {
 		return this.tracked.get(sessionId)?.unloaded === true;
 	}
 
+	isOpening(sessionId: string): boolean {
+		const path = this.get(sessionId)?.sessionPath;
+		for (const target of this.opening) {
+			if (target.sessionId === sessionId || (path && target.sessionPath === path)) return true;
+		}
+		return false;
+	}
+
 	reopen(sessionId: string): Promise<SessionState> {
 		const tracked = this.tracked.get(sessionId);
 		if (!tracked) return Promise.reject(new AgentClientError({ code: "not_found", message: "Session not tracked" }));
@@ -103,6 +129,8 @@ export class SessionMirror {
 		tracked.reopening = this.client
 			.request("sessions.open", { sessionPath })
 			.then((snapshot) => {
+				if (this.tracked.get(sessionId) !== tracked) throw staleRequest();
+				if (snapshot.state.sessionId !== sessionId) this.forget(sessionId);
 				this.adopt(snapshot, true);
 				const current = this.tracked.get(snapshot.state.sessionId)!;
 				for (const envelope of tracked.buffered.sort((a, b) => a.seq - b.seq)) {
@@ -115,7 +143,8 @@ export class SessionMirror {
 				return current.state;
 			})
 			.catch((error: unknown) => {
-				if (error instanceof AgentClientError && error.code === "not_found") this.forget(sessionId);
+				if (this.tracked.get(sessionId) === tracked && error instanceof AgentClientError && error.code === "not_found")
+					this.forget(sessionId);
 				throw error;
 			})
 			.finally(() => {
@@ -141,28 +170,74 @@ export class SessionMirror {
 
 	/** `{ folderless: true }` needs the backend's "sessions.folderless" capability (decisions D53). */
 	async create(target: { cwd: string } | { folderless: true }): Promise<SessionState> {
-		return this.adopt(await this.client.request("sessions.create", target));
+		return this.load({}, () => this.client.request("sessions.create", target));
 	}
 
-	async open(sessionPath: string): Promise<SessionState> {
-		return this.adopt(await this.client.request("sessions.open", { sessionPath }));
+	open(sessionPath: string): Promise<SessionState> {
+		return this.load({ sessionPath }, () => this.client.request("sessions.open", { sessionPath }));
 	}
 
-	async attach(sessionId: string): Promise<SessionState> {
+	async attach(sessionId: string, sessionPath?: string): Promise<SessionState> {
 		const existing = this.tracked.get(sessionId);
 		if (existing) return existing.unloaded ? this.reopen(sessionId) : existing.state;
-		const result = await this.client.request("sessions.attach", { sessionId });
-		if (!("snapshot" in result)) throw new Error("Expected snapshot from attach without sinceSeq");
-		return this.adopt(result.snapshot);
+		const target = { sessionId, sessionPath };
+		return this.load(target, async () => {
+			try {
+				const result = await this.client.request("sessions.attach", { sessionId });
+				if (!("snapshot" in result)) throw new Error("Expected snapshot from attach without sinceSeq");
+				return result.snapshot;
+			} catch (error) {
+				// A list entry can still say loaded after the backend unloaded the session.
+				if (!sessionPath || !(error instanceof AgentClientError && error.code === "not_found")) throw error;
+				if (!this.opening.has(target)) throw staleRequest();
+				return this.client.request("sessions.open", { sessionPath });
+			}
+		});
 	}
 
-	async detach(sessionId: string): Promise<void> {
+	private async load(target: { sessionId?: string; sessionPath?: string }, request: () => Promise<SessionSnapshot>) {
+		this.opening.add(target);
+		try {
+			for (const [id, pending] of this.detaching) {
+				if (id === target.sessionId || (target.sessionPath && pending.sessionPath === target.sessionPath)) {
+					await pending.done;
+					if (!this.opening.has(target)) throw staleRequest();
+				}
+			}
+			const snapshot = await request();
+			if (!this.opening.has(target)) throw staleRequest();
+			return this.adopt(snapshot, this.isUnloaded(snapshot.state.sessionId));
+		} finally {
+			this.opening.delete(target);
+		}
+	}
+
+	/** A confirmed deletion can race the very first open, before we know the path locally. */
+	detach(sessionId: string, sessionPath = this.get(sessionId)?.sessionPath): Promise<void> {
+		for (const target of this.opening) {
+			if (target.sessionId === sessionId || (sessionPath && target.sessionPath === sessionPath))
+				this.opening.delete(target);
+		}
+		const pending = this.detaching.get(sessionId);
+		if (pending) return pending.done;
+		const done = this.client
+			.request("sessions.detach", { sessionId })
+			.then(
+				() => undefined,
+				() => undefined,
+			)
+			.finally(() => {
+				if (this.detaching.get(sessionId)?.done === done) this.detaching.delete(sessionId);
+			});
+		this.detaching.set(sessionId, { sessionPath, done });
 		this.forget(sessionId);
-		await this.client.request("sessions.detach", { sessionId }).catch(() => undefined);
+		return done;
 	}
 
 	dispose(): void {
 		for (const dispose of this.disposers) dispose();
+		this.opening.clear();
+		this.detaching.clear();
 		this.tracked.clear();
 		this.listeners.clear();
 		this.notificationListeners.clear();
@@ -302,4 +377,8 @@ export class SessionMirror {
 		const state = this.tracked.get(sessionId)?.state;
 		for (const listener of this.listeners) listener(sessionId, state);
 	}
+}
+
+function staleRequest(): AgentClientError {
+	return new AgentClientError({ code: "disconnected", message: "Session request is no longer current" });
 }

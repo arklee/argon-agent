@@ -42,7 +42,7 @@ import {
 } from "./fs-api.ts";
 import { FsOperations } from "./fs-operations.ts";
 import { searchFiles } from "./fs-search.ts";
-import { gitCapabilities, gitCommitDiff, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
+import { gitCapabilities, gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitRepositories, gitStatus } from "./git.ts";
 import { createLogger } from "./log.ts";
 import type { ManagedSession } from "./managed-session.ts";
 
@@ -126,6 +126,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"git.status": "free",
 	"git.diff": "free",
 	"git.commitDiff": "free",
+	"git.commitFiles": "free",
 	"git.log": "free",
 	"terminal.list": "free",
 	"terminal.create": "free",
@@ -159,6 +160,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.fork": "exclusive",
 	"sessions.clone": "exclusive",
 	"sessions.getTree": "exclusive",
+	"sessions.getTreeSummary": "exclusive",
+	"sessions.getTreeNodeDetail": "exclusive",
 	"sessions.getContextBreakdown": "exclusive",
 	"sessions.getLiveHttpExchange": "exclusive",
 	"sessions.navigateTree": "exclusive",
@@ -444,6 +447,7 @@ export function createHandlers(
 		"git.diff": async (params) => gitDiff(params),
 		"git.log": async (params) => gitLog(params),
 		"git.commitDiff": async (params) => gitCommitDiff(params),
+		"git.commitFiles": async (params) => gitCommitFiles(params),
 		"fs.readFile": async (params) => readFileForDisplay(params.target, params.cwd, params.ifChanged, params.literal),
 		"fs.writeFile": async (params) => writeTextFile(params.path, params.text, params.expected, params.force),
 		"fs.createFile": (params) =>
@@ -641,6 +645,8 @@ export function createHandlers(
 			return registry.clone(params.sessionId, params.leafId);
 		},
 		"sessions.getTree": async (params) => registry.require(params.sessionId).getTree(),
+		"sessions.getTreeSummary": async (params) => registry.require(params.sessionId).getTree("summary"),
+		"sessions.getTreeNodeDetail": async (params) => registry.require(params.sessionId).getTree(params).nodes[0] ?? null,
 		"sessions.getContextBreakdown": async (params) => registry.require(params.sessionId).getContextBreakdown(),
 		"sessions.getLiveHttpExchange": async (params) => ({
 			exchange: registry.require(params.sessionId).getLiveHttpExchange(params.entryId),
@@ -981,6 +987,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"providers.autoCheckin",
 						"sessions.continue",
 						"sessions.tree",
+						"sessions.treeSummary",
 						"sessions.contextBreakdown",
 						"sessions.liveHttp",
 						"resources.manage",

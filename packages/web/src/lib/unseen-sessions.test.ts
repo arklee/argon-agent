@@ -85,6 +85,20 @@ describe("unseen-sessions", () => {
 		});
 	});
 
+	it("keeps a tracked session's newer outcome when an older list still says running", () => {
+		const next = [makeSummary("s1", { running: true })];
+		const unseen = { s1: "error" } as const;
+		expect(updateUnseenFromSummaries(unseen, [], next, { s1: {} }, undefined)).toBe(unseen);
+	});
+
+	it("detects a short untracked turn between list refreshes, not a rename or the first list", () => {
+		const prev = [makeSummary("s1", { lastPromptAt: 2 })];
+		const next = [makeSummary("s1", { lastPromptAt: 3, lastRunOutcome: "error" })];
+		expect(updateUnseenFromSummaries({}, prev, next, {}, undefined)).toEqual({ s1: "error" });
+		expect(updateUnseenFromSummaries({}, [], next, {}, undefined)).toEqual({});
+		expect(updateUnseenFromSummaries({}, next, [{ ...next[0]!, name: "renamed" }], {}, undefined)).toEqual({});
+	});
+
 	it("marks a session unloaded mid-run as interrupted", () => {
 		const prev = [makeSummary("s1", { running: true })];
 		const next = [makeSummary("s1", { running: false, loaded: false })];

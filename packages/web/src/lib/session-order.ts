@@ -93,14 +93,18 @@ export function pinnedSessions(
 		.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
 }
 
-/**
- * The sessions a collapsed project shows: the first `limit`, plus the active one when it is further
- * down (so the open session never disappears from the sidebar).
- */
-export function collapsedSessions(sessions: SessionSummary[], limit: number, activeSessionId?: string) {
+export const SESSION_PAGE_SIZE = 20;
+
+/** Keep the active session visible even when it falls outside the requested prefix. */
+export function sessionPage(sessions: SessionSummary[], limit: number, activeSessionId?: string) {
 	const shown = sessions.slice(0, limit);
-	const active = sessions.slice(limit).find((session) => session.sessionId === activeSessionId);
-	return active ? [...shown, active] : shown;
+	const activeIndex =
+		activeSessionId && sessions.length > limit ? sessions.findIndex((s) => s.sessionId === activeSessionId) : -1;
+	if (activeIndex >= limit) shown.push(sessions[activeIndex]!);
+	const more = Math.min(SESSION_PAGE_SIZE, sessions.length - shown.length);
+	// Crossing the already visible session should still reveal the advertised number of new rows.
+	const crossesActive = activeIndex >= limit && activeIndex < limit + more;
+	return { shown, more, nextLimit: limit + more + Number(crossesActive) };
 }
 
 export function visibleProjects(groups: ProjectGroup[], showHidden: boolean) {

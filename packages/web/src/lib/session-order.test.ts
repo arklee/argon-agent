@@ -1,7 +1,7 @@
 import type { SessionSummary } from "@argon/shared";
 import { describe, expect, it } from "vitest";
 import { FOLDERLESS } from "./folderless";
-import { collapsedSessions, groupByProject, pinnedSessions } from "./session-order";
+import { groupByProject, pinnedSessions, sessionPage } from "./session-order";
 
 const session = (sessionId: string, archived?: boolean): SessionSummary => ({
 	sessionId,
@@ -67,12 +67,32 @@ describe("project aliases", () => {
 	});
 });
 
-describe("collapsedSessions", () => {
-	const list = ["a", "b", "c", "d"].map((id) => session(id));
-	it("shows the first ones plus the active session when it is further down", () => {
-		expect(collapsedSessions(list, 2).map((s) => s.sessionId)).toEqual(["a", "b"]);
-		expect(collapsedSessions(list, 2, "d").map((s) => s.sessionId)).toEqual(["a", "b", "d"]);
-		expect(collapsedSessions(list, 2, "a").map((s) => s.sessionId)).toEqual(["a", "b"]);
+describe("sessionPage", () => {
+	const list = Array.from({ length: 52 }, (_, i) => session(String(i)));
+	it("reveals at most 20 additional sessions per click, then only the remaining rows", () => {
+		const first = sessionPage(list, 5);
+		expect(first.shown).toEqual(list.slice(0, 5));
+		expect(first.more).toBe(20);
+		const second = sessionPage(list, first.nextLimit);
+		expect(second.shown).toEqual(list.slice(0, 25));
+		const third = sessionPage(list, second.nextLimit);
+		expect(third.more).toBe(7);
+		expect(sessionPage(list, third.nextLimit)).toMatchObject({ shown: list, more: 0 });
+	});
+	it.each(["0", "5", "24", "25", "51"])("keeps active session %s visible exactly once across pages", (id) => {
+		let page = sessionPage(list, 5, id);
+		expect(page.shown).toHaveLength(id === "0" ? 5 : 6);
+		for (let i = 0; i < 3; i++) {
+			const next = sessionPage(list, page.nextLimit, id);
+			expect(next.shown).toHaveLength(page.shown.length + page.more);
+			expect(next.shown.filter((s) => s.sessionId === id)).toHaveLength(1);
+			page = next;
+		}
+		expect(page.shown).toEqual(list);
+	});
+	it("does not offer to reveal an already visible last row or add a filtered-out session", () => {
+		expect(sessionPage(list.slice(0, 6), 5, "5").more).toBe(0);
+		expect(sessionPage(list.slice(0, 21), 20, "51")).toMatchObject({ shown: list.slice(0, 20), more: 1 });
 	});
 });
 

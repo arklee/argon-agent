@@ -1,4 +1,4 @@
-import type { SessionTreeNode, SessionTreeSnapshot, TranscriptItem, UsageInfo } from "@argon/shared";
+import type { SessionTreeNodeSummary, SessionTreeSummary, TranscriptItem, UsageInfo } from "@argon/shared";
 
 export interface TreePathStats {
 	nodeCount: number;
@@ -10,7 +10,7 @@ export interface TreePathStats {
 }
 
 /** End-of-turn context size: the last LLM call's totalTokens in this node. */
-export function nodeContextTokens(node: SessionTreeNode): number | undefined {
+export function nodeContextTokens(node: SessionTreeNodeSummary): number | undefined {
 	for (let i = node.steps.length - 1; i >= 0; i--) {
 		const step = node.steps[i];
 		if (step?.kind === "llm_call" && step.usage?.totalTokens) {
@@ -48,7 +48,7 @@ export function cacheHitPercent(usage: PromptUsage): number | undefined {
 }
 
 /** Aggregate cumulative stats along the branch from the root down to `nodeId`. */
-export function computePathStats(snapshot: SessionTreeSnapshot, nodeId: string): TreePathStats {
+export function computePathStats(snapshot: SessionTreeSummary, nodeId: string): TreePathStats {
 	const byId = new Map(snapshot.nodes.map((n) => [n.id, n]));
 	const visited = new Set<string>();
 	const stats: TreePathStats = {

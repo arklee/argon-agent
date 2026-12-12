@@ -1,5 +1,55 @@
+import type { GitStatus } from "@argon/shared";
 import { expect, it } from "vitest";
-import { commitFileInfo, refBadges, remoteNames, splitPath } from "./git-display";
+import {
+	commitFileInfo,
+	displayCommitDiff,
+	refBadges,
+	remoteNames,
+	sameChanges,
+	splitPath,
+	workTargets,
+} from "./git-display";
+
+it("keeps a full navigation order and stable anchors across virtualized groups", () => {
+	const files: GitStatus["files"] = Array.from({ length: 2000 }, (_, i) => ({ path: String(i), unstaged: "modified" }));
+	files[0] = { path: "file:0", staged: "added", unstaged: "modified" };
+	files[1] = { path: "conflict", conflicted: true, unstaged: "modified" };
+	const { groups, targets } = workTargets({ root: "/repo", files });
+	expect(groups.map((g) => [g.id, g.start, g.count])).toEqual([
+		["conflicted", 0, 1],
+		["staged", 1, 1],
+		["unstaged", 2, 1999],
+	]);
+	expect(new Set(targets.map((t) => t.key)).size).toBe(2001);
+	expect(targets.at(-1)?.file.path).toBe("1999");
+	const anchor = targets.at(-1)?.key;
+	expect(workTargets({ root: "/repo", files: files.slice(2) }).targets.findIndex((t) => t.key === anchor)).toBe(1997);
+});
+
+it("keeps old and new comment line numbers and rename-only information when opening one patch", () => {
+	const path = "renamed";
+	expect(displayCommitDiff({ path, diff: "@@ -2 +12 @@\n-old\n+new\n" })).toEqual({ path, diff: "-2 old\n+12 new" });
+	const rename = { path, diff: "rename from old\nrename to renamed" };
+	expect(displayCommitDiff(rename)).toEqual(rename);
+});
+
+it("reuses unchanged Git rows across polls but invalidates changes to targets, order and truncation", () => {
+	const status: GitStatus = {
+		root: "/repo",
+		files: [
+			{ path: "a", untracked: true },
+			{ path: "b", staged: "added" },
+		],
+	};
+	expect(sameChanges(status, { ...structuredClone(status), branch: "new" })).toBe(true);
+	expect(sameChanges(status, { ...status, root: "/other" })).toBe(false);
+	expect(sameChanges(status, { ...status, truncated: true })).toBe(false);
+	expect(sameChanges(status, { ...status, files: status.files.toReversed() })).toBe(false);
+	expect(sameChanges(status, { ...status, files: status.files.slice(1) })).toBe(false);
+	expect(sameChanges(status, { ...status, files: status.files.with(1, { path: "b", unstaged: "modified" }) })).toBe(
+		false,
+	);
+});
 
 it("finds remotes from <remote>/HEAD and the upstream", () => {
 	expect([...remoteNames([["origin/HEAD"], ["fork/HEAD", "main"]], "mirror/main")].sort()).toEqual([

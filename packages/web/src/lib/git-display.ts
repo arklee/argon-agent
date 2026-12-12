@@ -1,4 +1,56 @@
-import type { GitChangeKind } from "@argon/shared";
+import type { FileDiff, GitChangeKind, GitFileStatus, GitStatus } from "@argon/shared";
+import { shallow } from "zustand/vanilla/shallow";
+import { unifiedToDisplay } from "./unified-diff";
+
+export interface WorkTarget {
+	source: "work";
+	key: string;
+	repoRoot: string;
+	file: GitFileStatus;
+	staged: boolean;
+	kind: GitChangeKind | "untracked" | undefined;
+	group: "conflicted" | "staged" | "unstaged" | "untracked";
+}
+
+/** One navigation order for the entire repository, including rows outside the virtual viewport. */
+export function workTargets({ root, files }: GitStatus) {
+	const targets: WorkTarget[] = [];
+	const groups: { id: WorkTarget["group"]; start: number; count: number }[] = [];
+	for (const group of ["conflicted", "staged", "unstaged", "untracked"] as const) {
+		const start = targets.length;
+		for (const file of files) {
+			if (!file[group] || (file.conflicted && group !== "conflicted")) continue;
+			const staged = group === "staged";
+			targets.push({
+				source: "work",
+				key: JSON.stringify([root, group, file.path]),
+				repoRoot: root,
+				file,
+				staged,
+				group,
+				kind: group === "untracked" ? "untracked" : staged ? file.staged : file.unstaged,
+			});
+		}
+		if (targets.length > start) groups.push({ id: group, start, count: targets.length - start });
+	}
+	return { targets, groups };
+}
+
+/** Review line numbers must match whether a patch came from a listing, a path read or file history. */
+export function displayCommitDiff(raw: FileDiff): FileDiff {
+	return { ...raw, diff: unifiedToDisplay(raw.diff) || raw.diff };
+}
+
+/** Polls return fresh objects even when the working-tree rows and their diff targets are unchanged. */
+export function sameChanges(a: GitStatus, b: GitStatus): boolean {
+	return (
+		a === b ||
+		(a.root === b.root &&
+			a.truncated === b.truncated &&
+			a.files.length === b.files.length &&
+			a.files.every((file, i) => shallow(file, b.files[i])))
+	);
+}
 
 export type RefBadge =
 	| { kind: "branch"; name: string; head: boolean; synced?: string }

@@ -43,14 +43,18 @@ import {
 import { toast } from "sonner";
 import { create } from "zustand";
 import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
+import { sessionListRefresh } from "@/lib/session-list-refresh";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
+import { SessionRetention } from "@/lib/session-retention";
 import { canSaveMax } from "@/lib/thinking-options";
+import { clearTranscriptCache } from "@/lib/transcript/cache";
 import {
 	clearUnseenSession,
 	type UnseenSessions,
 	updateUnseenFromState,
 	updateUnseenFromSummaries,
 } from "@/lib/unseen-sessions";
+import { useGlobalExtensionUi } from "@/slots/global-ui";
 import { useDesktop } from "@/stores/desktop";
 import { useSettings } from "@/stores/settings";
 
@@ -174,6 +178,8 @@ interface AppState {
 
 let client: AgentClient | undefined;
 let mirror: SessionMirror | undefined;
+let listRefresh: ReturnType<typeof sessionListRefresh> | undefined;
+let retention: SessionRetention | undefined;
 let disposers: Array<() => void> = [];
 
 type MentionRoute = { kind: "mention"; target: string } | { kind: "prompt"; text: string };
@@ -234,7 +240,7 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-async function activeLoadedSessionId(rethrow = false): Promise<string | undefined> {
+export async function activeLoadedSessionId(rethrow = false): Promise<string | undefined> {
 	const id = useApp.getState().activeSessionId;
 	const m = mirror;
 	if (!id || !m) return undefined;
@@ -372,6 +378,48 @@ export const useApp = create<AppState>((set, get) => ({
 		mirror = new SessionMirror(client);
 		const c = client;
 		const m = mirror;
+		const cache = new SessionRetention(m, () => {
+			const { activeSessionId, sendingPrompt, subagentParents } = get();
+			const panel = useSidePanel.getState();
+			return {
+				connected: c.connection.status === "connected",
+				activeSessionId,
+				sendingId: sendingPrompt?.sessionId,
+				detailId:
+					activeSessionId && panel.open && panel.tab === "subagents"
+						? panel.subagentDetailByParent[activeSessionId]
+						: undefined,
+				expandedId: panel.treeExpandedSessionId,
+				parents: subagentParents,
+				globalClients: useGlobalExtensionUi.getState().clients,
+			};
+		});
+		retention = cache;
+		const applyList = (sessions: SessionSummary[]) => {
+			cache.listed(sessions);
+			set((s) => ({
+				sessions,
+				unseenSessions: updateUnseenFromSummaries(
+					s.unseenSessions,
+					s.sessions,
+					sessions,
+					s.sessionStates,
+					s.activeSessionId,
+				),
+			}));
+			const { activeSessionId, sessionStates, environment } = get();
+			const path = activeSessionId ? sessionStates[activeSessionId]?.sessionPath : undefined;
+			if (
+				activeSessionId &&
+				m.isUnloaded(activeSessionId) &&
+				path &&
+				!sessions.some((session) => session.sessionPath === path)
+			) {
+				get().clearActiveSession();
+				if (environment && localStorage.getItem(LAST_SESSION_KEY(environment.id)) === path)
+					localStorage.removeItem(LAST_SESSION_KEY(environment.id));
+			}
+		};
 
 		const pendingStates = new Map<string, SessionState | undefined>();
 		let flushHandle: { raf: number; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -388,13 +436,15 @@ export const useApp = create<AppState>((set, get) => ({
 				else delete next[sessionId];
 				const activeGone = !state && s.activeSessionId === sessionId;
 				const activeSessionId = activeGone ? undefined : s.activeSessionId;
-				const unseenSessions = updateUnseenFromState(
-					s.unseenSessions,
-					sessionId,
-					s.sessionStates[sessionId],
-					state,
-					activeSessionId,
-				);
+				let subagentParents = s.subagentParents;
+				if (!state && subagentParents[sessionId]) {
+					subagentParents = { ...subagentParents };
+					delete subagentParents[sessionId];
+				}
+				const unseenSessions =
+					cache.evicting === sessionId
+						? s.unseenSessions
+						: updateUnseenFromState(s.unseenSessions, sessionId, s.sessionStates[sessionId], state, activeSessionId);
 				let sendingPrompt = s.sendingPrompt;
 				if (sendingPrompt?.sessionId === sessionId) {
 					const userCount = state ? state.items.reduce((n, item) => n + Number(item.kind === "user"), 0) : -1;
@@ -403,6 +453,7 @@ export const useApp = create<AppState>((set, get) => ({
 					}
 				}
 				return {
+					subagentParents,
 					unloadedSessions,
 					syncingSessions,
 					unseenSessions,
@@ -438,17 +489,37 @@ export const useApp = create<AppState>((set, get) => ({
 		});
 
 		disposers.push(
+			useGlobalExtensionUi.subscribe((s, prev) => {
+				if (s.clients !== prev.clients) cache.schedule();
+			}),
+			useApp.subscribe((s, prev) => {
+				if (s.activeSessionId !== prev.activeSessionId && s.activeSessionId) cache.touch(s.activeSessionId);
+				else if (s.activeSessionId !== prev.activeSessionId || s.sendingPrompt !== prev.sendingPrompt) cache.schedule();
+			}),
+			useSidePanel.subscribe((s, prev) => {
+				if (
+					s.open !== prev.open ||
+					s.tab !== prev.tab ||
+					s.subagentDetailByParent !== prev.subagentDetailByParent ||
+					s.treeExpandedSessionId !== prev.treeExpandedSessionId
+				)
+					cache.schedule();
+			}),
 			m.subscribe((sessionId, state) => {
 				// A running session can emit dozens of events per frame (tool output, text deltas). The mirror still
 				// reduces every event; only the store update is coalesced to one per frame. New, removed and
 				// non-running states apply at once so code awaiting attach/open sees them synchronously.
 				const previous = get().sessionStates[sessionId];
+				if (!state) cache.forget(sessionId);
+				else if (!previous) cache.touch(sessionId);
+				else if (state.status === "idle") cache.schedule();
 				if (state && previous && state.status === "running") {
 					pendingStates.set(sessionId, state);
 					schedulePendingFlush();
 					return;
 				}
-				pendingStates.delete(sessionId);
+				// A short run can finish before the first frame. Publish its running state for unread tracking.
+				if (!state || previous?.status === "running") pendingStates.delete(sessionId);
 				flushPendingStates();
 				applyMirrorState(sessionId, state);
 			}),
@@ -479,9 +550,14 @@ export const useApp = create<AppState>((set, get) => ({
 					void activatePath(event.sessionPath, undefined, event.fromSessionId).catch((e) =>
 						toast.error(errorMessage(e)),
 					);
-				if (event.type === "sessions_changed" || event.type === "session_unloaded") void get().refreshSessions();
+				if (event.type === "sessions_changed" || event.type === "session_unloaded") listRefresh?.notify();
 			}),
 			c.onConnectionChange((connection) => {
+				listRefresh?.dispose();
+				listRefresh =
+					connection.status === "connected"
+						? sessionListRefresh(async () => (await c.request("sessions.list", {})).sessions, applyList)
+						: undefined;
 				set({ connection });
 				if (connection.status === "connected") {
 					set({ environment: connection.environment });
@@ -507,9 +583,15 @@ export const useApp = create<AppState>((set, get) => ({
 			if (!sessionPath) return;
 			try {
 				const state = await m.open(sessionPath);
-				set({ activeSessionId: state.sessionId });
-			} catch {
-				localStorage.removeItem(LAST_SESSION_KEY(envId));
+				if (m === mirror && !get().activeSessionId) set({ activeSessionId: state.sessionId });
+			} catch (error) {
+				if (
+					m === mirror &&
+					error instanceof AgentClientError &&
+					error.code === "not_found" &&
+					localStorage.getItem(LAST_SESSION_KEY(envId)) === sessionPath
+				)
+					localStorage.removeItem(LAST_SESSION_KEY(envId));
 			}
 		};
 	},
@@ -519,6 +601,11 @@ export const useApp = create<AppState>((set, get) => ({
 	},
 
 	disconnect() {
+		retention?.dispose();
+		retention = undefined;
+		clearTranscriptCache();
+		listRefresh?.dispose();
+		listRefresh = undefined;
 		for (const dispose of disposers) dispose();
 		disposers = [];
 		mirror?.dispose();
@@ -548,36 +635,7 @@ export const useApp = create<AppState>((set, get) => ({
 	},
 
 	async refreshSessions() {
-		if (!client) return;
-		try {
-			const c = client;
-			const { sessions } = await c.request("sessions.list", {});
-			if (client !== c) return;
-			set((s) => ({
-				sessions,
-				unseenSessions: updateUnseenFromSummaries(
-					s.unseenSessions,
-					s.sessions,
-					sessions,
-					s.sessionStates,
-					s.activeSessionId,
-				),
-			}));
-			const { activeSessionId, sessionStates, environment } = get();
-			const path = activeSessionId ? sessionStates[activeSessionId]?.sessionPath : undefined;
-			if (
-				activeSessionId &&
-				mirror?.isUnloaded(activeSessionId) &&
-				path &&
-				!sessions.some((session) => session.sessionPath === path)
-			) {
-				get().clearActiveSession();
-				if (environment && localStorage.getItem(LAST_SESSION_KEY(environment.id)) === path)
-					localStorage.removeItem(LAST_SESSION_KEY(environment.id));
-			}
-		} catch (error) {
-			console.warn("sessions.list failed", error);
-		}
+		return listRefresh?.refresh();
 	},
 
 	async refreshPresets() {
@@ -673,18 +731,20 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 	async setArchived(summary, archived) {
+		const c = client;
 		const { activeSessionId, sessionStates, environment } = get();
 		const wasActive = Boolean(activeSessionId && sessionStates[activeSessionId]?.sessionPath === summary.sessionPath);
 		try {
 			await getClient().request("sessions.setArchived", { sessionPath: summary.sessionPath, archived });
+			if (client !== c) return;
 			await get().refreshSessions();
 		} catch (error) {
 			toast.error(errorMessage(error));
 			return;
 		}
-		if (!archived) return;
+		if (!archived || client !== c) return;
 		// Archiving the open conversation closes it, like delete; undo brings it back.
-		if (wasActive) {
+		if (wasActive && activeSessionId === get().activeSessionId) {
 			get().clearActiveSession();
 			if (environment && localStorage.getItem(LAST_SESSION_KEY(environment.id)) === summary.sessionPath)
 				localStorage.removeItem(LAST_SESSION_KEY(environment.id));
@@ -693,9 +753,10 @@ export const useApp = create<AppState>((set, get) => ({
 			action: {
 				label: t("common.undo"),
 				onClick: () =>
+					client === c &&
 					void get()
 						.setArchived(summary, false)
-						.then(() => (wasActive ? activatePath(summary.sessionPath) : undefined))
+						.then(() => (wasActive && client === c ? activatePath(summary.sessionPath) : undefined))
 						.catch((e) => toast.error(errorMessage(e))),
 			},
 		});
@@ -730,7 +791,7 @@ export const useApp = create<AppState>((set, get) => ({
 		try {
 			const state =
 				mirror.isUnloaded(summary.sessionId) || summary.loaded || !summary.sessionPath
-					? await mirror.attach(summary.sessionId)
+					? await mirror.attach(summary.sessionId, summary.sessionPath)
 					: await mirror.open(summary.sessionPath);
 			set((s) => ({
 				activeSessionId: state.sessionId,
@@ -761,6 +822,7 @@ export const useApp = create<AppState>((set, get) => ({
 		);
 		try {
 			const state = existing ?? (await mirror.open(sessionPath));
+			retention?.touch(state.sessionId);
 			if (parentTarget && parentTarget.sessionId !== state.sessionId) {
 				set((s) => ({
 					subagentParents: { ...s.subagentParents, [state.sessionId]: parentTarget },
@@ -953,8 +1015,13 @@ export const useApp = create<AppState>((set, get) => ({
 	},
 	async deleteSession(summary) {
 		const env = get().environment;
+		const current = mirror;
 		try {
 			await getClient().request("sessions.delete", { sessionPath: summary.sessionPath });
+			if (current !== mirror) return;
+			clearTranscriptCache(summary.sessionId);
+			void current?.detach(summary.sessionId, summary.sessionPath);
+			set((s) => ({ unseenSessions: clearUnseenSession(s.unseenSessions, summary.sessionId) }));
 			if (get().activeSessionId === summary.sessionId) get().clearActiveSession();
 			if (env && localStorage.getItem(LAST_SESSION_KEY(env.id)) === summary.sessionPath)
 				localStorage.removeItem(LAST_SESSION_KEY(env.id));
@@ -1075,15 +1142,19 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 	async sendPrompt(text, streamingBehavior, images) {
+		let release: (() => void) | undefined;
 		try {
 			const sessionId = await activeLoadedSessionId(true);
-			if (client?.connection.status !== "connected" || !sessionId) throw new Error(t("notifications.connectToSend"));
+			const c = client;
+			if (c?.connection.status !== "connected" || !sessionId) throw new Error(t("notifications.connectToSend"));
+			release = retention?.hold(sessionId);
 			const clientMessageId = crypto.randomUUID();
 			const state = get().sessionStates[sessionId];
-			if (client.hasCapability("subagents.mention") && state) {
-				const routed = await routeMention(client, state, text, streamingBehavior, images?.length ?? 0);
+			if (c.hasCapability("subagents.mention") && state) {
+				const routed = await routeMention(c, state, text, streamingBehavior, images?.length ?? 0);
+				if (c !== client) throw new Error(t("notifications.connectToSend"));
 				if (routed.kind === "mention") {
-					await client.request("subagents.mention", {
+					await c.request("subagents.mention", {
 						sessionId,
 						clientMessageId,
 						target: routed.target,
@@ -1100,7 +1171,7 @@ export const useApp = create<AppState>((set, get) => ({
 					: undefined;
 			if (sending) set({ sendingPrompt: sending });
 			try {
-				const { disposition } = await client.request("sessions.prompt", {
+				const { disposition } = await c.request("sessions.prompt", {
 					sessionId,
 					clientMessageId,
 					text,
@@ -1120,6 +1191,8 @@ export const useApp = create<AppState>((set, get) => ({
 				toast.warning(t("composer.resultUnknown"), { duration: 10_000 });
 			else toast.error(errorMessage(error));
 			throw error;
+		} finally {
+			release?.();
 		}
 	},
 

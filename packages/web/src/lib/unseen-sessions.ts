@@ -55,14 +55,23 @@ export function updateUnseenFromSummaries(
 
 	for (const summary of nextSummaries) {
 		const id = summary.sessionId;
+		// A list response can arrive after a tracked session has already settled in the mirror.
+		if (id === activeSessionId || id in trackedSessionIds) continue;
 		if (summary.running) {
 			if ((next ?? unseen)[id] !== undefined) {
 				delete ensureMutable()[id];
 			}
 			continue;
 		}
-		if (id === activeSessionId || id in trackedSessionIds) continue;
-		if (prevById.get(id)?.running) {
+		const prev = prevById.get(id);
+		// A coalesced list refresh can skip the entire running interval of a fast background turn.
+		const settledBetweenLists =
+			summary.loaded &&
+			summary.lastRunOutcome &&
+			prev?.lastPromptAt !== undefined &&
+			summary.lastPromptAt !== undefined &&
+			summary.lastPromptAt > prev.lastPromptAt;
+		if (prev?.running || settledBetweenLists) {
 			// A session unloaded mid-run (backend crash, disposal) never settled: count it as interrupted.
 			const outcome = summary.loaded ? (summary.lastRunOutcome ?? "completed") : "error";
 			if ((next ?? unseen)[id] !== outcome) {

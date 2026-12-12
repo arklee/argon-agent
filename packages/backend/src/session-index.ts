@@ -1,139 +1,195 @@
-/**
- * Cached session listing. pi's SessionManager.listAll() parses every session file; doing that on each
- * `sessions.list` gets slow with many sessions. The cache is reused while a cheap fingerprint of the
- * session directory (file paths, sizes and mtimes) is unchanged: sessions only append to their files,
- * so any change to a session shows up in the fingerprint, whoever made it.
- */
+/** In-memory index of pi's project session files. A list still checks metadata, not every file's contents. */
+import { createReadStream } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import type { FileEntry, SessionInfo } from "@earendil-works/pi-coding-agent";
 
-import { open, stat } from "node:fs/promises";
-import { type SessionInfo, SessionManager } from "@earendil-works/pi-coding-agent";
-import { listSessionFiles } from "./uploads-gc.ts";
+type IndexedSession = Pick<
+	SessionInfo,
+	"path" | "id" | "cwd" | "name" | "created" | "modified" | "messageCount" | "firstMessage"
+> & {
+	lastPromptAt?: number;
+};
+
+interface CachedFile {
+	size: number;
+	mtimeMs: number;
+	ctimeMs: number;
+	ino: number;
+	info: IndexedSession | undefined;
+}
+
+/** Only retain the fields Argon lists, never the concatenation of every message (pi's allMessagesText). */
+export async function readSessionSummary(path: string, mtimeMs: number): Promise<IndexedSession | undefined> {
+	const stream = createReadStream(path, { encoding: "utf8" });
+	let info: IndexedSession | undefined;
+	let lastActivity = 0;
+	try {
+		for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+			if (!line.trim()) continue;
+			let entry: FileEntry;
+			try {
+				entry = JSON.parse(line);
+			} catch {
+				// A session can be read in the middle of a write. The next size change triggers a rescan.
+				continue;
+			}
+			if (!entry) continue;
+			if (!info) {
+				if (entry.type !== "session" || typeof entry.id !== "string") return undefined;
+				const created = new Date(entry.timestamp);
+				info = {
+					path,
+					id: entry.id,
+					cwd: typeof entry.cwd === "string" ? entry.cwd : "",
+					created,
+					modified: Number.isFinite(created.getTime()) ? created : new Date(mtimeMs),
+					messageCount: 0,
+					firstMessage: "",
+				};
+			} else if (entry.type === "session_info") {
+				info.name = typeof entry.name === "string" ? entry.name.trim() || undefined : undefined;
+			} else if (entry.type === "message") {
+				info.messageCount++;
+				const message = entry.message;
+				if (message?.role !== "user" && message?.role !== "assistant") continue;
+				const at = typeof message.timestamp === "number" ? message.timestamp : Date.parse(entry.timestamp);
+				if (Number.isFinite(at) && at > 0) {
+					// Activity is a maximum; sidebar recency follows the last user entry in file order.
+					if ("content" in message) lastActivity = Math.max(lastActivity, at);
+					if (message.role === "user") info.lastPromptAt = at;
+				}
+				if (message.role === "user" && !info.firstMessage) {
+					const { content } = message;
+					if (typeof content === "string") info.firstMessage = content;
+					else if (Array.isArray(content)) {
+						info.firstMessage = content.flatMap((block) => (block?.type === "text" ? [block.text] : [])).join(" ");
+					}
+				}
+			}
+		}
+	} finally {
+		stream.destroy();
+	}
+	if (!info) return undefined;
+	if (lastActivity) info.modified = new Date(lastActivity);
+	info.firstMessage ||= "(no messages)";
+	return info;
+}
+
+/** Bound open files and pending filesystem requests even for thousands of sessions. */
+async function forEachLimited<T>(items: T[], visit: (item: T) => Promise<void>): Promise<void> {
+	let next = 0;
+	async function worker() {
+		while (next < items.length) await visit(items[next++]!);
+	}
+	await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker));
+}
+
+interface Scan {
+	files: Map<string, CachedFile>;
+	infos: IndexedSession[];
+	incomplete: boolean;
+}
 
 export class SessionIndex {
-	private cached: { fingerprint: string; infos: SessionInfo[] } | undefined;
-	private inflight: Promise<SessionInfo[]> | undefined;
-	private readonly prompts = new Map<string, { size: number; mtimeMs: number; at: number | undefined }>();
+	private files = new Map<string, CachedFile>();
+	private infos?: IndexedSession[];
+	private inflight?: Promise<Scan>;
 
 	constructor(
 		private readonly sessionsDir: string,
-		private readonly listAll: () => Promise<SessionInfo[]> = () => SessionManager.listAll(),
+		private readonly readSummary = readSessionSummary,
 	) {}
 
-	/** Forget the cached listing (e.g. after deleting a file in the same millisecond it was written). */
-	invalidate(): void {
-		this.cached = undefined;
+	invalidate(path?: string): void {
+		if (path) this.files.delete(path);
+		else this.files.clear();
+		this.infos = undefined;
+		this.inflight = undefined;
 	}
 
-	list(): Promise<SessionInfo[]> {
-		// Concurrent callers share one scan.
-		this.inflight ??= this.load().finally(() => {
-			this.inflight = undefined;
-		});
-		return this.inflight;
-	}
-
-	/**
-	 * When the user last sent a message in each of these session files (see readLastPromptAt). Cached per
-	 * file by size and mtime, so only changed files are read again; files not asked for are forgotten.
-	 */
-	async lastPromptTimes(paths: readonly string[]): Promise<Map<string, number | undefined>> {
-		const wanted = new Set(paths);
-		for (const path of this.prompts.keys()) if (!wanted.has(path)) this.prompts.delete(path);
-		const result = new Map<string, number | undefined>();
-		const queue = [...wanted];
-		const worker = async () => {
-			for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-				const info = await stat(path).catch(() => undefined);
-				if (!info) {
-					this.prompts.delete(path);
-					result.set(path, undefined);
-					continue;
-				}
-				const cached = this.prompts.get(path);
-				if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
-					result.set(path, cached.at);
-					continue;
-				}
-				const at = await readLastPromptAt(path).catch(() => undefined);
-				this.prompts.set(path, { size: info.size, mtimeMs: info.mtimeMs, at });
-				result.set(path, at);
+	async list({ forCleanup = false } = {}): Promise<IndexedSession[]> {
+		// Cleanup must check for new references even if a scan started before the deletion.
+		const scan = !forCleanup && this.inflight ? this.inflight : this.scan();
+		this.inflight = scan;
+		try {
+			const result = await scan;
+			// A scan invalidated in flight must not restore an older snapshot.
+			if (this.inflight === scan) {
+				this.files = result.files;
+				this.infos = result.infos;
 			}
-		};
-		await Promise.all(Array.from({ length: Math.min(16, queue.length) }, worker));
-		return result;
-	}
-
-	private async load(): Promise<SessionInfo[]> {
-		// Fingerprint first: a file changing while pi lists makes the next call list again.
-		const fingerprint = await fingerprintSessions(this.sessionsDir);
-		if (this.cached?.fingerprint === fingerprint) return this.cached.infos;
-		const infos = await this.listAll();
-		this.cached = { fingerprint, infos };
-		return infos;
-	}
-}
-
-export async function fingerprintSessions(root: string): Promise<string> {
-	const files = (await listSessionFiles(root).catch(() => [])).sort();
-	const parts = await Promise.all(
-		files.map(async (path) => {
-			const info = await stat(path).catch(() => undefined);
-			return info ? `${path}\0${info.size}\0${info.mtimeMs}` : "";
-		}),
-	);
-	return parts.join("\n");
-}
-
-/**
- * The time of the last user message in a session file (epoch ms), or undefined when it has none. Session
- * files only grow by appending, in time order, so the last user line is the latest one: the file is read
- * backwards in chunks until one is found, without reading large tool outputs before it into one string.
- */
-export async function readLastPromptAt(path: string, chunkSize = 64 * 1024): Promise<number | undefined> {
-	const handle = await open(path, "r");
-	try {
-		let end = (await handle.stat()).size;
-		// The bytes of the line being read, right of the current chunk (its left part not read yet).
-		let pending: Buffer[] = [];
-		while (end > 0) {
-			const start = Math.max(0, end - chunkSize);
-			const chunk = Buffer.alloc(end - start);
-			const { bytesRead } = await handle.read(chunk, 0, chunk.length, start);
-			end = start;
-			let stop = bytesRead;
-			while (stop > 0) {
-				const newline = chunk.lastIndexOf(0x0a, stop - 1);
-				if (newline === -1) break;
-				const at = promptTime(Buffer.concat([chunk.subarray(newline + 1, stop), ...pending]));
-				if (at !== undefined) return at;
-				pending = [];
-				stop = newline;
-			}
-			pending.unshift(chunk.subarray(0, stop));
+			if (forCleanup && result.incomplete) throw new Error("Cannot safely clean up with an incomplete session index");
+			return result.infos;
+		} finally {
+			if (this.inflight === scan) this.inflight = undefined;
 		}
-		return promptTime(Buffer.concat(pending));
-	} finally {
-		await handle.close();
 	}
-}
 
-const USER_ROLE = Buffer.from('"user"');
-
-/** The time of one session line when it is a user message (pi's message activity time, user role only). */
-function promptTime(line: Buffer): number | undefined {
-	if (!line.includes(USER_ROLE)) return undefined;
-	let entry: unknown;
-	try {
-		entry = JSON.parse(line.toString("utf8"));
-	} catch {
-		return undefined;
+	private async scan(): Promise<Scan> {
+		const previous = this.files;
+		const previousInfos = this.infos;
+		const files = new Map<string, CachedFile>();
+		let changed = false;
+		let incomplete = false;
+		const failed = (error: unknown) => {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ENOTDIR") incomplete = true;
+		};
+		// Match SessionManager.listAll(): one level of project directories (including links).
+		// The recursive uploads GC walk also sees nested files that must not become deletable sessions.
+		const projects = await readdir(this.sessionsDir, { withFileTypes: true }).catch((error) => {
+			failed(error);
+			return [];
+		});
+		const paths: string[] = [];
+		await forEachLimited(projects, async (project) => {
+			if (!project.isDirectory() && !project.isSymbolicLink()) return;
+			const dir = join(this.sessionsDir, project.name);
+			try {
+				for (const name of await readdir(dir)) if (name.endsWith(".jsonl")) paths.push(join(dir, name));
+			} catch (error) {
+				failed(error);
+			}
+		});
+		await forEachLimited(paths, async (path) => {
+			try {
+				const stats = await stat(path);
+				if (!stats.isFile()) return;
+				const { size, mtimeMs, ctimeMs, ino } = stats;
+				const cached = previous.get(path);
+				if (
+					cached &&
+					cached.size === size &&
+					cached.mtimeMs === mtimeMs &&
+					cached.ctimeMs === ctimeMs &&
+					cached.ino === ino
+				) {
+					files.set(path, cached);
+				} else {
+					changed = true;
+					const info = await this.readSummary(path, mtimeMs);
+					files.set(path, { size, mtimeMs, ctimeMs, ino, info });
+				}
+			} catch (error) {
+				failed(error);
+			}
+		});
+		// No additions or updates, and no paths disappeared: avoid sorting the same list again.
+		if (!changed && files.size === previous.size && previousInfos) {
+			return { files: previous, infos: previousInfos, incomplete };
+		}
+		const infos = [...files.values()]
+			.flatMap(({ info }) => (info ? [info] : []))
+			.sort(
+				(a, b) =>
+					b.modified.getTime() - a.modified.getTime() ||
+					files.get(b.path)!.mtimeMs - files.get(a.path)!.mtimeMs ||
+					basename(b.path).localeCompare(basename(a.path)) ||
+					a.path.localeCompare(b.path),
+			);
+		return { files, infos, incomplete };
 	}
-	if (!entry || typeof entry !== "object") return undefined;
-	const { type, message, timestamp } = entry as { type?: unknown; message?: unknown; timestamp?: unknown };
-	if (type !== "message" || !message || typeof message !== "object") return undefined;
-	const { role, timestamp: messageTime } = message as { role?: unknown; timestamp?: unknown };
-	if (role !== "user") return undefined;
-	const at =
-		typeof messageTime === "number" ? messageTime : typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
-	return Number.isFinite(at) && at > 0 ? at : undefined;
 }

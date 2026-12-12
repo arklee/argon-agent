@@ -3,7 +3,6 @@ import {
 	type FileDiff,
 	type GitChangeKind,
 	type GitCommit,
-	type GitFileStatus,
 	type GitRepositoryRef,
 	type GitStatus,
 	type MethodResult,
@@ -21,9 +20,11 @@ import {
 	RotateCw,
 	Tag,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { VList, type VListHandle } from "virtua";
+import { shallow } from "zustand/vanilla/shallow";
 import { type DiffReview, DiffView, diffStats } from "@/components/DiffView";
 import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,18 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { basename, relativeTime } from "@/lib/format";
-import { commitFileInfo, type RefBadge, refBadges, remoteNames, splitPath } from "@/lib/git-display";
+import {
+	commitFileInfo,
+	displayCommitDiff,
+	type RefBadge,
+	refBadges,
+	remoteNames,
+	sameChanges,
+	splitPath,
+	type WorkTarget,
+	workTargets,
+} from "@/lib/git-display";
+import { commitListing, GitRefreshPaused, gitQueue, logRefresh, watchGit } from "@/lib/git-refresh";
 import { joinPath } from "@/lib/review-format";
 import { unifiedToDisplay } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
@@ -43,8 +55,6 @@ import { getClient, useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
 import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 
-/** While the tab is shown, re-read status this often too: fs.watch misses edits made outside git and turns. */
-const POLL_MS = 10_000;
 const LOG_PAGE = 20;
 
 type Load<T> = { status: "loading"; value?: T } | { status: "ready"; value: T } | { status: "error"; message: string };
@@ -149,24 +159,32 @@ function CommitCopyItems({ commit }: { commit: GitCommit }) {
 	);
 }
 
-/** Re-runs `refresh` when the backend reports a change in `repoRoot`, and every POLL_MS while the page is visible. */
-function useGitRefresh(repoRoot: string | undefined, refresh: () => void) {
-	const connected = useApp((s) => s.connection?.status === "connected");
-	useEffect(() => {
-		if (!connected || !repoRoot) return;
-		const unsubscribe = getClient().onGlobalEvent((event) => {
-			if (event.type === "git_changed" && event.repoRoot === repoRoot) refresh();
-		});
-		const timer = setInterval(() => {
-			if (document.visibilityState === "visible") refresh();
-		}, POLL_MS);
-		return () => {
-			unsubscribe();
-			clearInterval(timer);
-		};
-	}, [connected, repoRoot, refresh]);
+const queues = new WeakMap<object, ReturnType<typeof gitQueue>>();
+function git() {
+	const client = getClient();
+	const connection = useApp.getState().connection;
+	if (connection?.status !== "connected") throw new Error("Disconnected");
+	let queue = queues.get(connection);
+	if (!queue) {
+		queue = gitQueue(
+			client,
+			() => useApp.getState().connection === connection,
+			() => {
+				const { open, tab } = useSidePanel.getState();
+				return open && tab === "git" && !document.hidden;
+			},
+		);
+		queues.set(connection, queue);
+	}
+	return queue;
 }
-
+function useGitRefresh(repoRoot: string | undefined, refresh: (force: boolean) => void) {
+	const open = useSidePanel((s) => s.open);
+	useEffect(() => {
+		if (!open || !repoRoot) return;
+		return watchGit(getClient(), repoRoot, refresh);
+	}, [open, repoRoot, refresh]);
+}
 // ---------------------------------------------------------------------------
 // What the detail view shows: one file of the working tree or of a commit
 // ---------------------------------------------------------------------------
@@ -174,21 +192,15 @@ function useGitRefresh(repoRoot: string | undefined, refresh: () => void) {
 type ChangeKind = GitChangeKind | "untracked";
 
 type DiffTarget =
-	| {
-			source: "work";
-			key: string;
-			repoRoot: string;
-			file: GitFileStatus;
-			staged: boolean;
-			kind: ChangeKind | undefined;
-			group: Group["id"];
-	  }
+	| WorkTarget
 	| {
 			source: "commit";
 			key: string;
 			repoRoot: string;
 			commit: GitCommit;
-			diff: FileDiff;
+			path: string;
+			diff?: FileDiff;
+			stats: { added: number; removed: number };
 			kind: ChangeKind;
 			origPath?: string;
 	  };
@@ -206,7 +218,22 @@ type Select = (items: DiffTarget[], index: number) => void;
  * file's diff opens in its own full-height view; the list stays mounted (expansion, scroll) meanwhile.
  */
 export function GitTab({ cwd }: { cwd: string }) {
+	const connection = useApp((s) => s.connection);
+	const id = useDesktop((s) => s.activeId);
+	if (connection?.status !== "connected") return null;
+	return <GitPanel key={JSON.stringify([id, cwd, connectionKey(connection)])} cwd={cwd} />;
+}
+const connections = new WeakMap<object, number>();
+let serial = 0;
+function connectionKey(connection: object) {
+	if (!connections.has(connection)) connections.set(connection, ++serial);
+	return connections.get(connection);
+}
+function GitPanel({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
+	const [refreshKey, refreshAll] = useState(0);
+	const panelOpen = useSidePanel((s) => s.open);
+	const scanId = useRef(0);
 	const fileHistory = useSidePanel((s) => cwdPanel(s, cwd).fileHistory);
 	const clearFileHistory = useSidePanel((s) => s.clearFileHistory);
 	const [repos, setRepos] = useState<Load<{ repositories: GitRepositoryRef[]; truncated?: boolean }>>({
@@ -219,19 +246,26 @@ export function GitTab({ cwd }: { cwd: string }) {
 	const scanSubdirs = subdirsFor === cwd;
 
 	const scan = useCallback(async () => {
+		const id = ++scanId.current;
 		setRepos((current) => (current.status === "ready" ? { status: "loading", value: current.value } : current));
 		try {
-			setRepos({ status: "ready", value: await getClient().request("git.repositories", { cwd, scanSubdirs }) });
+			const value = await git()("git.repositories", { cwd, scanSubdirs });
+			if (id === scanId.current) setRepos({ status: "ready", value });
 		} catch (error) {
-			setRepos({ status: "error", message: errorText(error) });
+			if (error instanceof GitRefreshPaused) return;
+			if (id === scanId.current) setRepos({ status: "error", message: errorText(error) });
 		}
 	}, [cwd, scanSubdirs]);
 
 	useEffect(() => {
-		setRepos({ status: "loading" });
-		setSelection(undefined);
-		void scan();
-	}, [scan]);
+		if (!panelOpen || fileHistory) return;
+		const resume = () => {
+			if (!document.hidden) void scan();
+		};
+		resume();
+		document.addEventListener("visibilitychange", resume);
+		return () => document.removeEventListener("visibilitychange", resume);
+	}, [panelOpen, scan, fileHistory]);
 
 	const select = useCallback<Select>((items, index) => {
 		setSelection({ items, index });
@@ -246,7 +280,10 @@ export function GitTab({ cwd }: { cwd: string }) {
 			size="icon-xs"
 			aria-label={t("git.rescan")}
 			title={t("git.rescan")}
-			onClick={() => void scan()}
+			onClick={() => {
+				refreshAll((n) => n + 1);
+				void scan();
+			}}
 		>
 			<RotateCw />
 		</Button>
@@ -270,6 +307,7 @@ export function GitTab({ cwd }: { cwd: string }) {
 		<div className="flex min-h-0 flex-1 flex-col">
 			{current && selection && (
 				<DiffDetail
+					key={current.key}
 					cwd={cwd}
 					target={current}
 					index={selection.index}
@@ -287,7 +325,7 @@ export function GitTab({ cwd }: { cwd: string }) {
 						{rescan}
 					</div>
 				)}
-				<div className="min-h-0 flex-1 overflow-auto">
+				<div className="flex flex-col min-h-0 flex-1">
 					{repos.status === "error" ? (
 						<Note tone="error">{repos.message}</Note>
 					) : !list ? (
@@ -299,21 +337,17 @@ export function GitTab({ cwd }: { cwd: string }) {
 								{t("git.scanSubdirs")}
 							</Button>
 						</div>
-					) : single ? (
-						<RepositorySection
-							key={list.repositories[0]!.root}
+					) : (
+						<RepoList
 							cwd={cwd}
-							repo={list.repositories[0]!}
-							single
-							actions={rescan}
+							repositories={list.repositories}
+							actions={single ? rescan : undefined}
+							truncated={list.truncated}
 							lastKey={lastKey}
 							onSelect={select}
+							hidden={!!current}
+							refreshKey={refreshKey}
 						/>
-					) : (
-						<>
-							<MultiRepoView cwd={cwd} repositories={list.repositories} lastKey={lastKey} onSelect={select} />
-							{list.truncated && <Note>{t("git.moreRepositories")}</Note>}
-						</>
 					)}
 				</div>
 			</div>
@@ -321,295 +355,446 @@ export function GitTab({ cwd }: { cwd: string }) {
 	);
 }
 
+type HistoryPage = MethodResult<"git.log">;
 interface RepoRuntime {
 	status: Load<GitStatus>;
-	logVersion: number;
+	history?: HistoryPage;
+	error?: string;
+	loadingMore: boolean;
+	loadMore: () => void;
+	refresh: () => void;
 }
 
-function RepoStatusWatcher({
+// Kept outside the virtualized rows so scrolling doesn't restart subscriptions or pagination.
+function RepoWatcher({
 	repoRoot,
 	refreshKey,
+	historyOpen,
 	onUpdate,
 }: {
 	repoRoot: string;
 	refreshKey: number;
-	onUpdate: (repoRoot: string, next: RepoRuntime) => void;
+	historyOpen: boolean;
+	onUpdate: (key: string, next: RepoRuntime) => void;
 }) {
-	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
-	const [logVersion, setLogVersion] = useState(0);
-
-	const refresh = useCallback(async () => {
-		try {
-			setStatus({ status: "ready", value: await getClient().request("git.status", { repoRoot }) });
-		} catch (error) {
-			setStatus({ status: "error", message: errorText(error) });
-		}
-		setLogVersion((v) => v + 1);
-	}, [repoRoot]);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: refreshKey triggers manual refresh
+	const data = useRepository(repoRoot, historyOpen, refreshKey);
 	useEffect(() => {
-		void refresh();
-	}, [refresh, refreshKey]);
-	useGitRefresh(repoRoot, refresh);
-
-	useEffect(() => {
-		onUpdate(repoRoot, { status, logVersion });
-	}, [repoRoot, status, logVersion, onUpdate]);
-
+		onUpdate(repoRoot, data);
+	}, [repoRoot, data, onUpdate]);
 	return null;
 }
 
-function MultiRepoView({
-	cwd,
-	repositories,
-	lastKey,
-	onSelect,
-}: {
-	cwd: string;
-	repositories: GitRepositoryRef[];
-	lastKey?: string;
-	onSelect: Select;
-}) {
-	const { t } = useTranslation();
-	const gitCollapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed);
-	const setGitCollapsed = useSidePanel((s) => s.setGitCollapsed);
-	const [changesOpen, setChangesOpen] = useState(true);
-	const [historyOpen, setHistoryOpen] = useState(true);
-	const [historyRepos, setHistoryRepos] = useState<Record<string, boolean>>({});
-	const [repoStates, setRepoStates] = useState<Record<string, RepoRuntime>>({});
-	const [refreshKeys, setRefreshKeys] = useState<Record<string, number>>({});
-
-	const handleUpdate = useCallback((repoRoot: string, next: RepoRuntime) => {
-		setRepoStates((prev) => ({ ...prev, [repoRoot]: next }));
-	}, []);
-
-	const refreshRepo = useCallback((repoRoot: string) => {
-		setRefreshKeys((prev) => ({ ...prev, [repoRoot]: (prev[repoRoot] ?? 0) + 1 }));
-	}, []);
-
-	const totalChanges = useMemo(
-		() =>
-			repositories.reduce((sum, repo) => {
-				const st = repoStates[repo.root]?.status;
-				return sum + (st?.status === "ready" ? st.value.files.length : 0);
-			}, 0),
-		[repositories, repoStates],
+function useRepository(
+	repoRoot: string | undefined,
+	historyOpen: boolean,
+	refreshKey: number,
+	path?: string,
+): RepoRuntime {
+	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
+	const [history, setHistory] = useState<HistoryPage>();
+	const [error, setError] = useState<string>();
+	const [loadingMore, setLoadingMore] = useState(false);
+	const generation = useRef(0);
+	const [log] = useState(logRefresh);
+	const lastRefresh = useRef(refreshKey);
+	const readLog = useCallback(
+		async (before?: string) => {
+			if (!repoRoot) return;
+			const id = ++generation.current;
+			setLoadingMore(!!before);
+			try {
+				const result = await git()("git.log", { repoRoot, path, limit: LOG_PAGE, ...(before ? { before } : {}) });
+				if (id !== generation.current) return;
+				setHistory((current) => {
+					if (before && current) return { ...result, commits: [...current.commits, ...result.commits] };
+					if (
+						current &&
+						result.hasMore &&
+						current.commits[0]?.hash === result.commits[0]?.hash &&
+						current.commits.length > result.commits.length
+					)
+						return { ...current, commits: [...result.commits, ...current.commits.slice(result.commits.length)] };
+					return result;
+				});
+				setError(undefined);
+			} catch (e) {
+				if (e instanceof GitRefreshPaused) {
+					log.invalidate();
+					return;
+				}
+				if (id === generation.current) setError(errorText(e));
+			} finally {
+				if (id === generation.current) setLoadingMore(false);
+			}
+		},
+		[repoRoot, path, log],
 	);
-
-	return (
-		<div className="pb-2">
-			{repositories.map((repo) => (
-				<RepoStatusWatcher
-					key={repo.root}
-					repoRoot={repo.root}
-					refreshKey={refreshKeys[repo.root] ?? 0}
-					onUpdate={handleUpdate}
-				/>
-			))}
-			<div>
-				<SectionHeader
-					title={t("git.changes")}
-					count={totalChanges}
-					open={changesOpen}
-					onToggle={() => setChangesOpen(!changesOpen)}
-				/>
-				{changesOpen &&
-					repositories.map((repo) => {
-						const state = repoStates[repo.root]?.status ?? { status: "loading" as const };
-						const value = state.status === "error" ? undefined : state.value;
-						const name = repo.label || basename(repo.root);
-						const open = !gitCollapsed.includes(repo.root);
-						return (
-							<div key={repo.root} className="border-b border-border/50 last:border-b-0">
-								<ContextMenu>
-									<ContextMenuTrigger asChild>
-										<button
-											type="button"
-											aria-expanded={open}
-											onClick={() => setGitCollapsed(cwd, repo.root, open)}
-											className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
-											title={repo.root}
-										>
-											<ChevronRight
-												className={cn(
-													"size-3.5 shrink-0 text-muted-foreground transition-transform",
-													open && "rotate-90",
-												)}
-											/>
-											<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
-											{value && <BranchSummary status={value} compact />}
-											{value && value.files.length > 0 && (
-												<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
-													{value.files.length}
-												</span>
-											)}
-										</button>
-									</ContextMenuTrigger>
-									<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => refreshRepo(repo.root)} />
-								</ContextMenu>
-								{open &&
-									(state.status === "error" ? (
-										<Note tone="error">{state.message}</Note>
-									) : !value ? (
-										<Note>{t("common.loading")}</Note>
-									) : (
-										<Changes cwd={cwd} status={value} lastKey={lastKey} onSelect={onSelect} hideHeader />
-									))}
-							</div>
-						);
-					})}
-			</div>
-			<div className="mt-1 border-t pt-1">
-				<SectionHeader
-					title={t("git.recentCommits")}
-					open={historyOpen}
-					onToggle={() => setHistoryOpen(!historyOpen)}
-				/>
-				{historyOpen &&
-					repositories.map((repo) => {
-						const runtime = repoStates[repo.root];
-						const state = runtime?.status;
-						const value = state && state.status !== "error" ? state.value : undefined;
-						const name = repo.label || basename(repo.root);
-						const open = Boolean(historyRepos[repo.root]);
-						return (
-							<div key={repo.root}>
-								<ContextMenu>
-									<ContextMenuTrigger asChild>
-										<button
-											type="button"
-											aria-expanded={open}
-											onClick={() => setHistoryRepos((prev) => ({ ...prev, [repo.root]: !open }))}
-											className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
-											title={repo.root}
-										>
-											<ChevronRight
-												className={cn(
-													"size-3.5 shrink-0 text-muted-foreground transition-transform",
-													open && "rotate-90",
-												)}
-											/>
-											<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
-											{value && <BranchSummary status={value} compact />}
-										</button>
-									</ContextMenuTrigger>
-									<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => refreshRepo(repo.root)} />
-								</ContextMenu>
-								{open && (
-									<RecentCommits
-										cwd={cwd}
-										repoRoot={repo.root}
-										upstream={value?.upstream}
-										version={runtime?.logVersion ?? 0}
-										lastKey={lastKey}
-										onSelect={onSelect}
-										hideHeader
-									/>
-								)}
-							</div>
-						);
-					})}
-			</div>
-		</div>
+	const loadMore = useCallback(() => {
+		const before = history?.commits.at(-1)?.hash;
+		if (before && !loadingMore) void readLog(before);
+	}, [history, loadingMore, readLog]);
+	const requestId = useRef(0);
+	useEffect(
+		() => () => {
+			requestId.current++;
+			generation.current++;
+		},
+		[],
+	);
+	const refresh = useCallback(
+		async (force = true) => {
+			if (!repoRoot) return;
+			const id = ++requestId.current;
+			if (force || refreshKey !== lastRefresh.current) log.invalidate();
+			lastRefresh.current = refreshKey;
+			try {
+				const value = await git()("git.status", { repoRoot });
+				if (id !== requestId.current) return;
+				setStatus((prev) =>
+					prev.status === "ready" &&
+					sameChanges(prev.value, value) &&
+					shallow({ ...prev.value, files: null }, { ...value, files: null })
+						? prev
+						: { status: "ready", value },
+				);
+				log.update(value);
+			} catch (e) {
+				if (id !== requestId.current || e instanceof GitRefreshPaused) return;
+				setStatus({ status: "error", message: errorText(e) });
+			}
+			if (historyOpen && !document.hidden && useSidePanel.getState().open && log.due()) void readLog();
+		},
+		[repoRoot, historyOpen, readLog, refreshKey, log],
+	);
+	useGitRefresh(repoRoot, refresh);
+	return useMemo(
+		() => ({ status, history, error, loadingMore, loadMore, refresh }),
+		[status, history, error, loadingMore, loadMore, refresh],
 	);
 }
 
-function RepositorySection({
+type Expanded = Load<{ targets: DiffTarget[]; truncated?: boolean }>;
+type Row = { key: string; render: () => ReactNode };
+function RepoList({
 	cwd,
-	repo,
-	single,
+	repositories,
 	actions,
+	truncated,
 	lastKey,
 	onSelect,
+	hidden,
+	refreshKey,
 }: {
 	cwd: string;
-	repo: GitRepositoryRef;
-	single: boolean;
+	repositories: GitRepositoryRef[];
 	actions?: ReactNode;
+	truncated?: boolean;
 	lastKey?: string;
 	onSelect: Select;
+	hidden: boolean;
+	refreshKey: number;
 }) {
 	const { t } = useTranslation();
-	const collapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed.includes(repo.root));
-	const setGitCollapsed = useSidePanel((s) => s.setGitCollapsed);
-	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
-	const [logVersion, setLogVersion] = useState(0);
-	const open = single || !collapsed;
-
-	const refresh = useCallback(async () => {
-		try {
-			setStatus({ status: "ready", value: await getClient().request("git.status", { repoRoot: repo.root }) });
-		} catch (error) {
-			setStatus({ status: "error", message: errorText(error) });
+	const collapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed);
+	const setCollapsed = useSidePanel((s) => s.setGitCollapsed);
+	const openFile = useSidePanel((s) => s.openFile);
+	const openFileHistory = useSidePanel((s) => s.openFileHistory);
+	const { isLocalDesktop, openLocalPath, revealLocalPath } = useDesktopActions();
+	const lightweight = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("git.commitFiles"),
+	);
+	const [changes, setChanges] = useState(true);
+	const [history, setHistory] = useState(true);
+	const [opened, setOpened] = useState<Record<string, boolean>>({});
+	const [states, setStates] = useState<Record<string, RepoRuntime>>({});
+	const [expanded, setExpanded] = useState<Record<string, Expanded | undefined>>({});
+	const update = useCallback((key: string, next: RepoRuntime) => setStates((prev) => ({ ...prev, [key]: next })), []);
+	const single = repositories.length === 1;
+	const toggle = async (key: string, repoRoot: string, commit: GitCommit, retry = false) => {
+		const entry: Expanded = { status: "loading" };
+		if (expanded[key] && !retry) {
+			setExpanded((prev) => ({ ...prev, [key]: undefined }));
+			return;
 		}
-		setLogVersion((v) => v + 1);
-	}, [repo.root]);
-
-	useEffect(() => {
-		if (open) void refresh();
-	}, [open, refresh]);
-	useGitRefresh(open ? repo.root : undefined, refresh);
-
-	const value = status.status === "error" ? undefined : status.value;
-	const name = repo.label || basename(repo.root);
-
-	return (
-		<section className={cn(!single && "border-b")}>
-			{single ? (
-				<ContextMenu>
-					<ContextMenuTrigger asChild>
+		setExpanded((prev) => ({ ...prev, [key]: entry }));
+		const finish = (result: Expanded) =>
+			setExpanded((prev) => (prev[key] === entry ? { ...prev, [key]: result } : prev));
+		try {
+			const params = { repoRoot, hash: commit.hash };
+			const result = await commitListing(git(), params, lightweight);
+			const files =
+				"files" in result
+					? result.files
+					: result.diffs.map((raw) => {
+							const diff = displayCommitDiff(raw);
+							return { ...commitFileInfo(raw.diff), path: diff.path, diff, ...diffStats(diff.diff) };
+						});
+			const targets = files.map(
+				(f): DiffTarget => ({
+					source: "commit",
+					key: JSON.stringify([repoRoot, commit.hash, f.path]),
+					repoRoot,
+					commit,
+					path: f.path,
+					kind: f.kind,
+					origPath: f.origPath,
+					stats: f,
+					diff: "diff" in f ? f.diff : undefined,
+				}),
+			);
+			finish({ status: "ready", value: { targets, truncated: result.truncated } });
+		} catch (e) {
+			finish({ status: "error", message: errorText(e) });
+		}
+	};
+	const rows: Row[] = [];
+	const fileRow = (target: DiffTarget, targets: DiffTarget[], index: number) => {
+		const work = target.source === "work";
+		const path = work ? target.file.path : target.path;
+		const { repoRoot } = target;
+		const absolute = joinPath(repoRoot, path);
+		const select = () => onSelect(targets, index);
+		const canOpen = !work || target.kind !== "deleted";
+		const copy = (text: string) => copyToClipboard(text, t("files.pathCopied"), t("chat.copyFailed"));
+		return (
+			<FileRow
+				path={path}
+				origPath={work ? target.file.origPath : target.origPath}
+				kind={target.kind}
+				conflicted={work && target.file.conflicted}
+				stats={work ? undefined : target.stats}
+				active={target.key === lastKey}
+				indent={work ? "pl-7" : "pl-10"}
+				onSelect={select}
+				menu={
+					<ContextMenuContent>
+						<ContextMenuItem onSelect={select}>{t("git.openDiff")}</ContextMenuItem>
+						{canOpen && (
+							<ContextMenuItem onSelect={() => void openWorkspaceFile(cwd, repoRoot, path, !work, openFile, t)}>
+								{t(work ? "files.open" : "git.openCurrentFile")}
+							</ContextMenuItem>
+						)}
+						{(!work || target.group !== "untracked") && (
+							<ContextMenuItem onSelect={() => openFileHistory(cwd, absolute, { repoRoot, repoPath: path })}>
+								{t("files.viewGitHistory")}
+							</ContextMenuItem>
+						)}
+						<ContextMenuSeparator />
+						<ContextMenuItem onSelect={() => copy(path)}>{t("files.copyRelativePath")}</ContextMenuItem>
+						<ContextMenuItem onSelect={() => copy(absolute)}>{t("files.copyAbsolutePath")}</ContextMenuItem>
+						{isLocalDesktop && canOpen && (
+							<>
+								<ContextMenuSeparator />
+								{work && (
+									<ContextMenuItem onSelect={() => void openLocalPath(absolute)}>
+										{t("files.openInSystem")}
+									</ContextMenuItem>
+								)}
+								<ContextMenuItem onSelect={() => void revealLocalPath(absolute)}>
+									{t("files.revealInExplorer")}
+								</ContextMenuItem>
+							</>
+						)}
+					</ContextMenuContent>
+				}
+			/>
+		);
+	};
+	const add = (key: string, render: () => ReactNode) => rows.push({ key, render });
+	const statusOf = (root: string) => {
+		const state = states[root]?.status;
+		return state?.status === "ready" ? state.value : undefined;
+	};
+	const header = (repo: GitRepositoryRef, section: string, open: boolean, onToggle: () => void) => {
+		const value = statusOf(repo.root);
+		add(section + repo.root, () => (
+			<ContextMenu>
+				<ContextMenuTrigger asChild>
+					{single ? (
 						<div className="flex h-8 items-center gap-2 border-b pr-1.5 pl-3 data-[state=open]:bg-muted">
 							{value ? <BranchSummary status={value} /> : <span className="flex-1" />}
 							{actions}
 						</div>
-					</ContextMenuTrigger>
-					<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => void refresh()} />
-				</ContextMenu>
-			) : (
-				<ContextMenu>
-					<ContextMenuTrigger asChild>
+					) : (
 						<button
 							type="button"
 							aria-expanded={open}
-							onClick={() => setGitCollapsed(cwd, repo.root, open)}
-							className="flex h-8 w-full items-center gap-1.5 px-2 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
+							onClick={onToggle}
+							className="flex h-7 w-full items-center gap-1.5 pr-3 pl-4 text-left text-sm hover:bg-muted data-[state=open]:bg-muted"
 							title={repo.root}
 						>
 							<ChevronRight
 								className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
 							/>
-							<span className="min-w-0 shrink-0 truncate font-medium">{name}</span>
+							<span className="min-w-0 shrink-0 truncate font-medium">{repo.label || basename(repo.root)}</span>
 							{value && <BranchSummary status={value} compact />}
-							{value && value.files.length > 0 && (
+							{section === "work" && !!value?.files.length && (
 								<span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">
 									{value.files.length}
 								</span>
 							)}
 						</button>
-					</ContextMenuTrigger>
-					<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => void refresh()} />
-				</ContextMenu>
-			)}
-			{open &&
-				(status.status === "error" ? (
-					<Note tone="error">{status.message}</Note>
-				) : !value ? (
-					<Note>{t("common.loading")}</Note>
-				) : (
-					<div className="pb-2">
-						<Changes cwd={cwd} status={value} lastKey={lastKey} onSelect={onSelect} />
-						<RecentCommits
-							cwd={cwd}
-							repoRoot={repo.root}
-							upstream={value.upstream}
-							version={logVersion}
-							lastKey={lastKey}
-							onSelect={onSelect}
-						/>
+					)}
+				</ContextMenuTrigger>
+				<RepoHeaderMenu repoRoot={repo.root} status={value} onRefresh={() => states[repo.root]?.refresh()} />
+			</ContextMenu>
+		));
+	};
+	if (single) header(repositories[0]!, "work", true, () => {});
+	const work = useMemo(() => {
+		const result = new Map<string, ReturnType<typeof workTargets>>();
+		for (const repo of repositories) {
+			const status = states[repo.root]?.status;
+			if (status?.status === "ready" && (single || !collapsed.includes(repo.root)))
+				result.set(repo.root, workTargets(status.value));
+		}
+		return result;
+	}, [repositories, states, single, collapsed]);
+	const total = single
+		? (work.get(repositories[0]!.root)?.targets.length ?? 0)
+		: repositories.reduce((n, r) => n + (statusOf(r.root)?.files.length ?? 0), 0);
+	add("changes", () => (
+		<SectionHeader title={t("git.changes")} count={total} open={changes} onToggle={() => setChanges(!changes)} />
+	));
+	if (changes)
+		for (const repo of repositories) {
+			const open = single || !collapsed.includes(repo.root);
+			if (!single) header(repo, "work", open, () => setCollapsed(cwd, repo.root, open));
+			if (!open) continue;
+			const state = states[repo.root]?.status;
+			const status = statusOf(repo.root);
+			if (!status) {
+				add(`status${repo.root}`, () =>
+					state?.status === "error" ? <Note tone="error">{state.message}</Note> : <Note>{t("common.loading")}</Note>,
+				);
+				continue;
+			}
+			const { groups, targets } = work.get(repo.root)!;
+			if (!groups.length) add(`clean${repo.root}`, () => <Note>{t("git.clean")}</Note>);
+			for (const group of groups) {
+				if (groups.length > 1)
+					add(JSON.stringify([repo.root, group.id]), () => (
+						<div className="flex h-6 items-center pr-3 pl-7 text-xs text-muted-foreground">
+							<span className="flex-1">{t(`git.group.${group.id}`)}</span>
+							{group.count}
+						</div>
+					));
+				for (let index = group.start; index < group.start + group.count; index++) {
+					const target = targets[index]!;
+					add(target.key, () => fileRow(target, targets, index));
+				}
+			}
+			if (status.truncated) add(`truncated${repo.root}`, () => <Note>{t("git.truncated")}</Note>);
+		}
+	add("history", () => (
+		<SectionHeader title={t("git.recentCommits")} open={history} onToggle={() => setHistory(!history)} />
+	));
+	if (history)
+		for (const repo of repositories) {
+			const repoRoot = repo.root;
+			const open = single || !!opened[repoRoot];
+			if (!single) header(repo, "log", open, () => setOpened((prev) => ({ ...prev, [repoRoot]: !open })));
+			if (!open) continue;
+			const runtime = states[repoRoot];
+			const page = runtime?.history;
+			if (!page?.commits.length) {
+				add(`empty${repoRoot}`, () =>
+					runtime?.error ? (
+						<Note tone="error">{runtime.error}</Note>
+					) : (
+						<Note>{t(page ? "git.noCommits" : "common.loading")}</Note>
+					),
+				);
+				continue;
+			}
+			const remotes = remoteNames(
+				page.commits.map((c) => c.refs),
+				statusOf(repoRoot)?.upstream,
+			);
+			page.commits.forEach((commit, i) => {
+				const key = JSON.stringify([repoRoot, commit.hash]);
+				const entry = expanded[key];
+				const last = i === page.commits.length - 1 && !page.hasMore;
+				add(key, () => (
+					<CommitRow
+						commit={commit}
+						badges={refBadges(commit.refs, remotes)}
+						first={i === 0}
+						last={last}
+						expanded={!!entry}
+						toggle={() => void toggle(key, repoRoot, commit)}
+					/>
+				));
+				if (!entry) return;
+				const child = (id: string, render: () => ReactNode) => {
+					add(id, () => (
+						<div className="relative">
+							{!last && <span aria-hidden className={cn("absolute inset-y-0 w-px bg-sky-500/50", LANE)} />}
+							{render()}
+						</div>
+					));
+				};
+				child(`${key}meta`, () => (
+					<p className="truncate py-0.5 pr-3 pl-10 font-mono text-xs text-muted-foreground" title={commit.hash}>
+						{commit.shortHash} · {commit.authorName} · {new Date(commit.authoredAt).toLocaleString()}
+					</p>
+				));
+				if (entry.status !== "ready") {
+					child(`${key}loading`, () =>
+						entry.status === "error" ? (
+							<Note tone="error">
+								{entry.message}
+								<Button size="xs" variant="ghost" onClick={() => void toggle(key, repoRoot, commit, true)}>
+									{t("files.refresh")}
+								</Button>
+							</Note>
+						) : (
+							<Note>{t("common.loading")}</Note>
+						),
+					);
+					return;
+				}
+				const { targets, truncated } = entry.value;
+				if (truncated || !targets.length)
+					child(`${key}note`, () => <Note>{t(truncated ? "git.diffTruncated" : "git.noDiff")}</Note>);
+				targets.forEach((target, index) => {
+					child(target.key, () => fileRow(target, targets, index));
+				});
+			});
+			if (page.hasMore)
+				add(`more${repoRoot}`, () => (
+					<div className="py-1 pl-7">
+						<Button size="xs" variant="ghost" disabled={runtime?.loadingMore} onClick={runtime?.loadMore}>
+							{t("git.loadMore")}
+						</Button>
 					</div>
-				))}
-		</section>
+				));
+		}
+	if (truncated) add("more", () => <Note>{t("git.moreRepositories")}</Note>);
+	const ref = useRef<VListHandle>(null);
+	const wasHidden = useRef(false);
+	useLayoutEffect(() => {
+		if (wasHidden.current && !hidden) {
+			const index = rows.findIndex((r) => r.key === lastKey);
+			if (index >= 0) ref.current?.scrollToIndex(index, { align: "nearest" });
+		}
+		wasHidden.current = hidden;
+	});
+	return (
+		<>
+			{repositories.map((repo) => (
+				<RepoWatcher
+					key={repo.root}
+					repoRoot={repo.root}
+					refreshKey={refreshKey}
+					historyOpen={history && (single || !!opened[repo.root])}
+					onUpdate={update}
+				/>
+			))}
+			<VList ref={ref} data={rows} className="flex-1">
+				{(row) => <div key={row.key}>{row.render()}</div>}
+			</VList>
+		</>
 	);
 }
 
@@ -680,162 +865,6 @@ function SectionHeader({
 			<span className="flex-1">{title}</span>
 			{count !== undefined && <span className="tabular-nums">{count}</span>}
 		</button>
-	);
-}
-
-type Group = { id: "conflicted" | "staged" | "unstaged" | "untracked"; staged: boolean; files: GitFileStatus[] };
-
-function groups(files: GitFileStatus[]): Group[] {
-	const out: Group[] = [
-		{ id: "conflicted", staged: false, files: files.filter((f) => f.conflicted) },
-		{ id: "staged", staged: true, files: files.filter((f) => !f.conflicted && f.staged) },
-		{ id: "unstaged", staged: false, files: files.filter((f) => !f.conflicted && f.unstaged) },
-		{ id: "untracked", staged: false, files: files.filter((f) => f.untracked) },
-	];
-	return out.filter((g) => g.files.length > 0);
-}
-
-function Changes({
-	cwd,
-	status,
-	lastKey,
-	onSelect,
-	hideHeader,
-}: {
-	cwd: string;
-	status: GitStatus;
-	lastKey?: string;
-	onSelect: Select;
-	hideHeader?: boolean;
-}) {
-	const { t } = useTranslation();
-	const openFile = useSidePanel((s) => s.openFile);
-	const openFileHistory = useSidePanel((s) => s.openFileHistory);
-	const { isLocalDesktop, openLocalPath, revealLocalPath } = useDesktopActions();
-	const [open, setOpen] = useState(true);
-	const list = useMemo(() => groups(status.files), [status.files]);
-	// One flat list, so the detail view can step through every change of the repository.
-	const targets = useMemo(
-		() =>
-			list.flatMap((group) =>
-				group.files.map(
-					(file): DiffTarget => ({
-						source: "work",
-						key: `work:${status.root}:${group.id}:${file.path}`,
-						repoRoot: status.root,
-						file,
-						staged: group.staged,
-						group: group.id,
-						kind: group.id === "untracked" ? "untracked" : group.staged ? file.staged : file.unstaged,
-					}),
-				),
-			),
-		[list, status.root],
-	);
-	const total = targets.length;
-	const showBody = hideHeader || open;
-	return (
-		<div>
-			{!hideHeader && (
-				<SectionHeader title={t("git.changes")} count={total} open={open} onToggle={() => setOpen(!open)} />
-			)}
-			{showBody &&
-				(total === 0 ? (
-					<p className="py-1 pr-3 pl-7 text-xs text-muted-foreground">{t("git.clean")}</p>
-				) : (
-					<>
-						{list.map((group) => (
-							<div key={group.id}>
-								{list.length > 1 && (
-									<div className="flex h-6 items-center pr-3 pl-7 text-xs text-muted-foreground">
-										<span className="flex-1">{t(`git.group.${group.id}`)}</span>
-										<span className="tabular-nums">{group.files.length}</span>
-									</div>
-								)}
-								{targets.map(
-									(target, index) =>
-										target.source === "work" &&
-										target.group === group.id && (
-											<FileRow
-												key={target.key}
-												path={target.file.path}
-												origPath={target.file.origPath}
-												kind={target.kind}
-												conflicted={target.file.conflicted}
-												active={target.key === lastKey}
-												indent="pl-7"
-												onSelect={() => onSelect(targets, index)}
-												menu={
-													<ContextMenuContent>
-														<ContextMenuItem onSelect={() => onSelect(targets, index)}>
-															{t("git.openDiff")}
-														</ContextMenuItem>
-														{target.kind !== "deleted" && (
-															<ContextMenuItem
-																onSelect={() =>
-																	void openWorkspaceFile(cwd, target.repoRoot, target.file.path, false, openFile, t)
-																}
-															>
-																{t("files.open")}
-															</ContextMenuItem>
-														)}
-														{target.group !== "untracked" && (
-															<ContextMenuItem
-																onSelect={() =>
-																	openFileHistory(cwd, joinPath(target.repoRoot, target.file.path), {
-																		repoRoot: target.repoRoot,
-																		repoPath: target.file.path,
-																	})
-																}
-															>
-																{t("files.viewGitHistory")}
-															</ContextMenuItem>
-														)}
-														<ContextMenuSeparator />
-														<ContextMenuItem
-															onSelect={() =>
-																copyToClipboard(target.file.path, t("files.pathCopied"), t("chat.copyFailed"))
-															}
-														>
-															{t("files.copyRelativePath")}
-														</ContextMenuItem>
-														<ContextMenuItem
-															onSelect={() =>
-																copyToClipboard(
-																	joinPath(target.repoRoot, target.file.path),
-																	t("files.pathCopied"),
-																	t("chat.copyFailed"),
-																)
-															}
-														>
-															{t("files.copyAbsolutePath")}
-														</ContextMenuItem>
-														{isLocalDesktop && target.kind !== "deleted" && (
-															<>
-																<ContextMenuSeparator />
-																<ContextMenuItem
-																	onSelect={() => void openLocalPath(joinPath(target.repoRoot, target.file.path))}
-																>
-																	{t("files.openInSystem")}
-																</ContextMenuItem>
-																<ContextMenuItem
-																	onSelect={() => void revealLocalPath(joinPath(target.repoRoot, target.file.path))}
-																>
-																	{t("files.revealInExplorer")}
-																</ContextMenuItem>
-															</>
-														)}
-													</ContextMenuContent>
-												}
-											/>
-										),
-								)}
-							</div>
-						))}
-						{status.truncated && <Note>{t("git.truncated")}</Note>}
-					</>
-				))}
-		</div>
 	);
 }
 
@@ -936,153 +965,33 @@ function FileRow({
 // Commit graph
 // ---------------------------------------------------------------------------
 
-function RecentCommits({
-	cwd,
-	repoRoot,
-	upstream,
-	version,
-	lastKey,
-	onSelect,
-	hideHeader,
-}: {
-	cwd: string;
-	repoRoot: string;
-	upstream?: string;
-	version: number;
-	lastKey?: string;
-	onSelect: Select;
-	hideHeader?: boolean;
-}) {
-	const { t } = useTranslation();
-	const [open, setOpen] = useState(true);
-	const [history, setHistory] = useState<MethodResult<"git.log">>();
-	const commits = history?.commits;
-	const hasMore = history?.hasMore;
-	const [error, setError] = useState<string>();
-	const [loadingMore, setLoadingMore] = useState(false);
-	const generation = useRef(0);
-	const remotes = useMemo(() => remoteNames(commits?.map((c) => c.refs) ?? [], upstream), [commits, upstream]);
-
-	// Each refresh reloads the first page (a new commit or a checkout changes it).
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `version` triggers the reload
-	useEffect(() => {
-		let live = true;
-		const id = ++generation.current;
-		getClient()
-			.request("git.log", { repoRoot, limit: LOG_PAGE })
-			.then(
-				(result) => {
-					if (!live || id !== generation.current) return;
-					setHistory((current) => {
-						if (
-							current &&
-							current.commits[0]?.hash === result.commits[0]?.hash &&
-							current.commits.length > result.commits.length
-						)
-							return {
-								commits: [...result.commits, ...current.commits.slice(result.commits.length)],
-								hasMore: current.hasMore,
-							};
-						return result;
-					});
-					setError(undefined);
-				},
-				(e) => live && id === generation.current && setError(errorText(e)),
-			);
-		return () => {
-			live = false;
-		};
-	}, [repoRoot, version]);
-
-	const loadMore = async () => {
-		const last = commits?.at(-1);
-		if (!last) return;
-		setLoadingMore(true);
-		const id = ++generation.current;
-		try {
-			const result = await getClient().request("git.log", { repoRoot, limit: LOG_PAGE, before: last.hash });
-			if (id !== generation.current) return;
-			setHistory((current) => ({ commits: [...(current?.commits ?? []), ...result.commits], hasMore: result.hasMore }));
-		} catch (e) {
-			if (id === generation.current) setError(errorText(e));
-		} finally {
-			setLoadingMore(false);
-		}
-	};
-
-	return (
-		<div>
-			{!hideHeader && <SectionHeader title={t("git.recentCommits")} open={open} onToggle={() => setOpen(!open)} />}
-			{(hideHeader || open) &&
-				(error && !commits ? (
-					<Note tone="error">{error}</Note>
-				) : !commits ? (
-					<Note>{t("common.loading")}</Note>
-				) : commits.length === 0 ? (
-					<p className="py-1 pr-3 pl-7 text-xs text-muted-foreground">{t("git.noCommits")}</p>
-				) : (
-					<>
-						<ol>
-							{commits.map((commit, i) => (
-								<CommitRow
-									key={commit.hash}
-									cwd={cwd}
-									repoRoot={repoRoot}
-									commit={commit}
-									badges={refBadges(commit.refs, remotes)}
-									first={i === 0}
-									last={i === commits.length - 1 && !hasMore}
-									lastKey={lastKey}
-									onSelect={onSelect}
-								/>
-							))}
-						</ol>
-						{hasMore && (
-							<div className="py-1 pl-7">
-								<Button size="xs" variant="ghost" disabled={loadingMore} onClick={() => void loadMore()}>
-									{t("git.loadMore")}
-								</Button>
-							</div>
-						)}
-					</>
-				))}
-		</div>
-	);
-}
-
-/** Graph lane: x of the line inside the row (left padding 0.5rem + half the 0.875rem gutter). */
 const LANE = "left-[0.9375rem]";
 
 function CommitRow({
-	cwd,
-	repoRoot,
 	commit,
 	badges,
 	first,
 	last,
-	lastKey,
-	onSelect,
+	expanded,
+	toggle,
 }: {
-	cwd: string;
-	repoRoot: string;
 	commit: GitCommit;
 	badges: RefBadge[];
 	first: boolean;
 	last: boolean;
-	lastKey?: string;
-	onSelect: Select;
+	expanded: boolean;
+	toggle: () => void;
 }) {
 	const { t } = useTranslation();
 	const supported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("git.commitDiff"),
 	);
-	const [expanded, setExpanded] = useState(false);
 	const head = badges.some((b) => b.kind === "head" || (b.kind === "branch" && b.head));
 	const shown = badges.slice(0, 2);
 	const hidden = badges.slice(2);
 	const date = new Date(commit.authoredAt).toLocaleString();
 	return (
-		<li className="relative">
+		<div className="relative">
 			{/* The lane runs through expanded file rows and stops at the first and last dots (row centre: 0.875rem). */}
 			{!(first && last) && (
 				<span
@@ -1096,7 +1005,7 @@ function CommitRow({
 						type="button"
 						aria-disabled={!supported}
 						aria-expanded={supported ? expanded : undefined}
-						onClick={() => supported && setExpanded(!expanded)}
+						onClick={() => supported && toggle()}
 						className={cn(
 							"relative flex h-7 w-full items-center gap-2 pr-3 pl-7 text-left text-sm data-[state=open]:bg-muted",
 							supported && "hover:bg-muted",
@@ -1131,7 +1040,7 @@ function CommitRow({
 				<ContextMenuContent>
 					{supported && (
 						<>
-							<ContextMenuItem onSelect={() => setExpanded(!expanded)}>
+							<ContextMenuItem onSelect={() => toggle()}>
 								{expanded ? t("git.collapseCommit") : t("git.expandCommit")}
 							</ContextMenuItem>
 							<ContextMenuSeparator />
@@ -1140,11 +1049,7 @@ function CommitRow({
 					<CommitCopyItems commit={commit} />
 				</ContextMenuContent>
 			</ContextMenu>
-			{expanded && supported && (
-				<CommitFiles cwd={cwd} repoRoot={repoRoot} commit={commit} lastKey={lastKey} onSelect={onSelect} />
-			)}
-			{expanded && !supported && <Note>{t("git.noDiff")}</Note>}
-		</li>
+		</div>
 	);
 }
 
@@ -1176,158 +1081,6 @@ function RefPill({ badge }: { badge: RefBadge }) {
 	);
 }
 
-function CommitFiles({
-	cwd,
-	repoRoot,
-	commit,
-	lastKey,
-	onSelect,
-}: {
-	cwd: string;
-	repoRoot: string;
-	commit: GitCommit;
-	lastKey?: string;
-	onSelect: Select;
-}) {
-	const { t } = useTranslation();
-	const openFile = useSidePanel((s) => s.openFile);
-	const openFileHistory = useSidePanel((s) => s.openFileHistory);
-	const { isLocalDesktop, revealLocalPath } = useDesktopActions();
-	const [result, setResult] = useState<Load<MethodResult<"git.commitDiff">>>({ status: "loading" });
-	const [attempt, retry] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the same immutable commit
-	useEffect(() => {
-		let live = true;
-		setResult({ status: "loading" });
-		getClient()
-			.request("git.commitDiff", { repoRoot, hash: commit.hash })
-			.then(
-				(value) => {
-					if (live) setResult({ status: "ready", value });
-				},
-				(error) => {
-					if (live) setResult({ status: "error", message: errorText(error) });
-				},
-			);
-		return () => {
-			live = false;
-		};
-	}, [repoRoot, commit.hash, attempt]);
-
-	const targets = useMemo(
-		() =>
-			result.status === "ready"
-				? result.value.diffs.map((diff): DiffTarget => {
-						const info = commitFileInfo(diff.diff);
-						return {
-							source: "commit",
-							key: `commit:${commit.hash}:${diff.path}`,
-							repoRoot,
-							commit,
-							diff: { ...diff, diff: unifiedToDisplay(diff.diff) || diff.diff },
-							kind: info.kind,
-							origPath: info.origPath,
-						};
-					})
-				: [],
-		[result, commit, repoRoot],
-	);
-
-	const meta = `${commit.shortHash} · ${commit.authorName} · ${new Date(commit.authoredAt).toLocaleString()}`;
-	return (
-		<div className="pb-1">
-			<p className="truncate py-0.5 pr-3 pl-10 font-mono text-xs text-muted-foreground" title={commit.hash}>
-				{meta}
-			</p>
-			{result.status === "loading" ? (
-				<p className="py-0.5 pl-10 text-xs text-muted-foreground">{t("common.loading")}</p>
-			) : result.status === "error" ? (
-				<div className="flex items-center gap-2 py-0.5 pr-3 pl-10 text-xs text-destructive">
-					<span className="min-w-0 flex-1 truncate">{result.message}</span>
-					<Button size="xs" variant="ghost" onClick={() => retry((n) => n + 1)}>
-						{t("files.refresh")}
-					</Button>
-				</div>
-			) : (
-				<>
-					{result.value.truncated && (
-						<p className="py-0.5 pr-3 pl-10 text-xs text-muted-foreground">{t("git.diffTruncated")}</p>
-					)}
-					{targets.length === 0 && <p className="py-0.5 pl-10 text-xs text-muted-foreground">{t("git.noDiff")}</p>}
-					{targets.map(
-						(target, index) =>
-							target.source === "commit" && (
-								<FileRow
-									key={target.key}
-									path={target.diff.path}
-									origPath={target.origPath}
-									kind={target.kind}
-									stats={diffStats(target.diff.diff)}
-									active={target.key === lastKey}
-									indent="pl-10"
-									onSelect={() => onSelect(targets, index)}
-									menu={
-										<ContextMenuContent>
-											<ContextMenuItem onSelect={() => onSelect(targets, index)}>{t("git.openDiff")}</ContextMenuItem>
-											<ContextMenuItem
-												onSelect={() =>
-													void openWorkspaceFile(cwd, target.repoRoot, target.diff.path, true, openFile, t)
-												}
-											>
-												{t("git.openCurrentFile")}
-											</ContextMenuItem>
-											<ContextMenuItem
-												onSelect={() =>
-													openFileHistory(cwd, joinPath(target.repoRoot, target.diff.path), {
-														repoRoot: target.repoRoot,
-														repoPath: target.diff.path,
-													})
-												}
-											>
-												{t("files.viewGitHistory")}
-											</ContextMenuItem>
-											<ContextMenuSeparator />
-											<ContextMenuItem
-												onSelect={() => copyToClipboard(target.diff.path, t("files.pathCopied"), t("chat.copyFailed"))}
-											>
-												{t("files.copyRelativePath")}
-											</ContextMenuItem>
-											<ContextMenuItem
-												onSelect={() =>
-													copyToClipboard(
-														joinPath(target.repoRoot, target.diff.path),
-														t("files.pathCopied"),
-														t("chat.copyFailed"),
-													)
-												}
-											>
-												{t("files.copyAbsolutePath")}
-											</ContextMenuItem>
-											{isLocalDesktop && (
-												<>
-													<ContextMenuSeparator />
-													<ContextMenuItem
-														onSelect={() => void revealLocalPath(joinPath(target.repoRoot, target.diff.path))}
-													>
-														{t("files.revealInExplorer")}
-													</ContextMenuItem>
-												</>
-											)}
-										</ContextMenuContent>
-									}
-								/>
-							),
-					)}
-				</>
-			)}
-		</div>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Full-height diff of one file
-// ---------------------------------------------------------------------------
-
 function DiffDetail({
 	cwd,
 	target,
@@ -1345,41 +1098,40 @@ function DiffDetail({
 }) {
 	const { t } = useTranslation();
 	const openFile = useSidePanel((s) => s.openFile);
-	const path = target.source === "work" ? target.file.path : target.diff.path;
+	const path = target.source === "work" ? target.file.path : target.path;
 	const [name, dir] = splitPath(path);
-	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>(
-		target.source === "commit" ? { status: "ready", value: { diffs: [target.diff] } } : { status: "loading" },
-	);
+	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>({ status: "loading" });
 	const back = useRef<HTMLButtonElement>(null);
-
 	const loadWork = useCallback(async () => {
-		if (target.source !== "work") return undefined;
 		try {
-			const result = await getClient().request("git.diff", {
-				repoRoot: target.repoRoot,
-				path: target.file.path,
-				staged: target.staged,
-			});
-			// DiffView reads pi's display format; git.diff sends unified diffs.
-			const value = { ...result, diffs: result.diffs.map((d) => ({ ...d, diff: unifiedToDisplay(d.diff) })) };
+			const repoRoot = target.repoRoot;
+			const result =
+				target.source === "work"
+					? await git()("git.diff", { repoRoot, path, staged: target.staged })
+					: await git()("git.commitDiff", { repoRoot, hash: target.commit.hash, path });
+			const value = {
+				...result,
+				diffs:
+					target.source === "commit"
+						? result.diffs.map(displayCommitDiff)
+						: result.diffs.map((d) => ({ ...d, diff: unifiedToDisplay(d.diff) })),
+			};
 			setDiff({ status: "ready", value });
 			return value.diffs;
 		} catch (error) {
+			if (error instanceof GitRefreshPaused) return undefined;
 			setDiff({ status: "error", message: errorText(error) });
 			return undefined;
 		}
-	}, [target]);
-
+	}, [target, path]);
 	useEffect(() => {
-		if (target.source === "commit") setDiff({ status: "ready", value: { diffs: [target.diff] } });
-		else {
-			setDiff({ status: "loading" });
-			void loadWork();
+		if (target.source === "commit") {
+			if (target.diff) setDiff({ status: "ready", value: { diffs: [target.diff] } });
+			else void loadWork();
 		}
 		back.current?.focus();
 	}, [target, loadWork]);
 	useGitRefresh(target.source === "work" ? target.repoRoot : undefined, loadWork);
-
 	const context =
 		target.source === "work" ? t(`git.group.${target.group}`) : `${target.commit.shortHash} · ${target.commit.subject}`;
 	const review: DiffReview = {
@@ -1406,8 +1158,8 @@ function DiffDetail({
 		}
 		setOpening(true);
 		try {
-			await getClient().request("fs.readFile", { target: target.diff.path, cwd: target.repoRoot });
-			openFile(cwd, { target: target.diff.path, cwd: target.repoRoot });
+			await getClient().request("fs.readFile", { target: target.path, cwd: target.repoRoot });
+			openFile(cwd, { target: target.path, cwd: target.repoRoot });
 		} catch (error) {
 			if (error instanceof AgentClientError && error.code === "not_found") {
 				toast.error(t("git.fileNotInWorkspace"));
@@ -1545,77 +1297,50 @@ function FileHistoryView({
 }) {
 	const { t } = useTranslation();
 	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(initialRepoRoot);
-	const [commits, setCommits] = useState<GitCommit[]>([]);
-	const [hasMore, setHasMore] = useState(false);
-	const [loadingMore, setLoadingMore] = useState(false);
-	// Guards against a second click before the state update lands (both would use the same cursor).
-	const loadingMoreRef = useRef(false);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string>();
+	const [lookupError, setLookupError] = useState<string>();
+	const panelOpen = useSidePanel((s) => s.open);
+	const {
+		history,
+		error: logError,
+		loadMore,
+		loadingMore,
+	} = useRepository(repoRoot ?? undefined, true, 0, initialRepoPath ?? filePath);
+	const commits = history?.commits ?? [];
+	const hasMore = history?.hasMore;
+	const error = lookupError ?? (!history ? logError : undefined);
+	const loading = !error && repoRoot !== null && !history;
+	const list = useRef<VListHandle>(null);
+	const anchor = useRef<string>(undefined);
 	const [selectedCommit, setSelectedCommit] = useState<GitCommit>();
+	useLayoutEffect(() => {
+		if (selectedCommit || !anchor.current) return;
+		const index = commits.findIndex((c) => c.hash === anchor.current);
+		if (index >= 0) list.current?.scrollToIndex(index, { align: "center" });
+		anchor.current = undefined;
+	}, [selectedCommit, commits]);
 	const [diff, setDiff] = useState<Load<MethodResult<"git.commitDiff">>>();
-
 	useEffect(() => {
+		if (!panelOpen || repoRoot !== undefined) return;
 		let live = true;
-		setLoading(true);
-		setError(undefined);
-		setSelectedCommit(undefined);
-		setCommits([]);
-		void (async () => {
+		const resolve = async () => {
+			if (document.hidden) return;
 			try {
-				let root = initialRepoRoot ?? null;
-				if (!root) {
-					const repos = await getClient().request("git.repositories", { cwd: parentDirOf(filePath) });
-					if (!live) return;
-					root = repos.repositories[0]?.root ?? null;
+				const repos = await git()("git.repositories", { cwd: parentDirOf(filePath) });
+				if (live) {
+					setLookupError(undefined);
+					setRepoRoot(repos.repositories[0]?.root ?? null);
 				}
-				setRepoRoot(root);
-				if (!root) {
-					setLoading(false);
-					return;
-				}
-				// The backend resolves the absolute path through symlinks against its canonical root.
-				const res = await getClient().request("git.log", {
-					repoRoot: root,
-					path: initialRepoPath ?? filePath,
-					limit: LOG_PAGE,
-				});
-				if (!live) return;
-				setCommits(res.commits);
-				setHasMore(res.hasMore);
-			} catch (err) {
-				if (live) setError(errorText(err));
-			} finally {
-				if (live) setLoading(false);
+			} catch (e) {
+				if (live && !(e instanceof GitRefreshPaused)) setLookupError(errorText(e));
 			}
-		})();
+		};
+		void resolve();
+		document.addEventListener("visibilitychange", resolve);
 		return () => {
 			live = false;
+			document.removeEventListener("visibilitychange", resolve);
 		};
-	}, [filePath, initialRepoRoot, initialRepoPath]);
-
-	const loadMore = async () => {
-		if (!repoRoot || commits.length === 0 || loadingMoreRef.current) return;
-		const last = commits[commits.length - 1]!;
-		loadingMoreRef.current = true;
-		setLoadingMore(true);
-		try {
-			const res = await getClient().request("git.log", {
-				repoRoot,
-				path: initialRepoPath ?? filePath,
-				limit: LOG_PAGE,
-				before: last.hash,
-			});
-			setCommits((prev) => [...prev, ...res.commits]);
-			setHasMore(res.hasMore);
-		} catch (err) {
-			toast.error(errorText(err));
-		} finally {
-			loadingMoreRef.current = false;
-			setLoadingMore(false);
-		}
-	};
-
+	}, [panelOpen, repoRoot, filePath]);
 	useEffect(() => {
 		if (!selectedCommit || !repoRoot) {
 			setDiff(undefined);
@@ -1623,15 +1348,14 @@ function FileHistoryView({
 		}
 		let live = true;
 		setDiff({ status: "loading" });
-		void getClient()
-			.request("git.commitDiff", {
-				repoRoot,
-				hash: selectedCommit.hash,
-				// The file's name in that commit (before a rename it differs from today's).
-				path: selectedCommit.path ?? initialRepoPath ?? relativeToRepo(repoRoot, filePath),
-			})
+		void git()("git.commitDiff", {
+			repoRoot,
+			hash: selectedCommit.hash,
+			// The file's name in that commit (before a rename it differs from today's).
+			path: selectedCommit.path ?? initialRepoPath ?? relativeToRepo(repoRoot, filePath),
+		})
 			.then((value) => {
-				if (live) setDiff({ status: "ready", value });
+				if (live) setDiff({ status: "ready", value: { ...value, diffs: value.diffs.map(displayCommitDiff) } });
 			})
 			.catch((err) => {
 				if (live) setDiff({ status: "error", message: errorText(err) });
@@ -1698,40 +1422,51 @@ function FileHistoryView({
 				) : commits.length === 0 ? (
 					<Note>{t("git.noFileHistory")}</Note>
 				) : (
-					<div className="divide-y">
-						{commits.map((c) => (
-							<ContextMenu key={c.hash}>
-								<ContextMenuTrigger asChild>
-									<button
-										type="button"
-										onClick={() => setSelectedCommit(c)}
-										className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/60 data-[state=open]:bg-muted"
-									>
-										<div className="flex items-center gap-2">
-											<span className="truncate text-xs font-medium">{c.subject}</span>
-										</div>
-										<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-											<span className="font-mono">{c.shortHash}</span>
-											<span className="truncate">{c.authorName}</span>
-											<span className="ml-auto shrink-0">{relativeTime(c.authoredAt)}</span>
-										</div>
-									</button>
-								</ContextMenuTrigger>
-								<ContextMenuContent>
-									<ContextMenuItem onSelect={() => setSelectedCommit(c)}>{t("git.openDiff")}</ContextMenuItem>
-									<ContextMenuSeparator />
-									<CommitCopyItems commit={c} />
-								</ContextMenuContent>
-							</ContextMenu>
-						))}
-						{hasMore && (
-							<div className="p-2 text-center">
-								<Button variant="ghost" size="xs" disabled={loadingMore} onClick={() => void loadMore()}>
-									{loadingMore ? t("common.loading") : t("git.loadMore")}
-								</Button>
-							</div>
-						)}
-					</div>
+					<VList ref={list} data={hasMore ? [...commits, null] : commits} className="h-full">
+						{(c) =>
+							c ? (
+								<ContextMenu key={c.hash}>
+									<ContextMenuTrigger asChild>
+										<button
+											type="button"
+											onClick={() => {
+												anchor.current = c.hash;
+												setSelectedCommit(c);
+											}}
+											className="flex w-full flex-col gap-0.5 px-3 py-2 text-left hover:bg-muted/60 data-[state=open]:bg-muted"
+										>
+											<div className="flex items-center gap-2">
+												<span className="truncate text-xs font-medium">{c.subject}</span>
+											</div>
+											<div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+												<span className="font-mono">{c.shortHash}</span>
+												<span className="truncate">{c.authorName}</span>
+												<span className="ml-auto shrink-0">{relativeTime(c.authoredAt)}</span>
+											</div>
+										</button>
+									</ContextMenuTrigger>
+									<ContextMenuContent>
+										<ContextMenuItem
+											onSelect={() => {
+												anchor.current = c.hash;
+												setSelectedCommit(c);
+											}}
+										>
+											{t("git.openDiff")}
+										</ContextMenuItem>
+										<ContextMenuSeparator />
+										<CommitCopyItems commit={c} />
+									</ContextMenuContent>
+								</ContextMenu>
+							) : (
+								<div key="more" className="p-2 text-center">
+									<Button variant="ghost" size="xs" disabled={loadingMore} onClick={() => void loadMore()}>
+										{loadingMore ? t("common.loading") : t("git.loadMore")}
+									</Button>
+								</div>
+							)
+						}
+					</VList>
 				)}
 			</div>
 		</div>

@@ -1,5 +1,14 @@
 import { MoreHorizontal, PanelRight, PanelRightClose } from "lucide-react";
-import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	memo,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { ReviewCommentsTray } from "@/components/ReviewComments";
@@ -102,7 +111,7 @@ export function SidePanelToggle() {
 }
 
 /** The right side panel for the session at `cwd`: a tab bar over the active tab's content. */
-export function SidePanel({ cwd }: { cwd: string }) {
+export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 	const { t, i18n } = useTranslation();
 	const tabs = useSlot("sidePanel.tab");
 	const open = useSidePanel((s) => s.open);
@@ -299,4 +308,4 @@ export function SidePanel({ cwd }: { cwd: string }) {
 			</aside>
 		</>
 	);
-}
+});

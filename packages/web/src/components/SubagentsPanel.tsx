@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { VList } from "virtua";
 import { SubagentRunBadge } from "@/components/AgentBadge";
 import { ContextMeter } from "@/components/ContextMeter";
 import { InteractionCard } from "@/components/InteractionCard";
@@ -227,6 +228,38 @@ function LegacyRunRow({
 	);
 }
 
+/** Keep both sections in one scroll viewport, including their headings in the first row. */
+function SubagentRows<T extends SubagentRecord | LegacySubagentEntry>({
+	active,
+	finished,
+	children,
+}: {
+	active: T[];
+	finished: T[];
+	children: (entry: T, running: boolean) => ReactNode;
+}) {
+	const { t } = useTranslation();
+	return (
+		<VList className="min-h-0 flex-1" data={{ length: active.length + finished.length }}>
+			{(_, index) => {
+				const running = index < active.length;
+				const entry = running ? active[index]! : finished[index - active.length]!;
+				const heading = active.length > 0 && (index === 0 || index === active.length);
+				return (
+					<div key={"key" in entry ? entry.key : entry.id} className={cn("px-2 pb-0.5", index === 0 && "pt-2")}>
+						{heading && (
+							<div className={cn("px-2.5 pb-1 text-[11px] font-medium text-muted-foreground", !running && "pt-2.5")}>
+								{t(running ? "tools.subagent.sectionRunning" : "tools.subagent.sectionFinished")}
+							</div>
+						)}
+						{children(entry, running)}
+					</div>
+				);
+			}}
+		</VList>
+	);
+}
+
 function AsyncSubagentList({
 	ownerId,
 	ownerStatus,
@@ -287,48 +320,18 @@ function AsyncSubagentList({
 					</Button>
 				</div>
 			)}
-			<div className="min-h-0 flex-1 overflow-y-auto p-2">
-				{active.length > 0 && (
-					<div className="mb-3">
-						<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-							{t("tools.subagent.sectionRunning")}
-						</div>
-						<div className="space-y-0.5">
-							{active.map((record) => (
-								<SubagentRow
-									key={record.id}
-									record={record}
-									compact
-									selected={isSelected(record)}
-									onOpen={() => onOpen(record)}
-									onStop={() => void stopSubagents(ownerId, record.id)}
-									onBackground={() => void backgroundSubagents(ownerId, record.id)}
-								/>
-							))}
-						</div>
-					</div>
+			<SubagentRows active={active} finished={finished}>
+				{(record, running) => (
+					<SubagentRow
+						record={record}
+						compact
+						selected={isSelected(record)}
+						onOpen={() => onOpen(record)}
+						onStop={running ? () => void stopSubagents(ownerId, record.id) : undefined}
+						onBackground={running ? () => void backgroundSubagents(ownerId, record.id) : undefined}
+					/>
 				)}
-				{finished.length > 0 && (
-					<div>
-						{active.length > 0 && (
-							<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-								{t("tools.subagent.sectionFinished")}
-							</div>
-						)}
-						<div className="space-y-0.5">
-							{finished.map((record) => (
-								<SubagentRow
-									key={record.id}
-									record={record}
-									compact
-									selected={isSelected(record)}
-									onOpen={() => onOpen(record)}
-								/>
-							))}
-						</div>
-					</div>
-				)}
-			</div>
+			</SubagentRows>
 		</div>
 	);
 }
@@ -362,34 +365,9 @@ function LegacySubagentList({
 						: t("tools.subagent.panelSummaryDone", { count: finished.length })}
 				</span>
 			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto p-2">
-				{active.length > 0 && (
-					<div className="mb-3">
-						<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-							{t("tools.subagent.sectionRunning")}
-						</div>
-						<div className="space-y-0.5">
-							{active.map((entry) => (
-								<LegacyRunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
-							))}
-						</div>
-					</div>
-				)}
-				{finished.length > 0 && (
-					<div>
-						{active.length > 0 && (
-							<div className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-								{t("tools.subagent.sectionFinished")}
-							</div>
-						)}
-						<div className="space-y-0.5">
-							{finished.map((entry) => (
-								<LegacyRunRow key={entry.key} entry={entry} selected={isSelected(entry)} onOpen={onOpen} />
-							))}
-						</div>
-					</div>
-				)}
-			</div>
+			<SubagentRows active={active} finished={finished}>
+				{(entry) => <LegacyRunRow entry={entry} selected={isSelected(entry)} onOpen={onOpen} />}
+			</SubagentRows>
 		</div>
 	);
 }

@@ -1,5 +1,6 @@
-import type { SessionTreeNode, SessionTreeSnapshot, UsageInfo } from "@argon/shared";
+import type { SessionTreeNode, SessionTreeSnapshot, SessionTreeSummary, UsageInfo } from "@argon/shared";
 import { describe, expect, it } from "vitest";
+import { requestSummary, subagentResultHandles } from "@/components/inspector/labels";
 import {
 	buildActiveTrajectory,
 	buildOutlineRows,
@@ -8,6 +9,7 @@ import {
 	filterTrajectoryNodes,
 	latestLeafOf,
 } from "./trajectory";
+import { buildTurnTimeline } from "./tree-steps";
 
 function makeUsage(overrides: Partial<UsageInfo> = {}): UsageInfo {
 	return {
@@ -241,13 +243,36 @@ describe("trajectory helpers", () => {
 			],
 		});
 
-		const rows = buildActiveTrajectory({
+		const full = {
 			sessionId: "s4",
 			activeLeafId: "t1",
 			rootIds: ["t1"],
 			nodes: [t1],
 			branchCount: 1,
-		});
+		};
+		const summary: SessionTreeSummary = {
+			...full,
+			nodes: [
+				{
+					...t1,
+					steps: [{ ...t1.steps[0]!, toolCalls: [{ id: "c1", name: "bash", argsHint: "npm test" }] }, t1.steps[1]!],
+				},
+			],
+		};
+		const rows = buildActiveTrajectory(full);
+		const compact = buildActiveTrajectory(summary);
+		for (const query of ["bash", "checking", "config", "nonexistent"]) {
+			expect(filterTrajectoryNodes(compact, query).map((r) => r.node.id)).toEqual(
+				filterTrajectoryNodes(rows, query).map((r) => r.node.id),
+			);
+		}
+		expect(buildTimelineSpans(compact)).toEqual(buildTimelineSpans(rows));
+		for (const row of [...rows, ...compact]) {
+			const [request] = buildTurnTimeline(row.node.steps);
+			if (request?.type !== "llm") throw new Error("expected a request");
+			expect(request.calls[0]?.result?.entryId).toBe("r1");
+			expect(requestSummary(request.calls)).toEqual({ tools: "bash", args: "npm test", script: false });
+		}
 
 		expect(filterTrajectoryNodes(rows, "bash")).toHaveLength(1);
 		expect(filterTrajectoryNodes(rows, "nonexistent")).toHaveLength(0);
@@ -258,5 +283,35 @@ describe("trajectory helpers", () => {
 		expect(spans[0]?.requestIndex).toBe(1);
 		expect(spans[1]?.kind).toBe("tool");
 		expect(spans[1]?.label).toBe("bash");
+	});
+
+	it("uses subagent handles from summaries even past the preview", () => {
+		const node = makeNode("n", null, {
+			kind: "entry",
+			steps: [
+				{
+					kind: "custom",
+					entryId: "n",
+					timestamp: 0,
+					preview: "<subagent_notification>…",
+					fullText: '<subagent_notification><agent handle="a&amp;b">',
+				},
+			],
+		});
+		const step = node.steps[0]!;
+		expect(
+			subagentResultHandles({
+				...node,
+				steps: [
+					{
+						kind: step.kind,
+						entryId: step.entryId,
+						timestamp: step.timestamp,
+						preview: step.preview,
+						subagentHandles: ["a&amp;b"],
+					},
+				],
+			}),
+		).toEqual(subagentResultHandles(node));
 	});
 });

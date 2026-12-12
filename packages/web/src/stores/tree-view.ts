@@ -1,6 +1,13 @@
-import type { ContextBreakdownSnapshot, SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
+import type {
+	ContextBreakdownSnapshot,
+	SessionTreeNode,
+	SessionTreeNodeSummary,
+	SessionTreeSummary,
+} from "@argon/shared";
+import { useEffect } from "react";
+import { toast } from "sonner";
 import { create } from "zustand";
-import { useApp } from "@/stores/app";
+import { activeLoadedSessionId, getClient, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 
 export type InspectorViewMode = "trajectory" | "outline";
@@ -46,9 +53,9 @@ function write(state: Stored): void {
 }
 
 export function findTreeNodeForEntry(
-	snapshot: SessionTreeSnapshot | undefined,
+	snapshot: SessionTreeSummary | undefined,
 	entryId: string,
-): SessionTreeNode | undefined {
+): SessionTreeNodeSummary | undefined {
 	if (!snapshot) return undefined;
 	return snapshot.nodes.find(
 		(n) =>
@@ -59,11 +66,194 @@ export function findTreeNodeForEntry(
 	);
 }
 
+type Resource = "tree" | "context";
+const recent = new Set<string>();
+const jobs = new Map<string, Refresh>();
+let generation = 0;
+let selection = 0;
+let locationRequest = 0;
+let pending: { epoch: number; promise: Promise<void> } | undefined;
+const visible = () => typeof document === "undefined" || !document.hidden;
+function panelVisible() {
+	const { open, tab } = useSidePanel.getState();
+	return open && tab === "tree" && visible();
+}
+
+/** Explicit actions wait for a read started after the change, even when a read was underway. */
+class Refresh {
+	private flight?: Promise<void>;
+	private timer?: ReturnType<typeof setTimeout>;
+	private last = -Infinity;
+	private dirty = false;
+	private urgent = false;
+	private revision = 0;
+	private reading?: number;
+	constructor(
+		private id: string,
+		private resource: Resource,
+	) {}
+	get inFlight() {
+		return Boolean(this.flight);
+	}
+	cancel() {
+		this.revision++;
+		clearTimeout(this.timer);
+		this.timer = undefined;
+		this.dirty = false;
+		this.urgent = false;
+	}
+	run(immediate: boolean, join = false): Promise<void> {
+		// A panel mounted by locateEntry may join its read, but mutations must read again.
+		if (join && this.flight && this.reading === this.revision) return this.flight;
+		this.dirty = true;
+		this.urgent ||= immediate;
+		if (this.flight) return this.flight;
+		const delay = this.last + 350 - Date.now();
+		if (!this.urgent && delay > 0) {
+			this.timer ??= setTimeout(() => {
+				this.timer = undefined;
+				void this.run(false);
+			}, delay);
+			return Promise.resolve();
+		}
+		clearTimeout(this.timer);
+		this.timer = undefined;
+		this.flight = Promise.resolve()
+			.then(() => {
+				if (!this.dirty) return;
+				this.dirty = this.urgent = false;
+				this.last = Date.now();
+				this.reading = this.revision;
+				return fetchResource(this.id, this.resource, () => this.reading === this.revision);
+			})
+			.finally(() => {
+				this.reading = undefined;
+				this.flight = undefined;
+				// A stream can outlast many reads on a slow connection. Don't make an explicit
+				// waiter (e.g. locate) wait for the stream to go quiet after its covering read.
+				if (this.urgent) return this.run(true);
+				if (this.dirty) void this.run(false);
+				const key = `${this.resource}:${this.id}`;
+				if (!recent.has(this.id) && jobs.get(key) === this) jobs.delete(key);
+			});
+		return this.flight;
+	}
+}
+function sameNode(n: SessionTreeNodeSummary, d: SessionTreeNodeSummary) {
+	return (
+		n.id === d.id &&
+		n.label === d.label &&
+		n.parentId === d.parentId &&
+		n.isActiveLeaf === d.isActiveLeaf &&
+		n.isOnActivePath === d.isOnActivePath &&
+		n.childIds.length === d.childIds.length &&
+		n.childIds.every((key, i) => key === d.childIds[i]) &&
+		n.entryIds.length === d.entryIds.length &&
+		n.entryIds.every(
+			(key, i) =>
+				key === d.entryIds[i] &&
+				n.steps[i]?.label === d.steps[i]?.label &&
+				n.steps[i]?.hasLiveHttp === d.steps[i]?.hasLiveHttp &&
+				n.steps[i]?.timestamp === d.steps[i]?.timestamp,
+		)
+	);
+}
+async function fetchResource(id: string, resource: Resource, current: () => boolean) {
+	const epoch = generation;
+	const valid = () =>
+		epoch === generation &&
+		current() &&
+		useTreeView.getState().sessionId === id &&
+		useApp.getState().activeSessionId === id &&
+		visible();
+	if (!valid()) return;
+	if (resource === "tree" && !useTreeView.getState().snapshots[id]) useTreeView.setState({ loading: true });
+	try {
+		if (resource === "context") {
+			const data = await useApp.getState().getContextBreakdown(id);
+			if (data && valid()) useTreeView.setState((s) => ({ breakdowns: { ...s.breakdowns, [id]: data } }));
+			return;
+		}
+		const client = getClient();
+		const sessionId = await activeLoadedSessionId();
+		if (!sessionId || !valid()) return;
+		const snapshot = await client.request(
+			client.hasCapability("sessions.treeSummary") ? "sessions.getTreeSummary" : "sessions.getTree",
+			{ sessionId },
+		);
+		if (!valid()) return;
+		const state = useTreeView.getState();
+		const cached = state.details[id] ?? [];
+		const details = cached.filter((d) => snapshot.nodes.some((n) => sameNode(n, d)));
+		const missing = state.selectedNodeId && !snapshot.nodes.some((n) => n.id === state.selectedNodeId);
+		if (missing) selection++;
+		useTreeView.setState({
+			...(missing
+				? { selectedNodeId: undefined, selectedStepId: undefined, selectedToolCallId: undefined, detailFailed: false }
+				: {}),
+			snapshots: { ...state.snapshots, [id]: snapshot },
+			details: { ...state.details, [id]: details },
+		});
+	} catch (error) {
+		if (valid() && resource === "tree") toast.error(error instanceof Error ? error.message : String(error));
+	} finally {
+		if (epoch === generation && resource === "tree") useTreeView.setState({ loading: false });
+	}
+}
+function refresh(id: string, resource: Resource, immediate: boolean, join = false) {
+	const key = `${resource}:${id}`;
+	let job = jobs.get(key);
+	if (!job) {
+		job = new Refresh(id, resource);
+		jobs.set(key, job);
+	}
+	return job.run(immediate, join);
+}
+/** Resume with a fresh read even when all changes happened while hidden. */
+export function watchInspector(id: string, resource: Resource) {
+	useTreeView.getState().ensureSession(id);
+	const connection = useApp.getState().connection;
+	const active = () => connection === useApp.getState().connection && id === useApp.getState().activeSessionId;
+	const sync = (immediate: boolean, join = false) => {
+		if (visible() && active()) void refresh(id, resource, immediate, join);
+	};
+	const cancel = () => {
+		if (active()) jobs.get(`${resource}:${id}`)?.cancel();
+	};
+	const visibility = () => {
+		if (visible()) sync(true);
+		else cancel();
+	};
+	document.addEventListener("visibilitychange", visibility);
+	const unsubscribe = getClient().onSessionEvent(({ sessionId, event }) => {
+		if (id !== sessionId || !active()) return;
+		if (event.type === "reset") cancel();
+		if (event.type === "reset" && resource === "tree") {
+			selection++;
+			useTreeView.setState((s) => ({ details: { ...s.details, [id]: [] }, detailFailed: false }));
+		}
+		sync(event.type === "reset" || event.type === "run_settled");
+	});
+	sync(true, true);
+	return () => {
+		cancel();
+		unsubscribe();
+		document.removeEventListener("visibilitychange", visibility);
+	};
+}
+export function useInspectorResource(id: string | undefined, resource: Resource) {
+	const connection = useApp((s) => s.connection);
+	const shown = useSidePanel((s) => s.open || (resource === "tree" && s.treeExpandedSessionId === id));
+	useEffect(() => {
+		if (id && shown && connection?.status === "connected") return watchInspector(id, resource);
+	}, [id, connection, resource, shown]);
+}
+
 let requestNonce = 0;
 
 interface TreeViewState extends Stored {
 	sessionId?: string;
-	snapshots: Record<string, SessionTreeSnapshot>;
+	snapshots: Record<string, SessionTreeSummary>;
 	breakdowns: Record<string, ContextBreakdownSnapshot>;
 	loading: boolean;
 	selectedNodeId?: string;
@@ -78,8 +268,10 @@ interface TreeViewState extends Stored {
 	scrollHighlight?: { sessionId: string; nodeId: string };
 
 	ensureSession(sessionId: string): void;
-	loadTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
-	loadContextBreakdown(sessionId: string): Promise<ContextBreakdownSnapshot | undefined>;
+	loadTree(sessionId: string): Promise<SessionTreeSummary | undefined>;
+	details: Record<string, SessionTreeNode[]>;
+	detailFailed: boolean;
+	loadDetail(id: string, nodeId: string): Promise<void>;
 	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
 	clearSelection(): void;
 	setNodeExpanded(nodeId: string, open: boolean): void;
@@ -93,6 +285,26 @@ interface TreeViewState extends Stored {
 	locateEntry(sessionId: string, entryId: string): Promise<void>;
 }
 
+function dropCachedSession(id: string) {
+	if (!recent.delete(id)) return;
+	for (const resource of ["tree", "context"]) {
+		const key = `${resource}:${id}`;
+		const job = jobs.get(key);
+		job?.cancel();
+		// Keep the key locked if the user revisits before a late response arrives.
+		if (!job?.inFlight) jobs.delete(key);
+	}
+	useTreeView.setState((state) => {
+		const snapshots = { ...state.snapshots };
+		const breakdowns = { ...state.breakdowns };
+		const details = { ...state.details };
+		delete snapshots[id];
+		delete breakdowns[id];
+		delete details[id];
+		return { snapshots, breakdowns, details };
+	});
+}
+
 export const useTreeView = create<TreeViewState>((set, get) => {
 	const updateStored = (patch: Partial<Stored>) => {
 		set(patch);
@@ -103,6 +315,8 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		...read(),
 		sessionId: undefined,
 		snapshots: {},
+		details: {},
+		detailFailed: false,
 		breakdowns: {},
 		loading: false,
 		selectedNodeId: undefined,
@@ -112,45 +326,98 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 
 		ensureSession(sessionId) {
 			if (get().sessionId === sessionId) return;
+			generation++;
+			selection++;
+			recent.delete(sessionId);
+			recent.add(sessionId);
+			if (recent.size > 5) dropCachedSession(recent.values().next().value!);
 			set({
 				sessionId,
+				loading: false,
+				detailFailed: false,
 				selectedNodeId: undefined,
 				selectedStepId: undefined,
 				selectedToolCallId: undefined,
 				expandedNodeIds: {},
 			});
 		},
-
-		async loadTree(sessionId) {
-			get().ensureSession(sessionId);
-			const hadSnapshot = Boolean(get().snapshots[sessionId]);
-			if (!hadSnapshot) set({ loading: true });
-			const [snapshot, breakdown] = await Promise.all([
-				useApp.getState().getSessionTree(sessionId),
-				useApp.getState().getContextBreakdown(sessionId),
-			]);
-			set((s) => ({
-				...(snapshot ? { snapshots: { ...s.snapshots, [sessionId]: snapshot } } : {}),
-				...(breakdown ? { breakdowns: { ...s.breakdowns, [sessionId]: breakdown } } : {}),
-				loading: false,
-			}));
-			return snapshot;
+		async loadTree(id) {
+			if (useApp.getState().activeSessionId !== id || useApp.getState().connection?.status !== "connected") return;
+			if (!panelVisible() && useSidePanel.getState().treeExpandedSessionId !== id) return;
+			get().ensureSession(id);
+			const epoch = generation;
+			await refresh(id, "tree", true);
+			if (epoch === generation) return get().snapshots[id];
 		},
-
-		async loadContextBreakdown(sessionId) {
-			const breakdown = await useApp.getState().getContextBreakdown(sessionId);
-			if (breakdown) {
-				set((s) => ({ breakdowns: { ...s.breakdowns, [sessionId]: breakdown } }));
+		async loadDetail(id, nodeId) {
+			const epoch = selection;
+			const current = () =>
+				epoch === selection &&
+				get().sessionId === id &&
+				get().selectedNodeId === nodeId &&
+				useApp.getState().activeSessionId === id &&
+				panelVisible();
+			if (!current()) return;
+			const hit = get().details[id]?.find((n) => n.id === nodeId);
+			const save = (detail: SessionTreeNode) =>
+				set((s) => ({
+					details: {
+						...s.details,
+						[id]: [detail, ...(s.details[id] ?? []).filter((n) => n.id !== nodeId)].slice(0, 10),
+					},
+					detailFailed: false,
+				}));
+			if (hit) {
+				if (get().details[id]?.[0] !== hit) save(hit);
+				return;
 			}
-			return breakdown;
+			if (pending?.epoch === epoch) return pending.promise;
+			const client = getClient();
+			set({ detailFailed: false });
+			const read = async () => {
+				const sessionId = await activeLoadedSessionId();
+				if (!sessionId || !current()) return;
+				for (let attempt = 0; attempt < 2; attempt++) {
+					const node = get().snapshots[id]?.nodes.find((n) => n.id === nodeId);
+					if (!node) return;
+					if (!client.hasCapability("sessions.treeSummary")) {
+						save(node as SessionTreeNode);
+						return;
+					}
+					const detail = await client.request("sessions.getTreeNodeDetail", {
+						sessionId,
+						nodeId,
+						entryIds: node.entryIds,
+					});
+					if (!current()) return;
+					const latest = get().snapshots[id]?.nodes.find((n) => n.id === nodeId);
+					if (detail && latest && sameNode(latest, detail)) {
+						save(detail);
+						return;
+					}
+					if (!attempt) {
+						await get().loadTree(id);
+						if (!current()) return;
+					}
+				}
+			};
+			const promise = read()
+				.catch(() => undefined)
+				.finally(() => {
+					if (pending?.epoch === epoch) pending = undefined;
+					if (current() && !get().details[id]?.some((n) => n.id === nodeId)) set({ detailFailed: true });
+				});
+			pending = { epoch, promise };
+			return promise;
 		},
-
 		selectNode(selectedNodeId, selectedStepId, selectedToolCallId) {
-			set({ selectedNodeId, selectedStepId, selectedToolCallId });
+			locationRequest++;
+			if (get().selectedNodeId !== selectedNodeId) selection++;
+			set({ selectedNodeId, selectedStepId, selectedToolCallId, detailFailed: false });
 		},
 
 		clearSelection() {
-			set({ selectedNodeId: undefined, selectedStepId: undefined, selectedToolCallId: undefined });
+			get().selectNode();
 		},
 
 		setNodeExpanded(nodeId, open) {
@@ -190,16 +457,45 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 
 		async locateEntry(sessionId, entryId) {
+			if (useApp.getState().activeSessionId !== sessionId) return;
 			useSidePanel.getState().show("tree");
-			let snapshot = get().snapshots[sessionId];
-			let node = findTreeNodeForEntry(snapshot, entryId);
-			if (!node) {
-				snapshot = await get().loadTree(sessionId);
-				node = findTreeNodeForEntry(snapshot, entryId);
-			}
-			if (!node) return;
+			const epoch = ++locationRequest;
+			const snapshot = await get().loadTree(sessionId);
+			const node = findTreeNodeForEntry(snapshot, entryId);
+			if (!node || epoch !== locationRequest) return;
 			get().selectNode(node.id);
 			get().requestFocusNode(sessionId, node.id);
 		},
 	};
+});
+
+useApp.subscribe((next, prev) => {
+	const changed = next.connection !== prev.connection;
+	// Mirror removal covers both explicit deletion and local eviction. No app -> inspector import.
+	if (!changed && next.sessionStates !== prev.sessionStates) {
+		for (const id of recent) {
+			if (prev.sessionStates[id] && !next.sessionStates[id]) dropCachedSession(id);
+		}
+	}
+	if (!changed && next.activeSessionId === prev.activeSessionId) return;
+	generation++;
+	selection++;
+	for (const job of jobs.values()) job.cancel();
+	if (changed) {
+		recent.clear();
+		jobs.clear();
+	}
+	useTreeView.setState({
+		...(changed ? { snapshots: {}, breakdowns: {}, details: {} } : {}),
+		sessionId: undefined,
+		loading: false,
+		detailFailed: false,
+		selectedNodeId: undefined,
+		selectedStepId: undefined,
+		selectedToolCallId: undefined,
+		expandedNodeIds: {},
+		focusRequest: undefined,
+		scrollHighlight: undefined,
+		scrollChatRequest: undefined,
+	});
 });

@@ -300,6 +300,73 @@ describe("SessionMirror", () => {
 	});
 });
 
+describe("client-side cache eviction", () => {
+	it.each(["attach", "open"] as const)(
+		"serializes detach and immediate %s without replaying stale state",
+		async (method) => {
+			const { client, mirror } = await attach(20);
+			client.respond("sessions.detach", {});
+			const detached = mirror.detach(sessionId);
+			expect(mirror.get(sessionId)).toBeUndefined();
+			if (method === "attach") client.respond("sessions.attach", { snapshot: snapshot(0, "fresh") });
+			else client.respond("sessions.open", snapshot(0, "fresh"));
+			const pending = method === "attach" ? mirror.attach(sessionId) : mirror.open(sessionPath);
+			expect(client.calls.at(-1)?.method).toBe("sessions.detach");
+			await detached;
+			expect((await pending).name).toBe("fresh");
+			expect(client.calls.at(-1)?.params).toEqual(method === "attach" ? { sessionId } : { sessionPath });
+		},
+	);
+
+	it("recovers through the summary path when the session is no longer loaded", async () => {
+		const client = new FakeAgentClient();
+		const mirror = new SessionMirror(client);
+		client.respond("sessions.attach", new AgentClientError({ code: "not_found", message: "unloaded" }));
+		client.respond("sessions.open", snapshot(1, "restored"));
+		expect((await mirror.attach(sessionId, sessionPath)).name).toBe("restored");
+		expect(client.calls.at(-1)).toEqual({ method: "sessions.open", params: { sessionPath } });
+	});
+
+	it("does not resurrect a deleted session from a pending first open by path", async () => {
+		const client = new FakeAgentClient();
+		const mirror = new SessionMirror(client);
+		client.respond("sessions.open", snapshot(0, "deleted"));
+		const pending = mirror.open(sessionPath);
+		client.respond("sessions.detach", {});
+		await Promise.all([
+			mirror.detach(sessionId, sessionPath),
+			expect(pending).rejects.toMatchObject({ code: "disconnected" }),
+		]);
+		expect(mirror.get(sessionId)).toBeUndefined();
+	});
+
+	it("does not reattach evicted sessions on reconnect or adopt a late reopen", async () => {
+		const { client, mirror } = await attach();
+		client.emitGlobal({ type: "session_unloaded", sessionId });
+		client.respond("sessions.open", snapshot(0, "stale"));
+		const reopening = mirror.reopen(sessionId);
+		client.respond("sessions.detach", {});
+		await Promise.all([mirror.detach(sessionId), expect(reopening).rejects.toMatchObject({ code: "disconnected" })]);
+		client.close();
+		client.reconnect();
+		expect(mirror.get(sessionId)).toBeUndefined();
+		expect(client.calls).toHaveLength(3);
+	});
+
+	it("does not replace fresh state with a late response from a disconnected backend", async () => {
+		const { client, mirror } = await attach();
+		client.respond("sessions.open", snapshot(100, "stale"));
+		const late = mirror.open(sessionPath);
+		expect(mirror.isOpening(sessionId)).toBe(true);
+		client.close();
+		client.respond("sessions.attach", { snapshot: snapshot(4, "current") });
+		client.reconnect();
+		await expect(late).rejects.toMatchObject({ code: "disconnected" });
+		expect(mirror.isOpening(sessionId)).toBe(false);
+		expect(mirror.get(sessionId)?.name).toBe("current");
+	});
+});
+
 describe("unloaded sessions", () => {
 	it("keeps saved state, emits it, ignores events and skips reconnect resync", async () => {
 		const { client, mirror } = await attach();

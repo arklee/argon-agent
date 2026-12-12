@@ -7,7 +7,7 @@ import { formatCurrency, formatDuration, formatNumber, formatPercent, formatToke
 import type { SessionTrajectoryStats } from "@/lib/trajectory";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { useTreeView } from "@/stores/tree-view";
+import { useInspectorResource, useTreeView } from "@/stores/tree-view";
 
 const CATEGORY_COLORS: Record<ContextBreakdownCategoryKey, string> = {
 	systemPrompt: "bg-slate-400 dark:bg-slate-500",
@@ -128,6 +128,7 @@ export function SessionContextCard({
 }) {
 	const { t } = useTranslation();
 	const compact = useApp((s) => s.compact);
+	useInspectorResource(variant === "full" ? session.sessionId : undefined, "context");
 	const breakdown = useTreeView((s) => s.breakdowns[session.sessionId]);
 	const [breakdownOpen, setBreakdownOpen] = useState(defaultBreakdownOpen);
 	const [deferredOpen, setDeferredOpen] = useState(false);

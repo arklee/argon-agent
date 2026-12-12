@@ -1,6 +1,6 @@
-import type { SessionEventEnvelope } from "@argon/shared";
+import type { AgentClient, GlobalEvent, SessionEventEnvelope } from "@argon/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import { coalescer, watchFileTree } from "./file-tree-refresh";
+import { coalescer, scheduleFileTree, watchFileTree } from "./file-tree-refresh";
 
 afterEach(() => vi.useRealTimers());
 
@@ -81,4 +81,109 @@ it("coalesces calls during a run into one rerun and ignores runs from before a r
 	await Promise.resolve();
 	await new Promise((r) => setTimeout(r, 0));
 	expect(task).toHaveBeenCalledTimes(4);
+});
+
+function treeFixture() {
+	vi.useFakeTimers();
+	const visibility = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+	let session!: (event: SessionEventEnvelope) => void;
+	let global!: (event: GlobalEvent) => void;
+	const client: Pick<AgentClient, "onSessionEvent" | "onGlobalEvent"> = {
+		onSessionEvent(fn) {
+			session = fn;
+			return vi.fn();
+		},
+		onGlobalEvent(fn) {
+			global = fn;
+			return vi.fn();
+		},
+	};
+	return {
+		mount: (expanded: string[], fetchDir: Parameters<typeof scheduleFileTree>[4]) =>
+			scheduleFileTree(client, "root", () => "root", expanded, fetchDir, visibility),
+		change: (...directories: string[]) => global({ type: "fs_changed", directories }),
+		emit: (event: SessionEventEnvelope["event"]) => session({ sessionId: "s", seq: 1, event }),
+		show(visible: boolean) {
+			visibility.visibilityState = visible ? "visible" : "hidden";
+			visibility.dispatchEvent(new Event("visibilitychange"));
+		},
+	};
+}
+
+it("targets only affected listings, keeping collapsed listings dirty until reopened", async () => {
+	const f = treeFixture();
+	const calls: string[] = [];
+	const tree = f.mount(["a", "b"], async (path) => {
+		calls.push(path);
+	});
+	expect(calls.splice(0)).toEqual(["root", "a", "b"]);
+	await vi.advanceTimersByTimeAsync(0);
+	tree.expand(["a"]);
+	f.change("b", "elsewhere");
+	expect(calls).toEqual([]);
+	f.change("a");
+	expect(calls.splice(0)).toEqual(["a"]);
+	tree.expand(["a", "b"]);
+	expect(calls.splice(0)).toEqual(["b"]);
+	f.show(false);
+	f.change("root");
+	await vi.advanceTimersByTimeAsync(20_000);
+	expect(calls).toEqual([]);
+	f.show(true);
+	expect(calls.splice(0)).toEqual(["root", "a", "b"]);
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(calls.splice(0)).toEqual(["root", "a", "b"]);
+	tree.refresh();
+	expect(calls).toEqual(["root", "a", "b"]);
+	tree.dispose();
+});
+
+it("skips confirmed reads only, batching unknown ends, shell and task settlement for 200ms", async () => {
+	const f = treeFixture();
+	const fetchDir = vi.fn(async () => {});
+	const tree = f.mount([], fetchDir);
+	const start = (toolCallId: string, name: string, source?: string) =>
+		f.emit({ type: "tool_started", toolCallId, name, source, args: {} });
+	const end = (toolCallId: string) =>
+		f.emit({ type: "tool_ended", toolCallId, isError: false, output: "", imageCount: 0 });
+	start("1", "read", "builtin");
+	start("2", "bash", "builtin");
+	end("1");
+	await vi.advanceTimersByTimeAsync(250);
+	expect(fetchDir).toHaveBeenCalledOnce();
+	end("2");
+	end("unknown");
+	f.emit({ type: "run_settled", aborted: false });
+	await vi.advanceTimersByTimeAsync(199);
+	expect(fetchDir).toHaveBeenCalledOnce();
+	await vi.advanceTimersByTimeAsync(1);
+	expect(fetchDir).toHaveBeenCalledTimes(2);
+	start("3", "read", "extension");
+	end("3");
+	await vi.advanceTimersByTimeAsync(200);
+	expect(fetchDir).toHaveBeenCalledTimes(3);
+	tree.dispose();
+});
+
+it("caps outstanding listings across remounts, ignores late results and folds queued work", async () => {
+	const f = treeFixture();
+	const finish: (() => void)[] = [];
+	const results: string[] = [];
+	const old = f.mount(["a", "b", "c", "d"], async (path, current) => {
+		await new Promise<void>((resolve) => finish.push(resolve));
+		if (current()) results.push(path);
+	});
+	expect(finish).toHaveLength(4);
+	old.dispose();
+	const tree = f.mount(["new"], async (path) => {
+		results.push(path);
+	});
+	f.change("new");
+	f.change("new");
+	expect(results).toEqual([]);
+	for (const resolve of finish) resolve();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(results.sort()).toEqual(["new", "root"]);
+	expect(finish).toHaveLength(4);
+	tree.dispose();
 });

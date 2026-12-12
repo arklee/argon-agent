@@ -14,9 +14,8 @@ import {
 	SquarePen,
 	X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Collapse } from "@/components/Collapse";
 import { DesktopUpdateBanner } from "@/components/DesktopUpdateBanner";
 import { EnvironmentSwitcher } from "@/components/EnvironmentSwitcher";
 import { ResizeHandle } from "@/components/ResizeHandle";
@@ -33,7 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FOLDERLESS, targetOf } from "@/lib/folderless";
 import { basename, projectTitle, relativeTime, sessionTitle } from "@/lib/format";
-import { collapsedSessions, groupByProject, pinnedSessions, visibleProjects } from "@/lib/session-order";
+import { groupByProject, pinnedSessions, SESSION_PAGE_SIZE, sessionPage, visibleProjects } from "@/lib/session-order";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -145,20 +144,81 @@ function ProjectNameInput({ cwd, initialName, close }: { cwd: string; initialNam
 	);
 }
 
-/**
- * A session list whose rows grow in when they appear after the first paint, e.g. the next session moving up into
- * the five visible ones when a row above is archived. Rows present at mount appear without animation.
- */
-function SessionList({ children }: { children: React.ReactNode }) {
+const SessionList = memo(function SessionList({
+	sessions,
+	cwd,
+	query,
+	normalLimit,
+	setNormalLimit,
+}: {
+	sessions: SessionSummary[];
+	/** The pinned section has no project of its own. */
+	cwd?: string;
+	query: string;
+	normalLimit?: number;
+	setNormalLimit: (cwd: string | undefined, limit: number) => void;
+}) {
+	const { t } = useTranslation();
+	const activeSessionId = useApp((s) => s.activeSessionId);
+	const showProject = cwd === undefined;
+	const initial = showProject || query ? SESSION_PAGE_SIZE : COLLAPSED_SESSIONS;
+	// Searching has its own limit: a broad match must not open the full project.
+	const [searchPage, setSearchPage] = useState<{ query: string; limit: number }>();
+	const searchLimit = searchPage?.query === query ? searchPage.limit : undefined;
+	const limit = (query ? searchLimit : normalLimit) ?? initial;
+	const setLimit = (limit: number) => (query ? setSearchPage({ query, limit }) : setNormalLimit(cwd, limit));
+	const { shown, more, nextLimit } = sessionPage(sessions, limit, activeSessionId);
+	const list = useRef<HTMLUListElement>(null);
+	// Only animate rows added after the first paint.
 	const [ready, setReady] = useState(false);
 	useEffect(() => setReady(true), []);
-	return <ul data-ready={ready || undefined}>{children}</ul>;
-}
+	const canCollapse = limit > initial && sessions.length > initial;
+	return (
+		<>
+			<ul ref={list} data-ready={ready || undefined}>
+				{shown.map((session) => (
+					<SessionRow key={session.sessionId} session={session} showProject={showProject} />
+				))}
+			</ul>
+			{(more > 0 || canCollapse) && (
+				<div className={cn("flex text-xs text-muted-foreground", showProject ? "pl-1" : "pl-6.5")}>
+					{more > 0 && (
+						<button
+							type="button"
+							className="flex-1 rounded-md px-1 py-1 text-left hover:bg-sidebar-accent/60 hover:text-foreground"
+							onClick={() => setLimit(nextLimit)}
+						>
+							{t("sidebar.showMore", { count: more })}
+						</button>
+					)}
+					{canCollapse && (
+						<button
+							type="button"
+							className="rounded-md px-1 py-1 text-left only:flex-1 hover:bg-sidebar-accent/60 hover:text-foreground"
+							onClick={() => {
+								list.current?.firstElementChild?.scrollIntoView({ block: "nearest" });
+								setLimit(initial);
+							}}
+						>
+							{t("sidebar.showLess")}
+						</button>
+					)}
+				</div>
+			)}
+		</>
+	);
+});
 
-function SessionRow({ session, showProject = false }: { session: SessionSummary; showProject?: boolean }) {
+const SessionRow = memo(function SessionRow({
+	session,
+	showProject,
+}: {
+	session: SessionSummary;
+	showProject: boolean;
+}) {
 	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
-	const activeSessionId = useApp((s) => s.activeSessionId);
+	const active = useApp((s) => s.activeSessionId === session.sessionId);
 	const unseenOutcome = useApp((s) => s.unseenSessions[session.sessionId]);
 	// A tracked session's mirror is fresher than the list; other sessions fall back to the summary.
 	const awaitingInput = useApp((s) => {
@@ -206,7 +266,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 								"flex w-full min-w-0 items-center gap-2 rounded-lg py-1.5 pr-9 text-left text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/60 data-[state=open]:bg-sidebar-accent/60",
 								// Rows under a project line up with its name, past the folder icon.
 								showProject ? "pl-2" : "pl-7.5",
-								session.sessionId === activeSessionId &&
+								active &&
 									"bg-sidebar-accent/90 font-medium text-sidebar-foreground shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-sidebar-accent/90 dark:shadow-none",
 							)}
 						>
@@ -270,7 +330,7 @@ function SessionRow({ session, showProject = false }: { session: SessionSummary;
 			{deleteDialog}
 		</li>
 	);
-}
+});
 
 export function Sidebar() {
 	const { t } = useTranslation();
@@ -298,16 +358,23 @@ export function Sidebar() {
 		() => pinnedSessions(sessions, search, effectiveProjects),
 		[sessions, search, effectiveProjects],
 	);
-	const activeSessionId = useApp((s) => s.activeSessionId);
-	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+	// Keep expansion when a search temporarily removes a project from the sidebar.
+	const [limits, setLimits] = useState<ReadonlyMap<string | undefined, number>>(new Map());
+	const setNormalLimit = useCallback((cwd: string | undefined, limit: number) => {
+		setLimits((current) => new Map(current).set(cwd, limit));
+	}, []);
+	const query = search.trim().toLowerCase();
+	const sessionList = (sessions: SessionSummary[], cwd?: string) => (
+		<SessionList
+			sessions={sessions}
+			cwd={cwd}
+			query={query}
+			normalLimit={limits.get(cwd)}
+			setNormalLimit={setNormalLimit}
+		/>
+	);
 	const [renamingCwd, setRenamingCwd] = useState<string>();
 	const pendingRename = useRef<string | undefined>(undefined);
-	const toggleExpanded = (cwd: string) =>
-		setExpanded((current) => {
-			const next = new Set(current);
-			if (!next.delete(cwd)) next.add(cwd);
-			return next;
-		});
 
 	const collapsed = useSidebar((s) => s.collapsed);
 	const width = useSidebar((s) => s.width);
@@ -421,27 +488,13 @@ export function Sidebar() {
 						{pinned.length > 0 && (
 							<section className="mb-3" aria-label={t("sidebar.pinnedTitle")}>
 								<h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("sidebar.pinnedTitle")}</h3>
-								<SessionList>
-									{pinned.map((session) => (
-										<SessionRow key={session.sessionId} session={session} showProject />
-									))}
-								</SessionList>
+								{sessionList(pinned)}
 							</section>
 						)}
 						{pinned.length > 0 && groups.length > 0 && (
 							<h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("sidebar.projectsTitle")}</h3>
 						)}
 						{groups.map((group) => {
-							const collapsible = !search && group.sessions.length > COLLAPSED_SESSIONS;
-							const open = expanded.has(group.cwd);
-							// Past the limit, the rest folds; the active session stays visible below the fold while it is shut.
-							const head = collapsible ? group.sessions.slice(0, COLLAPSED_SESSIONS) : group.sessions;
-							const rest = collapsible ? group.sessions.slice(COLLAPSED_SESSIONS) : [];
-							const activeInRest = open ? undefined : rest.find((session) => session.sessionId === activeSessionId);
-							const shownCount =
-								collapsible && !open
-									? collapsedSessions(group.sessions, COLLAPSED_SESSIONS, activeSessionId).length
-									: group.sessions.length;
 							const folderless = group.cwd === FOLDERLESS;
 							const GroupIcon = folderless ? MessageSquare : FolderOpen;
 							const displayName = group.name?.trim() || projectTitle(group.cwd);
@@ -527,39 +580,7 @@ export function Sidebar() {
 									{group.sessions.length === 0 && !pinned.some((session) => session.cwd === group.cwd) && (
 										<p className="py-1 pr-2 pl-7.5 text-xs text-muted-foreground/70">{t("sidebar.noSessions")}</p>
 									)}
-									<SessionList>
-										{head.map((session) => (
-											<SessionRow key={session.sessionId} session={session} />
-										))}
-									</SessionList>
-									{rest.length > 0 && (
-										<Collapse open={open}>
-											<SessionList>
-												{rest
-													.filter((session) => session !== activeInRest)
-													.map((session) => (
-														<SessionRow key={session.sessionId} session={session} />
-													))}
-											</SessionList>
-										</Collapse>
-									)}
-									{activeInRest && (
-										<SessionList>
-											<SessionRow session={activeInRest} />
-										</SessionList>
-									)}
-									{collapsible && (
-										<button
-											type="button"
-											aria-expanded={open}
-											onClick={() => toggleExpanded(group.cwd)}
-											className="w-full rounded-md py-1 pr-2 pl-7.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
-										>
-											{open
-												? t("sidebar.showLess")
-												: t("sidebar.showMore", { count: group.sessions.length - shownCount })}
-										</button>
-									)}
+									{sessionList(group.sessions, group.cwd)}
 								</section>
 							);
 						})}
