@@ -104,6 +104,7 @@ import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode } from "./sandbox-policy.ts";
+import { SessionSkills } from "./session-skills.ts";
 import { projectSessionTree } from "./session-tree.ts";
 import { type ArgonSettingsStore, globalModelDefaults } from "./settings.ts";
 import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled } from "./subagent/agents.ts";
@@ -299,6 +300,8 @@ export class ManagedSession {
 	private readonly sessionWritableRoots = new Set<string>();
 	private readonly sessionAllowedTools = new Set<string>();
 	private toolSetPending = false;
+	private skills?: SessionSkills;
+	private skillPromptPending = false;
 	/** A newer global config waiting for the turn to finish; `appliedConfig` stays what this turn runs with. */
 	private pendingConfig: ResolvedAgentConfig | undefined;
 	private featureState: Record<string, boolean> = {};
@@ -473,6 +476,7 @@ export class ManagedSession {
 				),
 		});
 		const mcp = createMcpBridge();
+		let skills: SessionSkills | undefined;
 		const extensionUi = createExtensionUiBridge();
 		let projectTrust: ResolvedProjectTrust | undefined;
 		const trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {};
@@ -924,12 +928,18 @@ export class ManagedSession {
 					],
 				},
 			});
+			if (!isReadOnlyTarget || fork) {
+				skills = new SessionSkills(sessionManager, services.resourceLoader);
+				await skills.refreshDisabled(settingsManager, agentDir);
+			}
 			// AgentSession.reload() otherwise calls loader.reload() without the startup trust callback.
 			// Preserve that public SDK option on EVERY reload: newly enabled user extensions must get
 			// their project_trust vote before any project extension is imported, not afterwards.
 			const reloadResources = services.resourceLoader.reload.bind(services.resourceLoader);
-			services.resourceLoader.reload = (options) =>
-				reloadResources({ ...options, resolveProjectTrust: resolveReloadTrust });
+			services.resourceLoader.reload = async (options) => {
+				await reloadResources({ ...options, resolveProjectTrust: resolveReloadTrust });
+				await skills?.refreshDisabled(settingsManager, agentDir);
+			};
 			const model =
 				subagentConfig?.model ??
 				(target.kind === "open" ? legacyAccountModel(sessionManager.getBranch(), deps) : undefined);
@@ -1039,6 +1049,7 @@ export class ManagedSession {
 				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
 			};
 		self = managed;
+		if (!isReadOnlyTarget) managed.skills = skills;
 		managed.turnDiffTracker = turnDiffTracker;
 		installTurnDiffHook(managed.session, turnDiffTracker, () => managed.state.cwd);
 		bindVmControls();
@@ -1496,6 +1507,14 @@ export class ManagedSession {
 			return;
 		}
 		if (this.toolSetPending && this.isIdleForChanges()) this.applyToolSet();
+		if (this.skillPromptPending && this.isIdleForChanges()) {
+			this.skillPromptPending = false;
+			if (this.skills?.apply()) {
+				// pi rebuilds the base prompt when the tool list is set. Don't restart extensions or disturb a live turn.
+				this.session.setActiveToolsByName(this.session.getActiveToolNames());
+				this.reportSkills();
+			}
+		}
 		if (!this.trustRefreshPending || this.trustRefresh) return;
 		void this.applyPendingProjectTrust().catch((error: unknown) => {
 			log.error("could not refresh project trust", error);
@@ -2262,6 +2281,20 @@ export class ManagedSession {
 		);
 	}
 
+	setSkillEnabled(path: string, enabled: boolean): void {
+		if (!this.skills || this.reloading) throw new RequestError("conflict", "Session skills unavailable");
+		if (!this.skills.setEnabled(path, enabled)) return;
+		this.skillPromptPending = true;
+		this.resumePendingChanges();
+		this.reportSkills();
+	}
+
+	private reportSkills(): void {
+		if (!this.skills) return;
+		const skills = this.skills.list();
+		if (JSON.stringify(skills) !== JSON.stringify(this.state.skills)) this.emit({ type: "skills_changed", skills });
+	}
+
 	setPermissionMode(mode: PermissionMode): void {
 		const normalized = normalizePermissionMode(mode);
 		if (!normalized) throw new Error(`Invalid permissionMode: "${String(mode)}"`);
@@ -2485,6 +2518,7 @@ export class ManagedSession {
 			},
 		});
 		this.reportLoadedExtensions();
+		this.reportSkills();
 	}
 
 	private reportLoadedExtensions(): void {
@@ -2521,6 +2555,7 @@ export class ManagedSession {
 				this.emit({ type: "reset", state: this.state });
 			else this.state = previousState;
 			this.reportLoadedExtensions();
+			this.reportSkills();
 			if (!this.trustRefresh && this.trust.decision) {
 				this.appliedProjectTrust = this.trust.decision.trusted;
 				this.emit({ type: "project_trust_changed", trust: this.trust.decision.info });

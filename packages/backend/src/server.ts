@@ -147,6 +147,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.setPlanMode": "exclusive",
 	"sessions.rename": "exclusive",
 	"sessions.mcpAction": "exclusive",
+	"sessions.setSkillEnabled": "exclusive",
 	"sessions.compact": "exclusive",
 	"sessions.commands": "exclusive",
 	"sessions.completeCommand": "exclusive",
@@ -585,6 +586,10 @@ export function createHandlers(
 			requireWritable(params.sessionId).rename(params.name);
 			return empty;
 		},
+		"sessions.setSkillEnabled": async (params) => {
+			requireWritable(params.sessionId).setSkillEnabled(params.path, params.enabled);
+			return empty;
+		},
 		"sessions.mcpAction": async (params) => {
 			const error = await requireWritable(params.sessionId).mcpAction({
 				server: params.server,
@@ -990,6 +995,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"sessions.treeSummary",
 						"sessions.contextBreakdown",
 						"sessions.liveHttp",
+						"sessions.skills",
 						"resources.manage",
 						...optionalCapabilities,
 						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),

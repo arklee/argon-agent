@@ -98,20 +98,25 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 	const mentions = useMentionSuggestions(sessionId, text, cursor);
 	const parsed = parseCommand(text);
 	const typingCommand = parsed !== undefined;
-	const loadedFor = useRef<string | undefined>(undefined);
+	const skills = useApp((s) => s.sessionStates[sessionId]?.skills);
 
+	// A header toggle can change the available /skill commands while the composer still contains a slash.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: skill changes invalidate command discovery
 	useEffect(() => {
-		if (!typingCommand) {
-			loadedFor.current = undefined;
-			return;
-		}
-		if (loadedFor.current === sessionId) return;
-		loadedFor.current = sessionId;
+		if (!typingCommand) return;
+		let active = true;
 		getClient()
 			.request("sessions.commands", { sessionId })
-			.then((result) => setCommands(result.commands))
-			.catch(() => setCommands([]));
-	}, [typingCommand, sessionId]);
+			.then((result) => {
+				if (active) setCommands(result.commands);
+			})
+			.catch(() => {
+				if (active) setCommands([]);
+			});
+		return () => {
+			active = false;
+		};
+	}, [typingCommand, sessionId, skills]);
 
 	const command = parsed?.args !== undefined ? commands.find((c) => c.name === parsed.name) : undefined;
 	const wantsArgs = command?.completesArguments === true && parsed?.args !== undefined;

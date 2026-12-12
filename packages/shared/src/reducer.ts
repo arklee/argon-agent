@@ -319,6 +319,8 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 			return { ...state, contextUsage: event.usage };
 		case "mcp_changed":
 			return { ...state, mcp: event.mcp };
+		case "skills_changed":
+			return { ...state, skills: event.skills };
 		case "extensions_loaded":
 			return { ...state, loadedExtensions: event.ids };
 		case "extension_client_changed": {

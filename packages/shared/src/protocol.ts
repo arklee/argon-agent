@@ -85,6 +85,7 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   (`sessions.getContextBreakdown`).
  * - "sessions.liveHttp": provider request payloads captured in the backend's memory
  *   (`sessions.getLiveHttpExchange`, `SessionTreeStep.hasLiveHttp`).
+ * - "sessions.skills": per-session skill choices (`SessionState.skills`, `skills_changed`, `sessions.setSkillEnabled`).
  * - "packages.search": browsing the public pi package gallery (npm packages with the `pi-package` keyword, as
  *   on pi.dev/packages) with `packages.search` / `packages.detail`. Installing still goes through `packages.change`.
  * - "editor.text": extensions can read and write the composer draft (pi's ctx.ui.getEditorText /
@@ -144,6 +145,7 @@ export type Capability =
 	| "sessions.treeSummary"
 	| "sessions.contextBreakdown"
 	| "sessions.liveHttp"
+	| "sessions.skills"
 	| "resources.manage"
 	| "editor.text"
 	| "audio.transcribe"
@@ -643,6 +645,18 @@ export interface ArgonProjectSettings {
 	 * `set.allowedDomains` replaces the whole list.
 	 */
 	allowedDomains?: string[];
+}
+
+/** A skill available in this session, including those currently switched off. */
+export interface SessionSkill {
+	path: string;
+	name: string;
+	description: string;
+	/** The session's choice, which may not be in effect yet (see `pending`). */
+	enabled: boolean;
+	disableModelInvocation: boolean;
+	/** The choice was made during a run and takes effect, for prompt and `/skill:` alike, once the run ends. */
+	pending?: true;
 }
 
 /** A `/command` the session accepts: an extension command, a prompt template, or a skill (`skill:<name>`). */
@@ -1879,6 +1893,8 @@ export interface SessionState {
 	extensionClients?: Record<string, ExtensionClientInfo>;
 	/** Undefined until the MCP extension reports (or when it is disabled). */
 	mcp?: McpStatus;
+	/** Effective choices for this session only (capability "sessions.skills"). */
+	skills?: SessionSkill[];
 	/** Ids of the extensions this session loaded (same ids as ExtensionInfo.id, e.g. "builtin:subagent"); undefined until the backend reports (older backends never do). */
 	loadedExtensions?: string[];
 	/** True for read-only views such as subagent transcripts; mutating RPCs are rejected (abort still allowed). */
@@ -1996,6 +2012,7 @@ export type SessionEvent =
 	 */
 	| { type: "editor_text"; op: "set" | "insert"; text: string }
 	| { type: "mcp_changed"; mcp: McpStatus }
+	| { type: "skills_changed"; skills: SessionSkill[] }
 	| { type: "extensions_loaded"; ids: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
 	| { type: "branches_changed"; userBranches: (BranchPoint | null)[] }
@@ -2742,6 +2759,11 @@ export interface Methods {
 		result: { state: OnboardingState };
 	};
 	"sessions.rename": { params: { sessionId: string; name: string }; result: Record<string, never> };
+	/** Does not change global/project defaults. The path must be from this session's skill list. */
+	"sessions.setSkillEnabled": {
+		params: { sessionId: string; path: string; enabled: boolean };
+		result: Record<string, never>;
+	};
 	/** `exposure` is required for the "exposure" action. Resolves when the action finished or started in the background. */
 	"sessions.mcpAction": {
 		params: { sessionId: string; server: string; action: McpAction | "exposure"; exposure?: McpExposure };

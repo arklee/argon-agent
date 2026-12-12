@@ -615,6 +615,16 @@ export const en = {
 		save: "Save image…",
 		saveFailed: "Could not save image",
 	},
+	skillPicker: {
+		empty: "No skills available in this session.",
+		heading: "Skills in this session",
+		label: "Skills {{enabled, number}}",
+		manage: "Manage skills…",
+		note: "Changes apply only to this session, starting next turn.",
+		pending: "Next turn",
+		pendingTitle: "Takes effect when the current run finishes",
+		title: "Skills: {{enabled, number}} of {{total, number}} on",
+	},
 	mcp: {
 		configError: "Config: {{error}}",
 		connected: "Connected",

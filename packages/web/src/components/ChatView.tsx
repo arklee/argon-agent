@@ -16,6 +16,7 @@ import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
 import { PermissionPicker } from "@/components/SessionControls";
 import { SessionMenu, SessionNameInput } from "@/components/SessionMenu";
 import { SidePanel, SidePanelToggle } from "@/components/SidePanel";
+import { SkillPicker } from "@/components/SkillPicker";
 import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
 import { MainSubagentTabs } from "@/components/SubagentsPanel";
 import { SubagentDock } from "@/components/subagents/SubagentDock";
@@ -74,6 +75,7 @@ export function ChatView({ session }: { session: SessionState }) {
 		openSubagentSession,
 	]);
 	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
+	const hasSkills = connection?.status === "connected" && connection.capabilities.includes("sessions.skills");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
 	// A first message on its way (or a run without one) already shows in the transcript.
@@ -158,6 +160,9 @@ export function ChatView({ session }: { session: SessionState }) {
 							<>
 								<PermissionPicker session={session} />
 								<McpPanel mcp={session.mcp} />
+								{hasSkills && session.skills && (
+									<SkillPicker key={session.sessionId} skills={session.skills} disabled={!writable} />
+								)}
 							</>
 						)}
 						{!session.readOnly && summary && (

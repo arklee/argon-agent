@@ -607,6 +607,16 @@ export const zhCN = {
 		save: "保存图片…",
 		saveFailed: "无法保存图片",
 	},
+	skillPicker: {
+		empty: "此会话暂无可用技能。",
+		heading: "此会话的技能",
+		label: "技能 {{enabled, number}}",
+		manage: "管理技能…",
+		note: "仅影响此会话，从下一轮开始生效。",
+		pending: "下一轮生效",
+		pendingTitle: "当前这轮结束后生效",
+		title: "技能：已开启 {{enabled, number}} / {{total, number}}",
+	},
 	mcp: {
 		configError: "配置：{{error}}",
 		connected: "已连接",
