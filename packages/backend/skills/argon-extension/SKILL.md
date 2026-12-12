@@ -23,13 +23,19 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 ## Rules that are easy to miss
 
 - Make the extension a **directory** with a single entry `index.ts`. pi loads every `.js`/`.ts` file directly inside an extensions directory, so a loose browser file would run as Node code.
-- Register everything inside `pi.events.on("argon:ui:hello", …)`. Argon sends it after every reload and clears earlier registrations first. In the pi CLI it never arrives, so the extension keeps working there; do not break its CLI behaviour.
+- Register GUI slots and handlers inside `pi.events.on("argon:ui:hello", …)`. Argon sends it after every reload and clears earlier registrations first. In the pi CLI it never arrives, so the extension keeps working there; do not break its CLI behaviour.
 - Frontend files: no `import` statements at all. In a trusted module, React and components come from `host` (`host.React`, `host.ui`); never bundle React. Write `const h = host.React.createElement` by hand rather than adding a bundler for one extension.
 - Styling: only Tailwind classes the app already uses take effect. When unsure, use inline `style`. Use the theme variables (`var(--border)`, `var(--muted-foreground)`, …) for colours so light and dark both work.
 - Everything crossing `call`, state and events must be JSON. `call` times out after 60 s.
 - Paths in `argon:ui:client` are absolute paths on the backend machine: build them with `fileURLToPath(new URL("./ui.mjs", import.meta.url))`.
 - Titles are shown as written; Argon does not translate them. Match the user's language.
 - Namespace: `author.extension`, stable across versions.
+
+## Tools registered asynchronously (pi 1.10+)
+
+Register ordinary tools immediately, independently of the GUI handshake. If tools are still being discovered, call `pi.registerPendingNamespace({ name: "catalog" }, ready)` when discovery starts. Name the tools `catalog__<tool>`; resolve `ready` only after calling `pi.registerTool` for them, or reject it with the reason discovery failed. Declare the namespace again for a new attempt. This is a tool namespace, not the GUI event namespace.
+
+Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_call` to discover which tools a script names. A call or lookup for a pending namespace waits up to a minute; unrelated scripts can run immediately.
 
 ## Slots
 

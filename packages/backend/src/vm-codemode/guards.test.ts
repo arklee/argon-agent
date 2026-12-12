@@ -2,7 +2,7 @@ import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-ag
 import { describe, expect, it, vi } from "vitest";
 import { createBuiltinExtensions } from "../builtin-extensions.ts";
 import { ArgonSettingsStore } from "../settings.ts";
-import { activeVmEntryTools } from "./active.ts";
+import { activeVmEntryTools, isVmEntryTool } from "./active.ts";
 import { createVmCallGuardExtension } from "./call-guard.ts";
 import { createVmPromptGuardExtension } from "./prompt-guard.ts";
 
@@ -39,6 +39,14 @@ describe("VM activity", () => {
 		const pi = api(["exec"]);
 		pi.getActiveTools = () => ["read"];
 		expect(activeVmEntryTools(pi)).toEqual([]);
+	});
+	it("recognizes only Argon's own entry tools by name, source and path", () => {
+		const tools = (source: string, path = "builtin:vm-codemode") =>
+			api(["exec", "wait", "run_code"], source, path).getAllTools();
+		for (const name of ["exec", "wait", "run_code"]) expect(isVmEntryTool(tools("builtin"), name)).toBe(true);
+		expect(isVmEntryTool(tools("extension"), "exec")).toBe(false);
+		expect(isVmEntryTool(tools("builtin", "builtin:other"), "wait")).toBe(false);
+		expect(isVmEntryTool(tools("builtin"), "codemode")).toBe(false);
 	});
 });
 

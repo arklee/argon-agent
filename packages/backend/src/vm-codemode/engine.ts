@@ -105,10 +105,12 @@ interface ActiveRun {
 	waitQueue: Array<{ readOnly: boolean; start: () => void }>;
 	settled: boolean;
 	settledOutcome?: Exclude<VmRunOutcome, { status: "yielded" }>;
+	/** Outstanding calls per namespace. Publish only when the visible set changes. */
+	waiting: Map<string, number>;
 	waiter?: {
+		onWaiting?: (names: string[]) => void;
 		resolve: (outcome: VmRunOutcome) => void;
 		timer?: PausableTimer;
-		cleanupSignal?: () => void;
 	};
 	timeoutTimer?: PausableTimer;
 	cleanupCallerSignal?: () => void;
@@ -271,6 +273,7 @@ export class VmEngine {
 			activeCalls: 0,
 			writeInFlight: false,
 			waitQueue: [],
+			waiting: new Map(),
 			settled: false,
 		};
 		this.active = active;
@@ -318,10 +321,11 @@ export class VmEngine {
 			stateMode: options.stateMode,
 			discardReturn: options.discardReturn,
 			errorClass: options.errorClass,
+			dynamicPrefixesJson: JSON.stringify(options.dynamicPrefixes ?? []),
 			toolsJson,
 		});
 
-		return this.awaitRunOrYield(active, options.yieldTimeMs, options.signal);
+		return this.awaitRunOrYield(active, options);
 	}
 
 	async wait(cellId: string, options: VmWaitOptions = {}): Promise<VmRunOutcome> {
@@ -353,7 +357,7 @@ export class VmEngine {
 			return outcome;
 		}
 
-		return this.awaitRunOrYield(active, options.yieldTimeMs, options.signal);
+		return this.awaitRunOrYield(active, options);
 	}
 
 	async reset(): Promise<void> {
@@ -428,7 +432,10 @@ export class VmEngine {
 		this.terminateWorker();
 	}
 
-	private awaitRunOrYield(active: ActiveRun, yieldTimeMs?: number, waitSignal?: AbortSignal): Promise<VmRunOutcome> {
+	private awaitRunOrYield(
+		active: ActiveRun,
+		{ yieldTimeMs, signal: waitSignal, onWaiting }: VmWaitOptions,
+	): Promise<VmRunOutcome> {
 		return new Promise<VmRunOutcome>((resolve) => {
 			let timer: PausableTimer | undefined;
 			let cleanupSignal: (() => void) | undefined;
@@ -443,6 +450,7 @@ export class VmEngine {
 
 			const finishWaiter = (outcome: VmRunOutcome) => {
 				cleanup();
+				if (active.waiting.size) onWaiting?.([]);
 				resolve(outcome);
 			};
 
@@ -467,6 +475,8 @@ export class VmEngine {
 				);
 			}
 
+			active.waiter = { resolve: finishWaiter, timer, onWaiting };
+			if (active.waiting.size) this.publishWaiting(active);
 			if (waitSignal && waitSignal !== active.options.signal) {
 				const onWaitAbort = () => {
 					if (!active.settled) {
@@ -480,8 +490,6 @@ export class VmEngine {
 				waitSignal.addEventListener("abort", onWaitAbort, { once: true });
 				cleanupSignal = () => waitSignal.removeEventListener("abort", onWaitAbort);
 			}
-
-			active.waiter = { resolve: finishWaiter, timer, cleanupSignal };
 		});
 	}
 
@@ -588,6 +596,10 @@ export class VmEngine {
 		}
 	}
 
+	private publishWaiting(active: ActiveRun) {
+		active.waiter?.onWaiting?.([...active.waiting.keys()]);
+	}
+
 	private dispatchToolCall(active: ActiveRun, callId: number, name: string, json: string): void {
 		active.toolCallCount += 1;
 		if (active.options.maxToolCalls !== undefined && active.toolCallCount > active.options.maxToolCalls) {
@@ -612,6 +624,50 @@ export class VmEngine {
 			return;
 		}
 
+		// Resolve connections before acquiring execution slots or pausing VM timers.
+		// Only actual nested calls participate in the read/write barrier.
+		const namespace = active.options.namespaceFor?.(name);
+		if (namespace) {
+			void this.resolveCall(active, callId, name, args, namespace);
+		} else {
+			this.scheduleCall(active, callId, name, args);
+		}
+	}
+
+	private async resolveCall(active: ActiveRun, callId: number, name: string, args: unknown, namespace: string) {
+		let waiting = false;
+		try {
+			const ready = active.options.waitForNamespace?.(namespace, active.abortController.signal);
+			if (ready) {
+				waiting = true;
+				const count = active.waiting.get(namespace) ?? 0;
+				active.waiting.set(namespace, count + 1);
+				if (!count) this.publishWaiting(active);
+				await ready;
+			}
+		} catch (error) {
+			if (!active.settled)
+				this.worker?.postMessage({
+					kind: "tool_result",
+					callId,
+					error: error instanceof Error ? error.message : String(error),
+					toolName: name,
+				});
+			return;
+		} finally {
+			if (!active.settled && waiting) {
+				const remaining = active.waiting.get(namespace)! - 1;
+				if (remaining) active.waiting.set(namespace, remaining);
+				else {
+					active.waiting.delete(namespace);
+					this.publishWaiting(active);
+				}
+			}
+		}
+		if (!active.settled) this.scheduleCall(active, callId, name, args);
+	}
+
+	private scheduleCall(active: ActiveRun, callId: number, name: string, args: unknown) {
 		const binding = active.toolMap.get(name);
 		const readOnly = binding?.readOnly ?? false;
 		const enforceBarrier = active.options.enforceWriteBarrier ?? false;

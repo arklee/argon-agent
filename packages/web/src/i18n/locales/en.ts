@@ -2625,6 +2625,8 @@ export const en = {
 			},
 		},
 		waitingApproval: "Waiting for approval",
+		waitingMcp: "Waiting for MCP connection: {{names}}",
+		waitingNamespaces: "Waiting for tools: {{names}}",
 		rawView: "Show raw output",
 		extensionView: "Show the extension’s view",
 	},

@@ -100,6 +100,22 @@ describe("buildSegments", () => {
 		if (group.type === "group") expect(group.group.steps.map((s) => s.type)).toEqual(expected);
 	});
 
+	it("retains the script wait after its first child completes", () => {
+		const tools: Tools = {
+			root: {
+				toolCallId: "root",
+				name: "run_code",
+				args: {},
+				status: "running",
+				waitingNamespaces: ["mcp__slow"],
+				display: { kind: "script", title: "script", language: "ts", source: "" },
+			},
+			child: { toolCallId: "child", parentToolCallId: "root", name: "read", args: {}, status: "done" },
+		};
+		const group = turnFrom([assistant("a", [call("root", "run_code")])], tools, true).entries[0];
+		expect(group?.type === "group" && group.group.steps.map((s) => s.type)).toEqual(["call", "script"]);
+	});
+
 	it("counts a pinned call inside codemode in the script line that follows it", () => {
 		const script = { kind: "script" as const, title: "script", language: "js", source: "" };
 		const tools: Tools = {

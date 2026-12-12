@@ -2564,6 +2564,8 @@ export const zhCN = {
 			},
 		},
 		waitingApproval: "等待审批",
+		waitingMcp: "等待 MCP 连接：{{names}}",
+		waitingNamespaces: "等待工具就绪：{{names}}",
 		rawView: "显示原始输出",
 		extensionView: "显示扩展的视图",
 	},

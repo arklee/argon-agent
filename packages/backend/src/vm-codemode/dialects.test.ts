@@ -61,7 +61,7 @@ describe("dialects SDK & loadout descriptions", () => {
 		"reads state configuration lazily for loadout and execution",
 		async (register) => {
 			const registerTool = vi.fn();
-			const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+			const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;
 			const engine = new VmEngine();
 			const run = vi.spyOn(engine, "run").mockResolvedValue({
 				status: "completed",
@@ -142,7 +142,7 @@ describe("dialects SDK & loadout descriptions", () => {
 
 	it("declares sequential executionMode on exec, wait, and run_code, and pauses timers for codex_vm exec", async () => {
 		const registerTool = vi.fn();
-		const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+		const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;
 		const engine = new VmEngine();
 		const run = vi.spyOn(engine, "run").mockResolvedValue({
 			status: "completed",
@@ -169,7 +169,7 @@ describe("dialects SDK & loadout descriptions", () => {
 
 	it("applies exponential backoff on repeated yielded wait calls and resets on completion/terminate", async () => {
 		const registerTool = vi.fn();
-		const pi = { registerTool, getAllTools: () => [] } as unknown as ExtensionAPI;
+		const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;
 		const engine = new VmEngine();
 		const waitSpy = vi.spyOn(engine, "wait");
 		registerCodexVmDialect(pi, engine);

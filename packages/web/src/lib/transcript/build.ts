@@ -96,8 +96,14 @@ function buildTurn(
 					source: child.source,
 				});
 			const count = produced - before;
-			const status = tools[call.toolCallId]?.status;
-			if (count > 1 || status === "error" || status === "blocked") {
+			const script = tools[call.toolCallId];
+			// The server being awaited has no nested tool row until it connects.
+			if (
+				count > 1 ||
+				script?.status === "error" ||
+				script?.status === "blocked" ||
+				script?.waitingNamespaces?.length
+			) {
 				push({ type: "script", key: `script:${call.toolCallId}`, call, count });
 			}
 			return;

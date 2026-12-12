@@ -1,0 +1,116 @@
+import { expect, it } from "vitest";
+import { subagentBoundaryViolation } from "../src/subagent/policy.ts";
+import { vmWaitingNamespaces } from "../src/translate.ts";
+import { type McpFixture, withMcpSession } from "./mcp-session.ts";
+
+for (const mode of ["codex_vm", "ptc"] as const) {
+	const codex = mode === "codex_vm";
+	const entry = codex ? "exec" : "run_code";
+	const ping = (name: string) => (codex ? `tools.mcp__${name}({tool:"ping",args:{}})` : `tools.mcp__${name}__ping({})`);
+	const print = codex ? "text" : "inspect";
+
+	function vm(
+		run: (
+			fixture: McpFixture & {
+				script: (code: string) => ReturnType<McpFixture["invoke"]>;
+				waits: string[][];
+			},
+		) => Promise<void>,
+		names = ["slow"],
+	) {
+		return withMcpSession(
+			mode,
+			async (fixture) => {
+				const { session, server, invoke } = fixture;
+				session.setActiveToolsByName(codex ? ["exec", "wait", "read"] : ["run_code", "read"]);
+				await Promise.all(names.map((name) => server(name).pending()));
+				const waits: string[][] = [];
+				session.subscribe((event) => {
+					if (event.type !== "tool_execution_update") return;
+					const names = vmWaitingNamespaces(event.toolName, event.partialResult);
+					if (names) waits.push(names);
+				});
+				await run({
+					...fixture,
+					waits,
+					script: (code) => invoke(entry, codex ? { code } : { code, description: "Probe" }),
+				});
+			},
+			names,
+		);
+	}
+
+	it(
+		`${entry}: runs unrelated work and reports only the namespaces the script actually waits for`,
+		() =>
+			vm(
+				async ({ script, requests, server, waits, nested, checkToolCall }) => {
+					expect((await script(`${print}(41 + 1)`))?.text).toContain("42");
+					const system = JSON.stringify(requests[0]?.messages.filter((m) => m.role === "system"));
+					expect(system).toMatch(/mcp__slow.{0,80}connecting/i);
+					expect(system).not.toMatch(/<codemode>|<mcp_servers>/);
+					expect(waits).toEqual([]);
+					const result = script(`${print}(await Promise.all([${ping("slow")},${ping("fast")}]))`);
+					await expect.poll(() => waits.at(-1)?.slice().sort(), { timeout: 5000 }).toEqual(["mcp__fast", "mcp__slow"]);
+					await server("fast").release();
+					await expect.poll(() => server("fast").calls(), { timeout: 5000 }).toEqual(["ping"]);
+					expect(waits.at(-1)).toEqual(["mcp__slow"]);
+					expect(await server("slow").calls()).toEqual([]);
+					await server("slow").release();
+					expect(await result).toMatchObject({ error: false, text: expect.stringContaining("pong") });
+					expect(waits.at(-1)).toEqual([]);
+					expect(await server("slow").calls()).toEqual(["ping"]);
+					expect(nested).toEqual(["fast", "slow"].map((name) => ({ name: `mcp__${name}__ping`, parent: "entry-2" })));
+					expect(checkToolCall.mock.calls.filter(([check]) => check.toolName.startsWith("mcp__"))).toHaveLength(2);
+				},
+				["fast", "slow", "unrelated"],
+			),
+		20000,
+	);
+
+	it(
+		`${entry}: applies subagent restrictions to the resolved tool before it reaches the server`,
+		() =>
+			vm(async ({ script, waits, server, checkToolCall }) => {
+				checkToolCall.mockImplementation(async ({ toolName, input }) => {
+					const reason = subagentBoundaryViolation({ allowedTools: ["read"], deny: [] }, toolName, input);
+					return reason ? { allow: false, reason } : { allow: true };
+				});
+				const result = script(`await ${ping("slow")}`);
+				await expect.poll(() => waits.at(-1), { timeout: 5000 }).toEqual(["mcp__slow"]);
+				await server("slow").release();
+				expect((await result)?.text).toContain("not in allowed tools");
+				expect(await server("slow").calls()).toEqual([]);
+			}),
+		20000,
+	);
+
+	it(
+		`${entry}: surfaces failed discovery without trying a nested call`,
+		() =>
+			vm(async ({ script, waits, server, nested }) => {
+				const result = script(`await ${ping("slow")}`);
+				await expect.poll(() => waits.at(-1), { timeout: 5000 }).toEqual(["mcp__slow"]);
+				await server("slow").fail();
+				expect((await result)?.text).toContain("sentinel discovery failed");
+				expect(nested).toEqual([]);
+			}),
+		20000,
+	);
+
+	it(
+		`${entry}: aborting a pending call prevents execution after discovery`,
+		() =>
+			vm(async ({ script, waits, server, session, nested }) => {
+				const result = script(`await ${ping("slow")}`);
+				await expect.poll(() => waits.at(-1), { timeout: 5000 }).toEqual(["mcp__slow"]);
+				await session.abort();
+				await result;
+				await server("slow").release();
+				await server("slow").connected();
+				expect(nested).toEqual([]);
+				expect(await server("slow").calls()).toEqual([]);
+			}),
+		20000,
+	);
+}

@@ -31,7 +31,10 @@ export interface VmBindingSummary {
 	summary: string;
 }
 
-export interface VmRunOptions {
+export interface VmRunOptions extends VmProgress {
+	dynamicPrefixes?: string[];
+	namespaceFor?: (name: string) => string | undefined;
+	waitForNamespace?: (name: string, signal: AbortSignal) => Promise<void> | undefined;
 	code: string;
 	stateMode: VmStateMode;
 	stripTypes: boolean;
@@ -50,7 +53,11 @@ export interface VmRunOptions {
 	signal?: AbortSignal;
 }
 
-export interface VmWaitOptions {
+export interface VmProgress {
+	onWaiting?: (names: string[]) => void;
+}
+
+export interface VmWaitOptions extends VmProgress {
 	yieldTimeMs?: number;
 	terminate?: boolean;
 	signal?: AbortSignal;

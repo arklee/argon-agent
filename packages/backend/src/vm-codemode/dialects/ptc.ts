@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import { READ_ONLY_TOOLS } from "../../permissions.ts";
 import type { VmEngine } from "../engine.ts";
+import { connecting, hasNamespaceTools, namespaceResolver, pendingServers } from "../pending.ts";
 import {
 	collectToolContracts,
 	formatToolSdkDeclarations,
@@ -56,7 +57,7 @@ export function registerPtcDialect(
 		exposure: "model-only",
 		defaultActive: false,
 		executionMode: "sequential",
-		reachesTools: () => "all",
+		reachesTools: () => [],
 		parameters: Type.Object({
 			code: Type.String({ description: "Erasable TypeScript program body (no top-level return)." }),
 			description: Type.String({ description: "Short summary of what the program does." }),
@@ -69,11 +70,17 @@ export function registerPtcDialect(
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					run_code: buildPtcDescription(loadout, getStateMode()),
+					run_code: buildPtcDescription(loadout, getStateMode()) + connecting(pi, true),
 				},
 			};
 		},
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const pending = pendingServers(pi);
+			const prefixes = [...pending.keys()]
+				.map((namespace) => ({ namespace, prefix: `${sanitizeJsIdentifier(namespace)}__` }))
+				.sort((a, b) => b.prefix.length - a.prefix.length);
+			const dynamic = (name: string) =>
+				prefixes.find(({ prefix }) => name.startsWith(prefix) && name.length > prefix.length)?.namespace;
 			const timeoutMs = Math.min(Math.max(params.timeout_ms ?? 120_000, 1_000), 600_000);
 			const maxToolCalls = Math.max(32, Math.floor((timeoutMs / 60_000) * 1024));
 			const guidelines = new Map(
@@ -86,10 +93,15 @@ export function registerPtcDialect(
 					exposed: sanitizeJsIdentifier(t.name),
 					description: t.description.trim(),
 					guidelines: guidelines.get(t.name) ?? [],
-					readOnly: isReadOnlyTool(t),
+					readOnly: !dynamic(t.name) && isReadOnlyTool(t),
 				}));
 
+			const allowed = new Set(bindings.map((t) => t.name));
 			const outcome = await engine.run({
+				dynamicPrefixes: prefixes.map((p) => p.prefix),
+				namespaceFor: dynamic,
+				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(ctx.tools, ns)),
+				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				code: params.code,
 				stateMode: getStateMode(),
 				stripTypes: true,
@@ -104,6 +116,14 @@ export function registerPtcDialect(
 				tools: bindings,
 				signal,
 				async callTool(name, args, callSignal) {
+					callSignal.throwIfAborted();
+					if (!allowed.has(name)) {
+						const ns = dynamic(name);
+						const tool = ctx.tools.find((t) => t.name === name);
+						const declared = (tool as { namespace?: { name?: string } } | undefined)?.namespace?.name;
+						if (!ns || !tool || (declared && declared !== ns) || CODEMODE_WRAPPER_TOOLS.has(name))
+							throw new Error(`Unknown tool "${name}"`);
+					}
 					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });
 					const extracted = extractToolResult(res);
 					if (!extracted.ok) throw new Error(extracted.error);

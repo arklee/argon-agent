@@ -1919,7 +1919,7 @@ export type SessionEvent =
 			display?: ToolDisplay;
 			source?: string;
 	  }
-	| { type: "tool_updated"; toolCallId: string; output: string; display?: ToolDisplay }
+	| { type: "tool_updated"; toolCallId: string; output: string; display?: ToolDisplay; waitingNamespaces?: string[] }
 	| {
 			type: "tool_ended";
 			toolCallId: string;

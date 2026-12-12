@@ -96,7 +96,11 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 			if (unfinished.length > 0) {
 				tools = { ...tools };
 				for (const tool of unfinished) {
-					tools[tool.toolCallId] = { ...tool, status: event.aborted ? "error" : tool.status };
+					tools[tool.toolCallId] = {
+						...tool,
+						status: event.aborted ? "error" : tool.status,
+						waitingNamespaces: undefined,
+					};
 				}
 			}
 			const lastRunOutcome = event.outcome ?? (event.aborted ? "error" : "completed");
@@ -154,7 +158,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		}
 		case "tool_updated": {
 			const prev = state.tools[event.toolCallId];
-			if (!prev) return state;
+			if (!prev || (event.waitingNamespaces !== undefined && prev.status !== "running")) return state;
 			return {
 				...state,
 				tools: {
@@ -162,6 +166,9 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 					[event.toolCallId]: {
 						...prev,
 						output: event.output,
+						...(event.waitingNamespaces !== undefined
+							? { waitingNamespaces: event.waitingNamespaces.length ? event.waitingNamespaces : undefined }
+							: {}),
 						...(event.display === undefined ? {} : { display: event.display }),
 					},
 				},
@@ -181,6 +188,7 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 						name: prev?.name ?? "",
 						args: prev?.args,
 						status,
+						waitingNamespaces: undefined,
 						output: event.output,
 						imageCount: event.imageCount,
 						durationMs: event.durationMs,

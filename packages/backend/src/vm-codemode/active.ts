@@ -17,3 +17,16 @@ export function activeVmEntryTools(pi: Pick<ExtensionAPI, "getActiveTools" | "ge
 			),
 	).map((entry) => entry.toolName);
 }
+
+/** Whether `name` is one of Argon's own VM entry tools (exec / wait / run_code), not a same-named extension tool. */
+export function isVmEntryTool(tools: ReturnType<ExtensionAPI["getAllTools"]>, name: string): boolean {
+	return BUILTIN_CODEMODE_ENTRIES.some(
+		(entry) =>
+			entry.builtinPath === "builtin:vm-codemode" &&
+			entry.toolName === name &&
+			tools.some(
+				(tool) =>
+					tool.name === name && tool.sourceInfo.source === "builtin" && tool.sourceInfo.path === entry.builtinPath,
+			),
+	);
+}

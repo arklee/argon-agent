@@ -45,6 +45,19 @@ export function callState(tool: ToolCallState | undefined, awaitingApproval?: bo
 	return awaitingApproval ? "approval" : (tool?.status ?? "pending");
 }
 
+export function ToolWaitLabel({ names }: { names: string[] }) {
+	const { t } = useTranslation();
+	const mcp = names.every((name) => name.startsWith("mcp__"));
+	const label = t(mcp ? "tools.waitingMcp" : "tools.waitingNamespaces", {
+		names: names.map((name) => (mcp ? name.slice(5) : name)).join(", "),
+	});
+	return (
+		<span className="min-w-0 truncate" title={label}>
+			{label}
+		</span>
+	);
+}
+
 function hasExpandableBody(view: ToolView): boolean {
 	const { tool, display, args } = view;
 	if (tool?.output || tool?.imageCount || tool?.extensionView?.call?.length || tool?.extensionView?.result?.length) {
@@ -158,7 +171,11 @@ export function ToolCallCard(props: ToolCallProps) {
 			className={cn("group/tool", PROCESS_ROW, hasDetails && PROCESS_ROW_HOVER)}
 		>
 			<CallIcon state={state} display={view.display} name={view.name} />
-			<HeaderTarget view={view} active={active} summary={summary} />
+			{state === "running" && tool?.waitingNamespaces?.length ? (
+				<ToolWaitLabel names={tool.waitingNamespaces} />
+			) : (
+				<HeaderTarget view={view} active={active} summary={summary} />
+			)}
 			{diffs && <DiffStat diffs={diffs} />}
 			{renderer.Trailing && <renderer.Trailing view={view} />}
 			{status === "error" && <span className="shrink-0 text-destructive">{t("tools.commandFailed")}</span>}

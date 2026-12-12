@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { contentToText, messageToItem, projectHistory, toolResultOutput, toUsage } from "../src/translate.ts";
+import {
+	contentToText,
+	messageToItem,
+	projectHistory,
+	toolResultOutput,
+	toUsage,
+	vmWaitingNamespaces,
+} from "../src/translate.ts";
 
 const image = { type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" };
 
@@ -131,6 +138,16 @@ describe("pi message translation", () => {
 		).toBeUndefined();
 		expect(messageToItem({ role: "unknown", timestamp: 42 }, "unknown")).toBeUndefined();
 	});
+});
+
+it("only translates well-formed VM wait snapshots, including the explicit clear", () => {
+	const update = { details: { waitingNamespaces: ["mcp__slow"] } };
+	for (const name of ["exec", "wait", "run_code"]) {
+		expect(vmWaitingNamespaces(name, update)).toEqual(["mcp__slow"]);
+		expect(vmWaitingNamespaces(name, { details: { waitingNamespaces: [] } })).toEqual([]);
+	}
+	expect(vmWaitingNamespaces("other", update)).toBeUndefined();
+	expect(vmWaitingNamespaces("exec", { details: { waitingNamespaces: [42] } })).toBeUndefined();
 });
 
 describe("projectHistory", () => {

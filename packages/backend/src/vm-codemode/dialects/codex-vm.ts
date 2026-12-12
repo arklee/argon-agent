@@ -3,6 +3,7 @@ import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import type { VmEngine } from "../engine.ts";
+import { connecting, hasNamespaceTools, namespaceResolver, pendingServers } from "../pending.ts";
 import {
 	collectToolContracts,
 	formatCodexToolSummary,
@@ -117,7 +118,7 @@ export function registerCodexVmDialect(
 		exposure: "model-only",
 		defaultActive: false,
 		executionMode: "sequential",
-		reachesTools: () => "all",
+		reachesTools: () => [],
 		parameters: Type.Object({
 			code: Type.String({ description: "JavaScript or erasable TypeScript code to execute in the session VM." }),
 			yield_time_ms: Type.Optional(
@@ -134,12 +135,22 @@ export function registerCodexVmDialect(
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					exec: buildCodexExecDescription(loadout, getStateMode()),
+					exec: buildCodexExecDescription(loadout, getStateMode()) + connecting(pi),
 				},
 			};
 		},
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-			const { bindings, mcpServers } = buildCodexBindings(ctx.tools);
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const pending = pendingServers(pi);
+			const { bindings, mcpServers, directTools } = buildCodexBindings(ctx.tools);
+			const servers = new Set([...mcpServers.keys(), ...pending.keys()]);
+			for (const name of pending.keys()) {
+				if (!mcpServers.has(name))
+					bindings.push({
+						name,
+						exposed: sanitizeJsIdentifier(name),
+						description: "MCP server connecting. Call () to list tools.",
+					});
+			}
 			const guidelines = new Map(
 				pi.getAllTools().map((tool) => [tool.name, normalizeGuidelines(tool.promptGuidelines)]),
 			);
@@ -159,10 +170,15 @@ export function registerCodexVmDialect(
 				maxOutputChars,
 				pauseTimersOnToolCalls: true,
 				tools: bindings,
+				namespaceFor: (name) => (servers.has(name) ? name : undefined),
+				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(ctx.tools, ns)),
+				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				signal,
 				async callTool(name, args, callSignal) {
-					const mcpGroup = mcpServers.get(name);
-					if (mcpGroup) {
+					callSignal.throwIfAborted();
+					if (servers.has(name)) {
+						const mcpGroup = buildCodexBindings(ctx.tools).mcpServers.get(name);
+						if (!mcpGroup) throw new Error(`No callable tools on MCP server "${name}"`);
 						const req = (args && typeof args === "object" ? args : {}) as {
 							tool?: unknown;
 							args?: unknown;
@@ -200,6 +216,7 @@ export function registerCodexVmDialect(
 						return extracted.result;
 					}
 
+					if (!directTools.has(name)) throw new Error(`Unknown tool "${name}"`);
 					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });
 					const extracted = extractToolResult(res);
 					if (!extracted.ok) throw new Error(extracted.error);
@@ -225,7 +242,7 @@ export function registerCodexVmDialect(
 			),
 			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
 		}),
-		async execute(_toolCallId, params, signal) {
+		async execute(_toolCallId, params, signal, onUpdate) {
 			if (params.terminate) {
 				waitAttempts.delete(params.cell_id);
 				const outcome = await engine.wait(params.cell_id, {
@@ -241,6 +258,7 @@ export function registerCodexVmDialect(
 			try {
 				const outcome = await engine.wait(params.cell_id, {
 					yieldTimeMs,
+					onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 					signal,
 				});
 				if (outcome.status === "yielded") {

@@ -207,36 +207,39 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
   define(globalThis, "ALL_TOOLS", { get: () => metadata, configurable: false });
 
   return Object.freeze({
-    configure(toolsJson, errorClass) {
+    configure(toolsJson, errorClass, prefixesJson) {
       activeErrorClass = errorClass === "ToolCallError" ? "ToolCallError" : "Error";
       const defs = parse(toolsJson);
       const table = Object.create(null);
+      const bind = name => (...args) => new Promise((resolve, reject) => {
+        const arg = args.length <= 1 ? args[0] : args;
+        let json = "";
+        try {
+          json = arg === undefined ? "" : stringify(arg);
+        } catch (e) {
+          reject(new GuestError("Tool arguments must be JSON-serializable: " + describeError(e)));
+          return;
+        }
+        const id = ++nextCallId;
+        pending.set(id, { resolve, reject, toolName: name });
+        try {
+          bridge("call", stringify({ id, name, json }));
+        } catch (e) {
+          pending.delete(id);
+          reject(e);
+        }
+      });
       for (const def of defs) {
-        define(table, def.exposed, {
-          enumerable: true,
-          configurable: false,
-          writable: false,
-          value: (...args) => new Promise((resolve, reject) => {
-            const arg = args.length <= 1 ? args[0] : args;
-            let json = "";
-            try {
-              json = arg === undefined ? "" : stringify(arg);
-            } catch (e) {
-              reject(new GuestError("Tool arguments must be JSON-serializable: " + describeError(e)));
-              return;
-            }
-            const id = ++nextCallId;
-            pending.set(id, { resolve, reject, toolName: def.name });
-            try {
-              bridge("call", stringify({ id, name: def.name, json }));
-            } catch (e) {
-              pending.delete(id);
-              reject(e);
-            }
-          }),
-        });
+        define(table, def.exposed, { enumerable: true, value: bind(def.name) });
       }
-      tools = Object.freeze(table);
+      const prefixes = parse(prefixesJson);
+      Object.freeze(table);
+      tools = prefixes.length ? new Proxy(table, {
+        get(target, key) {
+          if (typeof key !== "string" || key in target) return target[key];
+          if (prefixes.some(prefix => key.startsWith(prefix) && key.length > prefix.length)) return bind(key);
+        }
+      }) : table;
       metadata = Object.freeze(
         defs
           .map((d) => Object.freeze({ name: d.exposed, description: d.description ?? "", guidelines: Object.freeze(d.guidelines ?? []) }))
@@ -343,7 +346,7 @@ parentPort?.on("message", async (msg) => {
       activeRunId = msg.runId;
       activeStateMode = msg.stateMode;
       try {
-        control.configure(msg.toolsJson, msg.errorClass);
+        control.configure(msg.toolsJson, msg.errorClass, msg.dynamicPrefixesJson);
         const fn = runInContext(msg.code, context, { filename: "vm-codemode-cell.js" });
         const result = msg.stateMode === "scoped-repl"
           ? await fn(control.getState(), control.getPublish())

@@ -1,0 +1,184 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { registerCodexVmDialect } from "./dialects/codex-vm.ts";
+import { registerPtcDialect } from "./dialects/ptc.ts";
+import { VmEngine } from "./engine.ts";
+import { hasNamespaceTools, namespaceResolver } from "./pending.ts";
+
+function setup(register = registerCodexVmDialect) {
+	const engine = new VmEngine();
+	onTestFinished(() => engine.dispose());
+	const registerTool = vi.fn();
+	const pending = new Map<string, Promise<void>>();
+	const tools = [{ name: "read", description: "local" }];
+	function connect(name: string) {
+		const { promise, resolve, reject } = Promise.withResolvers<void>();
+		pending.set(name, promise);
+		const clear = () => {
+			if (pending.get(name) === promise) pending.delete(name);
+		};
+		promise.then(clear, clear);
+		return {
+			resolve: () => {
+				tools.push({ name: `${name}__ping`, description: "pong schema" });
+				resolve();
+			},
+			reject,
+		};
+	}
+	const pi = {
+		registerTool,
+		getAllTools: () => [],
+		getPendingNamespaces: () => [...pending].map(([name, ready]) => ({ namespace: { name }, ready })),
+	} as unknown as ExtensionAPI;
+	register(pi, engine);
+	const tool = registerTool.mock.calls[0]![0];
+	expect(tool.reachesTools()).toEqual([]);
+	const executeTool = vi.fn(async (name: string) => ({ result: { content: [{ type: "text", text: name }] } }));
+	const updates: string[][] = [];
+	const update = ({ details }: { details: { waitingNamespaces: string[] } }) => updates.push(details.waitingNamespaces);
+	const run = async (code: string, options = {}, signal?: AbortSignal) =>
+		JSON.stringify(await tool.execute("call", { code, ...options }, signal, update, { tools, executeTool }));
+	return { run, updates, executeTool, connect, wait: registerTool.mock.calls[1]?.[0] };
+}
+
+it("folded pending namespace refreshes list, schema and call", async () => {
+	const { run, connect, updates, executeTool } = setup();
+	const slow = connect("mcp__slow");
+	const result = run(
+		'text(await tools.mcp__slow()); text(await tools.mcp__slow({tool:"ping"})); text(await tools.mcp__slow({tool:"ping",args:{}}))',
+	);
+	await vi.waitFor(() => expect(updates).toEqual([["mcp__slow"]]));
+	slow.resolve();
+	expect(await result).toContain("pong schema");
+	expect(executeTool).toHaveBeenCalledTimes(1);
+	expect(updates.at(-1)).toEqual([]);
+});
+
+for (const register of [registerCodexVmDialect, registerPtcDialect]) {
+	const call = (server: string, tool = "ping") =>
+		register === registerCodexVmDialect
+			? `tools.mcp__${server}({tool:"${tool}",args:{}})`
+			: `tools.mcp__${server}__${tool}({})`;
+	it(`${register.name}: only waits for requested namespaces and checks current callable tools`, async () => {
+		const { run, connect, updates, executeTool } = setup(register);
+		const slow = connect("mcp__slow");
+		const fast = connect("mcp__fast");
+		const result = run(
+			`await Promise.all([${call("slow")},${call("fast")},tools.read({})]); await ${call("slow", "hidden")}`,
+		);
+		await vi.waitFor(() => expect(updates.at(-1)).toEqual(["mcp__slow", "mcp__fast"]));
+		fast.resolve();
+		await vi.waitFor(() => expect(executeTool.mock.calls.map(([name]) => name)).toEqual(["read", "mcp__fast__ping"]));
+		expect(updates.at(-1)).toEqual(["mcp__slow"]);
+		slow.resolve();
+		expect(await result).toContain("Unknown tool");
+		expect(updates.at(-1)).toEqual([]);
+		expect(executeTool).toHaveBeenCalledTimes(3);
+		expect(await run(`await ${call("undeclared")}`)).toContain("not a function");
+		expect(executeTool).toHaveBeenCalledTimes(3);
+	});
+	it(`${register.name}: startup failure becomes a catchable guest error, not a host exception`, async () => {
+		const { run, connect, updates, executeTool } = setup(register);
+		const slow = connect("mcp__slow");
+		const result = run(`try {await ${call("slow")}} catch(error) {text(error.message)}`);
+		slow.reject(new Error("failed during boot"));
+		expect(await result).toContain("failed during boot");
+		expect(updates).toEqual([]);
+		expect(executeTool).not.toHaveBeenCalled();
+	});
+	it(`${register.name}: preserves connection and nested permission errors`, async () => {
+		const { run, connect, updates, executeTool } = setup(register);
+		const slow = connect("mcp__slow");
+		const result = run(`await ${call("slow")}`);
+		await vi.waitFor(() => expect(updates.length).toBe(1));
+		const retry = connect("mcp__slow");
+		slow.reject(new Error("stale"));
+		await Promise.resolve();
+		await new Promise((resolve) => setImmediate(resolve));
+		retry.reject(new Error("connection refused"));
+		expect(await result).toContain("connection refused");
+		expect(executeTool).not.toHaveBeenCalled();
+		expect(updates.at(-1)).toEqual([]);
+		connect("mcp__slow").resolve();
+		await Promise.resolve();
+		executeTool.mockRejectedValueOnce(new Error("subagent denied"));
+		expect(await run(`await ${call("slow")}`)).toContain("subagent denied");
+	});
+}
+
+it("transfers waiting updates to wait and cancels after yield", async () => {
+	const { run, connect, updates, executeTool, wait } = setup();
+	const slow = connect("mcp__slow");
+	const { details } = JSON.parse(await run('await tools.mcp__slow({tool:"ping",args:{}})', { yield_time_ms: 100 }));
+	expect(details.status).toBe("yielded");
+	const previous = updates.slice();
+	const controller = new AbortController();
+	const update = vi.fn();
+	const result = wait.execute("wait", { cell_id: details.cellId }, controller.signal, update);
+	await vi.waitFor(() =>
+		expect(update).toHaveBeenCalledWith({ content: [], details: { waitingNamespaces: ["mcp__slow"] } }),
+	);
+	controller.abort();
+	expect((await result).details.kind).toBe("abort");
+	slow.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(update).toHaveBeenLastCalledWith({ content: [], details: { waitingNamespaces: [] } });
+	expect(updates).toEqual(previous);
+	expect(executeTool).not.toHaveBeenCalled();
+});
+
+it("shares a 60s connection deadline across concurrent calls", async () => {
+	vi.useFakeTimers();
+	try {
+		const ready = new Promise<void>(() => {});
+		const pi = { getPendingNamespaces: () => [{ namespace: { name: "mcp__slow" }, ready }] } as unknown as ExtensionAPI;
+		const wait = namespaceResolver(pi, new Map(), () => false);
+		const { signal } = new AbortController();
+		const first = wait("mcp__slow", signal);
+		expect(wait("mcp__slow", signal)).toBe(first);
+		const check = expect(first).rejects.toThrow("Timed out waiting for mcp__slow");
+		await vi.advanceTimersByTimeAsync(60000);
+		await check;
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("PTC keeps dynamic calls behind a write barrier", async () => {
+	const { run, connect, updates, executeTool } = setup(registerPtcDialect);
+	const slow = connect("mcp__slow");
+	const gate = Promise.withResolvers<void>();
+	executeTool.mockImplementationOnce(async () => {
+		await gate.promise;
+		return { result: { content: [] } };
+	});
+	const result = run("await Promise.all([tools.mcp__slow__ping({}),tools.mcp__slow__ping({})])");
+	await vi.waitFor(() => expect(updates).toEqual([["mcp__slow"]]));
+	slow.resolve();
+	await vi.waitFor(() => expect(executeTool).toHaveBeenCalledTimes(1));
+	gate.resolve();
+	expect(await result).toContain("completed");
+	expect(executeTool).toHaveBeenCalledTimes(2);
+	expect(updates).toEqual([["mcp__slow"], []]);
+});
+
+it("PTC deadline cancels pending calls without late execution", async () => {
+	const { run, connect, updates, executeTool } = setup(registerPtcDialect);
+	const slow = connect("mcp__slow");
+	expect(await run("await tools.mcp__slow__ping({})", { timeout_ms: 1000 })).toContain("timed out");
+	slow.resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(updates).toEqual([["mcp__slow"], []]);
+	expect(executeTool).not.toHaveBeenCalled();
+});
+
+it("matches namespace tools by declared namespace, as the bindings group them", () => {
+	// Server "docs.v2": pi names the namespace mcp__docs.v2 but the tool mcp__docs_v2__search.
+	const tool = { name: "mcp__docs_v2__search", namespace: { name: "mcp__docs.v2" } };
+	expect(hasNamespaceTools([tool], "mcp__docs.v2")).toBe(true);
+	expect(hasNamespaceTools([tool], "mcp__docs_v2")).toBe(false);
+	expect(hasNamespaceTools([{ name: "mcp__docs__search" }], "mcp__docs")).toBe(true);
+	expect(hasNamespaceTools([{ name: "mcp__docsearch__x" }], "mcp__docs")).toBe(false);
+});

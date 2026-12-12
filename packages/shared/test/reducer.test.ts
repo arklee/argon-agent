@@ -21,6 +21,23 @@ describe("applySessionEvent", () => {
 		expect(applySessionEvent(state, { type: "editor_text", op, text: "你好\ntext" })).toBe(state);
 	});
 
+	it("replays concurrent namespace waits and clears them on resume, end or abort", () => {
+		const update = { type: "tool_updated", toolCallId: "vm", output: "partial" } as const;
+		const waiting = run([
+			{ type: "tool_started", toolCallId: "vm", name: "exec", args: {} },
+			{ ...update, waitingNamespaces: ["mcp__one", "mcp__two"] },
+		]);
+		const restored = JSON.parse(JSON.stringify(waiting)) as SessionState;
+		const next = run([{ ...update, waitingNamespaces: ["mcp__two"] }, update], restored);
+		expect(restored.tools.vm?.waitingNamespaces).toEqual(["mcp__one", "mcp__two"]);
+		expect(next.tools.vm?.waitingNamespaces).toEqual(["mcp__two"]);
+		expect(run([{ ...update, waitingNamespaces: [] }], next).tools.vm?.waitingNamespaces).toBeUndefined();
+		expect(run([{ type: "run_settled", aborted: true }], next).tools.vm?.waitingNamespaces).toBeUndefined();
+		const done = run([{ type: "tool_ended", toolCallId: "vm", isError: false, output: "done", imageCount: 0 }], next);
+		expect(done.tools.vm?.waitingNamespaces).toBeUndefined();
+		expect(run([{ ...update, waitingNamespaces: ["late"] }], done)).toBe(done);
+	});
+
 	it("sets and clears the model pool immutably", () => {
 		const initial = run([]);
 		Object.freeze(initial);

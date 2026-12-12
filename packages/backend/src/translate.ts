@@ -221,6 +221,15 @@ export function toolResultOutput(result: AnyMessage): { output: string; imageCou
 	return { output: text, imageCount };
 }
 
+/** Only VM entry calls report a full waiting set. An empty set ends the wait. */
+export function vmWaitingNamespaces(name: string, result: AnyMessage): string[] | undefined {
+	if (name !== "exec" && name !== "run_code" && name !== "wait") return undefined;
+	const names = result?.details?.waitingNamespaces;
+	return Array.isArray(names) && names.every((value) => typeof value === "string" && value.length > 0)
+		? names
+		: undefined;
+}
+
 export interface SubagentMentionDetails extends SubagentToolDetails {
 	mention: { id: string; target: string; text: string; timestamp: number; resume?: string };
 }

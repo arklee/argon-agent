@@ -83,6 +83,7 @@ import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
 import { attributedBroker, InteractionBroker } from "./interactions.ts";
 import { LiveHttpBuffer } from "./live-http-buffer.ts";
 import { createLogger } from "./log.ts";
+import { isVmEntryTool } from "./vm-codemode/active.ts";
 import { createVmCallGuardExtension } from "./vm-codemode/call-guard.ts";
 
 const log = createLogger("session");
@@ -122,6 +123,7 @@ import {
 	messageToItem,
 	projectHistory,
 	toolResultOutput,
+	vmWaitingNamespaces,
 } from "./translate.ts";
 import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
 import { createTurnDiffExtension, installTurnDiffHook, TURN_DIFF_ENTRY, TurnDiffTracker } from "./turn-diff.ts";
@@ -3237,13 +3239,18 @@ export class ManagedSession {
 					this.scheduleToolView(event.toolCallId, "result");
 				}
 				const { output } = toolResultOutput(event.partialResult);
+				const reported = vmWaitingNamespaces(event.toolName, event.partialResult);
+				// A same-named extension tool must not drive the wait label.
+				const waitingNamespaces =
+					reported && isVmEntryTool(this.session.getAllTools(), event.toolName) ? reported : undefined;
 				const display =
 					agentDisplayFromResult(event.toolName, this.state.tools[event.toolCallId]?.args, event.partialResult) ??
 					subagentDisplayFromResult(event.partialResult);
 				this.emit({
 					type: "tool_updated",
 					toolCallId: event.toolCallId,
-					output,
+					output: waitingNamespaces && !output ? (this.state.tools[event.toolCallId]?.output ?? "") : output,
+					...(waitingNamespaces ? { waitingNamespaces } : {}),
 					...(display ? { display } : {}),
 				});
 				return;

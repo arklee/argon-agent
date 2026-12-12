@@ -11,7 +11,7 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { ThinkingBlock } from "@/components/ThinkingBlock";
-import { rowTarget, ToolCallCard } from "@/components/ToolCallCard";
+import { rowTarget, ToolCallCard, ToolWaitLabel } from "@/components/ToolCallCard";
 import { CallIcon, usePhrase, useToolVerb } from "@/components/ToolSummary";
 import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
 import { useSteady } from "@/lib/steady";
@@ -37,9 +37,9 @@ function leadingCall(steps: readonly Step[]): CallRef | undefined {
  * A group's title. While live it says what the group has done so far, in the same words its finished title
  * will use ("Read files, searched code…"), or that the model is thinking before any call: the words change
  * only when a new kind of step appears, never for each call (docs/transcript-redesign.md). The current
- * call is in the open group, not the title. A call waiting for approval is the exception: said at once.
+ * call is in the open group, not the title. Show waits for approval or tool availability immediately.
  */
-function GroupTitle({ group, pending }: { group: Group; pending: ReadonlySet<string> }) {
+function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" | "pending" | "tools">) {
 	const { t } = useTranslation();
 	const phrase = usePhrase();
 	const verb = useToolVerb();
@@ -70,14 +70,27 @@ function GroupTitle({ group, pending }: { group: Group; pending: ReadonlySet<str
 			</>
 		);
 	}
-	if (group.live)
+	if (group.live) {
+		const names = new Set<string>();
+		for (const step of group.steps) {
+			if (step.type === "thought") continue;
+			const tool = tools[step.call.toolCallId];
+			if (tool?.status === "running" && tool.waitingNamespaces) {
+				for (const name of tool.waitingNamespaces) names.add(name);
+			}
+		}
 		return (
 			<>
 				{counts.length ? <CallIcon state="running" /> : <Brain className="size-3.5 shrink-0 animate-pulse" />}
-				<span className="argon-shimmer min-w-0 truncate">{shown}</span>
+				{names.size > 0 ? (
+					<ToolWaitLabel names={[...names]} />
+				) : (
+					<span className="argon-shimmer min-w-0 truncate">{shown}</span>
+				)}
 				{failed > 0 && <span className="shrink-0 text-destructive">· {t("tools.failedCount", { count: failed })}</span>}
 			</>
 		);
+	}
 	if (!counts.length)
 		return (
 			<>
@@ -121,7 +134,11 @@ function ScriptLine({ call, count, tools }: { call: CallRef; count: number; tool
 				className={cn("group/via", PROCESS_ROW, PROCESS_ROW_HOVER)}
 			>
 				<Code2 className="size-3.5 shrink-0" />
-				<span className="truncate">{t("tools.viaAbove", { count, name: call.name })}</span>
+				{tool?.status === "running" && tool.waitingNamespaces?.length ? (
+					<ToolWaitLabel names={tool.waitingNamespaces} />
+				) : (
+					<span className="truncate">{t("tools.viaAbove", { count, name: call.name })}</span>
+				)}
 				{status === "error" && <span className="text-destructive">· {t("tools.commandFailed")}</span>}
 				<ChevronRight
 					className={cn(
@@ -193,7 +210,7 @@ function ProcessGroupView({ group, open, onToggle, tools, pending }: ProcessGrou
 				aria-expanded={open}
 				className={cn("group/head", PROCESS_ROW, PROCESS_ROW_HOVER)}
 			>
-				<GroupTitle group={group} pending={pending} />
+				<GroupTitle group={group} pending={pending} tools={tools} />
 				<ChevronRight
 					className={cn(
 						"size-3.5 shrink-0 transition-transform",

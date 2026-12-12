@@ -204,6 +204,8 @@ export interface ToolCallState {
 	name: string;
 	args: unknown;
 	status: ToolStatus;
+	/** Tool namespaces this running call is actually waiting for, not all connecting servers. */
+	waitingNamespaces?: string[];
 	/** Text output; while running this holds the latest partial output. */
 	output?: string;
 	/** Number of images in the result (images are not sent inline yet). */
