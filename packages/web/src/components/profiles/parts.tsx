@@ -128,12 +128,65 @@ export function PresetCards({
 function FieldRow({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
 	return (
 		<div className="flex items-center justify-between gap-4 py-2.5">
-			<div className="min-w-0">
+			<div className="min-w-0 flex-1">
 				<div className="text-sm">{label}</div>
 				{description && <div className="text-xs text-muted-foreground">{description}</div>}
 			</div>
 			{children}
 		</div>
+	);
+}
+
+/** Mode choice as a card grid: too many options (with descriptions) for one segmented row. */
+function ModeCards({
+	modes,
+	value,
+	onChange,
+	ariaLabel,
+}: {
+	modes: readonly AgentModeInfo[];
+	value: string;
+	onChange: (id: string) => void;
+	ariaLabel: string;
+}) {
+	const { t } = useTranslation();
+	return (
+		<fieldset aria-label={ariaLabel} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+			{modes.map((mode) => {
+				const on = mode.id === value;
+				return (
+					<button
+						key={mode.id}
+						type="button"
+						aria-pressed={on}
+						onClick={() => onChange(mode.id)}
+						className={cn(
+							"flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+							on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-foreground/30 hover:bg-muted/40",
+						)}
+					>
+						<span
+							className={cn(
+								"mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border",
+								on ? "border-primary" : "border-muted-foreground/40",
+							)}
+						>
+							{on && <span className="size-1.5 rounded-full bg-primary" />}
+						</span>
+						<span className="min-w-0">
+							<span className="block text-sm font-medium">{modeLabel(mode, t)}</span>
+							<span className="mt-0.5 block text-xs text-muted-foreground">{modeDescription(mode, t)}</span>
+							{mode.unsandboxed && (
+								<span className="mt-1 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+									<ShieldAlert className="size-3" />
+									{t("presets.unsandboxed")}
+								</span>
+							)}
+						</span>
+					</button>
+				);
+			})}
+		</fieldset>
 	);
 }
 
@@ -160,15 +213,15 @@ export function WorkModeFields({
 	return (
 		<div className="divide-y">
 			{choices.length > 1 && (
-				<FieldRow label={t("profiles.fields.mode")} description={mode ? modeDescription(mode, t) : undefined}>
-					<Segmented
-						size="md"
+				<div className="space-y-2.5 py-3">
+					<div className="text-sm">{t("profiles.fields.mode")}</div>
+					<ModeCards
 						ariaLabel={t("profiles.fields.mode")}
+						modes={choices}
 						value={draft.mode}
-						options={choices.map((m) => ({ value: m.id, label: modeLabel(m, t) }))}
 						onChange={(value) => onChange({ mode: value })}
 					/>
-				</FieldRow>
+				</div>
 			)}
 			{(draft.mode === "codex_vm" || draft.mode === "ptc") && (
 				<FieldRow label={t("profiles.fields.vmStateMode")} description={t("profiles.fields.vmStateModeDescription")}>
@@ -185,7 +238,7 @@ export function WorkModeFields({
 				</FieldRow>
 			)}
 			{mode?.unsandboxed && (
-				<div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+				<div className="my-2.5 flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
 					<ShieldAlert className="mt-0.5 size-4 shrink-0" />
 					<span>{t("settings.presets.unsandboxedWarning")}</span>
 				</div>
