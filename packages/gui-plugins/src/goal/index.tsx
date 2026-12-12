@@ -1,29 +1,58 @@
-import type { GoalState } from "@argon/shared";
+import type { SessionScope } from "@argon/gui-sdk";
+import type { BuiltinHost, GoalAction } from "@argon/gui-sdk/builtin";
+import { cn } from "cn";
 import { Check, CheckCircle2, ChevronDown, Pause, Pencil, Play, Target, X } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
-import { useExtensionState } from "@/slots/extension";
-import { useApp } from "@/stores/app";
 
-export function GoalBar() {
-	const { t } = useTranslation();
-	const goal = useExtensionState<GoalState>("builtin:goal");
-	const send = useApp((s) => s.sendPrompt);
-	const busy = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.status !== "idle" : true));
+export default function activate(host: BuiltinHost) {
+	return host.gui.add("composer.status", {
+		id: "goal",
+		order: 5,
+		component: ({ scope }) => <GoalBar host={host} scope={scope} />,
+	});
+}
+
+const statuses = ["active", "paused", "blocked", "complete", "budget_limited", "turn_limited"] as const;
+interface Goal {
+	objective: string;
+	status: (typeof statuses)[number];
+	turns: number;
+	tokens: number;
+	budget?: number;
+}
+function isGoal(value: unknown): value is Goal {
+	if (!value || typeof value !== "object") return false;
+	const goal = value as Partial<Goal>;
+	return (
+		typeof goal.objective === "string" &&
+		statuses.some((status) => status === goal.status) &&
+		Number.isFinite(goal.turns) &&
+		Number.isFinite(goal.tokens) &&
+		(goal.budget === undefined || Number.isFinite(goal.budget))
+	);
+}
+
+function GoalBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
+	const t = host.gui.useT();
+	const goal = scope.extension!.useState();
+	const busy = scope.useOwnerStatus() !== "idle";
 	const [expanded, setExpanded] = useState(false);
-	if (!goal || typeof goal.objective !== "string") return null;
+	if (!isGoal(goal)) return null;
 	const active = goal.status === "active";
 	const done = goal.status === "complete";
 	const overBudget = goal.budget !== undefined && goal.tokens >= goal.budget;
-	const action = (command: "resume" | "pause" | "edit" | "clear" | "complete", Icon: typeof Play) => (
+	const action = (command: GoalAction, Icon: typeof Play) => (
 		<button
 			type="button"
 			title={t(`goal.actions.${command}`)}
 			aria-label={t(`goal.actions.${command}`)}
 			className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-			disabled={busy && !active}
-			onClick={() => void send(`/goal ${command}`).catch(() => {})}
+			disabled={scope.owner.readOnly || (busy && !active)}
+			onClick={() =>
+				void host.goal!.run(scope, command).catch((error) => {
+					if (!scope.signal.aborted && error?.code !== "stale") host.notify("error", t("chat.requestFailed"));
+				})
+			}
 		>
 			<Icon className="size-3.5" />
 		</button>

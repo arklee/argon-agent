@@ -2,6 +2,7 @@ import { catalog } from "@argon/gui-plugins";
 import type { AgentClient } from "@argon/shared";
 import { createExtensionHost, presentation } from "@/slots/host";
 import { Bindings } from "./adapters/bindings";
+import { builtinServices } from "./adapters/builtin";
 import { createGui } from "./adapters/contributions";
 import { type Definition, GuiError } from "./runtime/lifecycle";
 import { importClient, readClientCode } from "./runtime/module";
@@ -16,7 +17,7 @@ export function builtinDefinitions(client: AgentClient): Definition[] {
 			if (instance.signal.aborted) return;
 			const bindings = new Bindings(instance, client, definition.namespace);
 			const gui = createGui(bindings, { extension: definition.extensionId, capabilities: definition.capabilities });
-			return module.default({ ...presentation, gui });
+			return module.default({ ...presentation, gui, ...builtinServices(definition.id, bindings) });
 		},
 	}));
 }

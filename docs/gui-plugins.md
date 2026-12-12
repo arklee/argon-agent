@@ -1,6 +1,6 @@
 # Argon GUI 插件架构
 
-**2026-12-12 · UI0 已实现，后续部分为目标设计**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**2026-12-12 · UI0、UI1 已实现，后续部分为目标设计**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
 目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 

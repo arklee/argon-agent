@@ -2278,6 +2278,7 @@ export const en = {
 		type: "Type in composer",
 	},
 	extensionFrame: {
+		resultUnknown: "The action may have succeeded. Check its status before trying again.",
 		activateFailed: "Extension {{namespace}} could not load its UI: {{error}}",
 		loadFailed: "Could not load the extension UI: {{error}}",
 	},

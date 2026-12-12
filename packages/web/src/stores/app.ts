@@ -152,7 +152,12 @@ interface AppState {
 	/** Resume the last turn after a failed or stopped model request, keeping its tool calls (`sessions.continue`). */
 	continueTurn(): Promise<void>;
 	renameSession(name: string, summary?: SessionSummary): Promise<void>;
-	sendPrompt(text: string, streamingBehavior?: "steer" | "followUp", images?: ImageData[]): Promise<void>;
+	sendPrompt(
+		text: string,
+		streamingBehavior?: "steer" | "followUp",
+		images?: ImageData[],
+		targetSessionId?: string,
+	): Promise<void>;
 	/**
 	 * A new turn's prompt on its way to the backend, shown at once instead of after the round trip. It is
 	 * shown only while the session still has `userCount` user messages: the real one replaces it.
@@ -170,8 +175,6 @@ interface AppState {
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
-	/** Plan Mode on/off for the active session ("planMode", decisions D50). */
-	setPlanMode(active: boolean): Promise<void>;
 	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setSkillEnabled(path: string, enabled: boolean): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
@@ -1142,16 +1145,16 @@ export const useApp = create<AppState>((set, get) => ({
 			toast.error(errorMessage(e));
 		}
 	},
-	async sendPrompt(text, streamingBehavior, images) {
+	async sendPrompt(text, streamingBehavior, images, targetSessionId) {
 		let release: (() => void) | undefined;
 		try {
-			const sessionId = await activeLoadedSessionId(true);
+			const sessionId = targetSessionId ?? (await activeLoadedSessionId(true));
 			const c = client;
 			if (c?.connection.status !== "connected" || !sessionId) throw new Error(t("notifications.connectToSend"));
 			release = retention?.hold(sessionId);
 			const clientMessageId = crypto.randomUUID();
 			const state = get().sessionStates[sessionId];
-			if (c.hasCapability("subagents.mention") && state) {
+			if (text.startsWith("@") && c.hasCapability("subagents.mention") && state) {
 				const routed = await routeMention(c, state, text, streamingBehavior, images?.length ?? 0);
 				if (c !== client) throw new Error(t("notifications.connectToSend"));
 				if (routed.kind === "mention") {
@@ -1264,12 +1267,6 @@ export const useApp = create<AppState>((set, get) => ({
 		const sessionId = await activeLoadedSessionId();
 		if (!client || !sessionId) return;
 		await client.request("sessions.setPermissionMode", { sessionId, mode }).catch((e) => toast.error(errorMessage(e)));
-	},
-
-	async setPlanMode(active) {
-		const sessionId = await activeLoadedSessionId();
-		if (!client || !sessionId) return;
-		await client.request("sessions.setPlanMode", { sessionId, active }).catch((e) => toast.error(errorMessage(e)));
 	},
 
 	async setSkillEnabled(path, enabled) {

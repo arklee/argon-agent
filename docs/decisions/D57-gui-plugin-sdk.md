@@ -1,6 +1,6 @@
 # D57. 用统一的 GUI SDK 迁移内置功能
 
-**状态**：2026-12-12，UI0 已实施，UI1–UI5 待实施。修订 [D28](D28-gui-slots.md) 第 1 条的“唯一入口”，保留现有插槽和 pi 扩展通道。见[架构设计](../gui-plugins.md)、[协议与实现规范](../gui-plugin-protocol.md)、[迁移与验收](../gui-plugin-migration.md)。
+**状态**：2026-12-12，UI0、UI1 已实施，UI2–UI5 待实施。修订 [D28](D28-gui-slots.md) 第 1 条的“唯一入口”，保留现有插槽和 pi 扩展通道。见[架构设计](../gui-plugins.md)、[协议与实现规范](../gui-plugin-protocol.md)、[迁移与验收](../gui-plugin-migration.md)。
 
 **背景**：文件、终端、子代理等已通过插槽注册入口，但组件依赖 Web 私有 store、协议客户端和主界面中的专用分支。第三方能加一个 tab，却不能把同一个详情移到主区、复用原生对话、再回到原位置。继续增加挂载点解决不了操作归属、视图恢复和卸载问题。
 

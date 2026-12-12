@@ -1,9 +1,16 @@
+import type { SessionScope } from "@argon/gui-sdk";
+import type { BuiltinHost } from "@argon/gui-sdk/builtin";
+import { cn } from "cn";
 import { Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, X } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
-import { callExtension, useExtensionState } from "@/slots/extension";
-import { useApp } from "@/stores/app";
+
+export default function activate(host: BuiltinHost) {
+	return host.gui.add("composer.status", {
+		id: "todo",
+		order: 10,
+		component: ({ scope }) => <TodoBar host={host} scope={scope} />,
+	});
+}
 
 interface TodoItem {
 	step: string;
@@ -13,18 +20,27 @@ interface TodoItem {
 interface TodoState {
 	items: TodoItem[];
 	explanation?: string;
-	updatedAt: number;
 }
 
-export function TodoBar() {
-	const { t } = useTranslation();
-	const state = useExtensionState<TodoState>("builtin:todo");
-	const running = useApp(
-		(s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.status : undefined) === "running",
+function isTodo(value: unknown): value is TodoState {
+	if (!value || typeof value !== "object" || !("items" in value) || !Array.isArray(value.items)) return false;
+	return (
+		(!("explanation" in value) || value.explanation === undefined || typeof value.explanation === "string") &&
+		value.items.every(
+			(item) => item && typeof item.step === "string" && ["pending", "in_progress", "completed"].includes(item.status),
+		)
 	);
+}
+
+function TodoBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
+	const t = host.gui.useT();
+	const port = scope.extension!;
+	const state = port.useState();
+	const running = scope.useOwnerStatus() === "running";
+	const [clearing, setClearing] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 
-	if (!state || !Array.isArray(state.items) || state.items.length === 0) return null;
+	if (!isTodo(state) || state.items.length === 0) return null;
 
 	const items = state.items;
 	const doneCount = items.filter((item) => item.status === "completed").length;
@@ -33,7 +49,16 @@ export function TodoBar() {
 
 	const dismiss = (event: React.MouseEvent) => {
 		event.stopPropagation();
-		void callExtension("builtin:todo", "clear", {}).catch(() => {});
+		if (clearing) return;
+		setClearing(true);
+		void port
+			.call("clear", {})
+			.catch((error) => {
+				if (scope.signal.aborted || error?.code === "stale") return;
+				if (error?.code === "unknown_outcome") host.notify("warning", t("extensionFrame.resultUnknown"));
+				else host.notify("error", t("chat.requestFailed"));
+			})
+			.finally(() => setClearing(false));
 	};
 
 	return (
@@ -71,6 +96,7 @@ export function TodoBar() {
 					<button
 						type="button"
 						onClick={dismiss}
+						disabled={clearing || scope.owner.readOnly}
 						title={t("todo.clear")}
 						aria-label={t("todo.clear")}
 						className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"

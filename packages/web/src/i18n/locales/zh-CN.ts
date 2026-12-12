@@ -2218,6 +2218,7 @@ export const zhCN = {
 		type: "在输入框中输入",
 	},
 	extensionFrame: {
+		resultUnknown: "操作可能已生效，请先确认当前状态再重试。",
 		activateFailed: "扩展 {{namespace}} 的界面加载失败：{{error}}",
 		loadFailed: "无法加载扩展界面：{{error}}",
 	},

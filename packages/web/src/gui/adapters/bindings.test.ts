@@ -12,8 +12,10 @@ import { useGlobalExtensionUi, watchGlobalUi } from "@/slots/global-ui";
 import { workSessionId } from "@/slots/hooks";
 import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
 import { useApp } from "@/stores/app";
+import { builtinDefinitions } from "../definitions";
 import { Activation } from "../runtime/lifecycle";
 import { Bindings } from "./bindings";
+import { builtinServices } from "./builtin";
 import { createGui } from "./contributions";
 
 const caps = ["ui.extensions", "ui.extensions.client", "ui.extensions.global"];
@@ -156,6 +158,93 @@ it("publishes a batch once, keeps discovery order, rejects duplicate keys and re
 	} finally {
 		off();
 	}
+});
+
+it("keeps the three catalog entries in their old positions, without exposing services to namesakes", async () => {
+	const { client, bindings } = setup();
+	const catalog = builtinDefinitions(client);
+	const activations = catalog.map((entry, i) => new Activation(entry.id, entry.revision, i));
+	for (const [i, entry] of catalog.entries()) {
+		const instance = activations[i]!;
+		const cleanup = await entry.activate(instance);
+		if (cleanup) instance.onDispose(cleanup);
+		instance.commit();
+	}
+	const slots = useSlots.getState().entries;
+	expect(sortedEntries(slots["composer.status"]).map((x) => [x.id, x.order])).toEqual([
+		["goal", 5],
+		["todo", 10],
+	]);
+	expect(slots["composer.action"].map((x) => [x.id, x.order])).toEqual([["plan-mode", 10]]);
+	expect(builtinServices("todo", bindings)).toEqual({});
+	expect(builtinServices("ext:builtin:goal", bindings)).toEqual({});
+	const external = new Activation("ext:builtin:todo", "v1", 10);
+	createGui(new Bindings(external, client, "builtin:todo"), {}).add("composer.status", {
+		id: "todo",
+		component: () => null,
+	});
+	external.commit();
+	for (const instance of activations) instance.dispose();
+	expect(useSlots.getState().entries["composer.status"].map((x) => x.id)).toEqual(["ext:builtin:todo:todo"]);
+	external.dispose();
+	expect(Object.values(useSlots.getState().entries).flat()).toEqual([]);
+});
+
+it("routes Goal and Plan Mode only to the originating owner and rejects a foreign handle", async () => {
+	const { client, request, bindings } = setup();
+	const sendPrompt = vi.fn(async () => {});
+	useApp.setState({ sendPrompt, sessionStates: { a: { ...session, planMode: { active: false, planPath: "file" } } } });
+	const goal = builtinServices("goal", bindings).goal!;
+	const other = new Bindings(new Activation("builtin:plan-mode", "bundled", 2), client);
+	const plan = builtinServices("plan-mode", other).planMode!;
+	const first = bindings.bind(target, policy, declaration);
+	const second = other.bind(target, { target: "session" });
+	if (first.scope.kind !== "session" || second.scope.kind !== "session") throw Error();
+	await goal.run(first.scope, "pause");
+	expect(sendPrompt).toHaveBeenCalledWith("/goal pause", undefined, undefined, "a");
+	await expect(goal.run(first.scope, "other" as "pause")).rejects.toMatchObject({ code: "invalid" });
+	await expect(plan.setActive(first.scope, true)).rejects.toMatchObject({ code: "forbidden" });
+	await plan.setActive(second.scope, true);
+	expect(request).toHaveBeenCalledWith("sessions.setPlanMode", { sessionId: "a", active: true });
+	first.dispose();
+	second.dispose();
+	await expect(goal.run(first.scope, "clear")).rejects.toMatchObject({ code: "stale" });
+	await expect(plan.setActive(second.scope, false)).rejects.toMatchObject({ code: "stale" });
+	expect(request).toHaveBeenCalledTimes(1);
+	expect(sendPrompt).toHaveBeenCalledTimes(1);
+});
+
+it("Todo ignores the global namesake, uses state events, and never clears B while A is in flight", async () => {
+	const { client, instance, request } = setup();
+	const namespace = "builtin:todo";
+	const item = { items: [{ step: "done", status: "completed" }] };
+	const a = applySessionEvent(
+		{ ...session, loadedExtensions: [namespace] },
+		{ type: "extension_state_changed", namespace, state: item },
+	);
+	const b = { ...a, sessionId: "b" };
+	useGlobalExtensionUi.setState({ clients: { [namespace]: declaration } });
+	useApp.setState({ sessionStates: { a, b }, activeSessionId: "a" });
+	const policy = { target: "session" as const, extension: namespace, capabilities: ["ui.extensions"] };
+	const binding = new Bindings(instance, client, namespace).bind(target, policy);
+	const clear = () => binding.scope.extension!.call("clear", {});
+	request.mockResolvedValueOnce({ result: { ok: true } });
+	expect(await clear()).toEqual({ ok: true });
+	expect(useApp.getState().sessionStates.a?.extensionStates?.[namespace]).toEqual(item);
+	expect(request).toHaveBeenCalledWith("extensions.call", { sessionId: "a", namespace, method: "clear", params: {} });
+	request.mockRejectedValueOnce(new AgentClientError({ code: "internal", message: "no handler" }));
+	await expect(clear()).rejects.toMatchObject({ code: "failed" });
+	useApp.setState({ sessionStates: { a: { ...a, loadedExtensions: ["replacement"] }, b } });
+	await expect(clear()).rejects.toMatchObject({ code: "unavailable" });
+	expect(request).toHaveBeenCalledTimes(2);
+	useApp.setState({ sessionStates: { a, b } });
+	const late = clear();
+	const cleared = applySessionEvent(a, { type: "extension_state_changed", namespace });
+	binding.dispose();
+	useApp.setState({ activeSessionId: "b", sessionStates: { a: cleared, b } });
+	await expect(late).rejects.toMatchObject({ code: "stale" });
+	expect(useApp.getState().sessionStates.a?.extensionStates?.[namespace]).toBeUndefined();
+	expect(useApp.getState().sessionStates.b?.extensionStates?.[namespace]).toEqual(item);
 });
 
 it("subscribes before global snapshot and ignores replies after cleanup", async () => {
