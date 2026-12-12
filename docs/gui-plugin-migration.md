@@ -88,10 +88,10 @@ UI2–UI5 按真实功能做行为验收；内部实现边界与待定问题见[
 - [工作区测试](../packages/web/src/gui/adapters/workspaces.test.ts)验证同路径跨环境隔离、同环境恢复、移动和删除。侧栏不持有文件列表、目录展开、终端选择或 Git 分组和历史。
 - 文件树请求查看 Git 历史或在目录中启动终端，能力缺失和迟到结果见[命令测试](../packages/web/src/gui/adapters/panel-commands.test.ts)。Chrome 用临时 Git 仓库验证历史和 diff；支持 PTY 的 POSIX 主机还要验证终端选择、隐藏后的输出和重连回放。
 
-### 后续：跨功能协作（草案）
+### UI3c：输入框、标题栏与设置
 
 - [终端](../packages/web/src/components/TerminalTab.tsx)按工作区恢复选择，点击路径能定位文件，选中文本只插入指定输入框。隐藏或关闭视图不结束 PTY，不把输出交给 agent；重连能恢复输出。
-- [Git](../packages/web/src/components/GitTab.tsx) 和 [Review](../packages/web/src/components/ReviewComments.tsx) 保留多仓库、文件历史、diff、批注、写操作确认和 worktree 行为。后台标签暂停刷新，切换连接后不显示旧结果，文件插件不可用时仍能看变更。
+- [Git](../packages/web/src/components/GitTab.tsx) 和 [Review](../packages/web/src/components/ReviewComments.tsx) 保留多仓库、文件历史、diff、批注和 linked worktree 行为。当前 [Git P1](git.md#已实现p1-只读) 只提供读取，测试需断言不发写请求。写操作确认与目标切换随 [D54 G1](roadmap.md#右侧面板与-git) 一起验收。后台标签暂停刷新，切换连接后不显示旧结果，文件插件不可用时仍能看变更。
 - 语音只向发起录音的输入框插入；MCP 全局设置与会话启停分开；诊断等入口缺少对应能力时有明确退路。
 
 ## UI4

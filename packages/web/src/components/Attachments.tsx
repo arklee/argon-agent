@@ -108,7 +108,7 @@ export function useAttachments(options?: UseAttachmentsOptions) {
 
 	/** A file or directory dragged from the side panel's file tree: already on the backend machine. */
 	const addBackendPath = useCallback(
-		async (item: DraggedPath) => {
+		async (item: DraggedPath, signal?: AbortSignal) => {
 			if (item.isDir || !isAttachableImage(item.name)) {
 				const attachment: FileAttachment = {
 					id: crypto.randomUUID(),
@@ -129,12 +129,14 @@ export function useAttachments(options?: UseAttachmentsOptions) {
 			}
 			try {
 				const content = await getClient().request("fs.readFile", { target: item.path, literal: true });
+				if (signal?.aborted) return;
 				if ("unchanged" in content || content.kind !== "image" || !content.image) {
 					throw new Error(t("attachments.tooLarge", { file: item.name, limit: 10 }));
 				}
 				const image = content.image;
 				setImages((list) => [...list, { id: crypto.randomUUID(), name: item.name, ...image }]);
 			} catch (error) {
+				if (signal?.aborted) return;
 				toast.error(
 					t("files.dropRead", { file: item.name, error: error instanceof Error ? error.message : String(error) }),
 				);

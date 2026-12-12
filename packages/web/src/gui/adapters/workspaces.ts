@@ -1,4 +1,5 @@
 import { currentPage, popPage } from "@/gui/runtime/navigation";
+import { watchComposer } from "@/lib/composer-insert";
 import { useApp } from "@/stores/app";
 import { moveDrafts, pruneDrafts } from "@/stores/editor-drafts";
 import { useFileWorkspace } from "@/stores/file-workspace";
@@ -68,7 +69,7 @@ export function watchWorkspaces() {
 			pruneDrafts(cwd, new Set(files.flatMap((file) => (file.resolved ? [file.resolved] : []))));
 		}
 	});
-	const commands = [watchFileNavigation(), gitHistory.watch(), openTerminal.watch()];
+	const commands = [watchComposer(), watchFileNavigation(), gitHistory.watch(), openTerminal.watch()];
 	return () => {
 		for (const stop of commands) stop();
 		stopEnvironment();

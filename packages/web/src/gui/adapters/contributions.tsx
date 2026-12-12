@@ -20,15 +20,15 @@ interface MountProps {
 	id: string;
 	bindings: Bindings;
 	policy: SlotOwner;
-	composerId?: string;
+	sessionId?: string;
 	component: ComponentType<SlotProps<Scope>>;
 }
 
 /** Create bindings at commit, not during render. StrictMode can discard a mount and create another. */
-const Mount = memo(function Mount({ id, bindings, policy, composerId, component: Component }: MountProps) {
+export const Mount = memo(function Mount({ id, bindings, policy, sessionId, component: Component }: MountProps) {
 	const global = policy.target === "global";
-	const ownerId = useApp((s) => (global ? undefined : (composerId ?? workSessionId(s))));
-	const displayId = useApp((s) => (global ? undefined : (composerId ?? s.activeSessionId)));
+	const ownerId = useApp((s) => (global ? undefined : (sessionId ?? workSessionId(s))));
+	const displayId = useApp((s) => (global ? undefined : (sessionId ?? s.activeSessionId)));
 	const owner = useSessionRef(ownerId);
 	const display = useSessionRef(displayId);
 	const namespace = policy.client?.namespace;
@@ -135,7 +135,7 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 			if (slot === "composer.action" || slot === "composer.status") {
 				registration = {
 					slot,
-					entry: { ...common, component: ({ session }) => <Mount {...props} composerId={session.sessionId} /> },
+					entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
 				};
 			} else if (slot === "sidePanel.tab" && "title" in item) {
 				registration = {

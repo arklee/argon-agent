@@ -17,4 +17,6 @@ export const catalog: readonly BuiltinDefinition[] = [
 		load: () => import("./todo/index.tsx"),
 	},
 	{ id: "plan-mode", capabilities: ["planMode"], load: () => import("./plan-mode/index.tsx") },
+	{ id: "diagnostics", header: "status" },
+	{ id: "mcp", header: "controls", extensionId: "builtin:mcp" },
 ];

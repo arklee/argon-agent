@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useFileNavigation } from "@/gui/adapters/file-navigation";
-import { addPathToComposer } from "@/lib/composer-insert";
+import { useComposer } from "@/lib/composer-insert";
 import { fileLinkIconName, resolveFileLinkPaths } from "@/lib/file-links";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -92,6 +92,7 @@ export function FilePathMenuItems({ target, cwd }: { target: string; cwd?: strin
 	const openLocalPath = useDesktop((s) => s.openLocalPath);
 	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
 	const { absolutePath, relativePath, fileName } = resolveFileLinkPaths(target, cwd);
+	const composer = useComposer();
 
 	const copy = (text: string) =>
 		navigator.clipboard.writeText(text).then(
@@ -99,7 +100,7 @@ export function FilePathMenuItems({ target, cwd }: { target: string; cwd?: strin
 			() => toast.error(t("chat.copyFailed")),
 		);
 	const addToChat = () => {
-		if (!addPathToComposer({ path: absolutePath, ref: relativePath, name: fileName, isDir: false }))
+		if (!composer?.addPath({ path: absolutePath, ref: relativePath, name: fileName, isDir: false }))
 			toast(t("files.noComposer"));
 	};
 

@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { useFileNavigation } from "@/gui/adapters/file-navigation";
-import { insertIntoComposer } from "@/lib/composer-insert";
+import { useComposer } from "@/lib/composer-insert";
 import { mac } from "@/lib/shortcuts";
 import { terminalFileLinks } from "@/lib/terminal-links";
 import { followTerminal, type TerminalSession, watchTerminals } from "@/lib/terminal-session";
@@ -274,6 +274,7 @@ function TerminalView({
 }) {
 	const { t } = useTranslation();
 	const { cwd, client, current } = session;
+	const composer = useComposer(cwd);
 	const seq = useRef<number>(undefined);
 	const host = useRef<HTMLDivElement>(null);
 	const term = useRef<Terminal>(undefined);
@@ -450,8 +451,8 @@ function TerminalView({
 
 	const sendSelection = () => {
 		const text = selection.replace(/\s+$/, "");
-		if (!text) return;
-		insertIntoComposer(`\n\`\`\`text\n${text}\n\`\`\`\n`);
+		if (!text || !current()) return;
+		if (!composer?.insert(`\n\`\`\`text\n${text}\n\`\`\`\n`)) return;
 		term.current?.clearSelection();
 	};
 
@@ -465,7 +466,7 @@ function TerminalView({
 			lines.push(text);
 		}
 		const out = lines.reverse().join("\n").replace(/\s+$/, "");
-		if (out) insertIntoComposer(`\n\`\`\`text\n${out}\n\`\`\`\n`);
+		if (out && current()) composer?.insert(`\n\`\`\`text\n${out}\n\`\`\`\n`);
 	};
 
 	// xterm's paste() applies bracketed paste and newline normalisation, then sends the text through onData,
@@ -581,13 +582,15 @@ function TerminalView({
 					<ContextMenuItem onSelect={() => term.current?.selectAll()}>{t("terminal.selectAll")}</ContextMenuItem>
 					<ContextMenuItem onSelect={() => term.current?.clear()}>{t("terminal.clear")}</ContextMenuItem>
 					<ContextMenuSeparator />
-					<ContextMenuItem disabled={!selection.trim()} onSelect={sendSelection}>
+					<ContextMenuItem disabled={!composer || !selection.trim()} onSelect={sendSelection}>
 						{t("terminal.sendSelection")}
 					</ContextMenuItem>
-					<ContextMenuItem onSelect={sendRecentOutput}>{t("terminal.sendRecentOutput")}</ContextMenuItem>
+					<ContextMenuItem disabled={!composer} onSelect={sendRecentOutput}>
+						{t("terminal.sendRecentOutput")}
+					</ContextMenuItem>
 				</ContextMenuContent>
 			</ContextMenu>
-			{selection.trim() && (
+			{composer && selection.trim() && (
 				<Button
 					variant="secondary"
 					size="xs"

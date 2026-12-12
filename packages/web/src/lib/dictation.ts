@@ -52,52 +52,23 @@ export interface Dictation {
  */
 export async function startDictation(
 	client: AgentClient,
-	options: { language?: string; onLevel?: (peak: number) => void; onError?: (error: unknown) => void } = {},
+	options: {
+		signal?: AbortSignal;
+		language?: string;
+		onLevel?: (peak: number) => void;
+		onError?: (error: unknown) => void;
+	} = {},
 ): Promise<Dictation> {
+	const { signal } = options;
+	signal?.throwIfAborted();
 	// Ask the backend for a stream while the microphone opens: connecting to the provider takes about a second, and
 	// people start talking as soon as they click. Audio recorded meanwhile is buffered and sent once the stream exists.
+	const connection = client.connection;
 	const opening = client.request("audio.start", options.language ? { language: options.language } : {});
-	let startError: unknown;
-	let hasStartError = false;
-	opening.catch((error) => {
-		startError = error;
-		hasStartError = true;
-	});
-	let stream: MediaStream;
-	try {
-		stream = await navigator.mediaDevices.getUserMedia({
-			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-		});
-	} catch (error) {
-		void opening.then(({ streamId }) => client.request("audio.cancel", { streamId })).catch(() => undefined);
-		throw error;
-	}
+	let stream: MediaStream | undefined;
 	let context: AudioContext | undefined;
-	const stopCapture = () => {
-		for (const track of stream.getTracks()) track.stop();
-		void context?.close().catch(() => undefined);
-	};
-	let source: MediaStreamAudioSourceNode;
-	let node: AudioWorkletNode;
-	try {
-		// The browser resamples the microphone to the context's rate.
-		context = new AudioContext({ sampleRate: SAMPLE_RATE });
-		const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-		try {
-			await context.audioWorklet.addModule(url);
-		} finally {
-			URL.revokeObjectURL(url);
-		}
-		if (context.state === "suspended") await context.resume();
-		source = context.createMediaStreamSource(stream);
-		node = new AudioWorkletNode(context, "argon-pcm-capture");
-		source.connect(node);
-	} catch (error) {
-		stopCapture();
-		void opening.then(({ streamId }) => client.request("audio.cancel", { streamId })).catch(() => undefined);
-		throw error;
-	}
-
+	let source: MediaStreamAudioSourceNode | undefined;
+	let node: AudioWorkletNode | undefined;
 	const chunkBytes = (SAMPLE_RATE * 2 * CHUNK_MS) / 1000;
 	let streamId: string | undefined;
 	let pending: Uint8Array[] = [];
@@ -114,11 +85,29 @@ export async function startDictation(
 	const stop = () => {
 		if (closed) return;
 		closed = true;
-		node.port.onmessage = null;
-		source.disconnect();
-		node.disconnect();
-		stopCapture();
+		if (node) node.port.onmessage = null;
+		source?.disconnect();
+		node?.disconnect();
+		for (const track of stream?.getTracks() ?? []) track.stop();
+		void context?.close().catch(() => undefined);
 	};
+
+	// Streams are scoped to the socket. Never queue a cancellation for a later connection.
+	const cancelStream = (streamId: string) => {
+		if (client.connection === connection) void client.request("audio.cancel", { streamId }).catch(() => undefined);
+	};
+
+	// One lifetime covers the permission prompt, recording and any pending transcription.
+	const cancel = () => {
+		if (cancelled) return;
+		cancelled = true;
+		signal?.removeEventListener("abort", cancel);
+		pending = [];
+		pendingBytes = 0;
+		stop();
+		if (streamId !== undefined) cancelStream(streamId);
+	};
+	signal?.addEventListener("abort", cancel);
 
 	const takeBatch = (): Uint8Array => {
 		const size = Math.min(pendingBytes, MAX_APPEND_BYTES);
@@ -169,7 +158,7 @@ export async function startDictation(
 	void opening.then(
 		(res) => {
 			if (cancelled) {
-				void client.request("audio.cancel", { streamId: res.streamId }).catch(() => undefined);
+				cancelStream(res.streamId);
 				return;
 			}
 			streamId = res.streamId;
@@ -187,6 +176,35 @@ export async function startDictation(
 		},
 	);
 
+	try {
+		stream = await navigator.mediaDevices.getUserMedia({
+			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+		});
+		// getUserMedia itself cannot be aborted. Discard a late grant without opening the audio context.
+		if (signal?.aborted) {
+			for (const track of stream.getTracks()) track.stop();
+			signal.throwIfAborted();
+		}
+		// The browser resamples the microphone to the context's rate.
+		context = new AudioContext({ sampleRate: SAMPLE_RATE });
+		const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+		try {
+			await context.audioWorklet.addModule(url);
+		} finally {
+			URL.revokeObjectURL(url);
+		}
+		signal?.throwIfAborted();
+		if (context.state === "suspended") await context.resume();
+		signal?.throwIfAborted();
+		source = context.createMediaStreamSource(stream);
+		node = new AudioWorkletNode(context, "argon-pcm-capture");
+		source.connect(node);
+		if (hasFailed) throw failed;
+	} catch (error) {
+		cancel();
+		throw error;
+	}
+
 	node.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; peak: number }>) => {
 		if (closed || cancelled || hasFailed) return;
 		const bytes = new Uint8Array(event.data.pcm.buffer);
@@ -203,32 +221,26 @@ export async function startDictation(
 		if (pendingBytes >= chunkBytes) drain();
 	};
 
-	if (hasStartError) {
-		stop();
-		throw startError;
-	}
 	returned = true;
 	return {
 		async finish() {
 			if (closed) return "";
 			stop();
-			await opening.catch(() => undefined);
-			drain();
-			while (inFlight) await inFlight;
-			if (cancelled) return "";
-			if (hasFailed || streamId === undefined) {
-				if (streamId !== undefined) void client.request("audio.cancel", { streamId }).catch(() => undefined);
-				throw failed;
+			try {
+				await opening.catch(() => undefined);
+				drain();
+				while (inFlight) await inFlight;
+				if (cancelled) return "";
+				if (hasFailed || streamId === undefined) {
+					cancel();
+					throw failed;
+				}
+				const result = await client.request("audio.finish", { streamId });
+				return cancelled ? "" : result.text;
+			} finally {
+				signal?.removeEventListener("abort", cancel);
 			}
-			return (await client.request("audio.finish", { streamId })).text;
 		},
-		cancel() {
-			if (cancelled) return;
-			cancelled = true;
-			pending = [];
-			pendingBytes = 0;
-			stop();
-			if (streamId !== undefined) void client.request("audio.cancel", { streamId }).catch(() => undefined);
-		},
+		cancel,
 	};
 }

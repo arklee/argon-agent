@@ -4,10 +4,11 @@
  * still switch servers for itself in the composer.
  */
 
-import type { McpConfigFile, McpConfigServer, McpConfigTarget, McpServerForm } from "@argon/shared";
+import type { McpConfigFile, McpConfigServer, McpConfigTarget, McpServerForm, MethodResult } from "@argon/shared";
 import { FileJson, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, use, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { JsonFileEditor } from "@/components/settings/ModelsJsonEditor";
 import { Group, Loading, ScopeSwitch } from "@/components/settings/parts";
 import { Badge } from "@/components/ui/badge";
@@ -23,11 +24,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import type { McpConfig } from "@/gui/adapters/mcp-settings";
 import { displayPath } from "@/lib/format";
 import { describeForm, formatPairs, parseLines, parsePairs } from "@/lib/mcp-form";
 import { parseMcpImport, sseServers } from "@/lib/mcp-import";
 import { cn } from "@/lib/utils";
-import { getClient, useApp } from "@/stores/app";
+import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
 const JSON_TEMPLATE = `{
@@ -39,18 +41,20 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-export function McpSection() {
+const Service = createContext<McpConfig | null>(null);
+
+export function McpSection({ service, config: mcp }: { service: McpConfig; config: MethodResult<"mcp.config.get"> }) {
 	const { t } = useTranslation();
 	const scope = useSettings((s) => s.scope);
 	const cwd = useSettings((s) => s.cwd);
-	const mcp = useSettings((s) => s.mcp);
 	const settings = useSettings((s) => s.settings);
+	const settingsError = useSettings((s) => s.settingsError);
 	// Adding starts with pasting a snippet; `manual` switches to the form.
 	const [editing, setEditing] = useState<{ target: McpConfigTarget; server?: McpConfigServer; manual?: boolean }>();
 	const [json, setJson] = useState<McpConfigTarget>();
 	const [removing, setRemoving] = useState<{ file: McpConfigFile; target: McpConfigTarget; name: string }>();
 
-	if (!mcp || !settings) return <Loading />;
+	if (scope === "project" && !settings) return settingsError || service.offline ? null : <Loading />;
 	const projectTarget: McpConfigTarget | undefined =
 		scope === "project" && cwd && mcp.project ? { scope: "project", cwd } : undefined;
 	const actions = {
@@ -59,7 +63,7 @@ export function McpSection() {
 	};
 
 	return (
-		<>
+		<Service value={service}>
 			<ScopeSwitch />
 			{projectTarget && mcp.project ? (
 				<ProjectView global={mcp.global} project={mcp.project} target={projectTarget} {...actions} onJson={setJson} />
@@ -82,20 +86,21 @@ export function McpSection() {
 						onClose={() => setEditing(undefined)}
 					/>
 				))}
-			<JsonFileEditor
-				open={json !== undefined}
-				onOpenChange={(open) => !open && setJson(undefined)}
-				fileName="mcp.json"
-				template={JSON_TEMPLATE}
-				hint={t("settings.mcp.jsonHint")}
-				load={() => getClient().request("mcp.config.getText", json ?? { scope: "global" })}
-				save={(text, version) =>
-					getClient().request("mcp.config.setText", { ...(json ?? { scope: "global" }), text, version })
-				}
-				onSaved={() => void useSettings.getState().refreshMcp()}
-			/>
+			{json && (
+				<JsonFileEditor
+					open
+					onOpenChange={(open) => !open && setJson(undefined)}
+					fileName="mcp.json"
+					offline={service.offline}
+					template={JSON_TEMPLATE}
+					hint={t("settings.mcp.jsonHint")}
+					load={() => service.load(json)}
+					save={(text, version) => service.save({ ...json, text, version })}
+					onSaved={() => void service.refresh()}
+				/>
+			)}
 			{removing && <RemoveDialog {...removing} onClose={() => setRemoving(undefined)} />}
-		</>
+		</Service>
 	);
 }
 
@@ -143,6 +148,7 @@ function FileError({ file }: { file: McpConfigFile }) {
 }
 
 function FileActions({ target, onEdit, onJson }: { target: McpConfigTarget } & Pick<ViewActions, "onEdit" | "onJson">) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	return (
 		<div className="-mt-3 mb-6 flex gap-2">
@@ -150,7 +156,7 @@ function FileActions({ target, onEdit, onJson }: { target: McpConfigTarget } & P
 				<Plus />
 				{t("settings.mcp.add")}
 			</Button>
-			<Button variant="ghost" size="sm" onClick={() => onJson(target)}>
+			<Button variant="ghost" size="sm" disabled={service.offline} onClick={() => onJson(target)}>
 				<FileJson />
 				{t("settings.mcp.editJson")}
 			</Button>
@@ -159,16 +165,16 @@ function FileActions({ target, onEdit, onJson }: { target: McpConfigTarget } & P
 }
 
 function GlobalView({ file, onEdit, onRemove, onJson }: { file: McpConfigFile } & ViewActions) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	const target: McpConfigTarget = { scope: "global" };
 	const setEnabled = async (name: string, enabled: boolean) => {
 		try {
-			await getClient().request("mcp.config.setEnabled", { name, enabled });
+			await service.setEnabled(name, enabled);
 		} catch (e) {
-			useSettings.getState().refreshMcp();
-			throw e;
+			if (service.current()) toast.error(t("notifications.save", { error: errorMessage(e) }));
 		}
-		await useSettings.getState().refreshMcp();
+		await service.refresh();
 	};
 	return (
 		<>
@@ -184,7 +190,7 @@ function GlobalView({ file, onEdit, onRemove, onJson }: { file: McpConfigFile } 
 						key={server.name}
 						server={server}
 						enabled={server.enabled}
-						onToggle={(enabled) => void setEnabled(server.name, enabled).catch(() => {})}
+						onToggle={(enabled) => void setEnabled(server.name, enabled)}
 						onEdit={() => onEdit(target, server)}
 						onRemove={() => onRemove(file, target, server.name)}
 					/>
@@ -203,9 +209,9 @@ function ProjectView({
 	onRemove,
 	onJson,
 }: { global: McpConfigFile; project: McpConfigFile; target: McpConfigTarget } & ViewActions) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	const defaults = useSettings((s) => s.settings?.argonProject?.mcpServers) ?? {};
-	const updateArgonProject = useSettings((s) => s.updateArgonProject);
 	const own = project.servers.filter((server) => !server.override);
 	const overrides = new Map(project.servers.filter((s) => s.override).map((s) => [s.name, s]));
 	const inherited = global.servers.filter((server) => !own.some((o) => o.name === server.name));
@@ -215,9 +221,11 @@ function ProjectView({
 		const next = { ...defaults };
 		if (enabled === undefined) delete next[name];
 		else next[name] = enabled;
-		void (Object.keys(next).length === 0
-			? updateArgonProject({}, ["mcpServers"])
-			: updateArgonProject({ mcpServers: next }));
+		try {
+			void service.setProjectDefaults(next);
+		} catch (e) {
+			if (service.current()) toast.error(t("notifications.save", { error: errorMessage(e) }));
+		}
 	};
 	const row = (server: McpConfigServer, editable: boolean) => (
 		<ServerRow
@@ -275,6 +283,7 @@ function ServerRow({
 	onEdit?: () => void;
 	onRemove?: () => void;
 }) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	return (
 		<div className="flex items-center justify-between gap-4 py-3">
@@ -313,6 +322,7 @@ function ServerRow({
 						className="text-muted-foreground"
 						aria-label={t("settings.general.useGlobal")}
 						title={t("settings.general.useGlobal")}
+						disabled={service.offline}
 						onClick={onReset}
 					>
 						<RotateCcw />
@@ -348,6 +358,7 @@ function ServerRow({
 					checked={enabled}
 					aria-label={t("settings.mcp.defaultOn", { name: server.name })}
 					title={t("settings.mcp.defaultOn", { name: server.name })}
+					disabled={service.offline}
 					onCheckedChange={onToggle}
 				/>
 			</div>
@@ -366,6 +377,7 @@ function RemoveDialog({
 	name: string;
 	onClose(): void;
 }) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
 	const [busy, setBusy] = useState(false);
@@ -373,11 +385,11 @@ function RemoveDialog({
 	const remove = async () => {
 		setBusy(true);
 		try {
-			await getClient().request("mcp.config.removeServer", { ...target, name });
-			await useSettings.getState().refreshMcp();
-			onClose();
+			await service.remove({ ...target, name });
+			await service.refresh();
+			if (service.current()) onClose();
 		} catch (e) {
-			setError(errorMessage(e));
+			if (service.current()) setError(errorMessage(e));
 			setBusy(false);
 		}
 	};
@@ -391,11 +403,12 @@ function RemoveDialog({
 					</DialogDescription>
 				</DialogHeader>
 				{error && <p className="text-sm text-destructive">{error}</p>}
+				{service.offline && <p className="text-sm text-destructive">{t("gui.errors.offline")}</p>}
 				<DialogFooter>
 					<Button variant="outline" onClick={onClose}>
 						{t("common.cancel")}
 					</Button>
-					<Button variant="destructive" disabled={busy} onClick={() => void remove()}>
+					<Button variant="destructive" disabled={busy || service.offline} onClick={() => void remove()}>
 						{busy && <Loader2 className="animate-spin" />}
 						{t("common.remove")}
 					</Button>
@@ -418,6 +431,7 @@ function ServerDialog({
 	names: string[];
 	onClose(): void;
 }) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	const form = server?.form;
 	const [name, setName] = useState(server?.name ?? "");
@@ -457,6 +471,7 @@ function ServerDialog({
 
 	const submit = async (e: FormEvent) => {
 		e.preventDefault();
+		if (service.offline || busy) return;
 		const trimmed = name.trim();
 		if (!trimmed) return setError(t("settings.mcp.editor.nameRequired"));
 		if (trimmed !== server?.name && names.includes(trimmed))
@@ -466,17 +481,17 @@ function ServerDialog({
 		setBusy(true);
 		setError(undefined);
 		try {
-			await getClient().request("mcp.config.saveServer", {
+			await service.saveServer({
 				...target,
 				name: trimmed,
 				...(server ? { previousName: server.name } : {}),
 				form: built,
 				create: !server,
 			});
-			await useSettings.getState().refreshMcp();
-			onClose();
+			await service.refresh();
+			if (service.current()) onClose();
 		} catch (err) {
-			setError(errorMessage(err));
+			if (service.current()) setError(errorMessage(err));
 			setBusy(false);
 		}
 	};
@@ -603,11 +618,12 @@ function ServerDialog({
 						</>
 					)}
 					{error && <p className="text-sm whitespace-pre-wrap text-destructive">{error}</p>}
+					{service.offline && <p className="text-sm text-destructive">{t("gui.errors.offline")}</p>}
 					<DialogFooter>
 						<Button type="button" variant="outline" onClick={onClose}>
 							{t("common.cancel")}
 						</Button>
-						<Button type="submit" disabled={busy}>
+						<Button type="submit" disabled={busy || service.offline}>
 							{busy && <Loader2 className="animate-spin" />}
 							{t("common.save")}
 						</Button>
@@ -631,6 +647,7 @@ function ImportDialog({
 	onManual(): void;
 	onClose(): void;
 }) {
+	const service = use(Service)!;
 	const { t } = useTranslation();
 	const [text, setText] = useState("");
 	const [name, setName] = useState<string>();
@@ -660,11 +677,11 @@ function ImportDialog({
 		setBusy(true);
 		setError(undefined);
 		try {
-			await getClient().request("mcp.config.importServers", { ...target, servers, replace });
-			await useSettings.getState().refreshMcp();
-			onClose();
+			await service.importServers({ ...target, servers, replace });
+			await service.refresh();
+			if (service.current()) onClose();
 		} catch (err) {
-			setError(errorMessage(err));
+			if (service.current()) setError(errorMessage(err));
 			setBusy(false);
 		}
 	};
@@ -739,6 +756,7 @@ function ImportDialog({
 					)}
 					{(problem || error) && <p className="text-sm whitespace-pre-wrap text-destructive">{problem ?? error}</p>}
 				</div>
+				{service.offline && <p className="text-sm text-destructive">{t("gui.errors.offline")}</p>}
 				<DialogFooter className="sm:justify-between">
 					<Button type="button" variant="ghost" onClick={onManual}>
 						{t("settings.mcp.import.manual")}
@@ -747,7 +765,11 @@ function ImportDialog({
 						<Button type="button" variant="outline" onClick={onClose}>
 							{t("common.cancel")}
 						</Button>
-						<Button type="button" disabled={busy || !servers || Boolean(problem)} onClick={() => void submit()}>
+						<Button
+							type="button"
+							disabled={service.offline || busy || !servers || Boolean(problem)}
+							onClick={() => void submit()}
+						>
 							{busy && <Loader2 className="animate-spin" />}
 							{t("settings.mcp.import.add")}
 						</Button>

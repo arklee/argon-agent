@@ -12,7 +12,6 @@ import type {
 	AuthType,
 	BunSource,
 	GlobalEvent,
-	McpConfigFile,
 	PiSettings,
 	PluginDetail,
 	PluginInfo,
@@ -101,6 +100,7 @@ interface SettingsState {
 	/** Accounts added with `accounts.add`, by account provider id → base provider id, while their sign-in shows. */
 	pendingAccounts: Record<string, string>;
 	settings: SettingsData | undefined;
+	settingsError?: string;
 	plugins: PluginsData | undefined;
 	/** The community catalog (empty query), kept for the app's lifetime and refreshed in the background. */
 	pluginCatalog: { at: number; items: PluginMarketItem[] } | undefined;
@@ -131,9 +131,6 @@ interface SettingsState {
 	saveSubagent(preset: SubagentPresetInput): Promise<boolean>;
 	deleteSubagent(name: string): Promise<boolean>;
 	setSubagentsCustomize(enabled: boolean): Promise<boolean>;
-	/** The global mcp.json and the project's (with a cwd). */
-	mcp: { global: McpConfigFile; project?: McpConfigFile } | undefined;
-	refreshMcp(): Promise<void>;
 	updateArgonProject(set: ArgonProjectSettings, unset?: (keyof ArgonProjectSettings)[]): Promise<void>;
 
 	updatePi(patch: Partial<PiSettings>): Promise<void>;
@@ -181,6 +178,7 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+let settingsRead = 0;
 const initial = {
 	scope: "global" as const,
 	providers: undefined,
@@ -188,12 +186,12 @@ const initial = {
 	flows: {},
 	pendingAccounts: {},
 	settings: undefined,
+	settingsError: undefined,
 	plugins: undefined,
 	pluginCatalog: undefined,
 	pluginUpdates: undefined,
 	checkingPluginUpdates: false,
 	updatingAllPlugins: false,
-	mcp: undefined,
 	tools: undefined,
 	subagents: undefined,
 	subagentsCustomize: undefined,
@@ -208,13 +206,17 @@ export const useSettings = create<SettingsState>((set, get) => ({
 	...initial,
 
 	show(section, cwd, scope) {
-		set({ open: true, cwd, scope: cwd ? (scope ?? get().scope) : "global" });
+		set({
+			open: true,
+			cwd,
+			...(cwd !== get().cwd ? { settings: undefined, settingsError: undefined } : {}),
+			scope: cwd ? (scope ?? get().scope) : "global",
+		});
 		if (section) get().setSection(section);
 		void get().refreshSettings();
 		void get().refreshProviders();
 		void get().refreshFlows();
 		void get().refreshPlugins();
-		void get().refreshMcp();
 		void get().refreshTools();
 		void get().refreshSubagents();
 	},
@@ -231,6 +233,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		set({ pluginsTab });
 	},
 	reset() {
+		settingsRead++;
 		set({ open: false, ...initial });
 	},
 
@@ -260,7 +263,6 @@ export const useSettings = create<SettingsState>((set, get) => ({
 			notifyToolFailures(event.status);
 		}
 		if (event.type === "mcp_config_changed" && get().open) {
-			void get().refreshMcp();
 			void get().refreshSettings();
 		}
 		if (event.type === "resources_changed" && get().open) {
@@ -293,18 +295,18 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		}
 	},
 	async refreshSettings() {
+		const { cwd } = get();
+		const { connection } = useApp.getState();
+		const read = ++settingsRead;
+		const current = () => read === settingsRead && get().cwd === cwd && useApp.getState().connection === connection;
 		try {
-			const settings = await getClient().request("settings.get", { cwd: get().cwd });
-			set({ settings });
+			const settings = await getClient().request("settings.get", { cwd });
+			if (current()) set({ settings, settingsError: undefined });
 		} catch (e) {
-			toast.error(t("notifications.loadSettings", { error: errorMessage(e) }));
-		}
-	},
-	async refreshMcp() {
-		try {
-			set({ mcp: await getClient().request("mcp.config.get", { cwd: get().cwd }) });
-		} catch (e) {
-			toast.error(t("notifications.loadSettings", { error: errorMessage(e) }));
+			if (!current()) return;
+			const message = t("notifications.loadSettings", { error: errorMessage(e) });
+			set({ settingsError: message });
+			if (get().section !== "mcp") toast.error(message);
 		}
 	},
 	async refreshSubagents() {
@@ -357,6 +359,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		}
 	},
 	async updateArgonProject(patch, unset) {
+		const connection = useApp.getState().connection;
 		const cwd = get().cwd;
 		if (!cwd) return;
 		const current = get().settings;
@@ -368,9 +371,10 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		try {
 			await getClient().request("settings.updateArgonProject", { cwd, set: patch, unset });
 		} catch (e) {
+			if (get().cwd !== cwd || useApp.getState().connection !== connection) return;
 			toast.error(t("notifications.save", { error: errorMessage(e) }));
 		}
-		await get().refreshSettings();
+		if (get().cwd === cwd && useApp.getState().connection === connection) await get().refreshSettings();
 	},
 	async refreshPlugins() {
 		try {

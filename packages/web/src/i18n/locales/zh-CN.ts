@@ -2253,6 +2253,7 @@ export const zhCN = {
 		hideInline: "隐藏行内评论",
 		messageHeader: "对代码的评论：",
 		noComposer: "先打开一个对话再发送评论",
+		changed: "评论已更改，请检查后重试。",
 		placeholder: "给 agent 的评论…",
 		removedLines: "删除的第 {{range}} 行",
 		send: "发送到对话",

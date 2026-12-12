@@ -1,22 +1,28 @@
+import type { ConnectionState } from "@argon/shared";
 import { Check, Loader2, Mic, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { type Dictation, startDictation } from "@/lib/dictation";
+import { captureComposer } from "@/lib/composer-insert";
+import { startDictation } from "@/lib/dictation";
 import { getClient, useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
 const BARS = 24;
 
-type Phase = { kind: "idle" } | { kind: "starting" } | { kind: "recording"; since: number } | { kind: "transcribing" };
+type Phase =
+	| { kind: "idle" }
+	| { kind: "starting" }
+	| { kind: "recording"; since: number; finish: () => Promise<void> }
+	| { kind: "transcribing" };
 
 function formatElapsed(ms: number): string {
 	const s = Math.floor(ms / 1000);
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-let lastAvailable: boolean | undefined;
+let lastAvailable: { connection: ConnectionState; value: boolean } | undefined;
 
 /** Whether the backend can transcribe (capability "audio.transcribe" plus credentials), checked once per connection. */
 function useDictationAvailable(): boolean | undefined {
@@ -25,79 +31,62 @@ function useDictationAvailable(): boolean | undefined {
 	const transcriptionCustom = useSettings((s) => s.settings?.argon.transcriptionCustom);
 	const supported = connection?.status === "connected" && connection.capabilities.includes("audio.transcribe");
 	// Starts from the last answer: the composer remounts per session, and a fresh "unknown" would flash the button.
-	const [available, setAvailableState] = useState<boolean | undefined>(lastAvailable);
-	const setAvailable = (value: boolean | undefined) => {
-		lastAvailable = value;
-		setAvailableState(value);
-	};
+	const [status, setStatus] = useState(lastAvailable);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-check after dictation settings change
 	useEffect(() => {
-		if (!supported) {
-			setAvailable(undefined);
-			return;
-		}
-		let live = true;
-		const check = () =>
-			getClient()
-				.request("audio.transcriptionStatus", {})
-				.then((r) => live && setAvailable(r.available))
-				.catch(() => live && setAvailable(false));
+		if (!supported || connection !== useApp.getState().connection) return;
+		const client = getClient();
+		let revision = 0;
+		const check = async () => {
+			if (client.connection !== connection) return;
+			const request = ++revision;
+			const value = await client.request("audio.transcriptionStatus", {}).then(
+				(r) => r.available,
+				() => false,
+			);
+			if (request !== revision || client.connection !== connection) return;
+			lastAvailable = { connection, value };
+			setStatus(lastAvailable);
+		};
 		void check();
 		// Signing in or adding a key makes dictation available without reconnecting.
-		const off = getClient().onGlobalEvent((event) => {
+		const off = client.onGlobalEvent((event) => {
 			if (event.type === "providers_changed") void check();
 		});
 		return () => {
-			live = false;
+			revision++;
 			off();
 		};
-	}, [supported, transcriptionSource, transcriptionCustom]);
-	return supported ? available : undefined;
+	}, [supported, connection, transcriptionSource, transcriptionCustom]);
+	return supported && status?.connection === connection ? status.value : undefined;
 }
 
 /**
  * Composer microphone (decisions D38): click to record, click again (or ✓) to transcribe into the composer, ✕ or
  * Escape to discard. Hidden when the backend has no dictation support.
  */
-export function DictationButton({ onTranscript }: { onTranscript: (text: string) => void }) {
+export function DictationButton({ sessionId }: { sessionId: string }) {
 	const { t } = useTranslation();
 	const available = useDictationAvailable();
 	const [phase, setPhase] = useState<Phase>({ kind: "idle" });
 	const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0));
 	const [now, setNow] = useState(0);
-	const dictation = useRef<Dictation | undefined>(undefined);
-	const mounted = useRef(true);
-	const onTranscriptRef = useRef(onTranscript);
-	onTranscriptRef.current = onTranscript;
+	const active = useRef<AbortController | undefined>(undefined);
+	const cancel = () => active.current?.abort();
 
-	// Leaving the session (or unmounting) discards a recording in progress.
 	useEffect(() => {
-		mounted.current = true;
-		return () => {
-			mounted.current = false;
-			dictation.current?.cancel();
-			dictation.current = undefined;
-		};
-	}, []);
-
-	// Stop recording immediately if the connection drops or dictation becomes unavailable.
-	useEffect(() => {
-		if (!available && dictation.current) {
-			dictation.current.cancel();
-			dictation.current = undefined;
-			setPhase({ kind: "idle" });
-		}
+		if (!available) active.current?.abort();
+		return () => active.current?.abort();
 	}, [available]);
 
 	const recording = phase.kind === "recording";
-	const cancelRef = useRef<() => void>(() => {});
 	useEffect(() => {
 		if (!recording) return;
 		const timer = setInterval(() => setNow(Date.now()), 250);
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape" && !e.isComposing) {
 				e.preventDefault();
-				cancelRef.current();
+				active.current?.abort();
 			}
 		};
 		window.addEventListener("keydown", onKey);
@@ -110,62 +99,62 @@ export function DictationButton({ onTranscript }: { onTranscript: (text: string)
 	if (available === undefined) return null;
 
 	const start = async () => {
+		const target = captureComposer(sessionId);
+		if (active.current || !target || target.signal.aborted) return;
+		const client = getClient();
+		if (!client.hasCapability("audio.transcribe")) return;
+		const controller = new AbortController();
+		active.current = controller;
+		const signal = AbortSignal.any([controller.signal, target.signal]);
+		signal.addEventListener(
+			"abort",
+			() => {
+				active.current = undefined;
+				setPhase({ kind: "idle" });
+			},
+			{ once: true },
+		);
 		setPhase({ kind: "starting" });
 		setLevels(Array(BARS).fill(0));
-		try {
-			// No language hint: people often mix languages, and the provider detects it.
-			const started = await startDictation(getClient(), {
-				onLevel: (peak) => setLevels((list) => [...list.slice(1), Math.min(1, peak * 1.6)]),
-				onError: (error) => {
-					dictation.current?.cancel();
-					dictation.current = undefined;
-					if (!mounted.current) return;
-					setPhase({ kind: "idle" });
-					toast.error(t("dictation.failed", { error: errorText(error) }));
-				},
-			});
-			if (!mounted.current) {
-				started.cancel();
-				return;
-			}
-			dictation.current = started;
-			const since = Date.now();
-			setNow(since);
-			setPhase({ kind: "recording", since });
-		} catch (error) {
-			dictation.current = undefined;
-			if (!mounted.current) return;
-			setPhase({ kind: "idle" });
+		const fail = (error: unknown) => {
+			if (signal.aborted) return;
+			controller.abort();
 			const denied =
 				error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
 			toast.error(denied ? t("dictation.micDenied") : t("dictation.failed", { error: errorText(error) }));
-		}
-	};
-
-	const finish = async () => {
-		const current = dictation.current;
-		if (!current) return;
-		dictation.current = undefined;
-		setPhase({ kind: "transcribing" });
+		};
 		try {
-			const text = (await current.finish()).trim();
-			if (!mounted.current) return;
-			if (text) onTranscriptRef.current(text);
-			else toast(t("dictation.empty"));
+			// No language hint: people often mix languages, and the provider detects it.
+			const started = await startDictation(client, {
+				signal,
+				onLevel: (peak) => setLevels((list) => [...list.slice(1), Math.min(1, peak * 1.6)]),
+				onError: fail,
+			});
+			if (signal.aborted) return;
+			const since = Date.now();
+			setNow(since);
+			setPhase({
+				kind: "recording",
+				since,
+				async finish() {
+					if (signal.aborted) return;
+					setPhase({ kind: "transcribing" });
+					try {
+						const text = (await started.finish()).trim();
+						if (signal.aborted) return;
+						if (text) target.insert(text, "transcript");
+						else toast(t("dictation.empty"));
+					} catch (error) {
+						fail(error);
+					} finally {
+						controller.abort();
+					}
+				},
+			});
 		} catch (error) {
-			if (!mounted.current) return;
-			toast.error(t("dictation.failed", { error: errorText(error) }));
-		} finally {
-			if (mounted.current) setPhase({ kind: "idle" });
+			fail(error);
 		}
 	};
-
-	const cancel = () => {
-		dictation.current?.cancel();
-		dictation.current = undefined;
-		setPhase({ kind: "idle" });
-	};
-	cancelRef.current = cancel;
 
 	if (phase.kind === "recording") {
 		return (
@@ -197,7 +186,7 @@ export function DictationButton({ onTranscript }: { onTranscript: (text: string)
 					size="icon-sm"
 					className="size-7 rounded-full"
 					title={t("dictation.finish")}
-					onClick={() => void finish()}
+					onClick={() => void phase.finish()}
 				>
 					<Check />
 				</Button>

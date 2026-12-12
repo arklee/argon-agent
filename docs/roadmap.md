@@ -68,7 +68,6 @@
 
 见 [D57](decisions/D57-gui-plugin-sdk.md)、[架构设计](gui-plugins.md)、[协议与实现规范](gui-plugin-protocol.md)。按功能切换，不改 pi 生态兼容路线。
 
-- [ ] [UI3](gui-plugin-migration.md#ui3) 后续：将终端选区、Review 和语音插入绑定到目标输入框；迁移 MCP 和诊断等轻量入口，验证 Git 写操作确认及 worktree 行为
 - [ ] [UI4](gui-plugin-migration.md#ui4) 工具与消息渲染器、可复用对话组件、受控数据源与卸载回退
 - [ ] [UI5](gui-plugin-migration.md#ui5) 移除聊天和侧栏里的子代理专用分支，用独立测试扩展验证可替换数据源；有实际需求时再适配 pi-subagents
 
@@ -77,7 +76,7 @@
 设计见 D26、D54，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)。
 
 - [ ] R4 浏览器、side chat
-- [ ] Git G1 写操作：拆分 GitTab，暂存 / 取消 / 丢弃、提交与 AI 说明、分支切换和新建、fetch / pull / push、hooks 与项目信任
+- [ ] Git G1 写操作：拆分 GitTab，暂存 / 取消 / 丢弃、提交与 AI 说明、分支切换和新建、fetch / pull / push、hooks 与项目信任。按 UI3 验收写操作确认、取消以及切换工作区后的目标隔离
 - [ ] Git G2 审查：成果条、相对目标分支的 diff（`git.compare`）、连续审查、标题栏改动摘要进入审查、本轮范围
 - [ ] Git G3 worktree 最小版：两个开关、输入框选择器、发送时创建、`.worktreeinclude`、清单、左栏分组、安全移除、agent 工具 `start_worktree_session`
 - [ ] Git G4 交付：setup 命令与导入、端口、合并预检与合并、冲突在 worktree 里解决、创建 PR

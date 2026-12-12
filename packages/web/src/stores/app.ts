@@ -20,8 +20,6 @@ import {
 	type ImageData,
 	type InteractionResponse,
 	type LiveHttpExchange,
-	type McpAction,
-	type McpExposure,
 	type Methods,
 	type ModelFeatureInfo,
 	type ModelInfo,
@@ -90,7 +88,6 @@ interface AppState {
 	/** Archiving shows a toast with an undo action. */
 	setArchived(summary: SessionSummary, archived: boolean): Promise<void>;
 	setPinned(summary: SessionSummary, pinned: boolean): Promise<void>;
-	clearDiagnostics(): Promise<void>;
 	composerDrafts: Record<string, string>;
 	/** Extension writes to a composer (capability "editor.text"), queued until that session's composer applies them. */
 	editorWrites: Record<string, { op: "set" | "insert"; text: string }[]>;
@@ -122,7 +119,6 @@ interface AppState {
 	/** Backend onboarding progress (D35); undefined until loaded or on backends without "onboarding". */
 	onboarding?: { state: OnboardingState; currentVersion: number };
 	openingSession: boolean;
-	mcpPanelOpen: boolean;
 
 	connect(config: ConnectionConfig): void;
 	reconnectNow(): void;
@@ -142,7 +138,6 @@ interface AppState {
 	/** `target`: a project's cwd, or FOLDERLESS for a new folderless session. */
 	createSession(target: string): Promise<void>;
 	clearActiveSession(): void;
-	setMcpPanelOpen(open: boolean): void;
 	compact(customInstructions?: string): Promise<void>;
 	/** Clears the queue and returns the removed messages, oldest first. */
 	clearQueue(): Promise<string[]>;
@@ -175,7 +170,6 @@ interface AppState {
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
 	setPermissionMode(mode: PermissionMode): Promise<void>;
-	mcpAction(server: string, action: McpAction | "exposure", exposure?: McpExposure): Promise<void>;
 	setSkillEnabled(path: string, enabled: boolean): Promise<void>;
 	reloadSessionResources(): Promise<void>;
 	setProjectTrust(cwd: string, decision: ProjectTrustDecision): Promise<void>;
@@ -375,7 +369,6 @@ export const useApp = create<AppState>((set, get) => ({
 	presetsEnabled: true,
 	onboarding: undefined,
 	openingSession: false,
-	mcpPanelOpen: false,
 
 	connect(config) {
 		get().disconnect();
@@ -774,12 +767,6 @@ export const useApp = create<AppState>((set, get) => ({
 			toast.error(errorMessage(error));
 		}
 	},
-	async clearDiagnostics() {
-		const sessionId = await activeLoadedSessionId();
-		if (!client || !sessionId) return;
-		await client.request("sessions.clearDiagnostics", { sessionId }).catch((error) => toast.error(errorMessage(error)));
-	},
-
 	async refreshModels() {
 		if (!client) return;
 		try {
@@ -918,10 +905,6 @@ export const useApp = create<AppState>((set, get) => ({
 
 	clearActiveSession() {
 		set({ activeSessionId: undefined });
-	},
-
-	setMcpPanelOpen(open) {
-		set({ mcpPanelOpen: open });
 	},
 
 	async compact(customInstructions) {
@@ -1285,17 +1268,6 @@ export const useApp = create<AppState>((set, get) => ({
 			else toast.success(t("skillPicker.reloaded"));
 		} catch (error) {
 			toast.error(t("skillPicker.reloadFailed", { error: errorMessage(error) }));
-		}
-	},
-
-	async mcpAction(server, action, exposure) {
-		const sessionId = await activeLoadedSessionId();
-		if (!client || !sessionId) return;
-		try {
-			const { error } = await client.request("sessions.mcpAction", { sessionId, server, action, exposure });
-			if (error) toast.error(error);
-		} catch (error) {
-			toast.error(errorMessage(error));
 		}
 	},
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -356,6 +356,90 @@ async function smoke(page, temp) {
 			page.evaluate((sessionId) => window.gui.app().openSession({ sessionId, loaded: true }), sessionId);
 		await select(seeded.sessionId);
 		await click(page, "Open chat");
+		seeded.emit({
+			type: "diagnostics_changed",
+			diagnostics: [{ id: "smoke", level: "warning", source: "extension", message: "Session warning" }],
+		});
+		const diagnostic = page.getByTitle("1 problem", { exact: true });
+		await diagnostic.click();
+		await text(page, "Session warning");
+		await click(page.getByRole("dialog"), "Clear");
+		await diagnostic.waitFor({ state: "detached" });
+		assert.deepEqual(latest("sessions.clearDiagnostics"), { sessionId: seeded.sessionId });
+		// A real, initially disabled stdio server in this backend's temporary home.
+		await registry.mcpConfig.importServers({
+			scope: "global",
+			servers: {
+				"gui-smoke": {
+					enabled: false,
+					command: process.execPath,
+					args: [resolve("scripts/fixtures/desktop-mcp.mjs")],
+					env: { ARGON_SMOKE_MCP_PID: join(temp, "mcp.pid") },
+				},
+			},
+		});
+		const mcpOff = page.getByTitle("MCP: 0 of 1 on");
+		const mcpOn = page.getByTitle("MCP: 1 of 1 on");
+		await mcpOff.waitFor();
+		await page.locator("#argon-composer").focus();
+		await page.keyboard.insertText("/mcp");
+		await page.getByTitle("Send", { exact: true }).click();
+		const mcpDialog = page.getByRole("dialog", { name: "MCP servers" });
+		await text(mcpDialog, "gui-smoke");
+		assert.equal(latest("sessions.prompt"), undefined);
+		await click(mcpDialog, "Enable");
+		await text(mcpDialog, "Connected");
+		const mcpTarget = { sessionId: seeded.sessionId, server: "gui-smoke" };
+		assert.deepEqual(latest("sessions.mcpAction"), { ...mcpTarget, action: "enable" });
+		await select(id);
+		await mcpDialog.waitFor({ state: "detached" });
+		await mcpOff.waitFor();
+		assert.equal(registry.mcpConfig.get().global.servers[0].enabled, false);
+		await select(seeded.sessionId);
+		await mcpOn.click();
+		await page.getByRole("menuitemcheckbox", { name: "gui-smoke" }).click();
+		await page.keyboard.press("Escape");
+		await page.getByRole("menu").waitFor({ state: "detached" });
+		await mcpOff.waitFor();
+		await page.waitForFunction(() => document.activeElement?.title === "MCP: 0 of 1 on");
+		assert.deepEqual(latest("sessions.mcpAction"), { ...mcpTarget, action: "disable" });
+
+		const disconnect = () =>
+			page.evaluate(async () => {
+				const client = window.gui.getClient();
+				await new Promise((done) => {
+					const stop = client.onConnectionChange((state) => {
+						if (state.status !== "disconnected") return;
+						stop();
+						done();
+					});
+					client.socket.close();
+				});
+				clearTimeout(client.reconnectTimer);
+			});
+		await mcpOff.click();
+		await page.getByRole("menuitem", { name: "Manage MCP servers…" }).click();
+		await click(page, "Edit JSON");
+		const json = page.getByRole("textbox", { name: /mcp.json/ });
+		await json.waitFor();
+		const dirty = `${await json.inputValue()}  `;
+		await json.fill(dirty);
+		const save = page.getByRole("button", { name: "Save", exact: true });
+		await save.and(page.locator(":enabled")).waitFor();
+		await disconnect();
+		await save.and(page.locator(":disabled")).waitFor();
+		await json.press("ControlOrMeta+s");
+		assert.equal(await page.evaluate(() => window.gui.getClient().queuedWhileConnecting.length), 0);
+		await page.evaluate(() => window.gui.app().reconnectNow());
+		await save.and(page.locator(":enabled")).waitFor();
+		assert.equal(await json.inputValue(), dirty);
+		assert.equal(latest("mcp.config.setText"), undefined);
+		await click(page, "Cancel");
+		await json.waitFor({ state: "detached" });
+		await page.keyboard.press("Escape");
+		await page.getByRole("dialog").waitFor({ state: "detached" });
+		console.log("PASS preserved MCP JSON draft through disconnect without queuing writes");
+		console.log("PASS session-bound MCP header, /mcp dialog, server toggles, settings defaults and diagnostics");
 		const expand = page.locator("[data-expand-main]");
 		const dock = page.getByRole("button", { name: "Dock to panel" });
 		const filter = page.getByRole("textbox", { name: "Filter turns, tools, or labels" });
@@ -419,18 +503,7 @@ async function smoke(page, temp) {
 		const name = page.getByPlaceholder("Enter name...");
 		await name.fill("offline.txt");
 		// Pause the real client's retry timer while exercising both click and keyboard paths.
-		await page.evaluate(async () => {
-			const client = window.gui.getClient();
-			await new Promise((done) => {
-				const stop = client.onConnectionChange((state) => {
-					if (state.status !== "disconnected") return;
-					stop();
-					done();
-				});
-				client.socket.close();
-			});
-			clearTimeout(client.reconnectTimer);
-		});
+		await disconnect();
 		const disabled = (name) => page.getByRole("button", { name, exact: true }).and(page.locator(":disabled")).waitFor();
 		await disabled("Create");
 		await name.press("Enter");
@@ -541,6 +614,83 @@ async function smoke(page, temp) {
 		await click(panel, "Back");
 		await panel.getByText("sample.txt", { exact: true }).click();
 		await panel.getByText("Fresh from disk", { exact: false }).first().waitFor();
+
+		// The GUI currently has read-only Git. Prepare a real linked checkout outside the GUI.
+		const projects = join(temp, "projects");
+		const linked = join(projects, "linked");
+		execFileSync("git", [
+			"-C",
+			cwd,
+			"-c",
+			"user.name=Argon Smoke",
+			"-c",
+			"user.email=smoke@example.invalid",
+			"commit",
+			"--quiet",
+			"--allow-empty",
+			"--no-gpg-sign",
+			"-m",
+			"Shared history",
+		]);
+		execFileSync("git", ["-C", cwd, "worktree", "add", "--quiet", "-b", "smoke-linked", linked]);
+		execFileSync("git", ["init", "--quiet", join(projects, "other")]);
+		await writeFile(join(linked, "sample.txt"), "Only in linked checkout");
+		await page.evaluate((path) => window.gui.app().createSession(path), projects);
+		await click(panel, "Scan subdirectories");
+		await text(panel, "2 repositories");
+		await panel.getByText("Worktree of workspace").first().waitFor();
+		await panel.getByText("sample.txt", { exact: true }).click();
+		const linkedDiff = panel.getByText("Only in linked checkout", { exact: false }).first();
+		await linkedDiff.waitFor();
+		const linkedRoot = await realpath(linked);
+		assert.equal(latest("git.diff").repoRoot, linkedRoot);
+		const openFile = panel.getByRole("button", { name: "Open current file: sample.txt" });
+		await openFile.waitFor();
+		await page.evaluate(async () => {
+			const { removeSlot, publishSlots, useSlots } = await import("/src/slots/registry.ts");
+			const slot = "sidePanel.tab";
+			const entry = useSlots.getState().entries[slot].find((e) => e.id === "files");
+			window.restoreFiles = () => publishSlots([{ slot, entry }]);
+			removeSlot({ slot, entry });
+		});
+		await openFile.waitFor({ state: "detached" });
+		await linkedDiff.waitFor();
+		await click(panel, "Back to list");
+		await panel.getByText("sample.txt", { exact: true }).click();
+		await linkedDiff.waitFor();
+		assert.equal(await openFile.count(), 0);
+		await page.evaluate(() => {
+			window.restoreFiles();
+			delete window.restoreFiles;
+		});
+		await openFile.click();
+		await text(reopened, "Only in linked checkout");
+		await page.evaluate((path) => window.gui.app().createSession(path), linked);
+		await page.getByRole("tab", { name: "Git", exact: true }).click();
+		await text(panel, "Worktree of workspace");
+		await text(panel, "Shared history");
+		const releaseStatus = await holdRead(page, () => click(panel, "Rescan repositories"), "git.status");
+		await select(seeded.sessionId);
+		await text(panel, "Shared history");
+		assert.equal(await panel.getByText("Worktree of workspace").count(), 0);
+		const linkedLogs = () => requests.filter((r) => r.method === "git.log" && r.params.repoRoot === linkedRoot).length;
+		const beforeRelease = linkedLogs();
+		await releaseStatus();
+		await page.evaluate((path) => window.gui.getClient().request("fs.listDir", { path }), cwd);
+		assert.equal(linkedLogs(), beforeRelease);
+		const reads = new Set([
+			"git.repositories",
+			"git.status",
+			"git.log",
+			"git.diff",
+			"git.commitFiles",
+			"git.commitDiff",
+		]);
+		assert.deepEqual(
+			requests.filter((r) => r.method.startsWith("git.") && !reads.has(r.method)),
+			[],
+		);
+		console.log("PASS read-only Git, multiple repositories, linked checkout, Files removal and stale status");
 		await files.click();
 		await sample.waitFor();
 		const gitReads = () => requests.filter((r) => r.method.startsWith("git.")).length;
@@ -574,6 +724,16 @@ async function smoke(page, temp) {
 			await terminals.first().click();
 			await screen.filter({ hasText: "other-tab" }).waitFor();
 			assert.ok(latest("terminal.attach").sinceSeq > 0);
+			const beforeInsert = requests.filter((r) => r.method === "sessions.prompt").length;
+			await panel.locator(".xterm-screen:visible").click({ button: "right" });
+			await page.getByRole("menuitem", { name: "Select all", exact: true }).click();
+			await click(panel, "Send to chat");
+			const composer = page.locator("#argon-composer");
+			await composer.filter({ hasText: "other-tab" }).waitFor();
+			await page.waitForFunction(() => document.activeElement?.id === "argon-composer");
+			assert.equal(requests.filter((r) => r.method === "sessions.prompt").length, beforeInsert);
+			await composer.press("ControlOrMeta+a");
+			await composer.press("Backspace");
 			const viewed = await screen.elementHandle();
 			await select(id);
 			await select(seeded.sessionId);
@@ -686,6 +846,19 @@ async function smoke(page, temp) {
 		});
 		assert.equal(await page.evaluate(() => document.activeElement?.id), "argon-composer");
 		console.log("PASS comment jump from a different tab restores Markdown source after a slow read");
+		const beforeReview = requests.filter((r) => r.method === "sessions.prompt").length;
+		await click(panel, "Open in main area");
+		await page.locator("#argon-composer").waitFor({ state: "detached" });
+		await page.getByTitle("Put all comments in the message box").first().click();
+		const inserted = page.locator("#argon-composer");
+		await inserted.filter({ hasText: "Review this title" }).waitFor();
+		await page.waitForFunction(() => document.activeElement?.id === "argon-composer");
+		assert.equal((await inserted.textContent()).split("Review this title").length, 2);
+		assert.equal(requests.filter((r) => r.method === "sessions.prompt").length, beforeReview);
+		await page.getByTitle("Put all comments in the message box").waitFor({ state: "detached" });
+		await inserted.press("ControlOrMeta+a");
+		await inserted.press("Backspace");
+		console.log("PASS Review inserts once after returning to the original composer without submitting");
 		await go.click();
 		await query.waitFor();
 		await page.evaluate(() => window.gui.disablePlugins());

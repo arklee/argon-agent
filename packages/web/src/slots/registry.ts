@@ -40,6 +40,11 @@ export interface MainPaneProps {
 
 /** The slot table. Each value is what one entry of that slot carries besides the common fields. */
 export interface SlotMap {
+	/** Web-only, bound to the displayed session even in a read-only detail. */
+	"header.action": {
+		position: "status" | "controls";
+		component: ComponentType<{ sessionId: string }>;
+	};
 	/** A tab of the right side panel (D26). */
 	"sidePanel.tab": {
 		icon: LucideIcon;
@@ -89,7 +94,13 @@ interface Registry {
 }
 
 export const useSlots = create<Registry>(() => ({
-	entries: { "sidePanel.tab": [], "settings.section": [], "composer.status": [], "composer.action": [] },
+	entries: {
+		"header.action": [],
+		"sidePanel.tab": [],
+		"settings.section": [],
+		"composer.status": [],
+		"composer.action": [],
+	},
 }));
 
 export type Registration = { [K in SlotName]: { slot: K; entry: SlotEntry<K> } }[SlotName];

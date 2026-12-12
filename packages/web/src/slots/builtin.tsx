@@ -1,9 +1,8 @@
-import { Activity, Bot, FileText, GitBranch, Loader2, Plug, SquareTerminal } from "lucide-react";
+import { Activity, Bot, FileText, GitBranch, Loader2, SquareTerminal } from "lucide-react";
 import { FileEditorMainView, FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
 import { SessionInspectorMainView, SessionInspectorTab } from "@/components/inspector/SessionInspectorPanel";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
-import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { TerminalTab } from "@/components/TerminalTab";
 import { canExpandEditor, fileNavigationService } from "@/gui/adapters/file-navigation";
@@ -80,15 +79,6 @@ export function registerBuiltinSlots(): void {
 	});
 
 	// Settings: orders interleave with the dialog's fixed sections and pick the sidebar group (see SettingsDialog).
-	registerSlot("settings.section", {
-		id: "mcp",
-		order: 75,
-		owner: { extension: "builtin:mcp" },
-		icon: Plug,
-		title: (t) => t("settings.mcp.title"),
-		description: (t) => t("settings.mcp.description"),
-		component: McpSection,
-	});
 	registerSlot("settings.section", {
 		id: "subagents",
 		order: 65,

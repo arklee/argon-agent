@@ -1,11 +1,10 @@
-import type { SessionDiagnostic, SessionState } from "@argon/shared";
+import type { SessionDiagnostic } from "@argon/shared";
 import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { displayPath, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
 
 const SOURCE_LABELS = {
 	resources: "diagnostics.sourceResources",
@@ -14,11 +13,16 @@ const SOURCE_LABELS = {
 } as const satisfies Record<SessionDiagnostic["source"], string>;
 
 /** Header indicator for resource-loading problems, extension errors and model fallbacks. */
-export function DiagnosticsPanel({ session }: { session: SessionState }) {
+export function DiagnosticsPanel({
+	diagnostics,
+	homeDir,
+	clear,
+}: {
+	diagnostics: readonly SessionDiagnostic[];
+	homeDir?: string;
+	clear?: () => Promise<void>;
+}) {
 	const { t } = useTranslation();
-	const homeDir = useApp((s) => s.environment?.homeDir);
-	const clearDiagnostics = useApp((s) => s.clearDiagnostics);
-	const diagnostics = session.diagnostics;
 	if (diagnostics.length === 0) return null;
 	const errors = diagnostics.filter((d) => d.level === "error").length;
 	// Loading problems describe the current state; only extension and model reports can be dismissed.
@@ -50,13 +54,13 @@ export function DiagnosticsPanel({ session }: { session: SessionState }) {
 							{errors < diagnostics.length && t("diagnostics.warningCount", { count: diagnostics.length - errors })}
 						</span>
 					</span>
-					{clearable && (
+					{clearable && clear && (
 						<Button
 							variant="ghost"
 							size="xs"
 							className="text-muted-foreground"
 							title={t("diagnostics.clearDescription")}
-							onClick={() => void clearDiagnostics()}
+							onClick={() => void clear()}
 						>
 							{t("diagnostics.clear")}
 						</Button>

@@ -4,15 +4,20 @@ import { createExtensionHost, presentation } from "@/slots/host";
 import { Bindings } from "./adapters/bindings";
 import { builtinServices } from "./adapters/builtin";
 import { createGui } from "./adapters/contributions";
+import { registerHeader } from "./adapters/header";
 import { type Definition, GuiError } from "./runtime/lifecycle";
 import { importClient, readClientCode } from "./runtime/module";
 
 /** This is the only path that assigns a built-in identity. */
 export function builtinDefinitions(client: AgentClient): Definition[] {
-	return catalog.map((definition) => ({
+	return catalog.map<Definition>((definition) => ({
 		id: `builtin:${definition.id}`,
 		revision: "bundled",
 		async activate(instance) {
+			if ("header" in definition) {
+				registerHeader(new Bindings(instance, client), definition);
+				return;
+			}
 			const module = await definition.load();
 			if (instance.signal.aborted) return;
 			const bindings = new Bindings(instance, client, definition.namespace);

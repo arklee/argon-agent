@@ -5,9 +5,7 @@ import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
 import { ContextMeter } from "@/components/ContextMeter";
-import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InteractionCard } from "@/components/InteractionCard";
-import { McpPanel } from "@/components/McpPanel";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
 import { QuickOpen, QuickOpenButton } from "@/components/QuickOpen";
@@ -21,6 +19,7 @@ import { SubagentDock } from "@/components/subagents/SubagentDock";
 import { SubagentFacts, SubagentLabel, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
+import { HeaderActions } from "@/gui/adapters/header";
 import { useMainPane } from "@/gui/adapters/main-pane";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
 import {
@@ -148,12 +147,12 @@ export function ChatView({ session }: { session: SessionState }) {
 						)}
 					</div>
 					<div className="flex shrink-0 items-center gap-0.5">
-						<DiagnosticsPanel session={session} />
+						<HeaderActions sessionId={session.sessionId} position="status" />
 						<ProjectTrustIndicator session={session} />
 						{!session.readOnly && (
 							<>
 								<PermissionPicker session={session} />
-								<McpPanel mcp={session.mcp} />
+								<HeaderActions sessionId={session.sessionId} position="controls" />
 								{hasSkills && session.skills && (
 									<SkillPicker key={session.sessionId} skills={session.skills} disabled={!writable} />
 								)}

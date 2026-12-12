@@ -41,7 +41,7 @@ import { Input } from "@/components/ui/input";
 import { type FileNavigation, useFileNavigation } from "@/gui/adapters/file-navigation";
 import { gitHistory, openTerminal } from "@/gui/adapters/panel-commands";
 import { moveWorkspacePath, removeWorkspacePath } from "@/gui/adapters/workspaces";
-import { addPathToComposer } from "@/lib/composer-insert";
+import { useComposer } from "@/lib/composer-insert";
 import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
 import { scheduleFileTree } from "@/lib/file-tree-refresh";
 import { basename } from "@/lib/format";
@@ -84,6 +84,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const setExpanded = useFileWorkspace((s) => s.setExpanded);
 	const collapseAll = useFileWorkspace((s) => s.collapseAll);
 	const files = useFileNavigation(cwd);
+	const composer = useComposer(cwd);
 	const history = gitHistory.useCommand(cwd);
 	const terminal = openTerminal.useCommand(cwd);
 	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
@@ -354,7 +355,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	};
 
 	const addToChat = (row: Row) => {
-		const added = addPathToComposer({
+		const added = composer?.addPath({
 			path: row.entry.path,
 			ref: row.ref,
 			name: row.entry.name,

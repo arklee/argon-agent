@@ -24,7 +24,7 @@ export function workSessionId(s: ReturnType<typeof useApp.getState>) {
 export function useSlot<K extends SlotName>(
 	slot: K,
 	scope: "session" | "global" = "session",
-	composerId?: string,
+	sessionId?: string,
 ): SlotEntry<K>[] {
 	const list = useSlots((s) => s.entries[slot]) as SlotEntry<K>[];
 	const globalExtensions = useSlots((s) => s.globalExtensions);
@@ -32,8 +32,9 @@ export function useSlot<K extends SlotName>(
 	const capabilities = useApp((s) =>
 		s.connection?.status === "connected" ? s.connection.capabilities : noCapabilities,
 	);
-	const id = useApp((s) => composerId ?? workSessionId(s));
-	const present = useApp((s) => !!id && !!s.sessionStates[id] && !s.unloadedSessions[id]);
+	const id = useApp((s) => sessionId ?? workSessionId(s));
+	// Native header controls can display a cached snapshot while a session is reattaching.
+	const present = useApp((s) => !!id && !!s.sessionStates[id] && (slot === "header.action" || !s.unloadedSessions[id]));
 	const loadedExtensions = useApp((s) => (id ? s.sessionStates[id]?.loadedExtensions : undefined));
 	const extensionClients = useApp((s) => (id ? s.sessionStates[id]?.extensionClients : undefined));
 	return useMemo(() => {

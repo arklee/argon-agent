@@ -1,6 +1,7 @@
 import "@/index.css";
 import { ChatView } from "@/components/ChatView";
 import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
+import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useGlobalShortcuts } from "@/lib/shortcuts";
@@ -13,6 +14,7 @@ export default function Chat({ session, bare }) {
 	return (
 		<TooltipProvider>
 			<Toaster position="top-center" />
+			<SettingsDialog />
 			<div className="flex h-full">
 				<ChatView session={session} />
 				{bare && (

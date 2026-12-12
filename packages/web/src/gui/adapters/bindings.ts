@@ -103,7 +103,7 @@ function extensionPort(
 
 /** A plugin instance only recognises its own live handles, never a caller-supplied session id. */
 export class Bindings {
-	private readonly checks = new WeakMap<SessionScope, () => void>();
+	private readonly checks = new WeakMap<Scope, () => void>();
 	private static sequence = 0;
 	private readonly instanceId?: string;
 	constructor(
@@ -115,15 +115,20 @@ export class Bindings {
 	}
 
 	ownerId(scope: SessionScope) {
-		if (!this.checks.has(scope)) throw new GuiError("forbidden");
+		if (scope.kind !== "session" || !this.checks.has(scope)) throw new GuiError("forbidden");
 		return scope.owner.id;
 	}
 
 	requireWritable(scope: SessionScope) {
+		const id = this.ownerId(scope);
+		this.checks.get(scope)!();
+		return id;
+	}
+
+	requireGlobal(scope: GlobalScope) {
 		const check = this.checks.get(scope);
-		if (!check) throw new GuiError("forbidden");
+		if (scope.kind !== "global" || !check) throw new GuiError("forbidden");
 		check();
-		return scope.owner.id;
 	}
 
 	bind(target: Target, policy: SlotOwner, declaration?: ExtensionClientInfo) {
@@ -175,7 +180,7 @@ export class Bindings {
 						display: Object.freeze(target.display),
 						useOwnerStatus: () => useApp((s) => s.sessionStates[target.owner.id]?.status ?? "idle"),
 					});
-		if (scope.kind === "session") this.checks.set(scope, check);
+		this.checks.set(scope, check);
 		return { scope, dispose: () => controller.abort() };
 	}
 }

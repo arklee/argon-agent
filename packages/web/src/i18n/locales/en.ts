@@ -2313,6 +2313,7 @@ export const en = {
 		hideInline: "Hide inline comments",
 		messageHeader: "Review comments on the code:",
 		noComposer: "Open a conversation to send comments to",
+		changed: "The comments changed. Review them and try again.",
 		placeholder: "Comment for the agent…",
 		removedLines: "removed lines {{range}}",
 		send: "Send to chat",

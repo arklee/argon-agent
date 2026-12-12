@@ -25,7 +25,9 @@ it("keeps the four v1 registrations, owner selection, props and cleanup", () => 
 	try {
 		legacy(host);
 		const slots = useSlots.getState().entries;
-		for (const items of Object.values(slots)) expect(items.map((x) => x.id)).toEqual(["ext:author.demo:demo"]);
+		expect(slots["header.action"]).toEqual([]);
+		for (const slot of ["sidePanel.tab", "settings.section", "composer.action", "composer.status"] as const)
+			expect(slots[slot].map((x) => x.id)).toEqual(["ext:author.demo:demo"]);
 		expect(renderToStaticMarkup(createElement(slots["sidePanel.tab"][0]!.component, { cwd: "A" }))).toContain(">A<");
 		for (const slot of ["composer.action", "composer.status"] as const) {
 			const { component } = slots[slot][0]!;

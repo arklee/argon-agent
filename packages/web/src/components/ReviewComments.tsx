@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useFileNavigation } from "@/gui/adapters/file-navigation";
-import { insertIntoComposer } from "@/lib/composer-insert";
+import { onComposerReady, useComposerTarget } from "@/lib/composer-insert";
 import { commentLines, linesText } from "@/lib/editor-comments";
 import { diffLineRange, formatReviewComments, pathForAgent } from "@/lib/review-format";
 import { cn } from "@/lib/utils";
@@ -186,6 +186,7 @@ function location(cwd: string, comment: ReviewComment): string {
 export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const files = useFileNavigation(cwd);
+	const target = useComposerTarget(cwd);
 	const all = useReviewComments((s) => s.comments);
 	const collapsed = useReviewComments((s) => s.collapsed);
 	const comments = useMemo(() => all.filter((c) => c.cwd === cwd && c.body.trim()), [all, cwd]);
@@ -203,31 +204,25 @@ export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 			},
 			currentLines,
 		);
-		const panel = useSidePanel.getState();
-		const { activeSessionId, connection } = useApp.getState();
-		if (!activeSessionId) return;
-		panel.returnToChat(activeSessionId, cwd);
-		const payload = `${text}\n\n`;
-		if (insertIntoComposer(payload)) {
-			clearComments(cwd);
-			setListOpen(false);
+		if (!target || target.signal.aborted) {
+			toast.error(t("review.noComposer"));
 			return;
 		}
-		// Composer mounts on the next frame after leaving main-area editor/tree.
-		let tries = 15;
-		const attempt = () => {
-			const app = useApp.getState();
-			if (app.activeSessionId !== activeSessionId || app.connection !== connection) return;
-			if (insertIntoComposer(payload)) {
-				clearComments(cwd);
-				setListOpen(false);
-			} else if (--tries > 0) {
-				requestAnimationFrame(attempt);
-			} else {
-				toast.error(t("review.noComposer"));
+		useSidePanel.getState().returnToChat(target.sessionId, cwd);
+		onComposerReady(target, (composer) => {
+			const state = useReviewComments.getState();
+			// Never consume a comment twice, or remove edits made while the editor was mounting.
+			if (!comments.every((comment) => state.comments.includes(comment))) {
+				toast(t("review.changed"));
+				return;
 			}
-		};
-		requestAnimationFrame(attempt);
+			if (!composer?.insert(`${text}\n\n`)) {
+				toast.error(t("review.noComposer"));
+				return;
+			}
+			for (const comment of comments) removeComment(comment.id);
+			setListOpen(false);
+		});
 	};
 
 	const clear = () => {

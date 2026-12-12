@@ -17,10 +17,19 @@ export interface BuiltinHost extends GuiHost {
 		setActive(scope: SessionScope, active: boolean): Promise<void>;
 	};
 }
-export interface BuiltinDefinition {
-	readonly id: string;
+/** Native controls need access to session reports or MCP credentials and config. These remain
+ * Web-only until the host supports reusable controls without granting either privilege. */
+export interface NativeHeader {
+	readonly id: "diagnostics" | "mcp";
+	readonly header: "status" | "controls";
 	readonly extensionId?: string;
-	readonly namespace?: string;
-	readonly capabilities: readonly string[];
-	load(): Promise<{ default: (host: BuiltinHost) => undefined | Dispose }>;
 }
+export type BuiltinDefinition =
+	| NativeHeader
+	| {
+			readonly id: string;
+			readonly extensionId?: string;
+			readonly namespace?: string;
+			readonly capabilities: readonly string[];
+			load(): Promise<{ default: (host: BuiltinHost) => undefined | Dispose }>;
+	  };

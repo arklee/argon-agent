@@ -1,6 +1,6 @@
 import type { SessionState } from "@argon/shared";
 import { ArrowUp, CornerDownRight, Paperclip, Pencil, Square, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AnsiBlock } from "@/components/AnsiBlock";
@@ -9,12 +9,12 @@ import { ComposerEditor, type ComposerEditorHandle } from "@/components/Composer
 import { ContextMeter } from "@/components/ContextMeter";
 import { DictationButton } from "@/components/DictationButton";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
-import { hasMcpPanel } from "@/components/McpPanel";
+import { openMcpPanel } from "@/components/McpPanel";
 import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
-import { onComposerAddPath, onComposerInsert } from "@/lib/composer-insert";
+import { registerComposer, useComposerTarget } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import {
 	type FileAttachment,
@@ -56,7 +56,6 @@ export function Composer({ session }: { session: SessionState }) {
 	const abort = useApp((s) => s.abort);
 	const clearQueue = useApp((s) => s.clearQueue);
 	const steerQueue = useApp((s) => s.steerQueue);
-	const setMcpPanelOpen = useApp((s) => s.setMcpPanelOpen);
 	const compact = useApp((s) => s.compact);
 	const renameSession = useApp((s) => s.renameSession);
 	const createSession = useApp((s) => s.createSession);
@@ -68,14 +67,6 @@ export function Composer({ session }: { session: SessionState }) {
 	useEffect(() => {
 		const timer = setTimeout(() => setSettled(true), 300);
 		return () => clearTimeout(timer);
-	}, []);
-	// Inserts at the caret (uploads add @path references there).
-	const insertText = useCallback((insert: string) => {
-		editorRef.current?.insertText(insert, { spacer: true });
-	}, []);
-	// Dictated text goes in at the caret. A space separates it from adjacent Latin words, but not from CJK text.
-	const insertTranscript = useCallback((insert: string) => {
-		editorRef.current?.insertText(insert, { latinSpacing: true });
 	}, []);
 	const attachments = useAttachments({
 		initialFiles: initialStripFiles,
@@ -159,23 +150,25 @@ export function Composer({ session }: { session: SessionState }) {
 		const timer = setTimeout(() => reportEditorText(session.sessionId, expandedText), 150);
 		return () => clearTimeout(timer);
 	}, [session.sessionId, expandedText, reportEditorText]);
-	useEffect(
-		() =>
-			onComposerInsert((insert) => {
-				insertText(insert);
-				editorRef.current?.focus();
-			}),
-		[insertText],
-	);
+	const target = useComposerTarget(session.cwd);
 	const addBackendPath = attachments.addBackendPath;
-	useEffect(
-		() =>
-			onComposerAddPath((item) => {
-				editorRef.current?.focus();
-				void addBackendPath(item);
-			}),
-		[addBackendPath],
-	);
+	useEffect(() => {
+		if (!target || target.sessionId !== session.sessionId) return;
+		return registerComposer(target, {
+			insert(text, mode) {
+				const editor = editorRef.current;
+				if (!editor) return false;
+				editor.insertText(text, mode === "transcript" ? { latinSpacing: true } : { spacer: true });
+				return true;
+			},
+			addPath(item, signal) {
+				if (!editorRef.current) return false;
+				editorRef.current.focus();
+				void addBackendPath(item, signal);
+				return true;
+			},
+		});
+	}, [target, session.sessionId, addBackendPath]);
 	const { suggestions, dismiss, extensionNames } = useSlashCompletion(session.sessionId, text, cursor);
 	const [activeIndex, setActiveIndex] = useState(0);
 	/** Whether the user moved the highlight since the text last changed. */
@@ -206,8 +199,7 @@ export function Composer({ session }: { session: SessionState }) {
 		const hasAttachments = images.length > 0 || attachments.readyFiles.length > 0;
 		if ((!value && images.length === 0) || sending || attachments.uploading || !connected) return;
 		// The GUI has a real MCP manager; pi would only print a text status for a bare /mcp.
-		if (!hasAttachments && value === "/mcp" && hasMcpPanel(session.mcp)) {
-			setMcpPanelOpen(true);
+		if (!hasAttachments && value === "/mcp" && openMcpPanel(session.sessionId)) {
 			editorRef.current?.clear();
 			return;
 		}
@@ -455,7 +447,7 @@ export function Composer({ session }: { session: SessionState }) {
 							<ThinkingPicker session={session} />
 						</div>
 						<div className="flex shrink-0 items-center gap-1.5">
-							<DictationButton onTranscript={insertTranscript} />
+							<DictationButton sessionId={session.sessionId} />
 							{running && (
 								<Button
 									variant="outline"

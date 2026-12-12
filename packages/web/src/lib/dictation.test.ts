@@ -179,3 +179,95 @@ describe("startDictation", () => {
 		expect(calls).toEqual(["audio.start", "audio.append", "audio.append", "audio.finish"]);
 	});
 });
+
+describe("dictation bound to the initiating composer", () => {
+	function recording() {
+		const env = setupAudioEnv();
+		const target = new AbortController();
+		const transcript = deferred<{ text: string }>();
+		const finishing = deferred<void>();
+		const request = vi.fn((method: string) => {
+			if (method === "audio.start") return Promise.resolve({ streamId: "mic" });
+			if (method === "audio.finish") {
+				finishing.resolve();
+				return transcript.promise;
+			}
+			return Promise.resolve({});
+		});
+		const socket = { connection: { status: "connected" }, request };
+		const start = () => startDictation(socket as unknown as AgentClient, { signal: target.signal });
+		const calls = () => request.mock.calls.map(([method]) => method);
+		return { ...env, start, socket, target, calls, transcript, finishing: finishing.promise };
+	}
+
+	it("does not request microphone access or a stream for a revoked target", async () => {
+		const mic = recording();
+		mic.target.abort();
+		await expect(mic.start()).rejects.toMatchObject({ name: "AbortError" });
+		expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+		expect(mic.calls()).toEqual([]);
+	});
+
+	it("cancels the stream before a pending permission prompt resolves and discards a late grant", async () => {
+		const mic = recording();
+		const pending = mic.start();
+		await Promise.resolve();
+		mic.target.abort();
+		expect(mic.calls()).toEqual(["audio.start", "audio.cancel"]);
+		mic.grantMic();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+		expect(mic.trackStop).toHaveBeenCalledOnce();
+		expect(mic.contextResume).not.toHaveBeenCalled();
+		expect(mic.calls()).toEqual(["audio.start", "audio.cancel"]);
+	});
+
+	it("stops microphone tracks synchronously during worklet setup", async () => {
+		const mic = recording();
+		const pending = mic.start();
+		mic.grantMic();
+		await Promise.resolve();
+		mic.target.abort();
+		expect(mic.trackStop).toHaveBeenCalledOnce();
+		expect(mic.contextClose).toHaveBeenCalledOnce();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+		expect(mic.contextResume).not.toHaveBeenCalled();
+		expect(mic.calls()).toEqual(["audio.start", "audio.cancel"]);
+	});
+
+	it("drops queued audio on disconnect without queuing cancellation for another socket", async () => {
+		const mic = recording();
+		mic.grantMic();
+		const active = await mic.start();
+		mic.emitPcm(128);
+		mic.socket.connection = { status: "disconnected" };
+		mic.target.abort();
+		mic.emitPcm();
+		await expect(active.finish()).resolves.toBe("");
+		expect(mic.calls()).toEqual(["audio.start"]);
+		expect(mic.trackStop).toHaveBeenCalledOnce();
+	});
+
+	it("drops a delayed transcript if its composer was revoked after finishing", async () => {
+		const mic = recording();
+		mic.grantMic();
+		const active = await mic.start();
+		const result = active.finish();
+		await mic.finishing;
+		mic.target.abort();
+		mic.transcript.resolve({ text: "old draft" });
+		await expect(result).resolves.toBe("");
+		expect(mic.calls()).toEqual(["audio.start", "audio.finish", "audio.cancel"]);
+		expect(mic.trackStop).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the transcript for a live target and releases the abort listener after finishing", async () => {
+		const mic = recording();
+		mic.grantMic();
+		const active = await mic.start();
+		const result = active.finish();
+		mic.transcript.resolve({ text: "current draft" });
+		await expect(result).resolves.toBe("current draft");
+		mic.target.abort();
+		expect(mic.calls()).toEqual(["audio.start", "audio.finish"]);
+	});
+});

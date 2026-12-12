@@ -199,7 +199,11 @@ const todo = {
 
 文件、Git 和终端各自持有[按 cwd 的状态](../packages/web/src/stores/workspace.ts)。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)负责按环境切换、移动或删除路径时通知相关功能、最后一个文件关闭时退出工作区页面。编辑器通过 `main.canExpand` 声明可否展开，面板外壳不再读取文件列表。子代理详情留到 UI5。
 
-其他[跨功能协作](gui-plugin-migration.md#ui3)仍按以下原则设计：
+**UI3c 仍为内部接口。** [输入框](../packages/web/src/lib/composer-insert.ts)只接收绑定在当前环境、连接、目录和可写会话上的操作。切换、离线、同步、卸载均撤销旧目标。终端和文件菜单使用已挂载的输入框，语音从请求权限到转写完成持有同一实例。Review 从主区返回时可等原目标挂载，成功插入后只删除已交付的评论。所有插入都保留为草稿。
+
+[标题栏](../packages/web/src/gui/adapters/header.tsx)按清单注册诊断和 MCP。诊断清空、MCP 启停发往所属会话，只有已挂载的对应面板才拦截 `/mcp`。[配置服务](../packages/web/src/gui/adapters/mcp-settings.tsx)随全局设置挂载，项目操作绑定设置页选择的目录。未向第三方开放标题栏或管理权限。
+
+[跨功能协作](gui-plugin-migration.md#ui3)遵守以下原则：
 
 - 服务按 `(id, major)` 区分契约，不依赖对象引用相等。不兼容时更换主版本；缺失、版本不匹配或卸载后，不再调用旧实现。
 - 服务和命令只在绑定的目标上执行，不转移调用方的权限，不代理任意 RPC。请求定位文件不授予内容读写权，插入文字不等于发送消息。

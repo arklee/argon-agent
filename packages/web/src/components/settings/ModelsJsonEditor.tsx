@@ -83,6 +83,7 @@ export function JsonFileEditor({
 	save: saveFile,
 	onSaved,
 	hint,
+	offline = false,
 }: {
 	open: boolean;
 	onOpenChange(open: boolean): void;
@@ -95,6 +96,7 @@ export function JsonFileEditor({
 	onSaved?(): void;
 	/** Footer hint; defaults to the models.json one. */
 	hint?: string;
+	offline?: boolean;
 }) {
 	const { t } = useTranslation();
 	const [loaded, setLoaded] = useState<Loaded>();
@@ -117,12 +119,12 @@ export function JsonFileEditor({
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reload each time the dialog opens
 	useEffect(() => {
-		if (open) void load();
-		else setLoaded(undefined);
-	}, [open]);
+		if (!open) setLoaded(undefined);
+		else if (!offline && !loaded) void load();
+	}, [open, offline]);
 
 	const save = async () => {
-		if (!loaded) return;
+		if (!loaded || offline || saving) return;
 		setSaving(true);
 		setError(undefined);
 		try {
@@ -182,7 +184,9 @@ export function JsonFileEditor({
 				</div>
 				<DialogFooter className="m-0 items-center px-6 py-3 sm:justify-between">
 					<p className="min-w-0 flex-1 text-xs text-muted-foreground">
-						{error && loaded ? (
+						{offline ? (
+							<span className="text-destructive">{t("gui.errors.offline")}</span>
+						) : error && loaded ? (
 							<span className="block max-h-16 overflow-y-auto font-mono whitespace-pre-wrap text-destructive">
 								{error}
 							</span>
@@ -192,7 +196,7 @@ export function JsonFileEditor({
 					</p>
 					<div className="flex shrink-0 items-center gap-2">
 						{conflict && (
-							<Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+							<Button type="button" variant="outline" size="sm" disabled={offline} onClick={() => void load()}>
 								<RotateCcw />
 								{t("settings.modelsJson.reload")}
 							</Button>
@@ -200,7 +204,12 @@ export function JsonFileEditor({
 						<Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
 							{t("common.cancel")}
 						</Button>
-						<Button type="button" size="sm" disabled={!loaded || !dirty || saving} onClick={() => void save()}>
+						<Button
+							type="button"
+							size="sm"
+							disabled={offline || !loaded || !dirty || saving}
+							onClick={() => void save()}
+						>
 							{saving && <Loader2 className="animate-spin" />}
 							{t("common.save")}
 						</Button>

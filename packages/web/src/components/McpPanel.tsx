@@ -1,6 +1,6 @@
-import type { McpExposure, McpServerStatus, McpStatus } from "@argon/shared";
+import type { McpAction, McpExposure, McpServerStatus, McpStatus } from "@argon/shared";
 import { ChevronRight, Loader2, Plug } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toolbarButton } from "@/components/SessionControls";
 import { Badge } from "@/components/ui/badge";
@@ -18,8 +18,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
-import { openSettings } from "@/stores/settings";
 
 const EXPOSURES = ["codemode", "deferred", "direct", "hidden"] as const satisfies readonly McpExposure[];
 
@@ -67,22 +65,23 @@ function overallTone(mcp: McpStatus): Tone {
 	return "off";
 }
 
-function ServerRow({ server }: { server: McpServerStatus }) {
+type Action = (server: string, action: McpAction | "exposure", exposure?: McpExposure) => Promise<void>;
+
+function ServerRow({ server, mcpAction }: { server: McpServerStatus; mcpAction?: Action }) {
 	const { t } = useTranslation();
-	const mcpAction = useApp((s) => s.mcpAction);
 	const [busy, setBusy] = useState<string>();
 	const tone = toneOf(server);
 	const stateLabel = STATE_LABELS.get(server.state);
-	const run = async (action: Parameters<typeof mcpAction>[1], exposure?: McpExposure) => {
+	const run = async (action: Parameters<Action>[1], exposure?: McpExposure) => {
 		setBusy(action);
 		try {
-			await mcpAction(server.name, action, exposure);
+			await mcpAction?.(server.name, action, exposure);
 		} finally {
 			setBusy(undefined);
 		}
 	};
-	const action = (name: Parameters<typeof mcpAction>[1], label: string, variant: "outline" | "ghost" = "outline") => (
-		<Button variant={variant} size="xs" disabled={busy !== undefined} onClick={() => void run(name)}>
+	const action = (name: Parameters<Action>[1], label: string, variant: "outline" | "ghost" = "outline") => (
+		<Button variant={variant} size="xs" disabled={!mcpAction || busy !== undefined} onClick={() => void run(name)}>
 			{busy === name && <Loader2 className="animate-spin" />}
 			{label}
 		</Button>
@@ -106,7 +105,7 @@ function ServerRow({ server }: { server: McpServerStatus }) {
 				<Select
 					value={server.exposure}
 					onValueChange={(v) => void run("exposure", v as McpExposure)}
-					disabled={busy !== undefined}
+					disabled={!mcpAction || busy !== undefined}
 				>
 					<SelectTrigger size="sm" className="h-7 text-xs" title={t("mcp.exposure")}>
 						<SelectValue>{t(`mcp.exposureOptions.${server.exposure}.label`)}</SelectValue>
@@ -168,19 +167,39 @@ function ServerRow({ server }: { server: McpServerStatus }) {
 	);
 }
 
-/** Header button + dialog with the session's MCP servers. Hidden when the session has none. */
-/** Whether the panel has anything to show (`/mcp` falls back to pi's text status otherwise). */
-export function hasMcpPanel(mcp: McpStatus | undefined): mcp is McpStatus {
-	return mcp !== undefined && (mcp.servers.length > 0 || mcp.configErrors.length > 0);
+// A bare /mcp opens only the matching mounted panel. Otherwise let pi handle it.
+const openers = new Map<string, () => boolean>();
+
+export function openMcpPanel(sessionId: string): boolean {
+	return openers.get(sessionId)?.() ?? false;
 }
 
-/** Header dropdown + details dialog for the session's MCP servers. Hidden when the session has none. */
-export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
+export function McpPanel({
+	mcp,
+	sessionId,
+	available,
+	mcpAction,
+	manage,
+}: {
+	mcp: McpStatus;
+	sessionId: string;
+	available(): boolean;
+	mcpAction?: Action;
+	manage?: () => void;
+}) {
 	const { t } = useTranslation();
-	const open = useApp((s) => s.mcpPanelOpen);
-	const setOpen = useApp((s) => s.setMcpPanelOpen);
-	const mcpAction = useApp((s) => s.mcpAction);
-	if (!hasMcpPanel(mcp)) return null;
+	const [open, setOpen] = useState(false);
+	useLayoutEffect(() => {
+		const show = () => {
+			if (!available()) return false;
+			setOpen(true);
+			return true;
+		};
+		openers.set(sessionId, show);
+		return () => {
+			if (openers.get(sessionId) === show) openers.delete(sessionId);
+		};
+	}, [sessionId, available]);
 	const tone = overallTone(mcp);
 	const enabled = mcp.servers.filter((s) => s.enabled).length;
 	const notices = [
@@ -230,10 +249,11 @@ export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
 								<DropdownMenuCheckboxItem
 									key={server.name}
 									checked={server.enabled}
+									disabled={!mcpAction}
 									// Keep the menu open to switch several servers.
 									onSelect={(e) => {
 										e.preventDefault();
-										void mcpAction(server.name, server.enabled ? "disable" : "enable");
+										void mcpAction?.(server.name, server.enabled ? "disable" : "enable");
 									}}
 								>
 									<span className={cn("size-1.5 shrink-0 rounded-full", DOT[toneOf(server)])} />
@@ -247,7 +267,7 @@ export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
 						<DropdownMenuSeparator />
 						<p className="px-1.5 py-1 text-xs text-muted-foreground">{t("mcp.pickerNote")}</p>
 						<DropdownMenuItem onSelect={() => setOpen(true)}>{t("mcp.details")}</DropdownMenuItem>
-						<DropdownMenuItem onSelect={() => openSettings("mcp")}>{t("mcp.manage")}</DropdownMenuItem>
+						{manage && <DropdownMenuItem onSelect={manage}>{t("mcp.manage")}</DropdownMenuItem>}
 					</DropdownMenuContent>
 				</DropdownMenu>
 			)}
@@ -264,7 +284,7 @@ export function McpPanel({ mcp }: { mcp: McpStatus | undefined }) {
 					)}
 					<div className="min-w-0 space-y-2">
 						{mcp.servers.map((server) => (
-							<ServerRow key={server.name} server={server} />
+							<ServerRow key={server.name} server={server} mcpAction={mcpAction} />
 						))}
 					</div>
 				</DialogContent>
