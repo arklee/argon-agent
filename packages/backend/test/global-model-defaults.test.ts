@@ -3,8 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it } from "vitest";
-import { globalModelDefaults } from "../src/managed-session.ts";
-import { readPiSettings, writePiSettings } from "../src/settings.ts";
+import { globalModelDefaults, readPiSettings, writePiSettings } from "../src/settings.ts";
 
 let root: string | undefined;
 afterEach(() => {
@@ -31,8 +30,18 @@ it("reads the default model and thinking level from global settings only", async
 	);
 	writeFileSync(
 		join(cwd, CONFIG_DIR_NAME, "settings.json"),
-		JSON.stringify({ defaultProvider: "anthropic", defaultModel: "project-model", defaultThinkingLevel: "high" }),
+		JSON.stringify({
+			defaultProvider: "anthropic",
+			defaultModel: "project-model",
+			defaultThinkingLevel: "high",
+			enabledModels: ["project-*"],
+		}),
 	);
+	expect(readPiSettings(agentDir, cwd).pi).toMatchObject({
+		defaultModel: { provider: "openai", id: "global-model" },
+		defaultThinkingLevel: "low",
+		enabledModels: ["project-*"],
+	});
 	const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: true });
 	expect(settings.getDefaultModel()).toBe("project-model");
 	globalModelDefaults(settings);
@@ -44,4 +53,17 @@ it("reads the default model and thinking level from global settings only", async
 	settings.setDefaultModelAndProvider("google", "saved-model");
 	await settings.reload();
 	expect(settings.getDefaultModel()).toBe("saved-model");
+	expect(readPiSettings(agentDir, cwd).pi.defaultModel).toEqual({ provider: "google", id: "saved-model" });
+});
+
+it("does not fill missing global defaults from legacy project settings", () => {
+	root = mkdtempSync(join(tmpdir(), "argon-missing-defaults-"));
+	mkdirSync(join(root, CONFIG_DIR_NAME));
+	writeFileSync(
+		join(root, CONFIG_DIR_NAME, "settings.json"),
+		JSON.stringify({ defaultProvider: "openai", defaultModel: "old", defaultThinkingLevel: "high" }),
+	);
+	const { pi } = readPiSettings(join(root, "agent"), root);
+	expect(pi.defaultModel).toBeUndefined();
+	expect(pi.defaultThinkingLevel).toBeUndefined();
 });

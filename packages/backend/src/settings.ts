@@ -51,11 +51,19 @@ function sources(list: unknown): string[] {
 	);
 }
 
+/** Both session startup and the settings dialog ignore legacy project model defaults (D49). */
+export function globalModelDefaults(settings: SettingsManager): void {
+	settings.getDefaultProvider = () => settings.getGlobalSettings().defaultProvider;
+	settings.getDefaultModel = () => settings.getGlobalSettings().defaultModel;
+	settings.getDefaultThinkingLevel = () => settings.getGlobalSettings().defaultThinkingLevel;
+}
+
 export function readPiSettings(
 	agentDir: string,
 	cwd: string | undefined,
 ): { pi: PiSettings; resources: ResourceSettings[] } {
 	const manager = SettingsManager.create(cwd ?? process.cwd(), agentDir);
+	globalModelDefaults(manager);
 	const provider = manager.getDefaultProvider();
 	const model = manager.getDefaultModel();
 	const pi: PiSettings = {

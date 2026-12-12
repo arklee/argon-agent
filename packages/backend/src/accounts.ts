@@ -2,7 +2,16 @@ import { randomInt, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AccountPool, AuthType, ProviderInfo } from "@argon/shared";
-import type { Provider } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	type AssistantMessage,
+	type AssistantMessageEventStream,
+	type DeferredHandle,
+	lazyStream,
+	type Model,
+	type Provider,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AuthFlows } from "./auth-flows.ts";
 import { log } from "./log.ts";
@@ -12,6 +21,47 @@ import { RequestError } from "./request-error.ts";
 export function baseProviderOf(id: string): string {
 	const at = id.lastIndexOf("@");
 	return at > 0 ? id.slice(0, at) : id;
+}
+
+function remapHandle(handle: DeferredHandle, from: string, to: string): DeferredHandle {
+	return handle.provider === from ? { ...handle, provider: to } : handle;
+}
+
+function remapReply(message: AssistantMessage, from: string, to: string): AssistantMessage {
+	if (message.provider !== from) return message;
+	const reply = { ...message, provider: to };
+	if (message.deferred) reply.deferred = remapHandle(message.deferred, from, to);
+	return reply;
+}
+
+/** pi persists the response provider and uses it to pick the account on resume. */
+function accountStream(model: Model<Api>, base: string, source: AssistantMessageEventStream, signal?: AbortSignal) {
+	// A partial is a live object shared by all its updates, not a snapshot per token.
+	const replies = new WeakMap<AssistantMessage, AssistantMessage>();
+	const reply = (message: AssistantMessage) => {
+		if (message.provider !== base) return message;
+		const mapped = remapReply(message, base, model.provider);
+		const existing = replies.get(message);
+		if (existing) return Object.assign(existing, mapped);
+		replies.set(message, mapped);
+		return mapped;
+	};
+	return lazyStream(
+		model,
+		async () => ({
+			async *[Symbol.asyncIterator]() {
+				for await (const event of source) {
+					if (event.type === "done") yield { ...event, message: reply(event.message) };
+					else if (event.type === "error") yield { ...event, error: reply(event.error) };
+					else yield { ...event, partial: reply(event.partial) };
+				}
+			},
+			// A deferred response may finish via end(result) without a terminal event.
+			result: async () => reply(await source.result()),
+		}),
+		undefined,
+		signal,
+	);
 }
 
 export function accountProvider(runtime: Pick<ModelRuntime, "getProvider">, base: string, id: string): Provider {
@@ -24,6 +74,11 @@ export function accountProvider(runtime: Pick<ModelRuntime, "getProvider">, base
 		return last;
 	};
 	const map = <T extends { provider: string }>(model: T, provider: string): T => ({ ...model, provider });
+	// The underlying API matches previous replies by provider to replay signatures and tool calls.
+	const replay = (context: TranscriptContext): TranscriptContext => ({
+		...context,
+		messages: context.messages.map((m) => (m.role === "assistant" ? remapReply(m, id, base) : m)),
+	});
 	const wrapper: Provider = {
 		id,
 		get name() {
@@ -42,8 +97,22 @@ export function accountProvider(runtime: Pick<ModelRuntime, "getProvider">, base
 		getAllModels: () =>
 			(runtime.getProvider(base) ? (current().getAllModels?.() ?? current().getModels()) : []).map((m) => map(m, id)),
 
-		stream: (model, context, options) => current().stream(map(model, base), context, options),
-		streamSimple: (model, context, options) => current().streamSimple(map(model, base), context, options),
+		stream: (model, context, options) =>
+			accountStream(model, base, current().stream(map(model, base), replay(context), options), options?.signal),
+		streamSimple: (model, context, options) =>
+			accountStream(model, base, current().streamSimple(map(model, base), replay(context), options), options?.signal),
+		get fetchDeferred(): Provider["fetchDeferred"] {
+			if (!current().fetchDeferred) return undefined;
+			return (model, handle, ...options) => {
+				const source = current().fetchDeferred!(map(model, base), remapHandle(handle, id, base), ...options);
+				return accountStream(model, base, source, options[0]?.signal);
+			};
+		},
+		get cancelDeferred(): Provider["cancelDeferred"] {
+			if (!current().cancelDeferred) return undefined;
+			return (model, handle, ...options) =>
+				current().cancelDeferred!(map(model, base), remapHandle(handle, id, base), ...options);
+		},
 		filterModels: (models, credential) => {
 			const p = current();
 			const mapped = models.map((m) => map(m, base));
@@ -59,7 +128,7 @@ export function accountProvider(runtime: Pick<ModelRuntime, "getProvider">, base
 		},
 	};
 	// Optional operations remain lazy as a models.json replacement can change capabilities.
-	for (const key of ["fetchDeferred", "cancelDeferred", "generateImages", "classify"] as const) {
+	for (const key of ["generateImages", "classify"] as const) {
 		Object.defineProperty(wrapper, key, {
 			get: () => {
 				if (!current()[key]) return undefined;
@@ -167,6 +236,10 @@ export class AccountRegistry {
 				}
 			} else if (this.registered.delete(id)) this.runtime.unregisterProvider(id);
 		}
+	}
+	/** Only aliases backed by accountProvider, not plugin accounts or arbitrary ids containing @. */
+	nativeAccountBase(id: string): string | undefined {
+		return this.registered.has(id) ? this.data.accounts.find((a) => a.id === id)?.base : undefined;
 	}
 	info(id: string): Pick<ProviderInfo, "baseProvider" | "accountLabel" | "multiAccount" | "pool"> {
 		const p = this.runtime.getProvider(id);

@@ -1,7 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Provider } from "@earendil-works/pi-ai";
+import {
+	createAssistantMessageEventStream,
+	fauxAssistantMessage,
+	fauxToolCall,
+	normalizeContext,
+	type Provider,
+} from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountRegistry, accountProvider } from "./accounts.ts";
@@ -21,8 +27,8 @@ function setup() {
 		name: "OpenAI",
 		auth: { apiKey: { name: "Key", login: vi.fn() } },
 		getModels: () => [model],
-		stream: vi.fn(),
-		streamSimple: vi.fn(),
+		stream: vi.fn(createAssistantMessageEventStream),
+		streamSimple: vi.fn(createAssistantMessageEventStream),
 		filterModels: vi.fn((m) => m),
 	} as unknown as Provider;
 	const providers = new Map([[base.id, base]]);
@@ -72,6 +78,93 @@ describe("account providers", () => {
 		s.providers.set("openai", { ...s.base, name: "Replacement" });
 		expect(p.name).toBe("Replacement");
 		expect(p.refreshModels).toBeUndefined();
+	});
+	it.each(["stream", "streamSimple"] as const)("keeps account identity through %s and replay", async (method) => {
+		const s = setup();
+		const account = accountProvider(s.runtime, "openai", "openai@abc123");
+		const source = createAssistantMessageEventStream();
+		const delegate = vi.mocked(s.base[method]).mockReturnValue(source);
+		const prior = {
+			...fauxAssistantMessage([
+				{ type: "thinking", thinking: "test", thinkingSignature: "signature" },
+				fauxToolCall("read", {}, { id: "call" }),
+			]),
+			provider: account.id,
+		};
+		const other = { ...prior, provider: "openai@xyz987" };
+		const context = normalizeContext({ messages: [prior, other] });
+		const options = { sessionId: "session", signal: new AbortController().signal };
+		const stream = account[method](account.getModels()[0]!, context, options);
+		const [model, replay, passed] = delegate.mock.calls[0]!;
+		expect(model.provider).toBe("openai");
+		expect(passed).toBe(options);
+		expect(replay.messages).toEqual([{ ...prior, provider: "openai" }, other]);
+		expect(prior.provider).toBe(account.id);
+		const message = { ...fauxAssistantMessage("ok", { responseId: "reply" }), provider: "openai" };
+		source.push({ type: "start", partial: message });
+		source.push({ type: "text_delta", partial: message, contentIndex: 0, delta: "ok" });
+		source.push({ type: "done", message, reason: "stop" });
+		const events = [];
+		for await (const event of stream) events.push(event);
+		const result = await stream.result();
+		expect(result).toEqual({ ...message, provider: account.id });
+		expect(message.provider).toBe("openai");
+		expect(events).toMatchObject([
+			{ type: "start", partial: { provider: account.id } },
+			{ type: "text_delta", partial: { provider: account.id }, delta: "ok" },
+			{ type: "done", message: result },
+		]);
+		expect(events[0]?.type === "start" && events[0].partial).toBe(
+			events[1]?.type === "text_delta" && events[1].partial,
+		);
+	});
+	it.each(["aborted", "error"] as const)("keeps the account on a first-event %s", async (reason) => {
+		const s = setup();
+		const account = accountProvider(s.runtime, "openai", "openai@abc123");
+		const source = createAssistantMessageEventStream();
+		vi.mocked(s.base.streamSimple).mockReturnValue(source);
+		const stream = account.streamSimple(account.getModels()[0]!, normalizeContext({ messages: [] }));
+		const error = { ...fauxAssistantMessage([], { stopReason: reason, errorMessage: "failed" }), provider: "openai" };
+		source.push({ type: "error", error, reason });
+		const result = await stream.result();
+		expect(result).toEqual({ ...error, provider: account.id });
+		const events = [];
+		for await (const event of stream) events.push(event);
+		expect(events).toEqual([{ type: "error", reason, error: result }]);
+	});
+	it("preserves synchronous errors from streamSimple", () => {
+		const s = setup();
+		const account = accountProvider(s.runtime, "openai", "openai@abc123");
+		vi.mocked(s.base.streamSimple).mockImplementation(() => {
+			throw new Error("Missing auth");
+		});
+		expect(() => account.streamSimple(account.getModels()[0]!, normalizeContext({ messages: [] }))).toThrow(
+			"Missing auth",
+		);
+	});
+	it("round-trips deferred handles and result-only streams without mutating the source", async () => {
+		const s = setup();
+		const account = accountProvider(s.runtime, "openai", "openai@abc123");
+		const model = account.getModels()[0]!;
+		const handle = { provider: "openai", api: "test", modelId: model.id, id: "response" };
+		const pending = { ...fauxAssistantMessage([], { stopReason: "deferred", deferred: handle }), provider: "openai" };
+		const source = createAssistantMessageEventStream();
+		vi.mocked(s.base.streamSimple).mockReturnValue(source);
+		source.end(pending);
+		const result = await account.streamSimple(model, normalizeContext({ messages: [] })).result();
+		expect(result.deferred).toEqual({ ...handle, provider: account.id });
+		expect(handle.provider).toBe("openai");
+		expect(account.fetchDeferred).toBeUndefined();
+		const fetched = createAssistantMessageEventStream();
+		fetched.end({ ...fauxAssistantMessage("ok"), provider: "openai" });
+		s.base.fetchDeferred = vi.fn(() => fetched);
+		s.base.cancelDeferred = vi.fn(async () => {});
+		expect((await account.fetchDeferred!(model, result.deferred!).result()).provider).toBe(account.id);
+		await account.cancelDeferred!(model, result.deferred!);
+		for (const call of [s.base.fetchDeferred, s.base.cancelDeferred]) {
+			expect(call).toHaveBeenCalledWith({ ...model, provider: "openai" }, handle);
+			expect(vi.mocked(call).mock.contexts[0]).toBe(s.base);
+		}
 	});
 	it("persists accounts and labels privately, removes extras and refuses base removal", async () => {
 		const s = setup();
@@ -166,20 +259,17 @@ it("survives a real runtime refresh when a custom base disappears and reappears"
 	await runtime.settleCredentialWrites();
 });
 
-it.each(["fetchDeferred", "cancelDeferred", "generateImages", "classify"] as const)(
-	"maps %s models back to the base",
-	(operation) => {
-		const s = setup();
-		const delegate = vi.fn();
-		s.providers.set("openai", { ...s.base, [operation]: delegate });
-		const provider = accountProvider(s.runtime, "openai", "openai@abc123");
-		const invoke = provider[operation] as (...args: unknown[]) => unknown;
-		const context = { fixture: true };
-		invoke({ provider: provider.id, id: "test" }, context);
-		expect(delegate).toHaveBeenCalledWith({ provider: "openai", id: "test" }, context);
-		expect(delegate.mock.contexts[0]).toBe(s.providers.get("openai"));
-	},
-);
+it.each(["generateImages", "classify"] as const)("maps %s models back to the base", (operation) => {
+	const s = setup();
+	const delegate = vi.fn();
+	s.providers.set("openai", { ...s.base, [operation]: delegate });
+	const provider = accountProvider(s.runtime, "openai", "openai@abc123");
+	const invoke = provider[operation] as (...args: unknown[]) => unknown;
+	const context = { fixture: true };
+	invoke({ provider: provider.id, id: "test" }, context);
+	expect(delegate).toHaveBeenCalledWith({ provider: "openai", id: "test" }, context);
+	expect(delegate.mock.contexts[0]).toBe(s.providers.get("openai"));
+});
 
 it("maps all model types and availability filters to the account", () => {
 	const s = setup();

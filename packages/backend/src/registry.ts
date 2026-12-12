@@ -1327,6 +1327,7 @@ export class SessionRegistry {
 			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
 			modelRuntime: this.modelRuntime,
+			nativeAccountBase: (id) => this.accounts.nativeAccountBase(id),
 			settings: this.options.settings,
 			agentConfigStore: this.agentConfig,
 			extensionConfig: this.extensionConfig,

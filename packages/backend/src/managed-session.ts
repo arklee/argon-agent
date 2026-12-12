@@ -104,7 +104,7 @@ import { RequestError } from "./request-error.ts";
 import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
 import { effectiveMode } from "./sandbox-policy.ts";
 import { projectSessionTree } from "./session-tree.ts";
-import type { ArgonSettingsStore } from "./settings.ts";
+import { type ArgonSettingsStore, globalModelDefaults } from "./settings.ts";
 import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled } from "./subagent/agents.ts";
 import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
 import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
@@ -162,16 +162,6 @@ const IDEMPOTENCY_CACHE_SIZE = 200;
 const MAX_PENDING_WRITE_DIFFS = 100;
 const MAX_DIAGNOSTICS = 100;
 
-/**
- * Argon has one default model and thinking level, the global ones (decisions D49): pi would let a project's
- * settings file override them, which made a choice saved from the picker look ignored in that project.
- */
-export function globalModelDefaults(settings: SettingsManager): void {
-	settings.getDefaultProvider = () => settings.getGlobalSettings().defaultProvider;
-	settings.getDefaultModel = () => settings.getGlobalSettings().defaultModel;
-	settings.getDefaultThinkingLevel = () => settings.getGlobalSettings().defaultThinkingLevel;
-}
-
 function extractImages(content: unknown): ImageData[] {
 	if (!Array.isArray(content)) return [];
 	return content.flatMap((part: { type?: string; data?: unknown; mimeType?: unknown }) =>
@@ -185,6 +175,7 @@ export interface ManagedSessionDeps {
 	packageBunHost?: PackageBunHost;
 	agentDir: string;
 	modelRuntime: ModelRuntime;
+	nativeAccountBase?(id: string): string | undefined;
 	/** Default permission mode and persisted "always allow" rules. */
 	settings: ArgonSettingsStore;
 	/** Global agent configuration store (decisions D44). */
@@ -204,6 +195,29 @@ export interface ManagedSessionDeps {
 	sessionHost?: ExtensionSessionHost;
 	/** Whether `cwd` is a folderless session's own directory (decisions D53). */
 	isFolderless?(cwd: string): boolean;
+}
+
+/** Older native aliases recorded the base provider on replies, which pi prefers over model_change. */
+export function legacyAccountModel(
+	branch: readonly SessionEntry[],
+	{ nativeAccountBase, modelRuntime }: Pick<ManagedSessionDeps, "nativeAccountBase" | "modelRuntime">,
+) {
+	const index = branch.findLastIndex((entry) => entry.type === "model_change");
+	const change = branch[index];
+	if (change?.type !== "model_change") return undefined;
+	const base = nativeAccountBase?.(change.provider);
+	if (!base) return undefined;
+	let lastProvider: string | undefined;
+	for (let i = index + 1; i < branch.length; i++) {
+		const entry = branch[i]!;
+		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		const { provider, model, api } = entry.message;
+		if (model !== change.modelId || (provider !== base && provider !== change.provider) || api === "pi-virtual")
+			return undefined;
+		lastProvider = provider;
+	}
+	if (lastProvider !== base || !modelRuntime.hasConfiguredAuth(change.provider)) return undefined;
+	return modelRuntime.getPhysicalModel(change.provider, change.modelId);
 }
 
 export interface ExtensionSessionHost {
@@ -914,12 +928,15 @@ export class ManagedSession {
 			const reloadResources = services.resourceLoader.reload.bind(services.resourceLoader);
 			services.resourceLoader.reload = (options) =>
 				reloadResources({ ...options, resolveProjectTrust: resolveReloadTrust });
+			const model =
+				subagentConfig?.model ??
+				(target.kind === "open" ? legacyAccountModel(sessionManager.getBranch(), deps) : undefined);
 			return {
 				...(await createAgentSessionFromServices({
 					services,
 					sessionManager,
 					sessionStartEvent,
-					...(subagentConfig?.model ? { model: subagentConfig.model } : {}),
+					...(model ? { model } : {}),
 					...(subagentConfig?.thinkingLevel
 						? {
 								thinkingLevel: subagentConfig.thinkingLevel as Parameters<
