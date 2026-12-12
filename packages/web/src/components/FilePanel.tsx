@@ -60,7 +60,7 @@ import {
 	saveDraft,
 	useEditorDrafts,
 } from "@/stores/editor-drafts";
-import { cwdPanel, type OpenFile, useSidePanel } from "@/stores/side-panel";
+import { cwdPanel, editorInMain, type OpenFile, useSidePanel } from "@/stores/side-panel";
 
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
 
@@ -70,7 +70,8 @@ type Load = { status: "loading" } | { status: "ready"; content: FileContent } | 
  * (decisions D42) whose unsaved buffers outlive the tabs' views.
  */
 export function FilesTab({ cwd }: { cwd: string }) {
-	const editorExpanded = useSidePanel((s) => s.editorExpandedCwd === cwd);
+	const id = useApp((s) => s.activeSessionId);
+	const editorExpanded = useSidePanel((s) => editorInMain(s, cwd, id));
 	if (editorExpanded) {
 		return <FileTree cwd={cwd} />;
 	}

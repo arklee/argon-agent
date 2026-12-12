@@ -7,6 +7,7 @@ import type {
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
+import { currentPage, type MainHistory } from "@/gui/runtime/navigation";
 import { activeLoadedSessionId, getClient, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 
@@ -68,6 +69,28 @@ export function findTreeNodeForEntry(
 
 type Resource = "tree" | "context";
 const recent = new Set<string>();
+// Keep small presentation bookmarks with the same lifetime as the cached tree, never the session mirror.
+const emptySelection = {
+	selectedNodeId: undefined,
+	selectedStepId: undefined,
+	selectedToolCallId: undefined,
+	labelDraft: undefined,
+};
+type InspectorBookmark = Pick<TreeViewState, keyof typeof emptySelection | "expandedNodeIds" | "query" | "viewMode">;
+const bookmarks = new Map<string, InspectorBookmark>();
+function restoreBookmark(id?: string) {
+	return { ...emptySelection, expandedNodeIds: {}, query: "", ...(id ? bookmarks.get(id) : undefined) };
+}
+const anchors = new Map<string, { nodeId: string; offset: number }>();
+export function inspectorAnchor(id: string) {
+	return anchors.get(id);
+}
+export function rememberInspectorAnchor(id: string, nodeId: string, offset: number) {
+	if (useTreeView.getState().sessionId === id) anchors.set(id, { nodeId, offset });
+}
+function inMain(id: string | undefined, history: MainHistory) {
+	return currentPage(history, id)?.tab === "tree";
+}
 const jobs = new Map<string, Refresh>();
 let generation = 0;
 let selection = 0;
@@ -188,9 +211,7 @@ async function fetchResource(id: string, resource: Resource, current: () => bool
 		const missing = state.selectedNodeId && !snapshot.nodes.some((n) => n.id === state.selectedNodeId);
 		if (missing) selection++;
 		useTreeView.setState({
-			...(missing
-				? { selectedNodeId: undefined, selectedStepId: undefined, selectedToolCallId: undefined, detailFailed: false }
-				: {}),
+			...(missing ? { ...emptySelection, detailFailed: false } : {}),
 			snapshots: { ...state.snapshots, [id]: snapshot },
 			details: { ...state.details, [id]: details },
 		});
@@ -243,7 +264,7 @@ export function watchInspector(id: string, resource: Resource) {
 }
 export function useInspectorResource(id: string | undefined, resource: Resource) {
 	const connection = useApp((s) => s.connection);
-	const shown = useSidePanel((s) => s.open || (resource === "tree" && s.treeExpandedSessionId === id));
+	const shown = useSidePanel((s) => s.open || (resource === "tree" && inMain(id, s.mainViews)));
 	useEffect(() => {
 		if (id && shown && connection?.status === "connected") return watchInspector(id, resource);
 	}, [id, connection, resource, shown]);
@@ -252,6 +273,8 @@ export function useInspectorResource(id: string | undefined, resource: Resource)
 let requestNonce = 0;
 
 interface TreeViewState extends Stored {
+	query: string;
+	setQuery(query: string): void;
 	sessionId?: string;
 	snapshots: Record<string, SessionTreeSummary>;
 	breakdowns: Record<string, ContextBreakdownSnapshot>;
@@ -260,6 +283,8 @@ interface TreeViewState extends Stored {
 	selectedStepId?: string;
 	/** A tool call inside the selected node; shows the call and its result together. */
 	selectedToolCallId?: string;
+	/** Moving between the split and expanded layouts remounts the detail drawer. */
+	labelDraft?: { entryId: string; text: string };
 	/** The user's choices; a turn they have not touched follows the default (the latest turn is open). */
 	expandedNodeIds: Record<string, boolean>;
 	focusRequest?: { sessionId: string; nodeId: string; nonce: number };
@@ -287,6 +312,8 @@ interface TreeViewState extends Stored {
 
 function dropCachedSession(id: string) {
 	if (!recent.delete(id)) return;
+	bookmarks.delete(id);
+	anchors.delete(id);
 	for (const resource of ["tree", "context"]) {
 		const key = `${resource}:${id}`;
 		const job = jobs.get(key);
@@ -313,16 +340,19 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 
 	return {
 		...read(),
+		...restoreBookmark(),
+		setQuery(query) {
+			locationRequest++;
+			const id = get().sessionId;
+			if (id) anchors.delete(id);
+			set({ query });
+		},
 		sessionId: undefined,
 		snapshots: {},
 		details: {},
 		detailFailed: false,
 		breakdowns: {},
 		loading: false,
-		selectedNodeId: undefined,
-		selectedStepId: undefined,
-		selectedToolCallId: undefined,
-		expandedNodeIds: {},
 
 		ensureSession(sessionId) {
 			if (get().sessionId === sessionId) return;
@@ -335,15 +365,12 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 				sessionId,
 				loading: false,
 				detailFailed: false,
-				selectedNodeId: undefined,
-				selectedStepId: undefined,
-				selectedToolCallId: undefined,
-				expandedNodeIds: {},
+				...restoreBookmark(sessionId),
 			});
 		},
 		async loadTree(id) {
 			if (useApp.getState().activeSessionId !== id || useApp.getState().connection?.status !== "connected") return;
-			if (!panelVisible() && useSidePanel.getState().treeExpandedSessionId !== id) return;
+			if (!panelVisible() && !inMain(id, useSidePanel.getState().mainViews)) return;
 			get().ensureSession(id);
 			const epoch = generation;
 			await refresh(id, "tree", true);
@@ -412,8 +439,15 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 		selectNode(selectedNodeId, selectedStepId, selectedToolCallId) {
 			locationRequest++;
-			if (get().selectedNodeId !== selectedNodeId) selection++;
-			set({ selectedNodeId, selectedStepId, selectedToolCallId, detailFailed: false });
+			const { selectedNodeId: node, selectedStepId: step } = get();
+			if (node !== selectedNodeId) selection++;
+			set({
+				selectedNodeId,
+				selectedStepId,
+				selectedToolCallId,
+				detailFailed: false,
+				...(node !== selectedNodeId || step !== selectedStepId ? { labelDraft: undefined } : {}),
+			});
 		},
 
 		clearSelection() {
@@ -425,6 +459,8 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 
 		setViewMode(viewMode) {
+			const id = get().sessionId;
+			if (id) anchors.delete(id);
 			updateStored({ viewMode });
 		},
 
@@ -452,6 +488,10 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 
 		requestScrollChat(sessionId, entryIds) {
+			const { activeSessionId, sessionStates } = useApp.getState();
+			const session = sessionStates[sessionId];
+			if (activeSessionId !== sessionId || !session) return;
+			useSidePanel.getState().returnToChat(sessionId, session.cwd);
 			requestNonce += 1;
 			set({ scrollChatRequest: { sessionId, entryIds, nonce: requestNonce } });
 		},
@@ -462,11 +502,16 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			const epoch = ++locationRequest;
 			const snapshot = await get().loadTree(sessionId);
 			const node = findTreeNodeForEntry(snapshot, entryId);
-			if (!node || epoch !== locationRequest) return;
+			if (!node || epoch !== locationRequest || !panelVisible()) return;
+			get().setQuery("");
 			get().selectNode(node.id);
 			get().requestFocusNode(sessionId, node.id);
 		},
 	};
+});
+
+useSidePanel.subscribe((next, prev) => {
+	if (prev.open && prev.tab === "tree" && (!next.open || next.tab !== "tree")) locationRequest++;
 });
 
 useApp.subscribe((next, prev) => {
@@ -484,18 +529,29 @@ useApp.subscribe((next, prev) => {
 	if (changed) {
 		recent.clear();
 		jobs.clear();
+		bookmarks.clear();
+		anchors.clear();
+	} else {
+		const state = useTreeView.getState();
+		if (state.sessionId && recent.has(state.sessionId))
+			bookmarks.set(state.sessionId, {
+				selectedNodeId: state.selectedNodeId,
+				selectedStepId: state.selectedStepId,
+				selectedToolCallId: state.selectedToolCallId,
+				labelDraft: state.labelDraft,
+				expandedNodeIds: state.expandedNodeIds,
+				query: state.query,
+				viewMode: state.viewMode,
+			});
 	}
 	useTreeView.setState({
 		...(changed ? { snapshots: {}, breakdowns: {}, details: {} } : {}),
 		sessionId: undefined,
 		loading: false,
 		detailFailed: false,
-		selectedNodeId: undefined,
-		selectedStepId: undefined,
-		selectedToolCallId: undefined,
-		expandedNodeIds: {},
 		focusRequest: undefined,
 		scrollHighlight: undefined,
 		scrollChatRequest: undefined,
+		...restoreBookmark(next.activeSessionId),
 	});
 });

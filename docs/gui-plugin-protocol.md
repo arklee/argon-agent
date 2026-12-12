@@ -1,6 +1,6 @@
 # GUI 插件协议与实现规范
 
-**2026-12-12 · D57 实施基线。** [架构设计](gui-plugins.md)说明边界，[迁移清单](gui-plugin-migration.md)规定何时实现。UI0–UI1 的类型和行为是首批实现的验收依据；UI2–UI5 先固定语义和最小接口，随首个消费者补全类型和测试，再对外发布。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)；UI2 及以后仍不可用。
+**2026-12-12 · D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5 节区分内部实现与待验证的设计；第 6–7 节是草案，不是公开 API 承诺。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
 
 “必须”表示合入条件，“可”表示实现选择。下文的 TypeScript 是同一份工作区契约的节选，非外部模块要导入的运行时代码。
 
@@ -12,7 +12,7 @@
 | Web ↔ backend            | `AgentClient` 的 JSON 方法和事件，现行 `PROTOCOL_VERSION = MIN_PROTOCOL_VERSION = 4` | UI0–UI1 零线协议变更；只使用对端声明的 capability                          |
 | 受信模块 ↔ Web 宿主      | 同一 JS 环境，`host.version === 1`，React 由宿主提供                                 | 在原 host 上**新增可选** `gui`；实例、函数、组件、AbortSignal 只在前端传递 |
 
-- 保持 `export default function activate(host)`。旧模块仍可用 `host.registerSlot/call/useExtensionState/useExtensionEvent/useHostContext`，旧参数、默认值、返回值和原有路由不变。不要把旧的自动寻址实现拿来实现新接口。新模块先判断 `host.gui`；不存在时走旧入口或不展示，不同时注册两套。按具体字段检测 `gui.views` 等后续能力，不能仅凭版本号推断。
+- 保持 `export default function activate(host)`。旧模块仍可用 `host.registerSlot/call/useExtensionState/useExtensionEvent/useHostContext`，旧参数、默认值、返回值和原有路由不变。不要把旧的自动寻址实现拿来实现新接口。新模块先判断 `host.gui`；不存在时走旧入口或不展示，不同时注册两套。后续能力按具体字段检测，不能仅凭版本号推断。
 - 新 SDK 的 `gui.add` 和旧 `registerSlot` 写入同一个实际出图的注册表，兼容适配层负责 props、命名和清理。新规则只约束新入口；修改旧接口语义须升对应版本并保留旧适配器。后端的 `hello` 不是浏览器版本协商：同一 backend 可以有不同版本的客户端。
 - 线协议按[远程兼容规则](remote.md#5-版本兼容)：新方法、可选字段、事件、能力为增量；改变含义、时序或改必填必须升 `PROTOCOL_VERSION`，放弃旧协议才升 `MIN_PROTOCOL_VERSION`。新增 RPC 先写 `shared/src/protocol.ts` 的 `Methods`，再补 server handler、包管理互斥分类、能力和新旧端测试。没有需求不预留 RPC。
 
@@ -180,107 +180,30 @@ const todo = {
 
 ## 5. UI2：视图与导航
 
-```ts
-interface Gui {
-	readonly views?: Views;
-}
-type Placement = "main" | "side";
-interface ViewHandle {
-	readonly instanceId: string;
-	moveTo(location: Placement): Promise<void>;
-	close(): Promise<void>;
-}
-interface ViewProps<P extends Json> {
-	readonly scope: SessionScope;
-	readonly params: P;
-	readonly location: Placement;
-	readonly view: ViewHandle;
-	readonly visible: boolean;
-}
-interface ViewSpec<P extends Json> {
-	id: string;
-	title: Label;
-	locations: readonly Placement[];
-	sideTab?: string; // 支持 side 时必填，引用本插件 sidePanel.tab 的局部 id
-	partition: "session" | "workspace";
-	parse(input: unknown): P;
-	key(params: P): string;
-	component: ComponentType<ViewProps<P>>;
-}
-interface Views {
-	register<P extends Json>(
-		spec: ViewSpec<P>,
-	): {
-		open(
-			scope: SessionScope,
-			params: P,
-			options: {
-				location: Placement;
-				history?: "push" | "replace";
-			},
-		): Promise<ViewHandle>;
-		dispose: Dispose;
-	};
-	back(scope: SessionScope): Promise<boolean>;
-}
-```
+**UI2a：会话页面，仅供 Web 内部使用。** [会话洞察](session-inspector.md)在原 `sidePanel.tab` 注册项上提供可选的 [main 组件](../packages/web/src/slots/registry.ts)，接收当前显示的 `session`、`back` 和 `restore`。这不是 `host.gui.add` 的参数，不向外部模块提供完整会话。旧 tab、设置、输入框入口和线协议不变。
 
-- `register` 只定义视图，不自动加入口。`locations` 不能为空；声明 side 时，激活提交前必须能在本插件的 `gui.add("sidePanel.tab", …)` 中找到 `sideTab`。打开侧栏详情时选中该 tab，宿主在 tab 内显示详情代替入口组件；移走或关闭详情时恢复入口。仅有按钮或简单 tab 的插件不需要注册视图。
-- `open` 只能打开该定义，其他插件通过约定的服务请求打开，不接受任意注册表键或任意 sessionId。`parse` 失败、位置未声明、目标过期均不改布局。撤销定义时清理其全部实例；撤销 tab 时撤销依赖它的视图，不能留下不可返回的详情页。
-- 逻辑实例键为 `(环境, pluginId, viewId, 分区键, key(params))`。session 分区键是 owner 会话，workspace 是该环境下宿主认定的 cwd；不能拿裸 cwd 在不同连接间共享。位置不进键。打开同键时聚焦已有实例并更新合法参数，不复制页面；重开已关闭实例发新句柄。`instanceId` 仅当前宿主有效。详情建议按实体 id 而非标题或数组索引取 key。
-- 打开流程：检查来源和目标 → 校验参数 → 获取资源/引用 → 再验导航序号 → 一次提交布局、历史和焦点 → 释放不再需要的引用。返回的 Promise 在目标容器提交、可接收焦点时兑现，不等所有内容加载完。失败或被更新的导航抢先时释放暂存资源，保留原页；不能靠 `setTimeout` 猜测挂载完成。序号按被改动的导航区域管理。
-- 第一版主区一个前台页面，默认是宿主对话。侧栏使用现有 tab 条和窄窗口覆盖规则。主区 `push`（默认）记录原页和触发位置；同一页重复打开不压栈。兄弟详情切换用 `replace`。打开侧栏不污染主区返回栈。`back` 只作用于当前工作会话，跳过已失效记录，栈空返回 false。切换工作会话不得把上个会话的页面挂到新目标上。
-- `moveTo("main")` 记录原主区及侧栏位置，侧栏退到上级入口或可用 tab；`moveTo("side")` 恢复原主区并选中当前详情，消耗对应历史项。Back 恢复上一份布局；Close 不复活已关闭实例。恢复焦点优先原触发元素，其次当前标题/输入框。返回、缩回与关闭使用不同操作，不把用户从 C 错送回已关闭的 B。
-- 视图移动保持实例、选中项、草稿、滚动锚点；不保证 React 不重挂。把需跨挂载的数据放入按 instanceId 管理的实例状态，禁止只依赖组件内 `useState`。不可见时暂停轮询、测量和昂贵订阅；关闭、卸载和环境切换释放资源。编辑器未保存内容沿用[草稿与冲突处理](editor.md)，不因布局恢复写文件。
-- 需要显示会话时由宿主为 owner/display 配对取得、释放 [SessionRetention](../packages/web/src/lib/session-retention.ts) 引用；同一目标有多个消费者要计数。移动时先接后放，关闭最后一个视图只释放自己的保活，不直接 detach 或 unload。返回栈只存可重建定位信息；遵守 [D56](decisions/D56-idle-session-unload.md)。
+- [主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)沿用侧栏过滤后的注册项，不另设路由器。ChatView 不判断洞察 id。页面抛错时仍可返回；没有可用页面时显示原生界面。
+- [历史](../packages/web/src/gui/runtime/navigation.ts)按显示会话隔离，同一 tab 不重复入栈。返回或主区 Esc 恢复上一页，栈空时回到原来的编辑器或聊天；缩回还会打开对应侧栏。窄屏展开时暂时收起覆盖主区的侧栏。定位到聊天直接退出该会话的主区页面和当前目录的放大编辑器。
+- 历史不保存镜像、组件或插件句柄。可见会话已有 [D56](decisions/D56-idle-session-unload.md) 保活，不额外持有引用。卸载会话、撤销注册、切换连接或 backend 实例变化会清理相关页面。重新挂载时，选中项、筛选和列表位置由洞察自己的有界缓存恢复。
 
-## 6. UI3：服务、命令和存储
+**UI2b 待验证**：编辑器移动时不能丢草稿，工作区选择不能跨环境串用。用文件编辑器确定怎样识别同一工作区视图、是否需要显式分区、移动与返回如何恢复焦点。若新视图需要额外保活，必须配对取得和释放。暂不定公开接口。
 
-```ts
-interface Gui {
-	readonly services?: Services;
-}
-interface Contract<T> {
-	readonly id: string;
-	readonly major: number;
-	readonly methods: readonly (keyof T & string)[];
-}
-interface Services {
-	provide<T>(contract: Contract<T>, bind: (scope: SessionScope) => T): Dispose;
-	useService<T>(contract: Contract<T>, scope: SessionScope): T | undefined;
-}
-interface Files {
-	open(target: { path: string; line?: number; column?: number }): Promise<void>;
-}
-const filesContract: Contract<Files> = { id: "argon.files", major: 1, methods: ["open"] };
-```
+## 6. UI3：服务、命令和存储（草案）
 
-1. 契约键是 `(id, major)`，跨 bundle 不靠对象引用相等。类型和运行时方法清单由契约定义方维护；实现方校验调用参数。每个作用域同一键只允许一个生效实现。`argon.*` 由清单指定提供者，第三方契约按自己的 namespace 命名；冲突拒绝并诊断，不后注册覆盖。签名不兼容时另开 major。
-2. `useService` 是响应式 hook，缺失返回 undefined，消费方禁用对应动作。实现变化后旧引用失效，不能调用卸载代码。宿主只转发已声明方法，校验双方在目标上的可用性，给 `bind` 的是**提供方自己的绑定**，不把调用方的 extension port、私有状态或内置权限交给对方。服务不代理任意 RPC。执行时不得隐式转到前台会话。
-3. 命令注册要求局部 id、翻译标题、可用条件、绑定目标的执行函数；菜单与快捷键引用同一条命令。执行时重检条件，冲突不得覆盖宿主保留键。输入法组合期间不拦截 Enter。`composer.insertText` 只操作明确绑定且已挂载的可写输入框，不发送消息、不盲写下个聚焦框。读取或替换完整草稿不是插入能力的附带权限。
-4. 存储按 `(环境, pluginId, 作用域, 局部键, schemaVersion)` 分区，区分窗口偏好、工作区、会话和临时实例。只有显式声明的 JSON 偏好才落盘；迁移旧键先读、校验、转换，成功再提交。损坏值回默认，保留旧格式供回退。不要把 token、消息、运行句柄、服务实例或整个 SessionState 写入插件偏好。
+让[多个入口](gui-plugin-migration.md#ui3)请求同一操作，不直接修改其他功能的状态。
 
-## 7. UI4–UI5：渲染器与对话数据源
+- 服务按 `(id, major)` 区分契约，不依赖对象引用相等。不兼容时更换主版本；缺失、版本不匹配或卸载后，不再调用旧实现。
+- 服务和命令只在绑定的目标上执行，不转移调用方的权限，不代理任意 RPC。请求定位文件不授予内容读写权，插入文字不等于发送消息。
+- 偏好不能跨环境或插件串用，不能用来保存凭据或复制会话状态。
 
-**工具和消息。** 以[现有工具注册表](../packages/web/src/tools/registry.ts)为桥，不复制工具分类。工具按明确的 `source + name` 匹配，消息按稳定类型匹配；匹配条件和可见性绑定到记录所属上下文，不分析模型文字或 DOM。已知内置展示类型可由清单迁移。第三方不能单凭同名工具覆盖其他来源；来源不可验证时不自动接管，需要用户明确选择或保留旧呈现。
+**待定**：哪些操作需要公用命令？哪些状态需要持久化，如何分区、迁移旧偏好并支持回退？
 
-- 对同一记录只选一个 GUI 实现。优先显式选定的匹配实现，再选唯一可用的精确贡献；歧义、异常或卸载时退回原 `rendererFor`（含 pi 的 extensionView、已有工具/类型/通用回退）。回退不重新进入故障插件。无贡献时旧顺序不变。
-- 插件负责卡片内容和操作，宿主负责过程分组、折叠、消息定位、工具嵌套、审批与错误边界。保持 [D51](decisions/D51-steady-transcript.md) 和 [D55](decisions/D55-turn-per-user-message.md) 的阅读规则，热卸载时旧记录也能读。
+## 7. UI4–UI5：渲染器与对话数据源（草案）
 
-**对话。** 组件由宿主提供，数据源和允许的动作分离。最小接入形状如下，具体消息投影以 UI4 的真实渲染用例定型：
+让插件复用[原生展示](gui-plugin-migration.md#ui4)，用[子代理](gui-plugin-migration.md#ui5)验证同一套展示能换用独立第三方数据适配器。
 
-```ts
-interface ConversationSource<Snapshot> {
-	readonly key: string;
-	getSnapshot(): Snapshot;
-	subscribe(changed: () => void): Dispose;
-}
-interface ConversationActions {
-	send?(text: string): Promise<void>;
-	stop?(): Promise<void>;
-}
-```
+- 同名工具不能仅凭名称接管其他来源的记录。来源不明、渲染失败或插件卸载时，原有记录仍可读。
+- 审批区由宿主管理，插件不能遮挡、替换或代答。视图关闭后仍可处理待决交互。
+- 数据源只提供摘要时就显示摘要；不支持发送或停止时不显示对应入口，不退回普通 prompt。外部路径不授予会话访问权，展示只读子会话不改变操作所属的父会话。
 
-- 原生会话：宿主从已授权的会话引用构造只读投影，使用现有 mirror，不把可写 SessionState 交给插件。外部源：插件从自己的状态构造有限的展示数据，不能伪造原生工具权限、宿主审批或会话身份。`getSnapshot` 不变时返回同一引用；`subscribe` 卸载可重复清理。key 随显示目标变化，按 key 隔离草稿和滚动。
-- 无 send/stop 就没有对应入口；不得自动降级到普通 prompt。子代理的控制依赖父 owner 和稳定的代理 id，display 可以是只读会话。续跑换了子会话时，重新绑定数据源，旧流不能再更新新页面。父会话待决交互由宿主呈现，即使插件失败或视图关闭也能处理；插件只能贡献来源标识，不接收审批凭据或通用答复函数。
-- 现有第三方只有摘要时不用虚构消息流。新的数据需求优先通过扩展自己的 state/call 表达，不能用 `sessions.open` 猜测第三方路径是只读的。具体迁移用例见[UI5](gui-plugin-migration.md#ui5)。
+**待定**：怎样判定渲染器适用于哪条记录？复用对话最少需要哪些数据？数据源如何声明可用动作、更新内容和释放订阅？

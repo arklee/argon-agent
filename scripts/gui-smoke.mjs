@@ -1,0 +1,412 @@
+// npm run smoke:gui — Chrome + Vite + real loopback backends. No model turns or user Argon home.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import scopedCounter from "../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs";
+import { setStderrLogging } from "../packages/backend/src/log.ts";
+
+const fixtures = resolve("scripts/fixtures/gui-smoke");
+const counter = resolve("packages/backend/skills/argon-extension/references/argon-ui-counter");
+const root = resolve("packages/web");
+
+async function serve(temp) {
+	const entry = join(fixtures, "app.jsx").replaceAll("\\", "/");
+	return createServer({
+		root,
+		configFile: join(root, "vite.config.ts"),
+		cacheDir: join(temp, "vite"),
+		server: { host: "127.0.0.1", port: 0, hmr: false },
+		optimizeDeps: { entries: [entry] },
+		plugins: [
+			{
+				name: "gui-smoke",
+				configureServer(server) {
+					server.middlewares.use("/gui-test", async (_, res, next) => {
+						try {
+							const html = `<!doctype html><div id="root"></div><script type="module" src="/@fs/${entry}"></script>`;
+							res.setHeader("Content-Type", "text/html");
+							res.end(await server.transformIndexHtml("/gui-test", html));
+						} catch (error) {
+							next(error);
+						}
+					});
+				},
+			},
+		],
+	});
+}
+
+async function backend(page, home, run) {
+	// As in backend/bootstrap.ts, select pi paths before SDK import. Hosts run sequentially.
+	Object.assign(process.env, {
+		ARGON_HOME: home,
+		PI_CONFIG_DIR_NAME: ".argon",
+		PI_CODING_AGENT_DIR: join(home, "agent"),
+		PI_CODING_AGENT_SESSION_DIR: join(home, "agent", "sessions"),
+		MAGPIE_PI_STATE: join(home, "magpie"),
+		PI_OFFLINE: "1",
+	});
+	const { loadConfig } = await import("../packages/backend/src/config.ts");
+	const { SessionRegistry } = await import("../packages/backend/src/registry.ts");
+	const { startServer } = await import("../packages/backend/src/server.ts");
+	const { ArgonSettingsStore } = await import("../packages/backend/src/settings.ts");
+	const token = randomUUID();
+	const config = loadConfig({
+		ARGON_HOME: home,
+		ARGON_PORT: "0",
+		ARGON_TOKEN: token,
+		ARGON_ALLOWED_ORIGINS: new URL(page.url()).origin,
+	});
+	const { agentDir, argonHome } = config;
+	const extensions = join(agentDir, "extensions");
+	const scoped = join(extensions, "scoped");
+	const cwd = join(home, "workspace");
+	await mkdir(cwd);
+	await cp(counter, join(extensions, "counter"), { recursive: true });
+	await cp(fixtures, join(extensions, "smoke"), { recursive: true });
+	// Run both shipped clients side by side, using the example backend in independent namespaces.
+	await mkdir(scoped);
+	const source = await readFile(join(counter, "index.ts"), "utf8");
+	await writeFile(
+		join(scoped, "index.ts"),
+		source
+			.replace("example.counter", "example.scoped")
+			.replace("./ui.mjs", "./scoped.mjs")
+			.replace(/.*path: fileURLToPath.*/, ""),
+	);
+	await cp(join(counter, "scoped.mjs"), join(scoped, "scoped.mjs"));
+	const registry = await SessionRegistry.create({
+		agentDir,
+		argonHome,
+		settings: new ArgonSettingsStore(home),
+		backgroundModelCatalogRefresh: false,
+	});
+	let server;
+	try {
+		server = await startServer(registry, config);
+		await page.evaluate((connection) => window.gui.app().connect(connection), { url: server.url, token });
+		await page.waitForFunction(() => window.gui.app().connection?.status === "connected");
+		const create = () =>
+			page.evaluate(async (cwd) => {
+				await window.gui.app().createSession(cwd);
+				return window.gui.app().activeSessionId;
+			}, cwd);
+		await run(create, scoped, registry, cwd);
+	} catch (error) {
+		for (const frame of page.frames())
+			console.error(
+				await frame
+					.locator("body")
+					.textContent({ timeout: 1000 })
+					.catch(() => ""),
+			);
+		throw error;
+	} finally {
+		await page.evaluate(() => window.gui.app().disconnect()).catch(() => {});
+		await server?.close();
+		await registry.dispose();
+	}
+}
+
+async function smoke(page, temp) {
+	assert.equal(scopedCounter({ version: 1 }), undefined); // No GUI SDK on the old host.
+	const requests = [];
+	const warnings = [];
+	const errors = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+	page.on("console", (message) => {
+		if (message.text().startsWith("[GUI]")) warnings.push(message.text());
+	});
+	page.on("websocket", (ws) =>
+		ws.on("framesent", ({ payload }) => {
+			const frame = JSON.parse(payload);
+			if (frame.kind === "request") requests.push(frame);
+		}),
+	);
+	const latest = (method) => requests.findLast((r) => r.method === method)?.params;
+	const click = (target, name) => target.getByRole("button", { name, exact: true }).click();
+	const scoped = (area) => page.locator(area).getByTestId("ext:example.scoped:counter");
+	const global = scoped("#settings");
+	const tab = scoped("#tabs");
+	const probe = page.locator("#settings").getByTestId("ext:smoke.probe:todo");
+	const activeHash = () =>
+		page.evaluate(() => {
+			const app = window.gui.app();
+			return app.sessionStates[app.activeSessionId].extensionClients["example.scoped"]?.moduleHash;
+		});
+	const text = (locator, value) => locator.getByText(value, { exact: true }).waitFor();
+	await backend(page, join(temp, "one"), async (create, folder, registry) => {
+		await click(global, "Increment");
+		await text(global, "Latest event: 1");
+		assert.deepEqual(latest("extensions.call"), { namespace: "example.scoped", method: "increment" });
+		assert.equal(await probe.count(), 0);
+		const a = await create();
+		// Restore seeded custom entries through the same path as existing sessions.
+		await page.evaluate(() => window.gui.getClient().request("extensions.reload", {}));
+		await text(page, "Example switch");
+		await text(page, "trusted");
+		await text(page, "Smoketest");
+		await probe.filter({ hasText: a }).waitFor();
+		await page.evaluate(() => window.gui.language("zh-CN"));
+		await probe.filter({ hasText: "清除" }).waitFor();
+		await page.evaluate(() => window.gui.language("en"));
+		await probe.filter({ hasText: "Dismiss" }).waitFor();
+		const renders = await page.evaluate(() => window.renders);
+		for (let i = 0; i < 3; i++) {
+			await click(page, `+1 (${i})`);
+			await text(page, `Counter is at ${i + 1}`);
+		}
+		await text(page, "Event: incremented to 3");
+		// Inject deterministic deltas upstream of the real backend reducer, transport and SessionMirror.
+		const managed = registry.get(a);
+		managed.emit({ type: "run_started" });
+		managed.emit({
+			type: "item_added",
+			item: { id: "smoke", kind: "assistant", blocks: [], streaming: true, timestamp: Date.now() },
+		});
+		for (let i = 1; i <= 5; i++) {
+			managed.emit({ type: "assistant_delta", itemId: "smoke", contentIndex: 0, blockType: "text", delta: "x" });
+			await page.waitForFunction((n) => {
+				const app = window.gui.app();
+				return app.sessionStates[app.activeSessionId].items.at(-1)?.blocks[0]?.text.length === n;
+			}, i);
+		}
+		managed.emit({ type: "run_settled", aborted: false });
+		assert.equal(await page.evaluate(() => window.renders), renders);
+		assert.ok(
+			warnings.some((w) => w.includes("activation failed ext:smoke.duplicate conflict")),
+			warnings.join("\n"),
+		);
+		assert.ok(warnings.some((w) => w.includes("render failed ext:smoke.probe")));
+		assert.equal(await page.getByTestId("ext:smoke.duplicate:duplicate").count(), 0);
+		console.log("PASS v1 slots, scoped global, activation/render isolation, language and unrelated updates");
+
+		await click(page, "Dismiss");
+		await page.getByTestId("todo").getByRole("button").first().waitFor({ state: "hidden" });
+		assert.deepEqual(latest("extensions.call"), {
+			namespace: "builtin:todo",
+			method: "clear",
+			params: {},
+			sessionId: a,
+		});
+		await click(page, "Clear goal");
+		await page.getByText("Smoketest").waitFor({ state: "hidden" });
+		assert.equal(latest("sessions.prompt").text, "/goal clear");
+		assert.equal(latest("sessions.prompt").sessionId, a);
+		await click(page, "Plan");
+		await page.getByRole("button", { name: "Plan", pressed: true }).waitFor();
+		assert.deepEqual(latest("sessions.setPlanMode"), { sessionId: a, active: true });
+		console.log("PASS Todo dismiss, Goal clear, Plan Mode");
+
+		await click(tab, "Increment");
+		await text(tab, "Latest event: 1");
+		assert.equal(latest("extensions.call").sessionId, a);
+		const hash = await activeHash();
+		assert.ok(hash);
+		const activations = await page.evaluate(() => {
+			window.oldPort = window.probe;
+			return window.activations;
+		});
+		const b = await create();
+		await probe.filter({ hasText: b }).waitFor();
+		assert.equal(await activeHash(), hash);
+		await text(tab, "0");
+		assert.equal(await tab.getByText(/Latest event/).count(), 0);
+		assert.equal(await page.evaluate(() => window.activations), activations);
+		assert.equal(await page.evaluate(() => window.oldPort.call("stale").catch((e) => e.code)), "stale");
+		// This intentional RPC error would otherwise dump a full server stack on every successful run.
+		setStderrLogging(false);
+		try {
+			assert.equal(await page.evaluate(() => window.probe.call("missing").catch((e) => e.code)), "failed");
+		} finally {
+			setStderrLogging(true);
+		}
+		for (const count of [1, 2]) {
+			await click(tab, "Increment");
+			await text(tab, `Latest event: ${count}`);
+			assert.equal(latest("extensions.call").sessionId, b);
+		}
+		await text(global, "0");
+		await page.evaluate((sessionId) => window.gui.app().openSession({ sessionId, loaded: true }), a);
+		await probe.filter({ hasText: a }).waitFor();
+		await text(tab, "1");
+		console.log("PASS scoped session isolation and stale/missing handler");
+
+		// Drop just the transport, not the AgentClient or SessionMirror.
+		await page.evaluate(() => {
+			const client = window.gui.getClient();
+			const stop = client.onConnectionChange(async (c) => {
+				if (c.status !== "disconnected") return;
+				stop();
+				window.offline = await window.probe.call("offline").then(
+					() => "sent",
+					(e) => e.code,
+				);
+			});
+			client.socket.close();
+		});
+		await page.waitForFunction(() => window.offline);
+		assert.equal(await page.evaluate(() => window.offline), "offline");
+		await page.waitForFunction(
+			(id) => window.gui.app().connection.status === "connected" && !window.gui.app().syncingSessions[id],
+			a,
+		);
+		await click(tab, "Increment");
+		await text(tab, "Latest event: 2");
+		assert.equal(latest("extensions.call").sessionId, a);
+		assert.deepEqual(
+			requests
+				.filter((r) => r.method === "extensions.call" && r.params.namespace === "smoke.probe")
+				.map((r) => r.params.method),
+			["missing"],
+		);
+		// Existing hosts keep their snapshots. Newly created sessions see another hash, then no declaration.
+		await appendFile(join(folder, "scoped.mjs"), "\n// another revision\n");
+		await probe.filter({ hasText: await create() }).waitFor();
+		const otherHash = await activeHash();
+		assert.ok(otherHash && otherHash !== hash);
+		assert.equal(await tab.count(), 0);
+		await rm(folder, { recursive: true });
+		await probe.filter({ hasText: await create() }).waitFor();
+		assert.equal(await activeHash(), undefined);
+		assert.equal(await tab.count(), 0);
+		await text(global, "0");
+		console.log("PASS reconnect, conflicting and missing declarations");
+		await click(page, "Sandbox");
+		await global.waitFor({ state: "hidden" });
+		assert.equal(await probe.count(), 0);
+		assert.deepEqual(
+			requests.filter((r) => r.method === "sessions.prompt").map((r) => r.params.text),
+			["/goal clear"],
+		);
+	});
+	requests.length = 0;
+	await backend(page, join(temp, "two"), async (create, _folder, registry, cwd) => {
+		await page.frameLocator("#settings iframe").getByText("This page is drawn by the example extension.").waitFor();
+		const id = await create();
+		const frame = page.frameLocator("#tabs iframe");
+		await text(frame, "0");
+		assert.equal(await page.locator("#tabs iframe").getAttribute("sandbox"), "allow-scripts");
+		// The auto-height settings frame above can move this button during a pointer click.
+		await frame.getByRole("button", { name: "Increment" }).press("Enter");
+		await text(frame, "Event: incremented to 1");
+		assert.equal(latest("extensions.call").sessionId, id);
+		assert.equal(await page.getByRole("button", { name: /^\+1/ }).count(), 0);
+		assert.equal(
+			requests.some((r) => r.method === "extensions.clientModule" && r.params.kind === "module"),
+			false,
+		);
+		await click(page, "Trust");
+		await text(page, "Counter is at 1");
+		await text(tab, "0");
+		assert.equal(await page.locator("iframe").count(), 0);
+		console.log("PASS environment switch, untrusted iframe tab/settings, trust restored");
+		const seeded = await registry.create(cwd, {
+			setup: async (manager) => {
+				manager.appendMessage({ role: "user", content: "Inspect this turn", timestamp: Date.now() });
+			},
+		});
+		const select = (sessionId) =>
+			page.evaluate((sessionId) => window.gui.app().openSession({ sessionId, loaded: true }), sessionId);
+		await select(seeded.sessionId);
+		await click(page, "Open chat");
+		const expand = page.locator("[data-expand-main]");
+		const dock = page.getByRole("button", { name: "Dock to panel" });
+		const filter = page.getByRole("textbox", { name: "Filter turns, tools, or labels" });
+		const panel = page.getByRole("tabpanel");
+		const row = panel.getByRole("button", { name: /Inspect this turn/ });
+		await filter.fill("Inspect");
+		await row.click();
+		const detail = panel.getByRole("region", { name: "Insights" });
+		await click(detail, "More options");
+		await page.getByRole("menuitem", { name: "Add label" }).click();
+		const label = panel.getByPlaceholder("Bookmark label…");
+		await label.fill("Draft label");
+		const selection = panel.getByRole("button", { name: "Locate in chat", exact: true });
+		await expand.click();
+		await dock.waitFor();
+		await selection.waitFor();
+		assert.equal(await filter.inputValue(), "Inspect");
+		await select(id);
+		await expand.waitFor();
+		assert.equal(await label.count(), 0);
+		assert.equal(await filter.inputValue(), "");
+		await select(seeded.sessionId);
+		await dock.waitFor();
+		await selection.waitFor();
+		assert.equal(await label.inputValue(), "Draft label");
+		assert.equal(await filter.inputValue(), "Inspect");
+		await page.keyboard.press("Escape");
+		await expand.waitFor();
+		await page.waitForFunction(() => document.activeElement?.hasAttribute("data-expand-main"));
+		assert.equal(await label.inputValue(), "Draft label");
+		await label.press("Escape");
+		await expand.click();
+		await page.getByRole("button", { name: /^Hide side panel/ }).click();
+		await click(page, "Back");
+		await page.getByRole("button", { name: /^Show side panel/ }).click();
+		await expand.click();
+		await page.getByRole("button", { name: "Locate in chat" }).first().click();
+		await page.locator("#argon-composer").waitFor();
+		await writeFile(join(cwd, "sample.txt"), "Editor navigation");
+		await page.getByRole("tab", { name: "Files" }).click();
+		await page.getByRole("treeitem", { name: /sample.txt/ }).click();
+		await click(panel, "Open in main area");
+		await page.getByRole("tab", { name: "Insights" }).click();
+		await expand.click();
+		await click(page, "Back");
+		await click(page, "Back to chat");
+		await page.setViewportSize({ width: 600, height: 800 });
+		await expand.click();
+		await dock.click();
+		await expand.waitFor();
+		console.log("PASS Insights navigation, session restoration, chat location and narrow layout");
+
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await page.evaluate(() => window.gui.disablePlugins());
+		await panel.waitFor({ state: "detached" });
+		await page.locator("#argon-composer").waitFor();
+		await text(page.getByRole("region", { name: "Transcript" }), "Inspect this turn");
+		const approval = seeded.broker.request(
+			{ kind: "tool_approval", toolCallId: "smoke", toolName: "smoke", args: {} },
+			{ timeoutMs: 10000, fallback: { cancelled: true } },
+		);
+		await click(page, "Deny");
+		assert.deepEqual(await approval, { decision: "deny" });
+		assert.equal(latest("interactions.respond").sessionId, seeded.sessionId);
+		const extensions = page.locator("#extensions");
+		await click(extensions, "Built-in");
+		await extensions.getByRole("switch").first().waitFor();
+		console.log("PASS native chat, approval response and extension management without optional GUI");
+	});
+	assert.deepEqual(errors, []);
+}
+
+const temp = await mkdtemp(join(tmpdir(), "argon-gui-"));
+let vite, browser;
+try {
+	// The CLI owns this process. Don't pass user auth, pi or provider configuration to the test hosts.
+	for (const key of Object.keys(process.env)) {
+		if (!/^(PATH|TMPDIR|TEMP|TMP|SystemRoot|LANG|LC_ALL)$/i.test(key)) delete process.env[key];
+	}
+	process.env.HOME = process.env.USERPROFILE = temp;
+	vite = await serve(temp);
+	await vite.listen();
+	browser = await chromium.launch({ channel: "chrome" });
+	const page = await browser.newPage();
+	page.setDefaultTimeout(15000);
+	await page.addInitScript(() => {
+		if (window.top === window) localStorage.setItem("argon.sidePanel", JSON.stringify({ tab: "tree", open: true }));
+	});
+	await page.goto(new URL("/gui-test", vite.resolvedUrls.local[0]).href);
+	await page.waitForFunction(() => !!window.gui);
+	await smoke(page, temp);
+} finally {
+	await browser?.close();
+	await vite?.close();
+	await rm(temp, { recursive: true, force: true });
+}

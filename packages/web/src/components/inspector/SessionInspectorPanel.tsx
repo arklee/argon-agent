@@ -1,15 +1,17 @@
 import type { SessionState } from "@argon/shared";
-import { Minimize2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef } from "react";
+import { ArrowLeft, Minimize2 } from "lucide-react";
+import { memo, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SessionContextCard } from "@/components/inspector/SessionContextCard";
 import { StepDetailDrawer } from "@/components/inspector/StepDetailDrawer";
 import { TimelineOverview } from "@/components/inspector/TimelineOverview";
 import { TrajectoryList } from "@/components/inspector/TrajectoryList";
 import { Button } from "@/components/ui/button";
+import { currentPage } from "@/gui/runtime/navigation";
 import { formatNumber, formatTokens } from "@/lib/format";
 import { buildActiveTrajectory, computeSessionTrajectoryStats } from "@/lib/trajectory";
 import { cn } from "@/lib/utils";
+import type { MainPaneProps } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import { useInspectorResource, useTreeView } from "@/stores/tree-view";
@@ -42,12 +44,12 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 		if (!sameTreeSession(cached.current, next)) cached.current = next;
 		return cached.current;
 	});
-	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
+	const expanded = useSidePanel((s) => currentPage(s.mainViews, activeSessionId)?.tab === "tree");
 
 	const snapshot = useTreeView((s) => (session ? s.snapshots[session.sessionId] : undefined));
 	const loading = useTreeView((s) => s.loading);
 	const selectedNodeId = useTreeView((s) => s.selectedNodeId);
-	useInspectorResource(session?.sessionId === treeExpandedSessionId ? undefined : session?.sessionId, "tree");
+	useInspectorResource(expanded ? undefined : session?.sessionId, "tree");
 
 	const stats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
 
@@ -59,8 +61,8 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 		);
 	}
 
-	if (treeExpandedSessionId === session.sessionId) {
-		return <StepDetailDrawer session={session} snapshot={snapshot} mode="sidebar" />;
+	if (expanded) {
+		return <StepDetailDrawer key={session.sessionId} session={session} snapshot={snapshot} mode="sidebar" />;
 	}
 
 	const hasSelection = Boolean(selectedNodeId && snapshot?.nodes.some((n) => n.id === selectedNodeId));
@@ -70,11 +72,11 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 			<SessionContextCard session={session} stats={stats} variant={hasSelection ? "compact" : "full"} />
 			{/* The detail opens under the list instead of replacing it, so the list keeps its place and context. */}
 			<div className={cn("flex min-h-0 flex-col", hasSelection ? "flex-[2]" : "flex-1")}>
-				<TrajectoryList session={session} snapshot={snapshot} loading={loading} />
+				<TrajectoryList key={session.sessionId} session={session} snapshot={snapshot} loading={loading} />
 			</div>
 			{hasSelection && (
 				<div className="flex min-h-0 flex-[3] flex-col border-t">
-					<StepDetailDrawer session={session} snapshot={snapshot} mode="drawer" />
+					<StepDetailDrawer key={session.sessionId} session={session} snapshot={snapshot} mode="drawer" />
 				</div>
 			)}
 		</div>
@@ -83,25 +85,11 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 
 /** Expanded main-pane trajectory developer view (Timeline overview + wide table). */
 export const SessionInspectorMainView = memo(
-	function SessionInspectorMainView({ session }: { session: SessionState }) {
+	function SessionInspectorMainView({ session, back, restore }: MainPaneProps) {
 		const { t } = useTranslation();
 		const snapshot = useTreeView((s) => s.snapshots[session.sessionId]);
 		const loading = useTreeView((s) => s.loading);
 		useInspectorResource(session.sessionId, "tree");
-		const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
-
-		useEffect(() => {
-			const onKeyDown = (e: KeyboardEvent) => {
-				if (e.key !== "Escape") return;
-				const target = e.target as HTMLElement | null;
-				if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-					return;
-				}
-				setTreeExpanded(undefined);
-			};
-			window.addEventListener("keydown", onKeyDown);
-			return () => window.removeEventListener("keydown", onKeyDown);
-		}, [setTreeExpanded]);
 
 		const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
 		const stats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
@@ -109,7 +97,10 @@ export const SessionInspectorMainView = memo(
 		return (
 			<div className="flex min-h-0 flex-1 flex-col bg-background">
 				<div className="flex items-center justify-between gap-3 border-b px-4 py-2">
-					<div className="flex min-w-0 items-center gap-3 truncate whitespace-nowrap text-xs">
+					<Button variant="ghost" size="icon-xs" aria-label={t("common.back")} title={t("common.back")} onClick={back}>
+						<ArrowLeft />
+					</Button>
+					<div className="flex min-w-0 flex-1 items-center gap-3 truncate whitespace-nowrap text-xs">
 						<span className="font-semibold">{t("sidePanel.inspector")}</span>
 						<span className="font-mono text-[11px] text-muted-foreground tabular-nums">
 							{t("inspector.activityValue", {
@@ -125,12 +116,7 @@ export const SessionInspectorMainView = memo(
 							</span>
 						)}
 					</div>
-					<Button
-						variant="outline"
-						size="xs"
-						className="h-7 gap-1.5 text-xs"
-						onClick={() => setTreeExpanded(undefined)}
-					>
+					<Button variant="outline" size="xs" className="h-7 gap-1.5 text-xs" onClick={restore}>
 						<Minimize2 className="size-3.5" />
 						<span>{t("tree.restoreToPanel")}</span>
 					</Button>
@@ -140,5 +126,5 @@ export const SessionInspectorMainView = memo(
 			</div>
 		);
 	},
-	(a, b) => sameTreeSession(a.session, b.session),
+	(a, b) => a.back === b.back && a.restore === b.restore && sameTreeSession(a.session, b.session),
 );

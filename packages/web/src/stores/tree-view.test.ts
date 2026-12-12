@@ -2,7 +2,7 @@ import type { EnvironmentInfo, SessionState, SessionTreeNode, SessionTreeSummary
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
-import { useTreeView, watchInspector } from "./tree-view";
+import { inspectorAnchor, rememberInspectorAnchor, useTreeView, watchInspector } from "./tree-view";
 
 type Listener = (message: { sessionId: string; event: { type: string } }) => void;
 const { request, capability, listeners, breakdown } = vi.hoisted(() => ({
@@ -194,6 +194,51 @@ it("ignores old sessions, connections and out-of-order node selections", async (
 	connect();
 	expect(view().details).toEqual({});
 	expect(view().snapshots).toEqual({});
+});
+
+it("keeps the selection, filter, outline and scroll anchor with the session, not the connection", () => {
+	view().ensureSession("s");
+	view().selectNode("a", "step", "tool");
+	view().setNodeExpanded("a", true);
+	view().setQuery("inspect");
+	view().setViewMode("outline");
+	rememberInspectorAnchor("s", "a", 8);
+	useApp.setState({ activeSessionId: "b" });
+	view().ensureSession("b");
+	expect(view().selectedNodeId).toBeUndefined();
+	expect(view().query).toBe("");
+	view().setViewMode("trajectory");
+	view().selectNode("b");
+	rememberInspectorAnchor("s", "stale", 0);
+	useApp.setState({ activeSessionId: "s" });
+	view().ensureSession("s");
+	expect(view()).toMatchObject({
+		selectedNodeId: "a",
+		selectedStepId: "step",
+		selectedToolCallId: "tool",
+		expandedNodeIds: { a: true },
+		query: "inspect",
+		viewMode: "outline",
+	});
+	expect(inspectorAnchor("s")).toEqual({ nodeId: "a", offset: 8 });
+	connect();
+	view().ensureSession("s");
+	expect(inspectorAnchor("s")).toBeUndefined();
+	expect(view().selectedNodeId).toBeUndefined();
+	expect(view().query).toBe("");
+});
+
+it("does not let a late locate steal focus after closing and reopening the panel", async () => {
+	const pending = defer<SessionTreeSummary>();
+	request.mockReturnValueOnce(pending.promise);
+	const locate = view().locateEntry("s", "a");
+	await tick();
+	useSidePanel.getState().setOpen(false);
+	useSidePanel.getState().show("tree");
+	pending.release(tree(node("a")));
+	await locate;
+	expect(view().selectedNodeId).toBeUndefined();
+	expect(view().focusRequest).toBeUndefined();
 });
 
 it("does not retry a mismatch after the drawer is hidden", async () => {

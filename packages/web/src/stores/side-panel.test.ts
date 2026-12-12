@@ -1,10 +1,26 @@
-import { beforeEach, expect, it } from "vitest";
-import { cwdPanel, useSidePanel } from "./side-panel";
+import { Activity } from "lucide-react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { currentPage } from "@/gui/runtime/navigation";
+import { registerSlot, useSlots } from "@/slots/registry";
+import { useApp } from "./app";
+import { cwdPanel, editorInMain, useSidePanel } from "./side-panel";
 
 const cwd = "/repo";
+const tab = { id: "test", icon: Activity, title: () => "Test", component: () => null, main: () => null };
+const pageFor = (id: string) => currentPage(useSidePanel.getState().mainViews, id);
+let overlay = false;
 
 beforeEach(() => {
-	useSidePanel.setState({ byCwd: {} });
+	overlay = false;
+	useSidePanel.setState(useSidePanel.getInitialState(), true);
+	return useSidePanel.getState().bindHost({
+		activeSessionId: () => useApp.getState().activeSessionId,
+		coversMain: () => overlay,
+	});
+});
+afterEach(() => {
+	useSlots.setState(useSlots.getInitialState(), true);
+	useApp.setState(useApp.getInitialState(), true);
 });
 
 function files() {
@@ -44,24 +60,87 @@ it("leaves unrelated tabs alone", () => {
 	expect(files().map((f) => f.target)).toEqual(["/repo/src-other/b.ts"]);
 });
 
-it("keeps main-area editor mutually exclusive with tree and collapses when last tab closes", () => {
+it("returns to the workspace editor after a session page, and collapses when the last tab closes", () => {
+	useApp.setState({ activeSessionId: "sess-1" });
 	const store = useSidePanel.getState();
 	store.openFile(cwd, { target: "src/a.ts", cwd });
 	const key = files()[0]!.key;
 
-	store.setTreeExpanded("sess-1");
-	expect(useSidePanel.getState().treeExpandedSessionId).toBe("sess-1");
-
+	registerSlot("sidePanel.tab", tab);
 	store.setEditorExpanded(cwd);
-	expect(useSidePanel.getState().editorExpandedCwd).toBe(cwd);
-	expect(useSidePanel.getState().treeExpandedSessionId).toBeUndefined();
-
-	store.setTreeExpanded("sess-2");
-	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
-
+	store.expandTab("sess-1", tab.id);
+	expect(editorInMain(useSidePanel.getState(), cwd, "sess-1")).toBe(false);
+	expect(editorInMain(useSidePanel.getState(), cwd, "sess-2")).toBe(true);
+	store.leaveMain(pageFor("sess-1")!);
+	expect(editorInMain(useSidePanel.getState(), cwd, "sess-1")).toBe(true);
+	store.expandTab("sess-1", tab.id);
 	store.setEditorExpanded(cwd);
+	expect(currentPage(useSidePanel.getState().mainViews, "sess-1")).toBeUndefined();
 	store.closeFile(cwd, key);
 	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
+});
+
+it("keeps Back separate from docking and restores a temporarily hidden overlay", () => {
+	const store = useSidePanel.getState();
+	useApp.setState({ activeSessionId: "a" });
+	registerSlot("sidePanel.tab", tab);
+	store.show(tab.id);
+	store.expandTab("a", tab.id);
+	store.setOpen(false);
+	store.leaveMain(pageFor("a")!);
+	expect(useSidePanel.getState().open).toBe(false);
+	store.show(tab.id);
+	store.expandTab("a", tab.id);
+	store.show("files");
+	store.leaveMain(pageFor("a")!, true);
+	expect(useSidePanel.getState()).toMatchObject({ open: true, tab: tab.id });
+	overlay = true;
+	store.expandTab("a", tab.id);
+	expect(useSidePanel.getState().open).toBe(false);
+	store.leaveMain(pageFor("a")!);
+	expect(useSidePanel.getState()).toMatchObject({ open: true, tab: tab.id });
+	store.returnToChat("a", cwd);
+	expect(useSidePanel.getState().open).toBe(false);
+});
+
+it("ignores late host cleanup and rejects navigation after the panel unmounts", () => {
+	const store = useSidePanel.getState();
+	registerSlot("sidePanel.tab", tab);
+	const detachFirst = store.bindHost({ activeSessionId: () => "a", coversMain: () => false });
+	const detachSecond = store.bindHost({ activeSessionId: () => "b", coversMain: () => false });
+	detachFirst();
+	store.expandTab("b", tab.id);
+	const page = pageFor("b")!;
+	expect(page).toBeDefined();
+	detachSecond();
+	expect(store.leaveMain(page, true)).toBe(false);
+	store.returnToChat("b", cwd);
+	expect(pageFor("b")).toBe(page);
+});
+
+it("guards late actions, unregisters every page of the old tab and forgets views on disconnect", () => {
+	const store = useSidePanel.getState();
+	useApp.setState({ activeSessionId: "a" });
+	store.expandTab("a", tab.id);
+	expect(pageFor("a")).toBeUndefined();
+	const off = registerSlot("sidePanel.tab", tab);
+	store.expandTab("b", tab.id);
+	expect(pageFor("b")).toBeUndefined();
+	store.expandTab("a", tab.id);
+	const a = pageFor("a")!;
+	useApp.setState({ activeSessionId: "b" });
+	store.expandTab("b", tab.id);
+	expect(store.leaveMain(a, true)).toBe(false);
+	store.returnToChat("a", cwd);
+	expect(pageFor("a")).toBe(a);
+	expect(pageFor("b")).toBeDefined();
+	registerSlot("sidePanel.tab", { ...tab });
+	expect(useSidePanel.getState().mainViews).toEqual([]);
+	store.expandTab("b", tab.id);
+	off();
+	expect(pageFor("b")).toBeDefined();
+	useApp.getState().disconnect();
+	expect(useSidePanel.getState().mainViews).toEqual([]);
 });
 
 it("reorders open file tabs", () => {

@@ -382,6 +382,7 @@ export const useApp = create<AppState>((set, get) => ({
 		mirror = new SessionMirror(client);
 		const c = client;
 		const m = mirror;
+		let lastInstanceId: string | undefined;
 		const cache = new SessionRetention(m, () => {
 			const { activeSessionId, sendingPrompt, subagentParents } = get();
 			const panel = useSidePanel.getState();
@@ -393,7 +394,6 @@ export const useApp = create<AppState>((set, get) => ({
 					activeSessionId && panel.open && panel.tab === "subagents"
 						? panel.subagentDetailByParent[activeSessionId]
 						: undefined,
-				expandedId: panel.treeExpandedSessionId,
 				parents: subagentParents,
 				globalClients: useGlobalExtensionUi.getState().clients,
 			};
@@ -501,12 +501,7 @@ export const useApp = create<AppState>((set, get) => ({
 				else if (s.activeSessionId !== prev.activeSessionId || s.sendingPrompt !== prev.sendingPrompt) cache.schedule();
 			}),
 			useSidePanel.subscribe((s, prev) => {
-				if (
-					s.open !== prev.open ||
-					s.tab !== prev.tab ||
-					s.subagentDetailByParent !== prev.subagentDetailByParent ||
-					s.treeExpandedSessionId !== prev.treeExpandedSessionId
-				)
+				if (s.open !== prev.open || s.tab !== prev.tab || s.subagentDetailByParent !== prev.subagentDetailByParent)
 					cache.schedule();
 			}),
 			m.subscribe((sessionId, state) => {
@@ -514,6 +509,7 @@ export const useApp = create<AppState>((set, get) => ({
 				// reduces every event; only the store update is coalesced to one per frame. New, removed and
 				// non-running states apply at once so code awaiting attach/open sees them synchronously.
 				const previous = get().sessionStates[sessionId];
+				if (!state || m.isUnloaded(sessionId)) useSidePanel.getState().forgetViews(sessionId);
 				if (!state) cache.forget(sessionId);
 				else if (!previous) cache.touch(sessionId);
 				else if (state.status === "idle") cache.schedule();
@@ -564,6 +560,9 @@ export const useApp = create<AppState>((set, get) => ({
 						: undefined;
 				set({ connection });
 				if (connection.status === "connected") {
+					if (lastInstanceId !== undefined && connection.instanceId !== lastInstanceId)
+						useSidePanel.getState().forgetViews();
+					lastInstanceId = connection.instanceId;
 					set({ environment: connection.environment });
 					void get().refreshSessions();
 					void get().refreshModels();
@@ -607,6 +606,7 @@ export const useApp = create<AppState>((set, get) => ({
 	disconnect() {
 		retention?.dispose();
 		retention = undefined;
+		useSidePanel.getState().forgetViews();
 		clearTranscriptCache();
 		listRefresh?.dispose();
 		listRefresh = undefined;
@@ -856,7 +856,7 @@ export const useApp = create<AppState>((set, get) => ({
 		set({ openingSession: !existing });
 		try {
 			const state = existing ?? (await mirror.open(sessionPath));
-			useSidePanel.getState().setTreeExpanded(undefined);
+			useSidePanel.getState().forgetViews(state.sessionId);
 			set((s) => ({
 				activeSessionId: state.sessionId,
 				subagentParents:
@@ -888,9 +888,7 @@ export const useApp = create<AppState>((set, get) => ({
 				state = await mirror.attach(parentId);
 			}
 			if (state) {
-				if (useSidePanel.getState().treeExpandedSessionId === childSessionId) {
-					useSidePanel.getState().setTreeExpanded(undefined);
-				}
+				useSidePanel.getState().forgetViews(childSessionId);
 				set({ activeSessionId: state.sessionId });
 			}
 		} catch (error) {

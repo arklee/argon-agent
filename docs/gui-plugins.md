@@ -1,14 +1,14 @@
 # Argon GUI 插件架构
 
-**2026-12-12 · UI0、UI1 已实现，后续部分为目标设计**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**2026-12-12 · UI0、UI1 已实现，UI2a 仅供 Web 内部使用，UI2b–UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
-目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
+近期的主要收益是让宿主能独立重构。目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 
 ## 1. 从注册入口到迁移整个功能
 
 今天的 [builtin.tsx](../packages/web/src/slots/builtin.tsx) 已把不少入口放进注册表，但有三处耦合：
 
-- [ChatView](../packages/web/src/components/ChatView.tsx) 选择文件编辑器、会话洞察或对话，还知道子代理 tab、返回、停止、插话和审批。加一个主视图就要加一条业务分支。
+- [ChatView](../packages/web/src/components/ChatView.tsx) 仍直接选择文件编辑器或对话，还知道子代理 tab、返回、停止、插话和审批。会话洞察已改走[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
 - [side-panel.ts](../packages/web/src/stores/side-panel.ts) 同时管理宽度、打开的文件、终端、Git 分组和子代理详情。其他功能通过修改它的内部状态进行导航。
 - [host.tsx](../packages/web/src/slots/host.tsx) 的旧接口按当前会话或任一已加载会话寻找 namespace。侧栏显示子会话、两个项目加载同名模块、异步操作中途切换项目时，这个推断不能代表用户点击的对象。
 
@@ -50,6 +50,7 @@ packages/gui-sdk/src/                @argon/gui-sdk：浏览器契约，不依�
   builtin.ts                         仅工作区内置插件可用的受限适配接口
 packages/gui-plugins/src/            @argon/gui-plugins：随应用发布
   catalog.ts                         唯一内置清单：身份、约束、加载器、旧 id 映射
+  common/                            内置插件共享的无业务归属的辅助函数
   todo/  files/  git/  ...           各自的入口、组件、状态、测试
 packages/web/src/gui/                仅宿主可以引用
   runtime/                           实例、注册、撤销、视图和导航
@@ -58,28 +59,34 @@ packages/web/src/slots/              D28 注册表和旧入口；迁移期复用
 packages/shared/src/                 仍只有跨端 JSON 协议和现有共享逻辑
 ```
 
-依赖方向：`web → gui-plugins → gui-sdk`，`web → gui-sdk`。插件、SDK 都不能反向依赖 web；插件间只能导入契约。SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿主实例；内置代码可用构建时依赖，外部 ESM 仍自包含、从 host 取运行时值。不要为了给外部模块提供类型就要求用户安装 npm 包或在浏览器解析裸模块。第一版不发布独立 npm SDK。
+依赖方向：`web → gui-plugins → gui-sdk`，`web → gui-sdk`。插件和 SDK 都不能反向依赖 web，插件不能导入其他插件的实现。内置插件可以共享 `gui-plugins/src/common/` 下的辅助函数（如[错误提示](../packages/gui-plugins/src/common/report-error.ts)）；`common/` 不能反向导入插件、清单或 web。见[依赖边界测试](../packages/gui-sdk/test/boundaries.test.ts)。
 
-内置与受信第三方共享 UI 契约，不共享所有特权。区分三种能力：
+SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿主实例；内置代码可用构建时依赖，外部 ESM 仍自包含、从 host 取运行时值。不要为了给外部模块提供类型就要求用户安装 npm 包或在浏览器解析裸模块。第一版不发布独立 npm SDK。
 
-| 级别     | 例子                                                             | 约束                                                                                               |
-| -------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 公开     | 注册视图、观察所绑定会话的运行状态、调用自己扩展的方法、展示消息 | 只在宿主发出的有效作用域内使用；不接受调用者指定的任意目标                                         |
-| 内置受限 | Git 写操作、文件内容读写、终端 I/O、内置子代理管理服务           | 宿主按内置清单和 backend capability 注入窄接口，逐项记录理由与移除条件；不把这些方法注册为公开服务 |
-| 宿主私有 | 连接凭据、SSH 交互、AgentClient、mirror 挂接、审批响应、插件授权 | 不进入 SDK，不能通过命令、服务或任意请求代理间接开放                                               |
+内置与受信第三方共享 UI 契约，不共享所有特权。下表说明三种能力的边界，例子含未来草案：
 
-公开扩展可以请求“在界面打开这个文件”，不因此获得“读取这个文件的内容并返回”或“执行任意终端命令”。受信模块与宿主同一 JS 环境，分层是 API 约束，不是恶意代码沙箱。保持 [D28](decisions/D28-gui-slots.md) 按连接的信任开关；不受信时不执行远端模块，只有已有 iframe 声明可用。内置清单由本地构建产物提供，不从 backend 自报的 namespace 推断特权。
+| 级别     | 例子                                                             | 约束                                                                       |
+| -------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 公开     | 注册入口、观察所绑定会话的运行状态、调用自己扩展的方法、展示消息 | 只在宿主发出的有效作用域内使用；不接受调用者指定的任意目标                 |
+| 内置受限 | Goal 命令、Plan Mode 开关、文件内容读写、终端 I/O                | 宿主按内置清单和 backend capability 注入窄接口；不把这些方法注册为公开服务 |
+| 宿主私有 | 连接凭据、SSH 交互、AgentClient、mirror 挂接、审批响应、插件授权 | 不进入 SDK，不能通过命令、服务或任意请求代理间接开放                       |
+
+按 [D57](decisions/D57-gui-plugin-sdk.md)，每项专用接口都要在 [BuiltinHost](../packages/gui-sdk/src/builtin.ts) 的注释里记录消费者、权限理由和将来能否公开。
+
+即使将来允许第三方请求“在界面打开这个文件”，也不等于允许它读取文件内容或执行任意终端命令。受信模块与宿主同一 JS 环境，分层是 API 约束，不是恶意代码沙箱。保持 [D28](decisions/D28-gui-slots.md) 按连接的信任开关；不受信时不执行远端模块，只有已有 iframe 声明可用。内置清单由本地构建产物提供，不从 backend 自报的 namespace 推断特权。
 
 ## 4. 怎样选扩展点
+
+除已发布的插槽外，下表是设计方向。会话洞察使用 [UI2a 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，尚未迁出 Web。下一步是文件编辑器；不预先承诺两者的公开 API。
 
 | 要做的事                   | 使用的机制                       | Argon 的例子                            |
 | -------------------------- | -------------------------------- | --------------------------------------- |
 | 向已有区域加内容           | 有类型的有序注册表，沿用 slot 名 | Todo、Plan 开关、MCP 设置页、诊断入口   |
-| 一个页面要打开、移动、返回 | View + 宿主导航                  | 洞察、文件编辑器、子代理详情            |
-| 多个入口发起同一动作       | Command，调用时带目标上下文      | Quick Open、聚焦对应输入框              |
-| 跨功能协作                 | 有版本的 Service Contract        | 终端、Git、聊天文件链接请求文件插件定位 |
-| 显示特定消息或工具         | 有匹配条件的 Renderer            | 搜索结果、生图、子代理卡片和通知        |
-| 复用整段聊天体验           | 宿主 Conversation + 受控数据源   | 子会话、只读回放、第三方工作流详情      |
+| 一个页面要打开、移动、返回 | 视图和宿主导航                   | 洞察、文件编辑器、子代理详情            |
+| 多个入口发起同一动作       | 命令，调用时带目标上下文         | Quick Open、聚焦对应输入框              |
+| 跨功能协作                 | 有版本的服务契约                 | 终端、Git、聊天文件链接请求文件插件定位 |
+| 显示特定消息或工具         | 有匹配条件的渲染器               | 搜索结果、生图、子代理卡片和通知        |
+| 复用整段聊天体验           | 宿主对话组件和受控数据源         | 子会话、只读回放、第三方工作流详情      |
 
 优先用最小机制。比如状态条不必创建视图，给自有工具加卡片不必替换 Transcript。有独立页面时，slot 只提供入口，页面不嵌套一份侧栏和导航器。暂不开放 App 替换、任意组件包裹、全局 CSS、DOM 选择器或可覆盖权限流程的钩子。以后有真实需求再逐个评估命名组件的替换规则。
 
@@ -104,21 +111,22 @@ packages/shared/src/                 仍只有跨端 JSON 协议和现有共享�
 
 [内置 Todo](../packages/backend/src/todo.ts) 通过 `builtin:todo` 发布状态和 `clear`，并没有声明 `argon:ui:client`。清单负责把随包 UI 与这个 namespace 关联。插件按输入框所属会话订阅状态和运行标志，Clear 发给同一会话；操作完成后由状态事件移除条目。没有任务时不显示，不能读到另一个项目的 Todo。这个例子检验 SDK 是否把代码发现和业务归属分开。
 
-### 文件：一个服务，多个调用者
+### 文件：一个服务，多个调用者（草案）
 
-Git 点文件、终端点路径、对话点文件链接，都通过同一份 `files.open` 契约给出工作区与不透明定位信息。文件插件决定复用哪个编辑器实例；移动到主区不重新读取覆盖未保存的编辑。宿主只管容器、位置和返回。文件插件不可用时，其他插件能继续工作，入口置灰或退到已有的安全操作，不改用本机文件系统。
+Git 点文件、终端点路径、对话点文件链接，都通过同一份文件定位契约给出工作区与不透明定位信息。文件插件决定复用哪个编辑器实例；移动到主区不重新读取覆盖未保存的编辑。宿主只管容器、位置和返回。文件插件不可用时，其他插件能继续工作，入口置灰或退到已有的安全操作，不改用本机文件系统。
 
-### 子代理：用公开 UI 接口完成主区和侧栏联动
+### 子代理：用公开 UI 接口完成主区和侧栏联动（草案）
 
 1. 父 A 的卡片或运行条打开 B 的详情。子代理插件负责列表、兄弟 tab、标题、徽标、停止和插话；宿主负责视图和引用生命周期。
 2. 在侧栏显示 B 的原生对话。展开后把同一详情实例移到主区，侧栏恢复列表并高亮 B；切到兄弟 C 不改变 owner。缩回侧栏显示当前详情，返回则恢复先前页面及焦点。子会话本身不需要加载子代理扩展。
 3. 发消息不是普通 `sessions.prompt(B)`。内置适配器把它映射到 A 上的 `subagents.steer`。审批始终由父会话的 InteractionBroker 持有，宿主根据来源展示且只答一次，插件关闭也能处理。
-4. 换成第三方时，伴生 pi 扩展可以把 `pi.events` 上的列表、状态和动作投影到自己的 `argon:ui:*` 通道。没有消息流就只展示摘要；没有续聊就不显示续聊。不能把外部 `sessionFile` 当作已获授权的 Argon 只读子会话。
+4. 换用独立第三方数据适配器后，列表、详情和可用动作随新数据源更新。没有消息流就只展示摘要；没有续聊就不显示续聊。不能把外部 `sessionFile` 当作已获授权的 Argon 只读子会话。
 
-最终验收不是“内置插件能跑”，而是**同一套展示代码可换用第三方数据适配器，不导入宿主私有实现**。详见[子代理现有语义](subagents.md)和[迁移 UI5](gui-plugin-migration.md#ui5)。
+最终验收不是“内置插件能跑”，而是**同一套展示代码可换用第三方数据适配器，无需修改宿主，也不依赖私有实现或内置特权**。详见[子代理现有语义](subagents.md)和[迁移 UI5](gui-plugin-migration.md#ui5)。
 
 ## 7. 参考与范围
 
 - 主要参考 OpenCode 在 [7428af37 的 GUI 插件](https://github.com/anomalyco/opencode/blob/7428af37baff33dc91af538473214bcab81c28b7/packages/gui-plugins/README.md)、[注册表](https://github.com/anomalyco/opencode/blob/7428af37baff33dc91af538473214bcab81c28b7/packages/plugin/src/gui/registries.ts)和[会话/屏幕分离](https://github.com/anomalyco/opencode/blob/7428af37baff33dc91af538473214bcab81c28b7/packages/plugin/src/gui/host-apis.ts#L751-L825)。借鉴分层，不照搬 Solid、Electron main 插件、发布格式或 SDK 名称。
 - [P4 的组件组合](https://github.com/earendil-works/pi/blob/48187a1594389a8be936aa0f9229c82962ae3258/apps/p4/docs/recipes.md#L876-L955)仅用于设计高级组件复用；不切换到 Durable。[Percho 的 store 导出](https://github.com/Jaxton07/percho/blob/3297ae97a596eb3b667270725c65e9913cf88e50/packages/desktop/src/renderer/src/plugins/host-api.ts#L28-L59)是本方案刻意避开的边界。
+- UI5 验证的是展示层能否替换数据源，用独立测试扩展即可。交付第三方伴生扩展、适配 `pi-subagents` 等实际包，等有真实需求再做。
 - 不新增插件商店、第二个后端扩展加载器、第三方主进程插件、独立 GUI 包安装器或任意多窗格工作台。外部 GUI 的分发、TUI 回退和项目信任分别沿用 [D28](decisions/D28-gui-slots.md)、[D27](decisions/D27-tui-compat.md) 和 [D11](decisions/D11-project-trust.md)。

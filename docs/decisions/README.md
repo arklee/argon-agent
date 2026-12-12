@@ -71,4 +71,4 @@
 | [D54](D54-git-worktree.md)                   | Git 写操作与 worktree：工作区挂会话，提交由用户发起  | 未实施                             | 修订 D26 第 4 条                          |
 | [D55](D55-turn-per-user-message.md)          | 子代理结果续跑并入同一轮，折叠只管已结束的段         | 已实施                             | 补充 D45、D51                             |
 | [D56](D56-idle-session-unload.md)            | 无人查看的空闲会话由 backend 定时卸载                | 已实施                             | 补充边界 6、D47                           |
-| [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                        | UI0–UI1 已实施                     | 修订 D28 第 1 条                          |
+| [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                        | UI0–UI2a 已实施                    | 修订 D28 第 1 条                          |

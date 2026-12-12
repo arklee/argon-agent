@@ -119,9 +119,9 @@
 
 ## 主区放大模式
 
-类似会话树（`treeExpandedSessionId`），用户可把文件编辑器从右侧面板放大到主区域，让侧栏专职充当目录树：
+用户可把文件编辑器从右侧面板放大到主区域，让侧栏专职充当目录树：
 
-- **状态与互斥**：`stores/side-panel.ts` 新增 `editorExpandedCwd?: string`，与 `treeExpandedSessionId` 互斥；同一 `cwd` 下切会话保持放大，切到不同 `cwd` 会话自动显示对应会话对话；关闭该 `cwd` 最后一个文件 tab 时自动退回对话。
+- **状态与返回**：`stores/side-panel.ts` 的 `editorExpandedCwd` 仍按目录记录放大状态。同一 `cwd` 下切会话保持放大，关闭该目录最后一个文件 tab 时取消放大。[会话洞察](gui-plugin-protocol.md#5-ui2视图与导航)展开后暂时占用主区，返回时恢复编辑器；显式定位到聊天或发送评论则回到对话。
 - **放大态布局**：
   - **主区（`ChatView`）**：顶部渲染「返回对话」按钮（若当前会话有 `pendingInteractions` 或 `status === "running"` 则附带状态圆点提示）、打开文件的二级 tab 栏与「收回到侧栏」按钮，下方渲染 `FilePanelContent`。
   - **右侧面板**：`Files` tab 专职显示 `FileTree`（点击文件直接在主区打开/切换）；`Git`、`终端` tab 及底部 `ReviewCommentsTray` 照常可用。

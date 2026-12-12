@@ -8,7 +8,6 @@ import { ContextMeter } from "@/components/ContextMeter";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
-import { SessionInspectorMainView } from "@/components/inspector/SessionInspectorPanel";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectTrustBanner, ProjectTrustIndicator } from "@/components/ProjectTrust";
@@ -23,6 +22,7 @@ import { SubagentDock } from "@/components/subagents/SubagentDock";
 import { SubagentFacts, SubagentLabel, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
 import { Transcript } from "@/components/Transcript";
 import { Button } from "@/components/ui/button";
+import { useMainPane } from "@/gui/adapters/main-pane";
 import { displayPath, formatTokens, sessionTitle, thinkingLevelLabel } from "@/lib/format";
 import {
 	backgroundSubagents,
@@ -35,18 +35,18 @@ import {
 } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
-import { getClient, useApp } from "@/stores/app";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { useApp } from "@/stores/app";
+import { cwdPanel, editorInMain, useSidePanel } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
 export function ChatView({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
 	const panelOpen = useSidePanel((s) => s.open);
-	const hasSidePanel = useSlot("sidePanel.tab").length > 0;
-	const panelVisible = panelOpen && hasSidePanel;
-	const treeExpandedSessionId = useSidePanel((s) => s.treeExpandedSessionId);
+	const tabs = useSlot("sidePanel.tab");
+	const panelVisible = panelOpen && tabs.length > 0;
+	const mainPane = useMainPane(session, tabs);
 	const editorExpanded = useSidePanel(
-		(s) => s.editorExpandedCwd === session.cwd && cwdPanel(s, session.cwd).files.length > 0,
+		(s) => editorInMain(s, session.cwd, session.sessionId) && cwdPanel(s, session.cwd).files.length > 0,
 	);
 	const connection = useApp((s) => s.connection);
 	const environment = useApp((s) => s.environment);
@@ -74,7 +74,6 @@ export function ChatView({ session }: { session: SessionState }) {
 		subagentParent?.record?.sessionPath,
 		openSubagentSession,
 	]);
-	const hasTree = connection?.status === "connected" && getClient().hasCapability("sessions.tree");
 	const hasSkills = connection?.status === "connected" && connection.capabilities.includes("sessions.skills");
 	const writable = useApp((s) => s.connection?.status === "connected" && !s.syncingSessions[session.sessionId]);
 	const sending = useApp((s) => s.sendingPrompt?.sessionId === session.sessionId);
@@ -83,7 +82,6 @@ export function ChatView({ session }: { session: SessionState }) {
 		session.items.length === 0 && !session.retry && !sending && session.status === "idle" && !session.compacting;
 
 	const [renaming, setRenaming] = useState<string>();
-	const treeExpanded = hasTree && treeExpandedSessionId === session.sessionId;
 	const firstUser = session.items.find((i) => i.kind === "user");
 	const headerTitle =
 		session.name ??
@@ -95,7 +93,7 @@ export function ChatView({ session }: { session: SessionState }) {
 			data-side-panel-open={panelVisible ? "true" : undefined}
 			className="@container/panels relative flex min-h-0 flex-1"
 		>
-			<div className={cn("flex min-w-0 flex-1 flex-col", panelOpen && "@max-[42.5rem]/panels:invisible")}>
+			<div className={cn("flex min-w-0 flex-1 flex-col", panelVisible && "@max-[42.5rem]/panels:invisible")}>
 				<header className="window-chat-header @container/header flex h-12 shrink-0 items-center gap-1 border-b border-border/50 px-4">
 					{session.readOnly && hasParent && (
 						<Button
@@ -200,8 +198,8 @@ export function ChatView({ session }: { session: SessionState }) {
 				) : (
 					<ProjectTrustBanner session={session} />
 				)}
-				{treeExpanded ? (
-					<SessionInspectorMainView session={session} />
+				{mainPane ? (
+					mainPane
 				) : editorExpanded ? (
 					<FileEditorMainView cwd={session.cwd} session={session} />
 				) : (

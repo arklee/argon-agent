@@ -23,6 +23,7 @@ import { shortcutLabels } from "@/lib/shortcuts";
 import { computeSidePanelTabLayout, type SidePanelTabLayout } from "@/lib/side-panel-tabs";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
+import { useApp } from "@/stores/app";
 import { SIDE_PANEL_CHAT_MIN_WIDTH, SIDE_PANEL_MIN_WIDTH, useSidePanel } from "@/stores/side-panel";
 
 const TAB_BAR_GAP_PX = 2;
@@ -121,6 +122,15 @@ export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 	const show = useSidePanel((s) => s.show);
 	const setOpen = useSidePanel((s) => s.setOpen);
 	const panel = useRef<HTMLElement>(null);
+	useLayoutEffect(
+		() =>
+			useSidePanel.getState().bindHost({
+				activeSessionId: () => useApp.getState().activeSessionId,
+				// Follow this panel's container query, not the window width or a duplicated breakpoint.
+				coversMain: () => !!panel.current && getComputedStyle(panel.current).position === "absolute",
+			}),
+		[],
+	);
 	const tabContainer = useRef<HTMLDivElement>(null);
 	const fullProbe = useRef<HTMLDivElement>(null);
 	const iconProbe = useRef<HTMLDivElement>(null);

@@ -1,7 +1,7 @@
 import { Activity, Bot, FileText, GitBranch, Loader2, Plug, SquareTerminal } from "lucide-react";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
-import { SessionInspectorTab } from "@/components/inspector/SessionInspectorPanel";
+import { SessionInspectorMainView, SessionInspectorTab } from "@/components/inspector/SessionInspectorPanel";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
@@ -70,6 +70,7 @@ export function registerBuiltinSlots(): void {
 		icon: Activity,
 		title: (t) => t("sidePanel.inspector"),
 		component: SessionInspectorTab,
+		main: SessionInspectorMainView,
 	});
 
 	// Settings: orders interleave with the dialog's fixed sections and pick the sidebar group (see SettingsDialog).

@@ -1,5 +1,14 @@
 import type { FileDiff } from "@argon/shared";
 import { create } from "zustand";
+import {
+	currentPage,
+	type MainHistory,
+	type MainPage,
+	popPage,
+	pushPage,
+	withoutSession,
+} from "@/gui/runtime/navigation";
+import { useSlots } from "@/slots/registry";
 
 /**
  * The right side panel (decisions D26). Whether it is open, the active tab and its width are global and
@@ -53,6 +62,12 @@ export const SIDE_PANEL_MIN_WIDTH = 320;
 /** Room the chat keeps beside the panel. */
 export const SIDE_PANEL_CHAT_MIN_WIDTH = 360;
 
+/** Read the mounted panel's context at action time, including after an async operation. */
+interface PanelHost {
+	activeSessionId(): string | undefined;
+	coversMain(): boolean;
+}
+
 const storageKey = "argon.sidePanel";
 /** Width saved by the file panel before D26. */
 const legacyWidthKey = "argon.filePanelWidth";
@@ -100,12 +115,16 @@ function write(state: Stored): void {
 }
 
 interface SidePanelState extends Stored {
+	bindHost(host: PanelHost): () => void;
 	byCwd: Record<string, CwdPanelState>;
-	treeExpandedSessionId?: string;
+	mainViews: MainHistory;
 	/** Cwd whose file editor is currently expanded into the main chat area. */
 	editorExpandedCwd?: string;
 	subagentDetailByParent: Record<string, string | undefined>;
-	setTreeExpanded(sessionId?: string): void;
+	expandTab(sessionId: string, tab: string): void;
+	leaveMain(page: MainPage, restore?: boolean): boolean;
+	returnToChat(sessionId: string, cwd: string): void;
+	forgetViews(sessionId?: string): void;
 	setEditorExpanded(cwd?: string): void;
 	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
 	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
@@ -150,9 +169,15 @@ export function cwdPanel(state: { byCwd: Record<string, CwdPanelState> }, cwd: s
 	return state.byCwd[cwd] ?? emptyCwd;
 }
 
+/** Until the workspace editor migrates, Back from a session page can reveal it again. */
+export function editorInMain(state: SidePanelState, cwd: string, sessionId: string | undefined) {
+	return state.editorExpandedCwd === cwd && !currentPage(state.mainViews, sessionId);
+}
+
 let nonce = 0;
 
 export const useSidePanel = create<SidePanelState>((set, get) => {
+	let host: PanelHost | undefined;
 	const update = (patch: Partial<Stored>) => {
 		set(patch);
 		write(get());
@@ -164,20 +189,55 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		});
 	return {
 		...read(),
+		bindHost(next) {
+			host = next;
+			return () => {
+				if (host === next) host = undefined;
+			};
+		},
 		byCwd: {},
-		treeExpandedSessionId: undefined,
+		mainViews: [],
 		editorExpandedCwd: undefined,
 		subagentDetailByParent: {},
-		setTreeExpanded: (treeExpandedSessionId) =>
+		expandTab(sessionId, tab) {
+			if (host?.activeSessionId() !== sessionId) return;
+			if (!useSlots.getState().entries["sidePanel.tab"].some((entry) => entry.id === tab && entry.main)) return;
+			const overlay = get().open && host.coversMain();
 			set((s) => ({
-				treeExpandedSessionId,
-				editorExpandedCwd: treeExpandedSessionId ? undefined : s.editorExpandedCwd,
-			})),
-		setEditorExpanded: (editorExpandedCwd) =>
+				mainViews: pushPage(s.mainViews, { sessionId, tab, overlay }),
+				...(overlay ? { open: false } : {}),
+			}));
+		},
+		leaveMain(page, restore = false) {
+			if (host?.activeSessionId() !== page.sessionId) return false;
+			const mainViews = popPage(get().mainViews, page);
+			if (mainViews === get().mainViews) return false;
+			const show = restore || (page.overlay && !get().open);
+			set({ mainViews, ...(show ? { open: true, tab: page.tab } : {}) });
+			if (show) write(get());
+			return true;
+		},
+		returnToChat(sessionId, cwd) {
+			if (host?.activeSessionId() !== sessionId) return;
+			const open = get().open && !host.coversMain();
+			set((s) => ({
+				mainViews: withoutSession(s.mainViews, sessionId),
+				editorExpandedCwd: s.editorExpandedCwd === cwd ? undefined : s.editorExpandedCwd,
+				open,
+			}));
+		},
+		forgetViews(sessionId) {
+			if (!sessionId) set({ mainViews: [], editorExpandedCwd: undefined });
+			else if (currentPage(get().mainViews, sessionId))
+				set((s) => ({ mainViews: withoutSession(s.mainViews, sessionId) }));
+		},
+		setEditorExpanded(editorExpandedCwd) {
+			const id = host?.activeSessionId();
 			set((s) => ({
 				editorExpandedCwd,
-				treeExpandedSessionId: editorExpandedCwd ? undefined : s.treeExpandedSessionId,
-			})),
+				mainViews: editorExpandedCwd && id ? withoutSession(s.mainViews, id) : s.mainViews,
+			}));
+		},
 		setSubagentDetail: (parentSessionId, childSessionId) =>
 			set((s) => ({
 				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
@@ -202,7 +262,7 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 				const files = index < 0 ? [...current.files, opened] : current.files.map((x, i) => (i === index ? opened : x));
 				return { files, active: key };
 			});
-			if (get().editorExpandedCwd !== cwd) update({ open: true, tab: "files" });
+			if (!editorInMain(get(), cwd, host?.activeSessionId())) update({ open: true, tab: "files" });
 		},
 		setResolved(cwd, key, resolved) {
 			patchCwd(cwd, (current) =>
@@ -308,4 +368,15 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			}
 		},
 	};
+});
+
+// Removing or replacing a registration invalidates its history, even if it later returns with the same id.
+useSlots.subscribe((state, prev) => {
+	const tabs = state.entries["sidePanel.tab"];
+	const old = prev.entries["sidePanel.tab"];
+	const history = useSidePanel.getState().mainViews;
+	if (tabs === old || !history.length) return;
+	const removed = old.filter((tab) => tab.main && !tabs.includes(tab));
+	if (removed.length)
+		useSidePanel.setState({ mainViews: history.filter((page) => !removed.some((tab) => tab.id === page.tab)) });
 });

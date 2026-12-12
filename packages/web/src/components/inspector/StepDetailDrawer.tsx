@@ -22,6 +22,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { currentPage } from "@/gui/runtime/navigation";
 import { relativeTime } from "@/lib/format";
 import { buildActiveTrajectory, buildOutlineRows, computeSessionTrajectoryStats, latestLeafOf } from "@/lib/trajectory";
 import { computePathStats, nodeContextTokens } from "@/lib/tree-stats";
@@ -104,16 +105,23 @@ export function StepDetailDrawer({
 	const clearSelection = useTreeView((s) => s.clearSelection);
 	const loadTree = useTreeView((s) => s.loadTree);
 	const requestScrollChat = useTreeView((s) => s.requestScrollChat);
-	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
+	const mainPage = useSidePanel((s) => currentPage(s.mainViews, session.sessionId));
 	const navigateSessionTree = useApp((s) => s.navigateSessionTree);
 	const setTreeEntryLabel = useApp((s) => s.setTreeEntryLabel);
 	const cloneBranch = useApp((s) => s.cloneBranch);
 
-	const [editingLabel, setEditingLabel] = useState(false);
-	const [labelDraft, setLabelDraft] = useState("");
+	const labelDraft = useTreeView((s) => s.labelDraft);
+	const [focusLabel, setFocusLabel] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [confirmContinue, setConfirmContinue] = useState(false);
 	const containerRef = useRef<HTMLElement>(null);
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	const summary = useMemo(
 		() => (snapshot && selectedNodeId ? snapshot.nodes.find((n) => n.id === selectedNodeId) : undefined),
@@ -165,22 +173,12 @@ export function StepDetailDrawer({
 	}, [selectedStep, turnTimeline]);
 
 	const selectionKey = `${selectedNodeId ?? ""}\0${selectedStepId ?? ""}\0${selectedToolCallId ?? ""}`;
-	const labelScope = `${selectedNode?.id ?? ""}\0${selectedStep?.entryId ?? ""}`;
-	const initialLabel = selectedStep?.label ?? selectedNode?.label ?? "";
-	const prevLabelScope = useRef("");
-	useEffect(() => {
-		if (prevLabelScope.current !== labelScope) {
-			prevLabelScope.current = labelScope;
-			setEditingLabel(false);
-		}
-		setLabelDraft(initialLabel);
-	}, [labelScope, initialLabel]);
 
-	// Keep keyboard focus in the detail so Esc works right after picking a row from the list.
+	// Esc should work after picking a row. A restored selection or a slow detail must not steal focus.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: refocus whenever the selection changes.
 	useEffect(() => {
 		const el = containerRef.current;
-		if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+		if (el && document.activeElement?.matches("[data-inspector-selection] button")) el.focus({ preventScroll: true });
 	}, [selectionKey, selectedNode]);
 
 	if (!selectedNode && summary)
@@ -233,7 +231,12 @@ export function StepDetailDrawer({
 	};
 
 	const leaveExpandedView = () => {
-		if (useSidePanel.getState().treeExpandedSessionId === session.sessionId) setTreeExpanded(undefined);
+		if (
+			mounted.current &&
+			mainPage?.tab === "tree" &&
+			currentPage(useSidePanel.getState().mainViews, session.sessionId) === mainPage
+		)
+			useSidePanel.getState().returnToChat(session.sessionId, session.cwd);
 	};
 
 	const navigate = async (targetId: string) => {
@@ -269,17 +272,16 @@ export function StepDetailDrawer({
 			setBusy(false);
 		}
 	};
+	const entryId = selectedStep?.entryId ?? node.headEntryId;
+	const setLabelDraft = (text?: string) =>
+		useTreeView.setState({ labelDraft: text === undefined ? undefined : { entryId, text } });
 	const saveLabel = async () => {
-		if (mutationsDisabled) return;
+		if (mutationsDisabled || labelDraft?.entryId !== entryId) return;
 		setBusy(true);
 		try {
-			const ok = await setTreeEntryLabel(
-				session.sessionId,
-				selectedStep?.entryId ?? node.headEntryId,
-				labelDraft.trim() || undefined,
-			);
+			const ok = await setTreeEntryLabel(session.sessionId, entryId, labelDraft.text.trim() || undefined);
 			if (ok) {
-				setEditingLabel(false);
+				if (useTreeView.getState().labelDraft === labelDraft) setLabelDraft();
 				await loadTree(session.sessionId);
 			}
 		} finally {
@@ -343,10 +345,7 @@ export function StepDetailDrawer({
 							variant="outline"
 							size="xs"
 							className="h-6 gap-1 px-2 text-[11px]"
-							onClick={() => {
-								requestScrollChat(session.sessionId, node.entryIds);
-								leaveExpandedView();
-							}}
+							onClick={() => requestScrollChat(session.sessionId, node.entryIds)}
 						>
 							<Link2 className="size-3" />
 							{t("inspector.locateInChat")}
@@ -390,7 +389,13 @@ export function StepDetailDrawer({
 								</DropdownMenuItem>
 							)}
 							{canNavigate && (
-								<DropdownMenuItem disabled={mutationsDisabled} onSelect={() => setEditingLabel(true)}>
+								<DropdownMenuItem
+									disabled={mutationsDisabled}
+									onSelect={() => {
+										setFocusLabel(true);
+										setLabelDraft(node.label ?? "");
+									}}
+								>
 									<Tag />
 									{node.label ? t("inspector.actions.editLabel") : t("inspector.actions.addLabel")}
 								</DropdownMenuItem>
@@ -405,22 +410,22 @@ export function StepDetailDrawer({
 				</div>
 			)}
 
-			{editingLabel && (
+			{labelDraft?.entryId === entryId && (
 				<div className="flex items-center gap-1.5 px-3 pt-2">
 					<Input
-						value={labelDraft}
+						value={labelDraft.text}
 						onChange={(e) => setLabelDraft(e.target.value)}
 						onKeyDown={(e) => {
 							if (e.nativeEvent.isComposing) return;
 							if (e.key === "Enter") void saveLabel();
 							if (e.key === "Escape") {
 								e.stopPropagation();
-								setEditingLabel(false);
+								setLabelDraft();
 							}
 						}}
 						placeholder={t("tree.labelPlaceholder")}
 						className="h-7 text-xs"
-						autoFocus
+						autoFocus={focusLabel}
 					/>
 					<Button size="xs" disabled={mutationsDisabled} onClick={() => void saveLabel()}>
 						{t("common.save")}

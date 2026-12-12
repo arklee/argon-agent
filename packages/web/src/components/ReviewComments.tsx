@@ -10,6 +10,7 @@ import { insertIntoComposer } from "@/lib/composer-insert";
 import { commentLines, linesText } from "@/lib/editor-comments";
 import { diffLineRange, formatReviewComments, pathForAgent } from "@/lib/review-format";
 import { cn } from "@/lib/utils";
+import { useApp } from "@/stores/app";
 import { getDraft, getEditorState, getView } from "@/stores/editor-drafts";
 import {
 	clearComments,
@@ -21,7 +22,7 @@ import {
 	updateComment,
 	useReviewComments,
 } from "@/stores/review-comments";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { cwdPanel, editorInMain, useSidePanel } from "@/stores/side-panel";
 
 /**
  * One review comment, inline under the lines it is about (decisions D42 phase two): a text box while it is
@@ -185,7 +186,7 @@ function reveal(cwd: string, comment: FileComment) {
 	const tab = cwdPanel(panel, cwd).files.find((f) => f.resolved === comment.path);
 	if (tab) {
 		panel.setActiveFile(cwd, tab.key);
-		if (panel.editorExpandedCwd !== cwd) panel.show("files");
+		if (!editorInMain(panel, cwd, useApp.getState().activeSessionId)) panel.show("files");
 	} else panel.openFile(cwd, { target: comment.path });
 	let tries = 20;
 	const scroll = () => {
@@ -223,8 +224,9 @@ export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 			currentLines,
 		);
 		const panel = useSidePanel.getState();
-		if (panel.editorExpandedCwd === cwd) panel.setEditorExpanded(undefined);
-		if (panel.treeExpandedSessionId) panel.setTreeExpanded(undefined);
+		const { activeSessionId, connection } = useApp.getState();
+		if (!activeSessionId) return;
+		panel.returnToChat(activeSessionId, cwd);
 		const payload = `${text}\n\n`;
 		if (insertIntoComposer(payload)) {
 			clearComments(cwd);
@@ -234,6 +236,8 @@ export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 		// Composer mounts on the next frame after leaving main-area editor/tree.
 		let tries = 15;
 		const attempt = () => {
+			const app = useApp.getState();
+			if (app.activeSessionId !== activeSessionId || app.connection !== connection) return;
 			if (insertIntoComposer(payload)) {
 				clearComments(cwd);
 				setListOpen(false);

@@ -4,6 +4,8 @@
 
 **实施顺序：UI0 → UI1 → UI2。** 先跑现有用例、固定兼容样例，再搭最小运行时。第一条能合入的完整功能是 UI1 的 Todo。UI0–UI1 不改 backend 行为、shared 线协议、右栏布局或子代理逻辑，不提前实现通用工作台。
 
+UI2–UI5 按真实功能做行为验收；内部实现边界与待定问题见[协议第 5–7 节](gui-plugin-protocol.md#5-ui2视图与导航)。
+
 ## UI0
 
 ### 基线和最小运行时
@@ -18,7 +20,7 @@
 | 0d 绑定和适配   | `packages/web/src/gui/adapters/`、[host.tsx](../packages/web/src/slots/host.tsx)、[hooks.ts](../packages/web/src/slots/hooks.ts)、[extension-clients.tsx](../packages/web/src/slots/extension-clients.tsx)                        | 以注入的连接、mirror 投影和生效声明创建 scope；全局与会话分开。复用已鉴权加载器，不在新接口中调用旧的隐式目标选择函数                    |
 | 0e 接入挂载点   | [Composer](../packages/web/src/components/Composer.tsx)、[SidePanel](../packages/web/src/components/SidePanel.tsx)、[SettingsDialog](../packages/web/src/components/settings/SettingsDialog.tsx)                                  | 四个位置用同一套归属、过滤和排序；尤其 Composer 当前直接读注册表。旧组件 props 不变。通过下表 R1–R8，再把可选 `host.gui` 提供给受信模块  |
 
-**依赖检查**：在仓库测试或 lint 中解析 import、re-export、动态 import（含路径别名和相对路径），禁止 SDK → 插件、SDK/插件 → web 私有模块、插件 → 其他插件实现、公开 SDK → builtin。前端一律不引入 Node、Electron、pi 包或后台源码。只允许宿主装配点引用内置清单。禁止把 `getClient` 或 store 包装成同名透传服务来绕过检查。
+**依赖检查**：在仓库测试或 lint 中解析 import、re-export、动态 import（含路径别名和相对路径），禁止 SDK → 插件、SDK/插件 → web 私有模块、插件 → 其他插件实现、公开 SDK → builtin。内置插件可以导入 `common/`，反向依赖由[边界测试](../packages/gui-sdk/test/boundaries.test.ts)禁止。前端一律不引入 Node、Electron、pi 包或后台源码。只允许宿主装配点引用内置清单。禁止把 `getClient` 或 store 包装成同名透传服务来绕过检查。
 
 **发布检查**：外部可调用的 API 与 [extension-ui.md](../packages/backend/skills/argon-extension/references/extension-ui.md)、[argon-extension.d.ts](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)、示例、[编写 skill](../packages/backend/skills/argon-extension/SKILL.md) 和[适配清单](../packages/backend/skills/argon-adapt-extension/references/compat.md) 一起改。补充实际 hello.scope、显式 `contributes: []` 用法及旧宿主回退；不把现有可选字段暗改成必填。加声明与实现的兼容性测试，确认无 React 类型依赖的作者资料仍可单独使用。若分批合入，未完成的模块先留在内部，不提前声称支持。
 
@@ -60,57 +62,52 @@
 
 [内置清单](../packages/gui-plugins/src/catalog.ts)是三个入口的唯一装配点。Todo 用公开通道；另两个只在[内置适配器](../packages/web/src/gui/adapters/builtin.ts)注入白名单操作，不按第三方 namespace 授权：
 
-- [Goal](../packages/gui-plugins/src/goal/index.tsx) 读所属会话发布的状态，操作仅允许五个既有 /goal 子命令，经原 sendPrompt 发给绑定的会话，保留消息去重和断线提示。不会提供任意发送消息的 API。
+- [Goal](../packages/gui-plugins/src/goal/index.tsx) 的后端功能独立交付，UI1 只迁移入口。读所属会话发布的状态，操作仅允许五个既有 /goal 子命令，经原 sendPrompt 发给绑定的会话，保留消息去重和断线提示。不会提供任意发送消息的 API。
 - [Plan Mode](../packages/gui-plugins/src/plan-mode/index.tsx) 只读取开关并调用 sessions.setPlanMode。没有能力、没有开关或会话只读时隐藏；策略与审批仍在后端。两个接口均不对外发布。
 
 ## UI2
 
-### 先迁移“显示在哪里”，再迁移业务实现
+### 先用会话洞察验证最小导航
 
-1. 用纯函数测试主区/侧栏的打开、聚焦、移动、返回、关闭、失效和历史裁剪。把 [ChatView](../packages/web/src/components/ChatView.tsx) 的主内容选择改成宿主视图容器，默认仍是原生对话。现有 [SidePanel](../packages/web/src/components/SidePanel.tsx) 继续管宽度、覆盖式窄屏和 tab 溢出，不引入第二个路由器。
-2. 第一位消费者是[会话洞察](../packages/web/src/components/inspector/SessionInspectorPanel.tsx)，按 session 分区，保留旧 tab id `tree`、轨迹/大纲选中项和“在聊天中定位”。第二位是[文件编辑器](../packages/web/src/components/FilePanel.tsx)，按 workspace 分区，保留 `files`、打开文件顺序、未保存编辑、冲突和光标状态。先允许 **web 内的过渡适配器** 引用尚未迁走的原组件，不允许新插件反向 import web。适配器列出删除阶段。
-3. 替换 [side-panel.ts](../packages/web/src/stores/side-panel.ts) 的 `treeExpandedSessionId`、`editorExpandedCwd` 专用互斥字段及所有读写点。保留共享布局偏好，不在原字段和新导航栈间做双向同步。洞察依赖的 session 投影、定位操作须通过受控接口接入；文件内容和工作区服务在 UI3 接完。
+1. **UI2a**：[会话洞察](../packages/web/src/components/inspector/SessionInspectorPanel.tsx)从侧栏展开到主区，分别测试返回和缩回。保留原 tab（`tree`）、轨迹与大纲选中项和“在聊天中定位”。在 A → B → A 间切换，各会话恢复自己的页面和焦点。
+2. **UI2b**：[文件编辑器](../packages/web/src/components/FilePanel.tsx)测试文件 → 洞察 → 返回，保留原 tab（`files`）、文件顺序、光标、未保存编辑和冲突提示。同一工作区的会话共享文件选择，不同环境的相同路径互不影响。
 
-**验收**：详情侧栏 → 展开 → Back，展开 → 缩回，文件 → 洞察 → Back，A → B → A，同 cwd 不同会话，同路径不同环境，窄窗口、快捷键、旧偏好、后台加载中关闭及卸载插件。增加测试视图不改 ChatView；过期导航不抢焦点，状态不串，草稿不丢，保活引用平衡。
+**共同验收**：窄窗口、快捷键和旧偏好仍可用。加载中关闭或卸载后，迟到结果不抢焦点，保活引用平衡。新增测试视图不改 [ChatView](../packages/web/src/components/ChatView.tsx)。先验证行为，不为洞察或编辑器预先承诺公开 API。
 
 ## UI3
 
-### 迁移跨功能协作
+### 草案：跨功能协作
 
-| 顺序 | 迁移对象                                                                                                      | 必须切断的依赖和验收                                                                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1    | 文件、Quick Open、聊天文件链接                                                                                | 提供 `argon.files@1`；[文件链接](decisions/D22-file-links.md)和 [Quick Open](decisions/D43-quick-open.md) 只请求定位，不直接修改侧栏。读写仍在 backend；保存冲突、移动、删除、草稿与切环境按 [editor.md](editor.md) 回归 |
-| 2    | [终端](../packages/web/src/components/TerminalTab.tsx)                                                        | 按 cwd 恢复终端选择；路径点击走文件服务，选中文本走明确目标的输入框操作。隐藏/关闭视图不结束 PTY，不把输出交给 agent；重连按 seq 恢复                                                                                    |
-| 3    | [Git](../packages/web/src/components/GitTab.tsx)、[Review](../packages/web/src/components/ReviewComments.tsx) | 保留多仓库、文件历史、diff、批注、写操作确认和已有 worktree 行为。后台标签暂停刷新，切换连接后旧结果丢弃；文件插件不可用时仍能看变更                                                                                     |
-| 4    | 诊断、MCP、语音输入                                                                                           | 按真实需求增加 header action、设置与命令，复用 scope。语音只向发起录音的输入框插入；MCP 全局设置与会话启停分开；无 capability 有明确退路                                                                                 |
+至少两个真实入口通过同一契约定位文件，不再直接修改侧栏状态。禁用、热重载、版本不匹配和请求迟到时，其他功能仍可用，操作不转到别的目标。
 
-**出口**：移除 UI2 的文件过渡适配器。布局 store 不再保存业务内部选择；宿主没有“如果 tab 是 git/terminal 就……”的新增逻辑。至少两个真实调用者共用同一文件契约；禁用、热重载、服务版本不匹配和迟到调用都有测试。内置受限 API 逐项记录消费者、权限依据、能否公开，不允许导出整套协议。
+- [文件链接](decisions/D22-file-links.md)和 [Quick Open](decisions/D43-quick-open.md) 能打开并定位文件。读写仍在 backend；按[编辑器行为](editor.md)回归保存冲突、移动、删除、草稿和切换环境。
+- [终端](../packages/web/src/components/TerminalTab.tsx)按工作区恢复选择，点击路径能定位文件，选中文本只插入指定输入框。隐藏或关闭视图不结束 PTY，不把输出交给 agent；重连能恢复输出。
+- [Git](../packages/web/src/components/GitTab.tsx) 和 [Review](../packages/web/src/components/ReviewComments.tsx) 保留多仓库、文件历史、diff、批注、写操作确认和 worktree 行为。后台标签暂停刷新，切换连接后不显示旧结果，文件插件不可用时仍能看变更。
+- 语音只向发起录音的输入框插入；MCP 全局设置与会话启停分开；诊断等入口缺少对应能力时有明确退路。
 
 ## UI4
 
-### 提取原生展示能力
+### 草案：复用原生展示
 
-- 把 [工具注册表](../packages/web/src/tools/registry.ts) 接到可撤销的 GUI renderer 契约。先迁移联网搜索和图片结果，测试相同工具名不同来源、参数流式未完成、嵌套调用、历史缺字段、pi 自绘、回放和卸载回退。不能丢原有附件、链接或折叠策略。
-- 从 [Transcript](../packages/web/src/components/Transcript.tsx) 和 [Composer](../packages/web/src/components/Composer.tsx) 提取受控的 Conversation 组合。先对照原会话和只读样例，确认滚动锚点、消息定位、IME、草稿切换、流式性能、错误回退和原有轮次模型。宿主的审批区域不得被 renderer 遮蔽或替换。
-- 用最小第三方只读源验证不需要伪造 SessionState，不需要直接调用 AgentClient。数据源的读、订阅、释放和允许的操作分别测。完整替换 Transcript/Composer 不是这一批的交付条件。
+- 用联网搜索和图片结果验证[工具展示](../packages/web/src/tools/registry.ts)。覆盖不同来源的同名工具、参数尚未传完、嵌套调用、历史缺字段、pi 自绘、回放和卸载回退。附件、链接、折叠和消息定位仍可用。
+- 对照原会话和第三方只读数据源，检查滚动锚点、轮次、流式更新、错误回退和卸载后停止更新。可写会话还要验证输入法和草稿切换。第三方无需伪造 SessionState 或直接访问 AgentClient，审批区始终由宿主控制。
 
 ## UI5
 
-### 子代理：验证公开 SDK 是否够用
+### 草案：子代理展示能换用独立第三方数据源
 
-以 [D47](decisions/D47-async-subagents.md)、[子代理 UI](subagents.md) 和 [D55](decisions/D55-turn-per-user-message.md) 为回归基线。保留后端工具、权限、分叉、发件箱、交付和持久化语义。
+以 [D47](decisions/D47-async-subagents.md)、[子代理 UI](subagents.md) 和 [D55](decisions/D55-turn-per-user-message.md) 为回归基线。保留后端工具、权限、分叉、发件箱、交付和持久化语义。两项都要通过：
 
-1. 先把内置管理操作包成受限数据适配器；列表、状态、动作与对话源由契约连接，展示代码只依赖公开 SDK 和这份业务契约。迁移设置、卡片、通知 chip、运行条、列表、详情、兄弟 tab、插话和停止。`@` 提及沿用原路由与冲突规则，不能抢普通用户消息。
-2. 从 [ChatView](../packages/web/src/components/ChatView.tsx)、[slots/hooks.ts](../packages/web/src/slots/hooks.ts)、[侧栏 store](../packages/web/src/stores/side-panel.ts) 移除子代理专用布局判断。把 [app.ts](../packages/web/src/stores/app.ts) 的父子导航和 [SessionRetention](../packages/web/src/lib/session-retention.ts) 的可见详情保活改接通用绑定/视图引用。不要删除保护运行中任务、正在应答的审批或后台宿主的原有规则。
-3. 用独立的测试伴生扩展接 [pi-subagents 0.26.3 RPC](https://github.com/tintinweb/pi-subagents/blob/3ebbb5ff04600191ed0ce5438a8a2836aca7b36f/docs/rpc.md)。通过 ping 检测版本、list/get 补初始状态、事件更新、stop/steer 控制允许的对象；只把 JSON 投影发给界面。先用夹具，再在隔离的 ARGON_HOME 实测，记录版本和未覆盖项。不修改上游包，不把适配逻辑放进宿主。
+1. **内置迁移**：设置、卡片、通知、运行条、列表、详情、兄弟 tab、插话和停止仍可用，`@` 提及不抢普通消息。[ChatView](../packages/web/src/components/ChatView.tsx) 和[侧栏 store](../packages/web/src/stores/side-panel.ts) 不再为子代理判断布局。关闭详情不影响运行中的任务和待决审批。
+2. **替换数据源的契约测试**：让独立测试扩展只用公开契约提供列表、状态更新和可用动作。不改宿主和展示代码，验证详情能打开、更新可见、操作发往正确目标、缺少能力时隐藏对应入口。无需交付第三方伴生扩展；有实际需求时再适配 [pi-subagents 实包](https://github.com/tintinweb/pi-subagents/blob/3ebbb5ff04600191ed0ce5438a8a2836aca7b36f/docs/rpc.md)。
 
-| 用例                                                       | 通过条件                                                                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| A、D 两个父会话都加载插件，B、C 为 A 的子代理              | A 打开 B 时显示 B 历史，入口归属 A；同时打开 D 不串状态。B → C 使用 replace；Back 回 A，缩回时侧栏是当前详情 |
-| 运行、排队、结束续聊、子代理换 sessionId                   | 目标始终是正确的父和代理 id；只读子会话不发普通 prompt，旧流不串到新目标；父会话的未读、队列和草稿正常       |
-| 待审批时关视图、双客户端同时答、父被中断                   | 宿主仍能答，首次回答生效；保留 held 结果及手动交付，关闭 UI 不主动触发下一轮                                 |
-| 会话卸载、断线、backend 重启、撤销信任、第三方同名工具接管 | 能恢复时按镜像重绑，不能恢复时回父页/默认对话且说明原因；无重复控制、不遗留悬空视图                          |
-| 第三方只有列表和结果，无完整实时流或已结束续聊             | 展示摘要，按实际支持的动作启用；不宣称完整等价。不走任意 sessionFile 打开，不要求改 Argon 核心               |
+| 用例                                                       | 通过条件                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| A、D 两个父会话都加载插件，B、C 为 A 的子代理              | A 打开 B 时显示 B 历史，入口归属 A；同时打开 D 不串状态。B 切到 C 后返回 A，缩回时侧栏是当前详情       |
+| 运行、排队、结束续聊、子代理换 sessionId                   | 目标始终是正确的父和代理 id；只读子会话不发普通 prompt，旧流不串到新目标；父会话的未读、队列和草稿正常 |
+| 待审批时关视图、双客户端同时答、父被中断                   | 宿主仍能答，首次回答生效；保留 held 结果及手动交付，关闭 UI 不主动触发下一轮                           |
+| 会话卸载、断线、backend 重启、撤销信任、第三方同名工具接管 | 能恢复时回到原目标，不能恢复时回父页/默认对话且说明原因；无重复控制、不遗留悬空视图                    |
+| 第三方只有列表和结果，无完整实时流或已结束续聊             | 展示摘要，按实际支持的动作启用；不宣称完整等价。不按外部路径擅自打开会话，不要求改 Argon 核心          |
 
 ## 每批的交付与回退
 
@@ -124,8 +121,9 @@
    npm test
    npm run lint
    npm run build
+   npm run smoke:gui
    ```
 
-2. 浏览器验证本机和一个远端连接（可用[本地双 backend](remote.md#6-无-ssh-时的联调)），分别测受信和 iframe。涉及桌面能力再测 Electron 打包版。真实会话按需跑 `npm run smoke`，报告未跑的环境，不把单测等同于真实验收。
+2. [smoke:gui](../scripts/gui-smoke.mjs) 需要已安装的 Chrome，使用 Vite 和两个隔离的[本地 backend](remote.md#6-无-ssh-时的联调)，分别测受信和 iframe。不调用模型，不依赖用户的 Argon 配置。涉及桌面能力再测 Electron 打包版。真实会话按需跑 `npm run smoke`，报告未跑的环境，不把单测等同于真实验收。
 3. 迁移单位是一个可独立回退的功能。切换点在清单/旧装配处，同一个入口只能有一个提供者。不双写状态、不同时订阅两份业务事件；回退只恢复旧装配和可读偏好，不要求降级远端或改写会话文件。已发布 SDK 的消费者不能随内置功能回退而失去兼容。
 4. 每批记录：删掉的宿主分支、剩余受限接口及理由、失败退路、测试结果。对外 API 同步 D36 资料；按实际完成情况从 roadmap 移到 history，不提前把设计当成已交付功能。

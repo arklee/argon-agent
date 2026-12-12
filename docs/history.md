@@ -337,10 +337,22 @@
 - [x] T4 前端 `AnsiBlock`：工具卡片扩展视图（可切回原始输出）、notice、header / footer（2026-11-29 用 pi-ai 的 faux 模型 + 测试扩展实测，含 backend 重启后的历史投影）
 - [x] T5 用 pi 自带的 12 个示例扩展冒烟（结果见 tui-compat.md“冒烟”）；CLAUDE.md 的 pi 升级检查清单加上 pi-tui 私有字段、keybinding id、主题模块、光标标记和 ToolRenderContext 的核对
 
-## 扩展的 GUI 插槽（设计见 decisions D28）
+## 扩展的 GUI 插槽（设计见 decisions D28、D57）
 
 - [x] UI0：新增 [GUI SDK](../packages/gui-sdk/src/index.ts)、[运行时](../packages/web/src/gui/runtime/lifecycle.ts)和内置清单，四种插槽共用按会话/全局绑定的注册表。保留 v1 和 iframe，补充[旧侧栏迁移示例](../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs)。
-- [x] UI1：[Todo、Goal、Plan Mode 按钮](../packages/gui-plugins/src/catalog.ts)迁出 web，移除对应旧注册和隐式寻址辅助函数。Todo 仅使用公开接口；Goal 和 Plan Mode 分别沿用命令和权限接口。Chrome 连接两个隔离的本地 backend，验证重载、操作目标、会话切换、全局设置和信任开关。
+  - [R1–R8](gui-plugin-migration.md#ui0-测试矩阵) 中的浏览器测试指 [`npm run smoke:gui`](../scripts/gui-smoke.mjs)：Chrome + Vite，依次连接两个隔离的本地 backend，使用真实 WebSocket，不跑模型、SSH、Electron。
+  - R1：[host.test.tsx](../packages/web/src/slots/host.test.tsx) 和浏览器测 v1 四个入口、撤销信任后只用 iframe、无脚本不显示、新示例遇旧 host 退出；未启动独立 pi CLI。
+  - R2：浏览器测同版本 A → B → A 只激活一次、状态和事件隔离、旧句柄失效，切到缺声明的会话隐藏入口。
+  - R3：[bindings.test.ts](../packages/web/src/gui/adapters/bindings.test.ts) 和浏览器测不同 hash、无会话的全局设置、全局调用不带 sessionId、快照期间的事件补齐。
+  - R4：[definitions.test.ts](../packages/web/src/gui/definitions.test.ts) 模拟取代码期间撤销信任、换环境、替换版本、撤销声明和重连；[lifecycle.test.ts](../packages/web/src/gui/runtime/lifecycle.test.ts) 测迟到激活和重复清理。浏览器测 StrictMode、切换信任与环境、故障隔离。
+  - R5：[bindings.test.ts](../packages/web/src/gui/adapters/bindings.test.ts) 测同名隔离、重复 id、反序提交和旧排序；浏览器预置旧 `tree` 偏好，验证加载后仍选中洞察。
+  - R6：[绑定](../packages/web/src/gui/adapters/bindings.test.ts)和[提示](../packages/gui-plugins/src/common/report-error.test.ts)测只读、同步、缺能力及结果未知不重发；浏览器测断线拒写和缺 handler。
+  - R7：浏览器断开再连接同一 backend，并切环境；[绑定](../packages/web/src/gui/adapters/bindings.test.ts)测同 id 跨连接和重启后的迟到结果，[镜像](../packages/shared/test/session-store.test.ts)用假客户端测追平和重启后按路径恢复。未在 Chrome 中重启同一 daemon。
+  - R8：浏览器注入连续 `assistant_delta`，核对无关组件渲染次数、中英文切换、渲染异常隔离；卸下全部插槽后检查聊天记录、输入框、拒绝测试审批和扩展管理开关。未向模型发送普通消息。
+- [x] UI1：[Todo、Goal、Plan Mode 按钮](../packages/gui-plugins/src/catalog.ts)迁出 web，移除对应旧注册和隐式寻址辅助函数。Todo 仅使用公开接口；Goal 和 Plan Mode 分别沿用命令和权限接口。浏览器验证扩展重载和三个入口的实际 RPC 目标。
+- [x] UI0–UI1 收尾：三个入口共用[错误提示](../packages/gui-plugins/src/common/report-error.ts)，保留后端原文，忽略失效操作。标签异常回退到局部 id；内置激活失败在重连后重试，不随流式更新重试。
+- [x] UI2a：洞察接入 [Web 主区导航](../packages/web/src/gui/adapters/main-pane.tsx)，删除 ChatView 和侧栏 store 的洞察专用分支。浏览器测返回、缩回、焦点、标签草稿、聊天定位、返回编辑器及窄屏；[导航](../packages/web/src/gui/runtime/navigation.test.ts)、[侧栏](../packages/web/src/stores/side-panel.test.ts)和[洞察](../packages/web/src/stores/tree-view.test.ts)测历史隔离、撤销和迟到结果。未新增公开 API。
+- [x] UI2a 收尾：[侧栏组件](../packages/web/src/components/SidePanel.tsx)挂载时提供当前会话和实际布局，侧栏 store 不再反向导入 app 或按 CSS 类名查找面板。测试覆盖重挂后的迟到清理和卸载后的导航。
 
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement

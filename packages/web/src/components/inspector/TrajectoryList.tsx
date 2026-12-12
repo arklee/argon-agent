@@ -14,7 +14,7 @@ import {
 	Wrench,
 	X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { VList, type VListHandle } from "virtua";
 import { BranchPill } from "@/components/inspector/BranchPill";
@@ -38,7 +38,7 @@ import { cacheHitPercent } from "@/lib/tree-stats";
 import { buildTurnTimeline, type RequestTiming, requestTiming, timingSpan } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
 import { useSidePanel } from "@/stores/side-panel";
-import { useTreeView } from "@/stores/tree-view";
+import { inspectorAnchor, rememberInspectorAnchor, useTreeView } from "@/stores/tree-view";
 
 /** The focus request the list last scrolled to (see the effect in TrajectoryList). */
 let lastFocusedNonce = 0;
@@ -284,9 +284,8 @@ export function TrajectoryList({
 		s.scrollHighlight?.sessionId === session.sessionId ? s.scrollHighlight.nodeId : undefined,
 	);
 	const requestScrollChat = useTreeView((s) => s.requestScrollChat);
-	const setTreeExpanded = useSidePanel((s) => s.setTreeExpanded);
-
-	const [query, setQuery] = useState("");
+	const query = useTreeView((s) => s.query);
+	const setQuery = useTreeView((s) => s.setQuery);
 	const list = useRef<VListHandle>(null);
 
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
@@ -294,6 +293,15 @@ export function TrajectoryList({
 	const filteredActive = useMemo(() => filterTrajectoryNodes(activeRows, query), [activeRows, query]);
 	const filteredOutline = useMemo(() => filterTrajectoryNodes(outlineRows, query), [outlineRows, query]);
 	const rows = viewMode === "trajectory" ? filteredActive : filteredOutline;
+	const restored = useRef(false);
+	useLayoutEffect(() => {
+		if (restored.current || !list.current || !rows.length) return;
+		restored.current = true;
+		const anchor = inspectorAnchor(session.sessionId);
+		if (!anchor) return;
+		const index = rows.findIndex((row) => row.node.id === anchor.nodeId);
+		if (index >= 0) list.current.scrollToIndex(index, { offset: anchor.offset });
+	}, [rows, session.sessionId]);
 
 	useEffect(() => {
 		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
@@ -627,7 +635,8 @@ export function TrajectoryList({
 					<Button
 						variant="ghost"
 						size="icon-xs"
-						onClick={() => setTreeExpanded(session.sessionId)}
+						data-expand-main
+						onClick={() => useSidePanel.getState().expandTab(session.sessionId, "tree")}
 						title={t("tree.expandToMain")}
 						aria-label={t("tree.expandToMain")}
 					>
@@ -653,9 +662,24 @@ export function TrajectoryList({
 					{loading && !snapshot ? t("common.loading") : searching ? t("inspector.noMatches") : t("tree.empty")}
 				</div>
 			) : (
-				<VList<ActiveTrajectoryRow | OutlineRow> ref={list} data={rows} className="min-h-0 flex-1">
+				<VList<ActiveTrajectoryRow | OutlineRow>
+					ref={list}
+					data={rows}
+					className="min-h-0 flex-1"
+					onScroll={(offset) => {
+						const handle = list.current;
+						if (!handle) return;
+						const index = handle.findItemIndex(offset);
+						const row = rows[index];
+						if (row) rememberInspectorAnchor(session.sessionId, row.node.id, offset - handle.getItemOffset(index));
+					}}
+				>
 					{(row, index) => (
-						<div key={row.node.id} className={cn(wide ? "px-3" : "px-2", index === rows.length - 1 ? "pb-3" : "pb-px")}>
+						<div
+							data-inspector-selection
+							key={row.node.id}
+							className={cn(wide ? "px-3" : "px-2", index === rows.length - 1 ? "pb-3" : "pb-px")}
+						>
 							{"depth" in row ? renderOutlineRow(row) : renderTurn(row)}
 						</div>
 					)}

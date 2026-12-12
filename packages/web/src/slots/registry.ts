@@ -30,6 +30,13 @@ export interface SidePanelTabProps {
 	cwd: string;
 }
 
+/** Transitional Web-only adapter for tabs that can also occupy the main pane (D57 UI2). */
+export interface MainPaneProps {
+	session: SessionState;
+	back(): void;
+	restore(): void;
+}
+
 /** The slot table. Each value is what one entry of that slot carries besides the common fields. */
 export interface SlotMap {
 	/** A tab of the right side panel (D26). */
@@ -37,6 +44,7 @@ export interface SlotMap {
 		icon: LucideIcon;
 		title: SlotLabel;
 		component: ComponentType<SidePanelTabProps>;
+		main?: ComponentType<MainPaneProps>;
 		/** Small indicator after the title (counts, progress). */
 		badge?: ComponentType;
 	};

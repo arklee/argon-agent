@@ -44,7 +44,10 @@ export function TimelineOverview({ sessionId, rows }: { sessionId: string; rows:
 				</div>
 				<span className="font-mono tabular-nums">{formatDuration(totalMs)}</span>
 			</div>
-			<div className="flex h-3 w-full items-stretch gap-px overflow-hidden rounded bg-muted/50 p-0.5">
+			<div
+				data-inspector-selection
+				className="flex h-3 w-full items-stretch gap-px overflow-hidden rounded bg-muted/50 p-0.5"
+			>
 				{spans.map((span) => {
 					const widthPct = Math.max(0.6, (span.durationMs / totalMs) * 100);
 					const isSelected =
