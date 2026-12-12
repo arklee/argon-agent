@@ -625,11 +625,11 @@ export class ManagedSession {
 						captureFork: (input) => {
 							if (!self) throw new Error("Parent session unavailable");
 							const session = self.session;
-							const options = session as unknown as {
-								_runSystemPromptOptions?: unknown;
-								_baseSystemPromptOptions?: unknown;
-							};
-							const promptOptions = options._runSystemPromptOptions ?? options._baseSystemPromptOptions;
+							// Preserve extension overrides mid-run. At idle, pi refreshes the model on the public getter.
+							const options = session as unknown as { _runSystemPromptOptions?: unknown };
+							const promptOptions =
+								options._runSystemPromptOptions ??
+								session.extensionRunner.createCommandContext().getSystemPromptOptions();
 							if (!promptOptions) throw new Error("Cannot capture parent prompt configuration");
 							const mcpEntry = session.sessionManager
 								.getEntries()
