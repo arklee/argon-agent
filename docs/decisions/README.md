@@ -40,7 +40,7 @@
 | [D23](D23-rg-fd.md)                          | rg / fd：桌面版内置，其他情况固定版本下载或手动上传  | 已实施                             |                                           |
 | [D24](D24-extension-switches.md)             | 全局扩展开关与安全移除                               | 已实施                             |                                           |
 | [D25](D25-remote-backend.md)                 | 远程 backend：常驻服务与桌面连接管理                 | 本机 / SSH / WSL 已实施            |                                           |
-| [D26](D26-side-panel.md)                     | 右侧面板：文件、Git、终端                            | R0–R3 已实施                       | 第 3 条被 D42 修订                        |
+| [D26](D26-side-panel.md)                     | 右侧面板：文件、Git、终端                            | R0–R3 已实施                       | 第 3 条被 D42、第 4 条被 D54 修订         |
 | [D27](D27-tui-compat.md)                     | pi 扩展的 TUI 兼容                                   | 已实施                             |                                           |
 | [D28](D28-gui-slots.md)                      | 扩展的 GUI 插槽                                      | S1–S6 已实施                       |                                           |
 | [D29](D29-user-presets.md)                   | 用户自定义预设：模式 + 提示词 + 工具                 | 大部分已实施                       | 被 D35、D44 修订                          |
@@ -68,3 +68,4 @@
 | [D51](D51-steady-transcript.md)              | 对话记录不自己动：默认收起、折叠时机可选、状态少变   | 已实施                             | 修订 D45 第 4、5 条                       |
 | [D52](D52-remote-lifecycle-ux.md)            | 远端运行时状态由 main 统一诊断，界面只给一个主操作   | 已实施                             | 补充 D25 的 UI 部分                       |
 | [D53](D53-folderless-sessions.md)            | 无文件夹会话：每个会话一个目录，随会话删除           | 已实施                             | 取代共用 scratch 目录的临时做法           |
+| [D54](D54-git-worktree.md)                   | Git 写操作与 worktree：工作区挂会话，提交由用户发起  | 未实施                             | 修订 D26 第 4 条                          |

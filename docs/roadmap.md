@@ -66,12 +66,14 @@
 
 ## 右侧面板与 Git
 
-设计见 D26，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)（P2 起是草案，文末"待讨论"到时再定稿）。
+设计见 D26、D54，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)。
 
 - [ ] R4 浏览器、side chat
-- [ ] Git P2 提交类：暂存、取消暂存、丢弃、提交、切换和新建分支
-- [ ] Git P3 worktree：创建、在其中开会话、侧栏层级、合并、删除
-- [ ] Git P4 增强：setup 脚本、生成 commit message、创建 PR
+- [ ] Git G1 写操作：拆分 GitTab，暂存 / 取消 / 丢弃、提交与 AI 说明、分支切换和新建、fetch / pull / push、hooks 与项目信任
+- [ ] Git G2 审查：成果条、相对目标分支的 diff（`git.compare`）、连续审查、标题栏改动摘要进入审查、本轮范围
+- [ ] Git G3 worktree 最小版：两个开关、输入框选择器、发送时创建、`.worktreeinclude`、清单、左栏分组、安全移除、agent 工具 `start_worktree_session`
+- [ ] Git G4 交付：setup 命令与导入、端口、合并预检与合并、冲突在 worktree 里解决、创建 PR
+- [ ] Git G5 进阶：子代理 worktree 隔离、Handoff、带入未提交改动、快照与回收
 
 ## 沙箱
 

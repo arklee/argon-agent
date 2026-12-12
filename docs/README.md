@@ -25,7 +25,7 @@
 | [tui-compat.md](tui-compat.md)                       | pi 扩展的 TUI 兼容                                 | D27      |
 | [side-panel.md](side-panel.md)                       | 右侧面板：文件、Git、终端                          | D26      |
 | [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理         | D42      |
-| [git.md](git.md)                                     | Git 与 worktree（P2 起为草案）                     | D26      |
+| [git.md](git.md)                                     | Git 写操作、审查与 worktree（G1–G5 未实施）        | D26、D54 |
 | [session-tree.md](session-tree.md)                   | 会话树导图（已由 session-inspector.md 取代）       |          |
 | [session-inspector.md](session-inspector.md)         | 会话洞察与轨迹视图（含 Phase 2 计划）              |          |
 | [subagents.md](subagents.md)                         | 后台子代理：协议、状态、持久化、发件箱与 UI        | D47      |
