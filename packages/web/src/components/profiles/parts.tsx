@@ -166,20 +166,14 @@ function ModeSelector({
 		),
 	});
 	return (
-		<div role="group" aria-label={t("profiles.fields.mode")} className="flex flex-col gap-1.5">
+		<fieldset aria-label={t("profiles.fields.mode")} className="flex min-w-0 flex-col gap-1.5">
 			{rows.map(
 				(row) =>
 					row.length > 0 && (
-						<Segmented
-							key={row[0]?.id}
-							size="md"
-							value={value}
-							options={row.map(option)}
-							onChange={onChange}
-						/>
+						<Segmented key={row[0]?.id} size="md" value={value} options={row.map(option)} onChange={onChange} />
 					),
 			)}
-		</div>
+		</fieldset>
 	);
 }
 
