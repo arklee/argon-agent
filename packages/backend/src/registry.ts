@@ -51,6 +51,7 @@ import { supportsNativeWebSearch } from "./web-search/index.ts";
 const log = createLogger("registry");
 const MODEL_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const MODEL_CATALOG_REFRESH_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 import { MagpieHost } from "./magpie-host.ts";
 import {
@@ -199,11 +200,15 @@ export interface RegistryOptions {
 	documentsDir?: string;
 	/** Defaults to enabled outside Vitest. Tests can opt in with a stubbed ModelRuntime. */
 	backgroundModelCatalogRefresh?: boolean;
+	/** Grace period for unwatched, persisted sessions. Non-positive values disable idle unloading. */
+	idleUnloadMs?: number;
 }
 
 export class SessionRegistry {
 	private readonly sessions = new Map<string, ManagedSession>();
-	private readonly unloading = new Set<ManagedSession>();
+	private readonly unloading = new Map<ManagedSession, Promise<void>>();
+	private readonly idleUnloadMs: number;
+	private readonly idleUnloadTimers = new Map<ManagedSession, NodeJS.Timeout>();
 	/** Finished subagent sessions waiting for their last inspecting client to detach before unloading. */
 	private readonly releasableSubagents = new Set<string>();
 	/** In-flight opens keyed by session path, so concurrent opens share one load. */
@@ -247,6 +252,7 @@ export class SessionRegistry {
 		private readonly options: RegistryOptions,
 		readonly modelRuntime: ModelRuntime,
 	) {
+		this.idleUnloadMs = options.idleUnloadMs ?? (process.env.VITEST === "true" ? 0 : 5 * 60_000);
 		this.searchTools = new SearchTools(options.argonHome, options.agentDir, (status) =>
 			this.broadcast({ type: "tools_status", status }),
 		);
@@ -313,7 +319,7 @@ export class SessionRegistry {
 			},
 			*memoryReferences() {
 				for (const session of sessions.values()) yield session.uploadReferenceText();
-				for (const session of unloading) yield session.uploadReferenceText();
+				for (const session of unloading.keys()) yield session.uploadReferenceText();
 			},
 		});
 		this.uploadsGc.start();
@@ -803,19 +809,30 @@ export class SessionRegistry {
 	}
 
 	async open(sessionPath: string): Promise<ManagedSession> {
+		if (this.disposed) throw new NotFoundError("Session registry is shutting down");
 		for (const session of this.sessions.values()) {
 			if (session.sessionPath === sessionPath) return session;
 		}
+		// The old session_unloaded broadcast must precede attaching to a new runtime with the same id.
+		for (const [session, disposal] of this.unloading) {
+			if (session.sessionPath !== sessionPath) continue;
+			await disposal;
+			return this.open(sessionPath);
+		}
 		// pi would silently start a new session at a missing path (with the backend's cwd).
 		if (!existsSync(sessionPath)) throw new NotFoundError(`Session file not found: ${sessionPath}`);
-		const inFlight = this.opening.get(sessionPath);
-		if (inFlight) return inFlight;
-		const readOnly = isSubagentSessionPath(sessionPath, this.options.agentDir);
-		const loading = this.load({ kind: "open", sessionPath, ...(readOnly ? { readOnly: true } : {}) }).finally(() =>
-			this.opening.delete(sessionPath),
-		);
-		this.opening.set(sessionPath, loading);
-		return loading;
+		let loading = this.opening.get(sessionPath);
+		if (!loading) {
+			const readOnly = isSubagentSessionPath(sessionPath, this.options.agentDir);
+			loading = this.load({ kind: "open", sessionPath, ...(readOnly ? { readOnly: true } : {}) }).finally(() =>
+				this.opening.delete(sessionPath),
+			);
+			this.opening.set(sessionPath, loading);
+		}
+		const session = await loading;
+		// An extension can request shutdown even during registration.
+		if (this.sessions.get(session.sessionId) !== session) throw new NotFoundError(`Session not loaded: ${sessionPath}`);
+		return session;
 	}
 
 	private async requireKnownSession(sessionPath: string) {
@@ -841,12 +858,15 @@ export class SessionRegistry {
 
 	async unload(sessionId: string, force = false): Promise<void> {
 		const session = this.sessions.get(sessionId);
-		if (!session || (!force && session.hasActiveSubagents)) return;
+		if (!session) return;
+		this.cancelIdleUnload(session);
+		if (!force && session.hasActiveSubagents) return;
 		this.releasableSubagents.delete(sessionId);
 		this.sessions.delete(sessionId);
-		this.unloading.add(session);
+		const disposal = session.dispose();
+		this.unloading.set(session, disposal);
 		try {
-			await session.dispose();
+			await disposal;
 		} finally {
 			this.unloading.delete(session);
 			this.uploadsGc.sessionUnloaded();
@@ -1293,6 +1313,8 @@ export class SessionRegistry {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		for (const timer of this.idleUnloadTimers.values()) clearTimeout(timer);
+		this.idleUnloadTimers.clear();
 		clearInterval(this.catalogRefreshTimer);
 		this.catalogRefreshController?.abort();
 		await this.folderlessSweep?.catch(() => undefined);
@@ -1307,7 +1329,7 @@ export class SessionRegistry {
 		await Promise.allSettled(sessions.filter((s) => s.isReadOnly && s.isRunning).map((s) => s.abort()));
 		this.sessions.clear();
 		this.releasableSubagents.clear();
-		await Promise.allSettled(sessions.map((s) => s.dispose()));
+		await Promise.allSettled([...this.unloading.values(), ...sessions.map((s) => s.dispose())]);
 		this.auth.dispose();
 		this.autoCheckin.dispose();
 		await this.magpie.dispose().catch(() => undefined);
@@ -1427,6 +1449,39 @@ export class SessionRegistry {
 		},
 	};
 
+	private cancelIdleUnload(session: ManagedSession): void {
+		const timer = this.idleUnloadTimers.get(session);
+		if (!timer) return;
+		clearTimeout(timer);
+		this.idleUnloadTimers.delete(session);
+	}
+
+	private updateIdleUnload(session: ManagedSession): void {
+		if (this.idleUnloadMs <= 0 || this.disposed || this.sessions.get(session.sessionId) !== session) return;
+		if (!session.canIdleUnload) this.cancelIdleUnload(session);
+		else if (!this.idleUnloadTimers.has(session)) this.armIdleUnload(session);
+	}
+
+	private armIdleUnload(session: ManagedSession, remaining = this.idleUnloadMs): void {
+		const id = session.sessionId;
+		// Node turns delays above its signed 32-bit limit into 1 ms.
+		const delay = Math.min(remaining, MAX_TIMEOUT_MS);
+		const timer = setTimeout(() => {
+			this.idleUnloadTimers.delete(session);
+			if (this.disposed || this.sessions.get(id) !== session) return;
+			if (remaining > delay) {
+				this.armIdleUnload(session, remaining - delay);
+			} else if (this.packageReservation || this.resourceUsers > 0 || this.unloading.size) {
+				this.armIdleUnload(session);
+			} else if (session.canIdleUnload) {
+				void this.unload(id)
+					.then(() => log.info(`session ${id} unloaded after ${this.idleUnloadMs} ms idle`))
+					.catch((error) => log.warn(`idle unload failed for session ${id}`, error));
+			}
+		}, delay);
+		this.idleUnloadTimers.set(session, timer.unref());
+	}
+
 	private register(session: ManagedSession): void {
 		this.sessions.set(session.sessionId, session);
 		if (session.isReadOnly) {
@@ -1435,6 +1490,7 @@ export class SessionRegistry {
 		}
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
+		if (this.idleUnloadMs > 0) session.onIdleStateChanged(() => this.updateIdleUnload(session));
 		// Run state and pending interactions affect the session list (status dots, names, message counts).
 		let listedRunning = session.isListedRunning;
 		session.subscribe((envelope) => {
@@ -1456,10 +1512,12 @@ export class SessionRegistry {
 				this.broadcast({ type: "sessions_changed" });
 			}
 			listedRunning = nextRunning;
+			this.updateIdleUnload(session);
 		});
 		log.info(`session loaded ${session.sessionId} (${session.snapshot().state.cwd})`);
 		this.broadcast({ type: "sessions_changed" });
 		session.resumeAfterRegister();
+		this.updateIdleUnload(session);
 	}
 
 	broadcast(event: GlobalEvent): void {

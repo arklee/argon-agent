@@ -275,6 +275,7 @@ export class ManagedSession {
 	private replayOmittedThrough = 0;
 	private readonly listeners = new Set<(envelope: SessionEventEnvelope) => void>();
 	private readonly clientDetachListeners = new Set<() => void>();
+	private readonly idleStateListeners = new Set<() => void>();
 	private clientCount = 0;
 	private undeliveredNotifications: {
 		event: Extract<SessionEvent, { type: "notification" }>;
@@ -1198,6 +1199,33 @@ export class ManagedSession {
 		return this.clientCount > 0;
 	}
 
+	get canIdleUnload(): boolean {
+		return (
+			!this.readOnly &&
+			!this.hasClients &&
+			this.isIdleForChanges() &&
+			!this.trustRefresh &&
+			!this.shutdownRequested &&
+			!this.awaitingInput &&
+			this.state.queue.steering.length === 0 &&
+			this.state.queue.followUp.length === 0 &&
+			!this.state.retry &&
+			!this.hasActiveSubagents &&
+			!!this.sessionPath &&
+			existsSync(this.sessionPath)
+		);
+	}
+
+	/** Client attach/detach and local work that can start or finish without a session event. */
+	onIdleStateChanged(listener: () => void): () => void {
+		this.idleStateListeners.add(listener);
+		return () => this.idleStateListeners.delete(listener);
+	}
+
+	private notifyIdleStateChanged(): void {
+		for (const listener of this.idleStateListeners) listener();
+	}
+
 	onClientDetached(listener: () => void): () => void {
 		this.clientDetachListeners.add(listener);
 		return () => this.clientDetachListeners.delete(listener);
@@ -1353,14 +1381,17 @@ export class ManagedSession {
 	 * out the notifications nobody has seen yet (see SessionSnapshot.notifications).
 	 */
 	subscribeClient(listener: (envelope: SessionEventEnvelope) => void): () => void {
+		if (this.disposed) throw new RequestError("not_found", `Session not loaded: ${this.sessionId}`);
 		const unsubscribe = this.subscribe(listener);
 		this.clientCount++;
+		this.notifyIdleStateChanged();
 		let done = false;
 		return () => {
 			if (done) return;
 			done = true;
 			this.clientCount--;
 			unsubscribe();
+			this.notifyIdleStateChanged();
 			for (const cb of [...this.clientDetachListeners]) cb();
 		};
 	}
@@ -1429,8 +1460,10 @@ export class ManagedSession {
 				throw error;
 			} finally {
 				this.trustRefresh = undefined;
+				this.notifyIdleStateChanged();
 			}
 		});
+		this.notifyIdleStateChanged();
 		return this.trustRefresh;
 	}
 
@@ -1510,11 +1543,13 @@ export class ManagedSession {
 				new Promise<PromptDisposition>((resolve, reject) => {
 					let answered = false;
 					this.promptPreflights++;
+					this.notifyIdleStateChanged();
 					const finishPreflight = () => {
 						if (answered) return;
 						answered = true;
 						this.promptPreflights--;
 						this.resumePendingChanges();
+						this.notifyIdleStateChanged();
 					};
 					start((disposition) => {
 						finishPreflight();
@@ -2356,6 +2391,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.idleStateListeners.clear();
 		this.liveHttp.clear();
 		this.turnDiffTracker?.close();
 		await this.subagentManager?.dispose();
@@ -2467,6 +2503,7 @@ export class ManagedSession {
 	private async reload(): Promise<void> {
 		if (this.reloading) throw new Error("Session is already reloading");
 		this.reloading = true;
+		this.notifyIdleStateChanged();
 		try {
 			this.disposeWidgets();
 			// Extensions re-register and republish after reload.
@@ -2494,6 +2531,7 @@ export class ManagedSession {
 		} finally {
 			this.reloading = false;
 			this.resumePendingChanges();
+			this.notifyIdleStateChanged();
 		}
 	}
 

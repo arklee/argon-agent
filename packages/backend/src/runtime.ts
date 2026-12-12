@@ -10,6 +10,15 @@ import { ArgonSettingsStore } from "./settings.ts";
 
 const log = createLogger("runtime");
 
+export function sessionIdleUnloadMs(): number | undefined {
+	const raw = process.env.ARGON_SESSION_IDLE_UNLOAD_MS?.trim();
+	if (raw === undefined) return undefined;
+	const ms = Number(raw);
+	if (/^\d+$/.test(raw) && Number.isSafeInteger(ms)) return ms;
+	log.warn("Ignoring invalid ARGON_SESSION_IDLE_UNLOAD_MS, expected a non-negative integer in milliseconds");
+	return undefined;
+}
+
 /** Shared Node lifecycle for CLI and the desktop utility process. */
 export async function startBackend() {
 	configureHttpDispatcher();
@@ -40,6 +49,7 @@ export async function startBackend() {
 		argonHome: config.argonHome,
 		agentDir: config.agentDir,
 		documentsDir: config.documentsDir,
+		idleUnloadMs: sessionIdleUnloadMs(),
 	});
 	const server = await startServer(registry, config).catch(async (error) => {
 		await registry.dispose();
