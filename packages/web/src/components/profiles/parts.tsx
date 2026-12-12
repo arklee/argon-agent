@@ -29,7 +29,7 @@ export function Segmented<T extends string>({
 	size = "sm",
 }: {
 	value: T;
-	options: { value: T; label: string; disabled?: boolean; tone?: "on" | "off" }[];
+	options: { value: T; label: ReactNode; disabled?: boolean; tone?: "on" | "off" }[];
 	onChange: (value: T) => void;
 	ariaLabel?: string;
 	size?: "sm" | "md";
@@ -47,7 +47,7 @@ export function Segmented<T extends string>({
 					disabled={option.disabled}
 					onClick={() => onChange(option.value)}
 					className={cn(
-						"rounded transition-colors disabled:opacity-40",
+						"grow rounded transition-colors disabled:opacity-40",
 						size === "sm" ? "px-2 py-0.5" : "px-2.5 py-1",
 						value === option.value
 							? option.tone === "on"
@@ -127,8 +127,8 @@ export function PresetCards({
 
 function FieldRow({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
 	return (
-		<div className="flex items-center justify-between gap-4 py-2.5">
-			<div className="min-w-0 flex-1">
+		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+			<div className="min-w-0 flex-1 basis-40">
 				<div className="text-sm">{label}</div>
 				{description && <div className="text-xs text-muted-foreground">{description}</div>}
 			</div>
@@ -137,56 +137,48 @@ function FieldRow({ label, description, children }: { label: string; description
 	);
 }
 
-/** Mode choice as a card grid: too many options (with descriptions) for one segmented row. */
-function ModeCards({
+const PI_MODES = new Set(["classic", "codemode", "codemode_only"]);
+
+function ModeSelector({
 	modes,
 	value,
 	onChange,
-	ariaLabel,
 }: {
 	modes: readonly AgentModeInfo[];
 	value: string;
 	onChange: (id: string) => void;
-	ariaLabel: string;
 }) {
 	const { t } = useTranslation();
+	const rows = [modes.filter((m) => PI_MODES.has(m.id)), modes.filter((m) => !PI_MODES.has(m.id))];
+	const option = (mode: AgentModeInfo) => ({
+		value: mode.id,
+		label: (
+			<span className="flex items-center justify-center gap-1">
+				{modeLabel(mode, t)}
+				{mode.unsandboxed && (
+					<span title={t("presets.unsandboxed")}>
+						<ShieldAlert className="size-3 text-amber-700 dark:text-amber-400" aria-label={t("presets.unsandboxed")} />
+					</span>
+				)}
+			</span>
+		),
+	});
 	return (
-		<fieldset aria-label={ariaLabel} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-			{modes.map((mode) => {
-				const on = mode.id === value;
-				return (
-					<button
-						key={mode.id}
-						type="button"
-						aria-pressed={on}
-						onClick={() => onChange(mode.id)}
-						className={cn(
-							"flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
-							on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:border-foreground/30 hover:bg-muted/40",
-						)}
-					>
-						<span
-							className={cn(
-								"mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border",
-								on ? "border-primary" : "border-muted-foreground/40",
-							)}
-						>
-							{on && <span className="size-1.5 rounded-full bg-primary" />}
-						</span>
-						<span className="min-w-0">
-							<span className="block text-sm font-medium">{modeLabel(mode, t)}</span>
-							<span className="mt-0.5 block text-xs text-muted-foreground">{modeDescription(mode, t)}</span>
-							{mode.unsandboxed && (
-								<span className="mt-1 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
-									<ShieldAlert className="size-3" />
-									{t("presets.unsandboxed")}
-								</span>
-							)}
-						</span>
-					</button>
-				);
-			})}
-		</fieldset>
+		<div className="flex flex-col gap-1.5">
+			{rows.map(
+				(row) =>
+					row.length > 0 && (
+						<Segmented
+							key={row[0]?.id}
+							size="md"
+							ariaLabel={t("profiles.fields.mode")}
+							value={value}
+							options={row.map(option)}
+							onChange={onChange}
+						/>
+					),
+			)}
+		</div>
 	);
 }
 
@@ -213,15 +205,9 @@ export function WorkModeFields({
 	return (
 		<div className="divide-y">
 			{choices.length > 1 && (
-				<div className="space-y-2.5 py-3">
-					<div className="text-sm">{t("profiles.fields.mode")}</div>
-					<ModeCards
-						ariaLabel={t("profiles.fields.mode")}
-						modes={choices}
-						value={draft.mode}
-						onChange={(value) => onChange({ mode: value })}
-					/>
-				</div>
+				<FieldRow label={t("profiles.fields.mode")} description={mode && modeDescription(mode, t)}>
+					<ModeSelector modes={choices} value={draft.mode} onChange={(value) => onChange({ mode: value })} />
+				</FieldRow>
 			)}
 			{(draft.mode === "codex_vm" || draft.mode === "ptc") && (
 				<FieldRow label={t("profiles.fields.vmStateMode")} description={t("profiles.fields.vmStateModeDescription")}>

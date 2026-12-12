@@ -1,5 +1,5 @@
 import type { AgentConfigInfo, AvailableToolInfo } from "@argon/shared";
-import { ChevronDown, ChevronRight, Lock, RotateCcw, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Lock, RotateCcw, Search, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -125,16 +125,7 @@ export function AgentConfigEditor({ config }: { config: AgentConfigInfo }) {
 			</div>
 
 			<div className="px-4 py-4">
-				{tab === "workMode" && (
-					<div className="space-y-3">
-						{workModeChanged && (
-							<div className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-								{t("profiles.editor.workModeWarning")}
-							</div>
-						)}
-						<WorkModeFields draft={draft} onChange={patch} modes={modes} tools={tools} />
-					</div>
-				)}
+				{tab === "workMode" && <WorkModeFields draft={draft} onChange={patch} modes={modes} tools={tools} />}
 				{tab === "features" && (
 					<div className="space-y-4">
 						<KeyFeatureSwitches draft={draft} onChange={patch} features={features} ownsTools={mode?.ownsTools} />
@@ -150,8 +141,16 @@ export function AgentConfigEditor({ config }: { config: AgentConfigInfo }) {
 
 			{dirty && (
 				<div className="flex items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2.5">
-					<span className="text-xs text-muted-foreground">{t("profiles.editor.unsaved")}</span>
-					<div className="flex gap-2">
+					{/* In the save bar, not above the fields: the warning must not push the control just clicked. */}
+					{workModeChanged ? (
+						<span className="flex min-w-0 items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+							<TriangleAlert className="mt-px size-3.5 shrink-0" />
+							{t("profiles.editor.workModeWarning")}
+						</span>
+					) : (
+						<span className="text-xs text-muted-foreground">{t("profiles.editor.unsaved")}</span>
+					)}
+					<div className="flex shrink-0 gap-2">
 						<Button variant="outline" size="sm" disabled={saving} onClick={() => setDraft(base)}>
 							{t("common.cancel")}
 						</Button>
