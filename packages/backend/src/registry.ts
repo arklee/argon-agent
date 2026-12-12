@@ -73,7 +73,7 @@ import { RequestError } from "./request-error.ts";
 import { ResourcesStore } from "./resources.ts";
 import { sandboxFor } from "./sandbox.ts";
 import { SearchTools } from "./search-tools.ts";
-import { SessionIndex } from "./session-index.ts";
+import { capFirstMessage, SessionIndex } from "./session-index.ts";
 import { SessionPrefs } from "./session-prefs.ts";
 import {
 	type ArgonSettingsStore,
@@ -1469,7 +1469,7 @@ export class SessionRegistry {
 
 function firstUserText(session: ManagedSession): string | undefined {
 	const first = session.snapshot().state.items.find((item) => item.kind === "user");
-	return first?.kind === "user" ? first.text : undefined;
+	return first?.kind === "user" ? capFirstMessage(first.text) : undefined;
 }
 
 export class NotFoundError extends Error {

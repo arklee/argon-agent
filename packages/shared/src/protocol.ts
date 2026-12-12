@@ -309,6 +309,7 @@ export interface SessionSummary {
 	sessionPath: string;
 	cwd: string;
 	name?: string;
+	/** Text of the first user message, for titles and search; may be truncated (newer backends cap it). */
 	firstMessage: string;
 	messageCount: number;
 	createdAt: number;

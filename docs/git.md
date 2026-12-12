@@ -68,12 +68,12 @@ interface WorktreeRecord {
 
 全局 `ArgonSettings.git`：
 
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `worktrees.enabled` | `true` | 总开关。关闭时不显示任何 worktree 界面，backend 不扫描 worktree，agent 工具也不加载 |
-| `worktrees.agentTool` | `false` | 允许 agent 创建 worktree，见“agent 工具” |
-| `worktrees.root` | `~/.argon-worktrees` | worktree 根目录 |
-| `worktrees.branchPrefix` | `argon/` | 新分支前缀 |
+| 字段                     | 默认                 | 说明                                                                                |
+| ------------------------ | -------------------- | ----------------------------------------------------------------------------------- |
+| `worktrees.enabled`      | `true`               | 总开关。关闭时不显示任何 worktree 界面，backend 不扫描 worktree，agent 工具也不加载 |
+| `worktrees.agentTool`    | `false`              | 允许 agent 创建 worktree，见“agent 工具”                                            |
+| `worktrees.root`         | `~/.argon-worktrees` | worktree 根目录                                                                     |
+| `worktrees.branchPrefix` | `argon/`             | 新分支前缀                                                                          |
 
 项目私有设置 `ArgonProjectSettings.worktree`：`root?`、`branchPrefix?`（覆盖全局）、`setup?: string`（setup 命令）、`include?: string[]`（补充复制的文件模式，和 `.worktreeinclude` 取并集）、`mergeMode?: "merge" | "squash"`（上次选择的合并方式）。
 
@@ -83,27 +83,27 @@ interface WorktreeRecord {
 
 全部是新增方法、可选字段、新能力，不升 `PROTOCOL_VERSION`。旧 backend 没声明的能力，前端隐藏对应入口，保持只读体验。
 
-| 阶段 | 能力 | 方法 | 说明 |
-| --- | --- | --- | --- |
-| G1 | `git.write` | `git.stage` / `git.unstage { repoRoot, paths }` | |
-| G1 | `git.write` | `git.discard { repoRoot, paths }` | 破坏性，前端必须二次确认；未跟踪文件移进系统废纸篓（做不到时明确说永久删除） |
-| G1 | `git.write` | `git.commit { repoRoot, message, amend?, noVerify? }` | 默认只提交暂存区；有 `MERGE_HEAD` 时完成合并提交；未信任项目且未传 `noVerify` 时返回需要确认 |
-| G1 | `git.write` | `git.commitMessage { repoRoot }` | backend 用当前模型基于**已暂存**内容生成说明，不送未选中的文件 |
-| G1 | `git.write` | `git.branches { repoRoot }` | 本地和远程分支，标出已被哪个 worktree 检出 |
-| G1 | `git.write` | `git.checkout { repoRoot, branch }` / `git.createBranch { repoRoot, name, from?, checkout? }` | 工作区不干净时拒绝，返回 `dirty`，前端给“在新 worktree 中打开” |
-| G1 | `git.remote` | `git.fetch` / `git.pull` / `git.push { repoRoot }` | pull 只做 `--ff-only`，不能快进时报告，不自动 merge 或 rebase |
-| G2 | `git.compare` | `git.compare { repoRoot, target? }` | 默认目标是上游的默认分支或 `base.ref`；返回共同祖先、领先 / 落后提交数、文件统计 |
-| G2 | `git.compare` | `git.compareDiff { repoRoot, target, path? }` | 共同祖先 → 当前 HEAD 的 diff，返回 `FileDiff[]` |
-| G3 | `git.worktrees` | `git.worktrees.list { repoRoot }` | 含外部创建的；每项带 `managed`（是否在清单里）、分支、HEAD、是否脏、`hidden` |
-| G3 | `git.worktrees` | `git.worktrees.create { repoRoot, requestId, name?, branch?, base? }` | 返回 `WorktreeRecord`；同一 `requestId` 重复调用返回同一结果 |
-| G3 | `git.worktrees` | `git.worktrees.inspect { path }` | 移除前检查，见“移除” |
-| G3 | `git.worktrees` | `git.worktrees.remove { path, deleteBranch?, discard? }` | 只对 `managed` 的有效 |
-| G3 | `git.worktrees` | `git.worktrees.setHidden { path, hidden }` | 只影响显示 |
-| G4 | `git.merge` | `git.mergePreview { source, target }` | 返回提交数、文件统计、是否冲突及冲突文件、两端 HEAD |
-| G4 | `git.merge` | `git.merge { source, target, mode, expect }` | `expect` 是预览时的两端 HEAD，不一致就拒绝，要求重新预览 |
-| G4 | `git.merge` | `git.syncFromTarget { path, target }` | 在 worktree 里把目标分支合进来（反向合并） |
-| G4 | `git.merge` | `git.abortMerge { path }` | |
-| G4 | `git.pr` | `git.pr.create { path, title, body, base, draft? }` | 需要 `gh` 已安装并登录 |
+| 阶段 | 能力            | 方法                                                                                          | 说明                                                                                         |
+| ---- | --------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| G1   | `git.write`     | `git.stage` / `git.unstage { repoRoot, paths }`                                               |                                                                                              |
+| G1   | `git.write`     | `git.discard { repoRoot, paths }`                                                             | 破坏性，前端必须二次确认；未跟踪文件移进系统废纸篓（做不到时明确说永久删除）                 |
+| G1   | `git.write`     | `git.commit { repoRoot, message, amend?, noVerify? }`                                         | 默认只提交暂存区；有 `MERGE_HEAD` 时完成合并提交；未信任项目且未传 `noVerify` 时返回需要确认 |
+| G1   | `git.write`     | `git.commitMessage { repoRoot }`                                                              | backend 用当前模型基于**已暂存**内容生成说明，不送未选中的文件                               |
+| G1   | `git.write`     | `git.branches { repoRoot }`                                                                   | 本地和远程分支，标出已被哪个 worktree 检出                                                   |
+| G1   | `git.write`     | `git.checkout { repoRoot, branch }` / `git.createBranch { repoRoot, name, from?, checkout? }` | 工作区不干净时拒绝，返回 `dirty`，前端给“在新 worktree 中打开”                               |
+| G1   | `git.remote`    | `git.fetch` / `git.pull` / `git.push { repoRoot }`                                            | pull 只做 `--ff-only`，不能快进时报告，不自动 merge 或 rebase                                |
+| G2   | `git.compare`   | `git.compare { repoRoot, target? }`                                                           | 默认目标是上游的默认分支或 `base.ref`；返回共同祖先、领先 / 落后提交数、文件统计             |
+| G2   | `git.compare`   | `git.compareDiff { repoRoot, target, path? }`                                                 | 共同祖先 → 当前 HEAD 的 diff，返回 `FileDiff[]`                                              |
+| G3   | `git.worktrees` | `git.worktrees.list { repoRoot }`                                                             | 含外部创建的；每项带 `managed`（是否在清单里）、分支、HEAD、是否脏、`hidden`                 |
+| G3   | `git.worktrees` | `git.worktrees.create { repoRoot, requestId, name?, branch?, base? }`                         | 返回 `WorktreeRecord`；同一 `requestId` 重复调用返回同一结果                                 |
+| G3   | `git.worktrees` | `git.worktrees.inspect { path }`                                                              | 移除前检查，见“移除”                                                                         |
+| G3   | `git.worktrees` | `git.worktrees.remove { path, deleteBranch?, discard? }`                                      | 只对 `managed` 的有效                                                                        |
+| G3   | `git.worktrees` | `git.worktrees.setHidden { path, hidden }`                                                    | 只影响显示                                                                                   |
+| G4   | `git.merge`     | `git.mergePreview { source, target }`                                                         | 返回提交数、文件统计、是否冲突及冲突文件、两端 HEAD                                          |
+| G4   | `git.merge`     | `git.merge { source, target, mode, expect }`                                                  | `expect` 是预览时的两端 HEAD，不一致就拒绝，要求重新预览                                     |
+| G4   | `git.merge`     | `git.syncFromTarget { path, target }`                                                         | 在 worktree 里把目标分支合进来（反向合并）                                                   |
+| G4   | `git.merge`     | `git.abortMerge { path }`                                                                     |                                                                                              |
+| G4   | `git.pr`        | `git.pr.create { path, title, body, base, draft? }`                                           | 需要 `gh` 已安装并登录                                                                       |
 
 `source` / `target` 用 `{ path, branch }` 表示：哪个工作区、哪条分支。会话本身不需要新方法，`sessions.create { cwd }` 传 worktree 路径即可。
 
@@ -140,12 +140,12 @@ interface WorktreeRecord {
 - **提交框**：默认只提交暂存区；暂存区为空时询问“暂存全部并提交？”，列出影响范围，不静默执行。
 - **审查视图**：从成果条或会话标题栏的 `+N −M` 进入。多文件连续滚动，可折叠、标记已查看、跳到下一个文件；评论跨文件累积后一次发给 agent（复用 [editor.md](editor.md) 二期的行评论）。范围：
 
-| 范围 | 比较 | 备注 |
-| --- | --- | --- |
-| 未提交 | HEAD → 工作区，另列未跟踪 | |
-| 已暂存 | HEAD → 暂存区 | 首次提交以空树为基线 |
-| 相对目标分支 | 共同祖先 → HEAD | 未提交的另列，不冒充已提交成果 |
-| 本轮 | 复用 `turn-diff.ts` 的净 diff | bash 的改动不计入，界面注明 |
+| 范围         | 比较                          | 备注                           |
+| ------------ | ----------------------------- | ------------------------------ |
+| 未提交       | HEAD → 工作区，另列未跟踪     |                                |
+| 已暂存       | HEAD → 暂存区                 | 首次提交以空树为基线           |
+| 相对目标分支 | 共同祖先 → HEAD               | 未提交的另列，不冒充已提交成果 |
+| 本轮         | 复用 `turn-diff.ts` 的净 diff | bash 的改动不计入，界面注明    |
 
 - 先按职责拆分 `GitTab.tsx`（工具栏、更改、历史、审查、共享查询），再加功能。
 
@@ -211,14 +211,14 @@ agent 只改文件（沙箱禁止写 `.git`，worktree 的提交会写主仓库�
 
 关闭会话、归档会话、隐藏工作区、移除目录、删除分支是五个独立动作。归档会话不碰目录。“移除工作区”时 `git.worktrees.inspect` 返回检查结果，前端展示路径、分支、未提交文件、未合并提交、受影响的会话和终端：
 
-| 检查结果 | 行为 |
-| --- | --- |
-| 主目录，或不在清单里（外部创建） | 不能移除，只能隐藏 |
-| 有会话在运行、子代理在后台写、待决审批 | 拒绝；不能只看当前客户端是否在线 |
-| 有打开的终端或未保存的编辑 | 先关闭或处理，再复核 |
-| 有未提交或未跟踪文件 | 拒绝普通移除，要用户明确选“放弃这些改动”（`discard`）；另提示被忽略的文件（如复制进来的 `.env`）也会一起删 |
-| 有未合并的提交（按祖先关系和清单的 `merges` 判断） | 提示；默认保留分支 |
-| 干净、空闲、已合并或无新提交 | 可移除，删分支单独勾选 |
+| 检查结果                                           | 行为                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 主目录，或不在清单里（外部创建）                   | 不能移除，只能隐藏                                                                                         |
+| 有会话在运行、子代理在后台写、待决审批             | 拒绝；不能只看当前客户端是否在线                                                                           |
+| 有打开的终端或未保存的编辑                         | 先关闭或处理，再复核                                                                                       |
+| 有未提交或未跟踪文件                               | 拒绝普通移除，要用户明确选“放弃这些改动”（`discard`）；另提示被忽略的文件（如复制进来的 `.env`）也会一起删 |
+| 有未合并的提交（按祖先关系和清单的 `merges` 判断） | 提示；默认保留分支                                                                                         |
+| 干净、空闲、已合并或无新提交                       | 可移除，删分支单独勾选                                                                                     |
 
 执行顺序：卸载该目录下的会话 → 复核（分支、HEAD、状态没变）→ `git worktree remove`（只有 `discard` 时加 `--force`）→ 按选择 `git branch -d`（已合并）或 `-D`（用户确认过未合并）→ 删清单条目。
 
@@ -258,13 +258,13 @@ agent 只改文件（沙箱禁止写 `.git`，worktree 的提交会写主仓库�
 
 ## 分阶段
 
-| 阶段 | 范围 | 验收场景 |
-| --- | --- | --- |
-| G1 写操作 | 拆分 GitTab；暂存 / 取消 / 丢弃、提交、AI 说明、分支切换和新建、fetch / pull / push、hooks 与信任 | 同一文件部分暂存，只提交选中的内容；工作区不干净时切分支被拒绝并给出出口；旧 backend 仍是只读面板 |
-| G2 审查 | 成果条、`git.compare`、连续审查、标题栏 `+N −M` 进入审查、本轮范围 | 分支已提交且工作区干净时仍能审查全部成果；评论跨文件累积后一次发出 |
+| 阶段               | 范围                                                                                                           | 验收场景                                                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| G1 写操作          | 拆分 GitTab；暂存 / 取消 / 丢弃、提交、AI 说明、分支切换和新建、fetch / pull / push、hooks 与信任              | 同一文件部分暂存，只提交选中的内容；工作区不干净时切分支被拒绝并给出出口；旧 backend 仍是只读面板                                        |
+| G2 审查            | 成果条、`git.compare`、连续审查、标题栏 `+N −M` 进入审查、本轮范围                                             | 分支已提交且工作区干净时仍能审查全部成果；评论跨文件累积后一次发出                                                                       |
 | G3 worktree 最小版 | 两个开关、输入框选择器、发送时创建、`.worktreeinclude`、清单、左栏分组、同一工作区多会话、安全移除、agent 工具 | 两个任务在两个 worktree 并行；断线重试不重复创建也不重复发消息；有未提交改动时移除被拒绝；移除后聊天记录可读；总开关关闭时界面与现在一致 |
-| G4 交付 | setup 命令和导入、端口、合并预检、合并、反向合并与让 agent 解冲突、开 PR | 目标分支变化后旧预览无法执行；冲突在 worktree 里由 agent 解决后合并成功，主目录从未进入合并中状态；合并成功清理失败可单独重试 |
-| G5 进阶 | 子代理在 worktree 里隔离运行（D47 后续）、Handoff、带入未提交改动、快照与回收、模型起分支名 | 同一任务多个子代理独立尝试，只合入选定方案，其余不会被误删 |
+| G4 交付            | setup 命令和导入、端口、合并预检、合并、反向合并与让 agent 解冲突、开 PR                                       | 目标分支变化后旧预览无法执行；冲突在 worktree 里由 agent 解决后合并成功，主目录从未进入合并中状态；合并成功清理失败可单独重试            |
+| G5 进阶            | 子代理在 worktree 里隔离运行（D47 后续）、Handoff、带入未提交改动、快照与回收、模型起分支名                    | 同一任务多个子代理独立尝试，只合入选定方案，其余不会被误删                                                                               |
 
 ## 以后再定
 
@@ -279,15 +279,15 @@ agent 只改文件（沙箱禁止写 `.git`，worktree 的提交会写主仓库�
 
 依据官方文档，未逐一实机验收。Codex、Claude Code 桌面版有部分页面内容是摘要，细节可能有偏差。Vibe Kanban 已宣布停止维护，Crystal 已废弃（改名 Nimbalyst），Superset 已改名 Paradev。
 
-| 产品 | 单位 | 位置 | 分支 | 初始化 | 成果回流 | 清理 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Codex | 对话 | `$CODEX_HOME/worktrees` | detached HEAD，需要时“Create branch here” | 新 worktree 自动跑 setup；`.worktreeinclude` | Handoff（对话和代码在本地 / worktree 间迁移）；提交、推送、PR | 保留最近 15 个，删前存快照可恢复 |
-| Claude Code | 会话 | `<仓库>/.claude/worktrees/<名字>` | `worktree-<名字>`，桌面可设前缀 | 不提供，`.worktreeinclude`；可用 hook 接管创建 | 桌面：diff 评论、PR、CI 自动修复、自动合并 | 退出时判断：干净且未命名直接删，有成果询问，别的会话在用就保留 |
-| Conductor | 工作区（= 分支） | `~/conductor/workspaces/<仓库>/<名字>` | 新分支，agent 第一轮后起名 | setup / run / archive 脚本存本机；默认复制 `.env*`；每工作区 10 个端口 | diff → PR → 合并 → 归档 | 归档前跑 archive 脚本 |
-| Paradev | 工作区 | `<根>/<项目>/<分支>` | 从提示词或 issue 生成 | 仓库内 `.paradev/config.json` 加本地覆盖 | diff 选行发给 agent；应用内合并 PR | “已删除”列可恢复已提交内容 |
-| Vibe Kanban | 工作区（可多仓库） | 系统临时目录 | `vk/<id>-<slug>` | setup / cleanup 脚本 | PR、rebase、“Merge”是把目标分支合进工作分支 | 删除时保留分支 |
-| Pane | Pane（一个功能） | 未写明 | 一功能一分支 | 默认复制 `.env`；每 Pane 10 个端口 | 快捷键提交、rebase、合并 | 归档保留分支；目录分批删除，失败可重试 |
-| GitButler | 分支 | 不用 worktree | 一个目录叠加多条分支 | 不需要 | 提交时选改动归属的分支 | — |
+| 产品        | 单位               | 位置                                   | 分支                                      | 初始化                                                                 | 成果回流                                                      | 清理                                                           |
+| ----------- | ------------------ | -------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------- |
+| Codex       | 对话               | `$CODEX_HOME/worktrees`                | detached HEAD，需要时“Create branch here” | 新 worktree 自动跑 setup；`.worktreeinclude`                           | Handoff（对话和代码在本地 / worktree 间迁移）；提交、推送、PR | 保留最近 15 个，删前存快照可恢复                               |
+| Claude Code | 会话               | `<仓库>/.claude/worktrees/<名字>`      | `worktree-<名字>`，桌面可设前缀           | 不提供，`.worktreeinclude`；可用 hook 接管创建                         | 桌面：diff 评论、PR、CI 自动修复、自动合并                    | 退出时判断：干净且未命名直接删，有成果询问，别的会话在用就保留 |
+| Conductor   | 工作区（= 分支）   | `~/conductor/workspaces/<仓库>/<名字>` | 新分支，agent 第一轮后起名                | setup / run / archive 脚本存本机；默认复制 `.env*`；每工作区 10 个端口 | diff → PR → 合并 → 归档                                       | 归档前跑 archive 脚本                                          |
+| Paradev     | 工作区             | `<根>/<项目>/<分支>`                   | 从提示词或 issue 生成                     | 仓库内 `.paradev/config.json` 加本地覆盖                               | diff 选行发给 agent；应用内合并 PR                            | “已删除”列可恢复已提交内容                                     |
+| Vibe Kanban | 工作区（可多仓库） | 系统临时目录                           | `vk/<id>-<slug>`                          | setup / cleanup 脚本                                                   | PR、rebase、“Merge”是把目标分支合进工作分支                   | 删除时保留分支                                                 |
+| Pane        | Pane（一个功能）   | 未写明                                 | 一功能一分支                              | 默认复制 `.env`；每 Pane 10 个端口                                     | 快捷键提交、rebase、合并                                      | 归档保留分支；目录分批删除，失败可重试                         |
+| GitButler   | 分支               | 不用 worktree                          | 一个目录叠加多条分支                      | 不需要                                                                 | 提交时选改动归属的分支                                        | —                                                              |
 
 Claude Code 的 agent 工具：`EnterWorktree` 建 worktree 并把**当前会话**的 cwd 切过去，`ExitWorktree` 切回并可选删除；工具说明限定只在用户或项目指令明确提到 worktree 时使用。子代理可在定义里写 `isolation: worktree`。Argon 不切当前会话 cwd 的理由见 D54 第 11 条。
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSessionSummary, SessionIndex } from "../../packages/backend/src/session-index.ts";
+import { readSessionFile, SessionIndex } from "../../packages/backend/src/session-index.ts";
 export async function benchIndex(root: string, count: number) {
 	const dir = join(root, String(count));
 	mkdirSync(dir);
@@ -26,7 +26,7 @@ export async function benchIndex(root: string, count: number) {
 	for (let i = 0; i < 7; i++) {
 		const index = new SessionIndex(dir, (...params) => {
 			reads++;
-			return readSessionSummary(...params);
+			return readSessionFile(...params);
 		});
 		for (const [key, expected] of [
 			["cold", count],
