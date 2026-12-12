@@ -87,7 +87,7 @@ function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" |
 				) : (
 					<span className="argon-shimmer min-w-0 truncate">{shown}</span>
 				)}
-				{failed > 0 && <span className="shrink-0 text-destructive">· {t("tools.failedCount", { count: failed })}</span>}
+				{failed > 0 && <span className="-ml-1 shrink-0">{t("tools.failedCount", { count: failed })}</span>}
 			</>
 		);
 	}
@@ -103,7 +103,7 @@ function GroupTitle({ group, pending, tools }: Pick<ProcessGroupProps, "group" |
 		<>
 			<CallIcon state="done" display={lead?.display} name={lead?.name} />
 			<span className="min-w-0 truncate">{phrase(counts)}</span>
-			{failed > 0 && <span className="shrink-0 text-destructive">· {t("tools.failedCount", { count: failed })}</span>}
+			{failed > 0 && <span className="-ml-1 shrink-0">{t("tools.failedCount", { count: failed })}</span>}
 		</>
 	);
 }
