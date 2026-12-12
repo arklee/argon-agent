@@ -193,7 +193,13 @@ const todo = {
 
 **UI3a 仅供 Web 内部使用。** [文件定位](../packages/web/src/gui/adapters/file-navigation.ts)随内置 `files` 标签注册，按 `files.open`、主版本 1 匹配。调用者取得已绑定的 `open` 和撤销信号，提交不透明的文件目标或评论位置。`relativeTo` 只指定 backend 解析基准，不改变工作区。没有读写方法，也不改变外部插槽、SDK 或线协议。
 
-绑定随连接、环境、显示会话、工作会话、目录和标签注册变化而撤销。即使立刻切回，旧句柄也不能再次定位。[Quick Open](../packages/web/src/stores/quick-open.ts) 的按钮和快捷键使用同一命令；搜索额外要求 `fs.findFiles`，最近文件单独投影。撤销时关闭选择器，不把旧查询带到新目标。其他[跨功能协作](gui-plugin-migration.md#ui3)仍按以下原则设计：
+绑定随连接、环境、显示会话、工作会话、目录和标签注册变化而撤销。即使立刻切回，旧句柄也不能再次定位。[Quick Open](../packages/web/src/stores/quick-open.ts) 的按钮和快捷键使用同一命令；搜索额外要求 `fs.findFiles`，最近文件单独投影。撤销时关闭选择器，不把旧查询带到新目标。
+
+**UI3b 同样仅供 Web 内部使用。** 内置标签在 `commands` 上按 id 声明[工作区命令](../packages/web/src/gui/adapters/workspace-command.ts)。文件树请求 `git.history` 或 `terminal.open`（均为主版本 1），与 `files.open` 共用上面的绑定规则。调用方可附加撤销信号；`open` 返回是否接受，不承诺异步完成。创建终端要求 `terminal` 和 `terminal.startDir`，启动目录不改变终端归属。撤销只阻止后续 UI 动作，不关闭 PTY。
+
+文件、Git 和终端各自持有[按 cwd 的状态](../packages/web/src/stores/workspace.ts)。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)负责按环境切换、移动或删除路径时通知相关功能、最后一个文件关闭时退出工作区页面。编辑器通过 `main.canExpand` 声明可否展开，面板外壳不再读取文件列表。子代理详情留到 UI5。
+
+其他[跨功能协作](gui-plugin-migration.md#ui3)仍按以下原则设计：
 
 - 服务按 `(id, major)` 区分契约，不依赖对象引用相等。不兼容时更换主版本；缺失、版本不匹配或卸载后，不再调用旧实现。
 - 服务和命令只在绑定的目标上执行，不转移调用方的权限，不代理任意 RPC。请求定位文件不授予内容读写权，插入文字不等于发送消息。

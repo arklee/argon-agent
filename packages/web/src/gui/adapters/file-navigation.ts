@@ -1,118 +1,56 @@
 import type { FileDiff } from "@argon/shared";
 import { useMemo } from "react";
-import { create } from "zustand";
-import { shallow } from "zustand/shallow";
-import { workSessionId } from "@/slots/hooks";
-import { isOwnerAvailable, useSlots } from "@/slots/registry";
+import { currentPage, type MainHistory } from "@/gui/runtime/navigation";
 import { useApp } from "@/stores/app";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { fileWorkspace, useFileWorkspace } from "@/stores/file-workspace";
+import { useSidePanel } from "@/stores/side-panel";
+import { bindWorkspaceCommand, type WorkspaceBinding, type WorkspaceCommands } from "./workspace-command";
 
 /** Web-only UI3 contract. A resolution base is not a workspace selector. */
 export type FileLocation =
 	| { target: string; relativeTo?: string; literal?: boolean; diffs?: FileDiff[]; view?: "file" | "changes" }
 	| { path: string; commentId: string };
 
-export interface FileNavigationService {
-	readonly id: string;
-	readonly major: number;
-	open(workspace: string, location: FileLocation): void;
+export type FileNavigation = WorkspaceBinding<FileLocation>;
+
+export const {
+	get: getFileNavigation,
+	useCommand: useFileNavigation,
+	watch: watchFileNavigation,
+} = bindWorkspaceCommand("files", "files.open", 1);
+
+export function editorInMain(state: { mainViews: MainHistory }, cwd: string, sessionId: string | undefined) {
+	return currentPage(state.mainViews, sessionId, cwd)?.tab === "files";
 }
 
-const contract = { id: "files.open", major: 1 } as const;
+export function canExpandEditor(cwd: string) {
+	return fileWorkspace(useFileWorkspace.getState(), cwd).files.length > 0;
+}
 
-export const fileNavigationService: FileNavigationService = {
-	...contract,
-	open(workspace, location) {
-		const panel = useSidePanel.getState();
+export const fileNavigationService: NonNullable<WorkspaceCommands["files.open"]> = {
+	major: 1,
+	run({ cwd }, location) {
+		const store = useFileWorkspace.getState();
 		if ("commentId" in location) {
-			const tab = cwdPanel(panel, workspace).files.find((f) => f.resolved === location.path);
-			panel.openFile(workspace, {
-				...(tab ?? { target: location.path, cwd: workspace, literal: true }),
+			const tab = fileWorkspace(store, cwd).files.find((f) => f.resolved === location.path);
+			store.openFile(cwd, {
+				...(tab ?? { target: location.path, cwd, literal: true }),
 				view: "file",
 				preview: false,
 				commentId: location.commentId,
 			});
-			return;
+		} else {
+			const { target, relativeTo, literal, diffs, view } = location;
+			store.openFile(cwd, { target, cwd: relativeTo ?? cwd, literal, diffs, view });
 		}
-		const { target, relativeTo, literal, diffs, view } = location;
-		panel.openFile(workspace, { target, cwd: relativeTo ?? workspace, literal, diffs, view });
+		const panel = useSidePanel.getState();
+		if (!editorInMain(panel, cwd, useApp.getState().activeSessionId)) panel.show("files");
 	},
 };
 
-export interface FileNavigation {
-	readonly cwd: string;
-	readonly signal: AbortSignal;
-	open(location: FileLocation): boolean;
-}
-
-const useBinding = create<{ files?: FileNavigation }>(() => ({}));
-
-export function getFileNavigation() {
-	return useBinding.getState().files;
-}
-
-export function useFileNavigation(cwd?: string) {
-	return useBinding(({ files }) => (cwd === undefined || files?.cwd === cwd ? files : undefined));
-}
-
-function target() {
-	const app = useApp.getState();
-	const { connection, activeSessionId: display } = app;
-	if (connection?.status !== "connected" || !display || app.unloadedSessions[display]) return;
-	const cwd = app.sessionStates[display]?.cwd;
-	if (cwd === undefined) return;
-	const { entries, globalExtensions } = useSlots.getState();
-	const entry = entries["sidePanel.tab"].find((item) => item.id === "files");
-	const service = entry?.fileNavigation;
-	if (!entry || service?.id !== contract.id || service.major !== contract.major) return;
-	const owner = workSessionId(app);
-	const session = owner && !app.unloadedSessions[owner] ? app.sessionStates[owner] : undefined;
-	if (!isOwnerAvailable(entry.owner, { session, capabilities: connection.capabilities, globalExtensions })) return;
-	return { connection, environment: app.environment?.id, display, owner, cwd, entry, service };
-}
-
-/** Observe transitions synchronously, including A → B → A within a single React render. */
-export function watchFileNavigation() {
-	let previous: ReturnType<typeof target>;
-	let controller: AbortController | undefined;
-	function refresh() {
-		const next = target();
-		if (shallow(previous, next)) return;
-		previous = next;
-		controller?.abort();
-		if (!next) {
-			useBinding.setState({ files: undefined });
-			return;
-		}
-		controller = new AbortController();
-		const { signal } = controller;
-		const { cwd, service } = next;
-		useBinding.setState({
-			files: {
-				cwd,
-				signal,
-				open(location) {
-					if (signal.aborted || !shallow(next, target())) return false;
-					service.open(cwd, location);
-					return true;
-				},
-			},
-		});
-	}
-	const stopApp = useApp.subscribe(refresh);
-	const stopSlots = useSlots.subscribe(refresh);
-	refresh();
-	return () => {
-		stopApp();
-		stopSlots();
-		controller?.abort();
-		useBinding.setState({ files: undefined });
-	};
-}
-
 /** Private Quick Open projection; the navigation handle itself grants no file or history access. */
 export function useRecentFiles({ cwd }: FileNavigation) {
-	const tabs = useSidePanel((s) => cwdPanel(s, cwd).files);
+	const tabs = useFileWorkspace((s) => fileWorkspace(s, cwd).files);
 	return useMemo(
 		() =>
 			tabs.map((file) => ({

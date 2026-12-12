@@ -5,8 +5,9 @@ import { openWorkspaceFile } from "@/lib/git-file";
 import { terminalFileLinks } from "@/lib/terminal-links";
 import { registerSlot, type SlotEntry, useSlots } from "@/slots/registry";
 import * as app from "@/stores/app";
+import { fileWorkspace, useFileWorkspace } from "@/stores/file-workspace";
 import { closeQuickOpen, findFiles, showQuickOpen, useQuickOpenRequest } from "@/stores/quick-open";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { useSidePanel } from "@/stores/side-panel";
 import { fileNavigationService, getFileNavigation, watchFileNavigation } from "./file-navigation";
 
 const cwd = "/repo";
@@ -19,9 +20,9 @@ const entry: SlotEntry<"sidePanel.tab"> = {
 	icon: FileText,
 	component: () => null,
 	title: () => "Files",
-	fileNavigation: { ...fileNavigationService },
+	commands: { "files.open": { ...fileNavigationService } },
 };
-const panel = () => cwdPanel(useSidePanel.getState(), cwd);
+const panel = () => fileWorkspace(useFileWorkspace.getState(), cwd);
 
 beforeEach(() => {
 	app.useApp.setState({ connection, environment, activeSessionId: "a", sessionStates: { a, b } });
@@ -34,6 +35,7 @@ afterEach(() => {
 	useSlots.setState(useSlots.getInitialState(), true);
 	app.useApp.setState(app.useApp.getInitialState(), true);
 	useSidePanel.setState(useSidePanel.getInitialState(), true);
+	useFileWorkspace.setState(useFileWorkspace.getInitialState(), true);
 });
 
 it("keeps the display workspace separate from a Git or Markdown resolution base and reuses a comment's tab", () => {
@@ -44,8 +46,9 @@ it("keeps the display workspace separate from a Git or Markdown resolution base 
 	expect(files.open(location)).toBe(true);
 	const tab = panel().files[0]!;
 	expect(tab).toMatchObject({ target: location.target, cwd: "/other", diffs, view: "changes" });
-	expect(useSidePanel.getState().byCwd["/other"]).toBeUndefined();
-	useSidePanel.getState().setResolved(cwd, tab.key, "/other/a.md");
+	expect(useFileWorkspace.getState().byCwd["/other"]).toBeUndefined();
+	expect(useSidePanel.getState()).toMatchObject({ open: true, tab: "files" });
+	useFileWorkspace.getState().setResolved(cwd, tab.key, "/other/a.md");
 	files.open({ path: "/other/a.md", commentId: "note" });
 	expect(panel().files).toMatchObject([{ key: tab.key, diffs, view: "file", preview: false, commentId: "note" }]);
 	files.open(location);
@@ -56,12 +59,12 @@ it("keeps the display workspace separate from a Git or Markdown resolution base 
 
 it("matches by id and major, but revokes by registration even on identical reload or delayed disposal", () => {
 	expect(showQuickOpen()).toBe(false);
-	for (const service of [
-		{ ...fileNavigationService, id: "other" },
-		{ ...fileNavigationService, major: 2 },
+	for (const commands of [
+		{ "git.history": { major: 1, run() {} } },
+		{ "files.open": { ...fileNavigationService, major: 2 } },
 		undefined,
 	]) {
-		registerSlot("sidePanel.tab", { ...entry, fileNavigation: service });
+		registerSlot("sidePanel.tab", { ...entry, commands });
 		expect(getFileNavigation()).toBeUndefined();
 	}
 	const dispose = registerSlot("sidePanel.tab", entry);

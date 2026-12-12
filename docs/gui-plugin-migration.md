@@ -83,6 +83,11 @@ UI2–UI5 按真实功能做行为验收；内部实现边界与待定问题见[
 - [文件链接](decisions/D22-file-links.md)和 [Quick Open](decisions/D43-quick-open.md) 能打开并定位文件。读写仍在 backend；按[编辑器行为](editor.md)回归保存冲突、移动、删除、草稿和切换环境。
 - [契约测试](../packages/web/src/gui/adapters/file-navigation.test.ts)覆盖版本、刷新、撤销、同目录切会话和迟到结果。Chrome 通过聊天链接和按钮、快捷键打开 Markdown 源码，检查行范围、最近文件、换查询和撤销时关闭弹窗。
 
+### UI3b：工作区状态和侧栏命令
+
+- [工作区测试](../packages/web/src/gui/adapters/workspaces.test.ts)验证同路径跨环境隔离、同环境恢复、移动和删除。侧栏不持有文件列表、目录展开、终端选择或 Git 分组和历史。
+- 文件树请求查看 Git 历史或在目录中启动终端，能力缺失和迟到结果见[命令测试](../packages/web/src/gui/adapters/panel-commands.test.ts)。Chrome 用临时 Git 仓库验证历史和 diff；支持 PTY 的 POSIX 主机还要验证终端选择、隐藏后的输出和重连回放。
+
 ### 后续：跨功能协作（草案）
 
 - [终端](../packages/web/src/components/TerminalTab.tsx)按工作区恢复选择，点击路径能定位文件，选中文本只插入指定输入框。隐藏或关闭视图不结束 PTY，不把输出交给 agent；重连能恢复输出。

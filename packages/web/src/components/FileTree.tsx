@@ -39,7 +39,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { type FileNavigation, useFileNavigation } from "@/gui/adapters/file-navigation";
-import { moveWorkspacePath } from "@/gui/adapters/workspaces";
+import { gitHistory, openTerminal } from "@/gui/adapters/panel-commands";
+import { moveWorkspacePath, removeWorkspacePath } from "@/gui/adapters/workspaces";
 import { addPathToComposer } from "@/lib/composer-insert";
 import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
 import { scheduleFileTree } from "@/lib/file-tree-refresh";
@@ -47,7 +48,9 @@ import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { fileWorkspace, useFileWorkspace } from "@/stores/file-workspace";
+import { useSidePanel } from "@/stores/side-panel";
+import { under } from "@/stores/workspace";
 
 type Dir =
 	| { status: "loading"; entries?: DirEntry[] }
@@ -73,21 +76,16 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const includeIgnored = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.tree.includeIgnored"),
 	);
-	const expanded = useSidePanel((s) => cwdPanel(s, cwd).expanded);
-	const activeFileResolved = useSidePanel((s) => {
-		const panel = cwdPanel(s, cwd);
+	const expanded = useFileWorkspace((s) => fileWorkspace(s, cwd).expanded);
+	const activeFileResolved = useFileWorkspace((s) => {
+		const panel = fileWorkspace(s, cwd);
 		return panel.files.find((f) => f.key === panel.active)?.resolved;
 	});
-	const setExpanded = useSidePanel((s) => s.setExpanded);
-	const collapseAll = useSidePanel((s) => s.collapseAll);
+	const setExpanded = useFileWorkspace((s) => s.setExpanded);
+	const collapseAll = useFileWorkspace((s) => s.collapseAll);
 	const files = useFileNavigation(cwd);
-	const openFileHistory = useSidePanel((s) => s.openFileHistory);
-	const pathRemoved = useSidePanel((s) => s.pathRemoved);
-	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
-	const showTab = useSidePanel((s) => s.show);
-	const terminalStartDir = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("terminal.startDir"),
-	);
+	const history = gitHistory.useCommand(cwd);
+	const terminal = openTerminal.useCommand(cwd);
 	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
 	const openLocalPath = useDesktop((s) => s.openLocalPath);
 	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
@@ -135,7 +133,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 			client,
 			cwd,
 			(id) => useApp.getState().sessionStates[id]?.cwd,
-			cwdPanel(useSidePanel.getState(), cwd).expanded,
+			fileWorkspace(useFileWorkspace.getState(), cwd).expanded,
 			async (path, isCurrent) => {
 				setDirs((current) => ({
 					...current,
@@ -365,18 +363,6 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 		if (!added) toast(t("files.noComposer"));
 	};
 
-	const openTerminalAt = async (dir: string) => {
-		if (stale()) return;
-		try {
-			const info = await getClient().request("terminal.create", { cwd, cols: 80, rows: 24, startDir: dir });
-			if (stale()) return;
-			setActiveTerminal(cwd, info.terminalId);
-			showTab("terminal");
-		} catch (error) {
-			toast.error(t("terminal.createFailed", { error: error instanceof Error ? error.message : String(error) }));
-		}
-	};
-
 	const windowsPaths = cwd.includes("\\") && !cwd.includes("/");
 	const trimmedModalName = modalName.trim();
 	const isValidModalPath = (() => {
@@ -428,7 +414,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					if (useTrash) await trashLocalPath(entry.path);
 					else await getClient().request("fs.delete", { path: entry.path, operationId: operationId() });
 					if (stale()) return;
-					pathRemoved(cwd, entry.path);
+					removeWorkspacePath(cwd, entry.path);
 					if (clipboard) {
 						const remaining = clipboard.items.filter((i) => !under(i.path, entry.path));
 						setClipboard(remaining.length ? { ...clipboard, items: remaining } : undefined);
@@ -790,9 +776,11 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 														>
 															{t("files.open")}
 														</ContextMenuItem>
-														<ContextMenuItem onSelect={() => openFileHistory(cwd, row.entry.path)}>
-															{t("files.viewGitHistory")}
-														</ContextMenuItem>
+														{history && (
+															<ContextMenuItem onSelect={() => history.open(row.entry.path, files?.signal)}>
+																{t("files.viewGitHistory")}
+															</ContextMenuItem>
+														)}
 													</>
 												)}
 												<ContextMenuSeparator />
@@ -845,10 +833,10 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 												>
 													{t("files.addToChat")}
 												</ContextMenuItem>
-												{terminalStartDir && (
+												{terminal && (
 													<ContextMenuItem
 														onSelect={() =>
-															void openTerminalAt(row.entry.isDir ? row.entry.path : parentDir(row.entry.path))
+															terminal.open(row.entry.isDir ? row.entry.path : parentDir(row.entry.path), files?.signal)
 														}
 													>
 														{t("files.openInTerminal")}
@@ -891,8 +879,10 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 							{t("files.paste")}
 						</ContextMenuItem>
 					)}
-					{terminalStartDir && (
-						<ContextMenuItem onSelect={() => void openTerminalAt(cwd)}>{t("files.openInTerminal")}</ContextMenuItem>
+					{terminal && (
+						<ContextMenuItem onSelect={() => terminal.open(cwd, files?.signal)}>
+							{t("files.openInTerminal")}
+						</ContextMenuItem>
 					)}
 					{isLocalDesktop && (
 						<ContextMenuItem onSelect={() => void revealLocalPath(cwd)}>{t("files.revealInExplorer")}</ContextMenuItem>
@@ -1082,8 +1072,4 @@ function TreeRow({
 /** Client-generated id that makes a retried file operation run once (see fs.manage in the protocol). */
 function operationId(): string {
 	return crypto.randomUUID();
-}
-
-function under(candidate: string, path: string): boolean {
-	return candidate === path || candidate.startsWith(`${path}/`) || candidate.startsWith(`${path}\\`);
 }

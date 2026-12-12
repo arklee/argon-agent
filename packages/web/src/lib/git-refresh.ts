@@ -18,10 +18,12 @@ export function gitQueue(client: Pick<AgentClient, "request">, connected = () =>
 				const immutable = method === "git.commitFiles" || method === "git.commitDiff";
 				if (!immutable) pending.delete(key);
 				try {
-					if (!connected()) throw new Error("Disconnected");
+					if (!connected()) throw new GitRefreshPaused("Disconnected");
 					// Recheck when a slot opens: a poll of many repositories can outlive the panel.
 					if (!immutable && !visible()) throw new GitRefreshPaused();
-					resolve(await client.request(method, params));
+					const result = await client.request(method, params);
+					if (!connected()) throw new GitRefreshPaused("Disconnected");
+					resolve(result);
 				} catch (error) {
 					reject(error);
 				} finally {

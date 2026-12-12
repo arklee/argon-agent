@@ -67,6 +67,20 @@ it("does not dispatch queued requests through a reconnected client", async () =>
 	expect(calls).toHaveBeenCalledTimes(4);
 });
 
+it("drops status results from a previous connection before they can trigger a log read", async () => {
+	let connected = true;
+	const calls = vi.fn(async () => ({ root: "/repo", files: [] }));
+	const request = gitQueue({ request: calls as unknown as AgentClient["request"] }, () => connected);
+	const followUp = vi.fn();
+	const refresh = request("git.status", { repoRoot: "/repo" }).then(followUp);
+	expect(calls).toHaveBeenCalledOnce();
+	connected = false;
+	await expect(refresh).rejects.toBeInstanceOf(GitRefreshPaused);
+	expect(followUp).not.toHaveBeenCalled();
+	await expect(request("git.log", { repoRoot: "/repo" })).rejects.toBeInstanceOf(GitRefreshPaused);
+	expect(calls).toHaveBeenCalledOnce();
+});
+
 it("refreshes status and open work diffs every 10s, skips hidden reads, and remembers same-HEAD invalidations", () => {
 	vi.useFakeTimers();
 	const visibility = Object.assign(new EventTarget(), { hidden: false });

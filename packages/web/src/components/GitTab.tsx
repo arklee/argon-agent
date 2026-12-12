@@ -12,7 +12,17 @@ import {
 	RotateCw,
 	Tag,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { VList, type VListHandle } from "virtua";
@@ -47,9 +57,11 @@ import { unifiedToDisplay } from "@/lib/unified-diff";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { useGitWorkspace } from "@/stores/git-workspace";
+import { useSidePanel } from "@/stores/side-panel";
 
 const LOG_PAGE = 20;
+const EMPTY_COLLAPSED: string[] = [];
 
 type Load<T> = { status: "loading"; value?: T } | { status: "ready"; value: T } | { status: "error"; message: string };
 
@@ -129,31 +141,32 @@ function CommitCopyItems({ commit }: { commit: GitCommit }) {
 	);
 }
 
-const queues = new WeakMap<object, ReturnType<typeof gitQueue>>();
-function git() {
-	const client = getClient();
-	const connection = useApp.getState().connection;
-	if (connection?.status !== "connected") throw new Error("Disconnected");
-	let queue = queues.get(connection);
-	if (!queue) {
-		queue = gitQueue(
-			client,
-			() => useApp.getState().connection === connection,
-			() => {
-				const { open, tab } = useSidePanel.getState();
-				return open && tab === "git" && !document.hidden;
-			},
-		);
-		queues.set(connection, queue);
-	}
-	return queue;
+function gitVisible() {
+	return useSidePanel.getState().open && !document.hidden;
+}
+
+// Bind follow-up reads (notably status → log) to the connection that rendered this panel.
+interface GitConnection {
+	key: number;
+	mounted: boolean;
+	client: ReturnType<typeof getClient>;
+	request: ReturnType<typeof gitQueue>;
+}
+const GitContext = createContext<GitConnection | null>(null);
+const connections = new WeakMap<object, GitConnection>();
+let serial = 0;
+function useGit() {
+	const git = useContext(GitContext);
+	if (!git) throw new Error("Missing Git connection");
+	return git;
 }
 function useGitRefresh(repoRoot: string | undefined, refresh: (force: boolean) => void) {
+	const { client } = useGit();
 	const open = useSidePanel((s) => s.open);
 	useEffect(() => {
 		if (!open || !repoRoot) return;
-		return watchGit(getClient(), repoRoot, refresh);
-	}, [open, repoRoot, refresh]);
+		return watchGit(client, repoRoot, refresh);
+	}, [client, open, repoRoot, refresh]);
 }
 // ---------------------------------------------------------------------------
 // What the detail view shows: one file of the working tree or of a commit
@@ -191,21 +204,43 @@ export function GitTab({ cwd }: { cwd: string }) {
 	const connection = useApp((s) => s.connection);
 	const id = useDesktop((s) => s.activeId);
 	if (connection?.status !== "connected") return null;
-	return <GitPanel key={JSON.stringify([id, cwd, connectionKey(connection)])} cwd={cwd} />;
-}
-const connections = new WeakMap<object, number>();
-let serial = 0;
-function connectionKey(connection: object) {
-	if (!connections.has(connection)) connections.set(connection, ++serial);
-	return connections.get(connection);
+	let git = connections.get(connection);
+	if (!git) {
+		const client = getClient();
+		git = {
+			key: ++serial,
+			mounted: false,
+			client,
+			request: gitQueue(
+				client,
+				() => !!git?.mounted && useApp.getState().connection === connection && client.connection === connection,
+				gitVisible,
+			),
+		};
+		connections.set(connection, git);
+	}
+	return (
+		<GitContext value={git}>
+			<GitPanel key={JSON.stringify([id, cwd, git.key])} cwd={cwd} />
+		</GitContext>
+	);
 }
 function GitPanel({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
+	const git = useGit();
+	const { request } = git;
+	// The shell only mounts the displayed tab. The stored preference can point to an unavailable tab.
+	useLayoutEffect(() => {
+		git.mounted = true;
+		return () => {
+			git.mounted = false;
+		};
+	}, [git]);
 	const [refreshKey, refreshAll] = useState(0);
 	const panelOpen = useSidePanel((s) => s.open);
 	const scanId = useRef(0);
-	const fileHistory = useSidePanel((s) => cwdPanel(s, cwd).fileHistory);
-	const clearFileHistory = useSidePanel((s) => s.clearFileHistory);
+	const fileHistory = useGitWorkspace((s) => s.byCwd[cwd]?.fileHistory);
+	const clearFileHistory = useGitWorkspace((s) => s.clearFileHistory);
 	const [repos, setRepos] = useState<Load<{ repositories: GitRepositoryRef[]; truncated?: boolean }>>({
 		status: "loading",
 	});
@@ -219,13 +254,13 @@ function GitPanel({ cwd }: { cwd: string }) {
 		const id = ++scanId.current;
 		setRepos((current) => (current.status === "ready" ? { status: "loading", value: current.value } : current));
 		try {
-			const value = await git()("git.repositories", { cwd, scanSubdirs });
+			const value = await request("git.repositories", { cwd, scanSubdirs });
 			if (id === scanId.current) setRepos({ status: "ready", value });
 		} catch (error) {
 			if (error instanceof GitRefreshPaused) return;
 			if (id === scanId.current) setRepos({ status: "error", message: errorText(error) });
 		}
-	}, [cwd, scanSubdirs]);
+	}, [request, cwd, scanSubdirs]);
 
 	useEffect(() => {
 		if (!panelOpen || fileHistory) return;
@@ -360,6 +395,7 @@ function useRepository(
 	refreshKey: number,
 	path?: string,
 ): RepoRuntime {
+	const { request } = useGit();
 	const [status, setStatus] = useState<Load<GitStatus>>({ status: "loading" });
 	const [history, setHistory] = useState<HistoryPage>();
 	const [error, setError] = useState<string>();
@@ -373,7 +409,7 @@ function useRepository(
 			const id = ++generation.current;
 			setLoadingMore(!!before);
 			try {
-				const result = await git()("git.log", { repoRoot, path, limit: LOG_PAGE, ...(before ? { before } : {}) });
+				const result = await request("git.log", { repoRoot, path, limit: LOG_PAGE, ...(before ? { before } : {}) });
 				if (id !== generation.current) return;
 				setHistory((current) => {
 					if (before && current) return { ...result, commits: [...current.commits, ...result.commits] };
@@ -397,7 +433,7 @@ function useRepository(
 				if (id === generation.current) setLoadingMore(false);
 			}
 		},
-		[repoRoot, path, log],
+		[request, repoRoot, path, log],
 	);
 	const loadMore = useCallback(() => {
 		const before = history?.commits.at(-1)?.hash;
@@ -418,7 +454,7 @@ function useRepository(
 			if (force || refreshKey !== lastRefresh.current) log.invalidate();
 			lastRefresh.current = refreshKey;
 			try {
-				const value = await git()("git.status", { repoRoot });
+				const value = await request("git.status", { repoRoot });
 				if (id !== requestId.current) return;
 				setStatus((prev) =>
 					prev.status === "ready" &&
@@ -432,9 +468,9 @@ function useRepository(
 				if (id !== requestId.current || e instanceof GitRefreshPaused) return;
 				setStatus({ status: "error", message: errorText(e) });
 			}
-			if (historyOpen && !document.hidden && useSidePanel.getState().open && log.due()) void readLog();
+			if (historyOpen && gitVisible() && log.due()) void readLog();
 		},
-		[repoRoot, historyOpen, readLog, refreshKey, log],
+		[request, repoRoot, historyOpen, readLog, refreshKey, log],
 	);
 	useGitRefresh(repoRoot, refresh);
 	return useMemo(
@@ -465,10 +501,11 @@ function RepoList({
 	refreshKey: number;
 }) {
 	const { t } = useTranslation();
-	const collapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed);
-	const setCollapsed = useSidePanel((s) => s.setGitCollapsed);
+	const { request } = useGit();
+	const collapsed = useGitWorkspace((s) => s.byCwd[cwd]?.gitCollapsed ?? EMPTY_COLLAPSED);
+	const setCollapsed = useGitWorkspace((s) => s.setGitCollapsed);
 	const files = useFileNavigation(cwd);
-	const openFileHistory = useSidePanel((s) => s.openFileHistory);
+	const openFileHistory = useGitWorkspace((s) => s.openFileHistory);
 	const { isLocalDesktop, openLocalPath, revealLocalPath } = useDesktopActions();
 	const lightweight = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("git.commitFiles"),
@@ -491,7 +528,7 @@ function RepoList({
 			setExpanded((prev) => (prev[key] === entry ? { ...prev, [key]: result } : prev));
 		try {
 			const params = { repoRoot, hash: commit.hash };
-			const result = await commitListing(git(), params, lightweight);
+			const result = await commitListing(request, params, lightweight);
 			const files =
 				"files" in result
 					? result.files
@@ -1072,13 +1109,14 @@ function DiffDetail({
 	const [name, dir] = splitPath(path);
 	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>({ status: "loading" });
 	const back = useRef<HTMLButtonElement>(null);
+	const { request } = useGit();
 	const loadWork = useCallback(async () => {
 		try {
 			const repoRoot = target.repoRoot;
 			const result =
 				target.source === "work"
-					? await git()("git.diff", { repoRoot, path, staged: target.staged })
-					: await git()("git.commitDiff", { repoRoot, hash: target.commit.hash, path });
+					? await request("git.diff", { repoRoot, path, staged: target.staged })
+					: await request("git.commitDiff", { repoRoot, hash: target.commit.hash, path });
 			const value = {
 				...result,
 				diffs:
@@ -1093,7 +1131,7 @@ function DiffDetail({
 			setDiff({ status: "error", message: errorText(error) });
 			return undefined;
 		}
-	}, [target, path]);
+	}, [request, target, path]);
 	useEffect(() => {
 		if (target.source === "commit") {
 			if (target.diff) setDiff({ status: "ready", value: { diffs: [target.diff] } });
@@ -1261,6 +1299,7 @@ function FileHistoryView({
 	const { t } = useTranslation();
 	const [repoRoot, setRepoRoot] = useState<string | null | undefined>(initialRepoRoot);
 	const [lookupError, setLookupError] = useState<string>();
+	const { request } = useGit();
 	const panelOpen = useSidePanel((s) => s.open);
 	const {
 		history,
@@ -1288,7 +1327,7 @@ function FileHistoryView({
 		const resolve = async () => {
 			if (document.hidden) return;
 			try {
-				const repos = await git()("git.repositories", { cwd: parentDirOf(filePath) });
+				const repos = await request("git.repositories", { cwd: parentDirOf(filePath) });
 				if (live) {
 					setLookupError(undefined);
 					setRepoRoot(repos.repositories[0]?.root ?? null);
@@ -1303,7 +1342,7 @@ function FileHistoryView({
 			live = false;
 			document.removeEventListener("visibilitychange", resolve);
 		};
-	}, [panelOpen, repoRoot, filePath]);
+	}, [request, panelOpen, repoRoot, filePath]);
 	useEffect(() => {
 		if (!selectedCommit || !repoRoot) {
 			setDiff(undefined);
@@ -1311,7 +1350,7 @@ function FileHistoryView({
 		}
 		let live = true;
 		setDiff({ status: "loading" });
-		void git()("git.commitDiff", {
+		void request("git.commitDiff", {
 			repoRoot,
 			hash: selectedCommit.hash,
 			// The file's name in that commit (before a rename it differs from today's).
@@ -1326,7 +1365,7 @@ function FileHistoryView({
 		return () => {
 			live = false;
 		};
-	}, [selectedCommit, repoRoot, filePath, initialRepoPath]);
+	}, [request, selectedCommit, repoRoot, filePath, initialRepoPath]);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">

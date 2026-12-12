@@ -1,5 +1,6 @@
 // npm run smoke:gui — Chrome + Vite + real loopback backends. No model turns or user Argon home.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -522,6 +523,92 @@ async function smoke(page, temp) {
 		console.log("PASS Insights navigation, session restoration, chat location and narrow layout");
 
 		await page.setViewportSize({ width: 1280, height: 800 });
+		await files.click();
+		const wrap = panel.getByRole("button", { name: "Toggle word wrap" });
+		assert.equal(await wrap.getAttribute("aria-pressed"), "false");
+		await wrap.click();
+		assert.equal(await page.evaluate(() => localStorage.getItem("argon.files.wordWrap")), "true");
+		const tree = panel.getByRole("tab", { name: "File tree" });
+		await tree.click();
+		execFileSync("git", ["init", "--quiet", cwd]);
+		await sample.click({ button: "right" });
+		await page.getByRole("menuitem", { name: "View Git history" }).click();
+		await text(panel, "File history: sample.txt");
+		await text(panel, "No commit history for this file");
+		await files.click();
+		await page.getByRole("tab", { name: "Git", exact: true }).click();
+		await text(panel, "File history: sample.txt");
+		await click(panel, "Back");
+		await panel.getByText("sample.txt", { exact: true }).click();
+		await panel.getByText("Fresh from disk", { exact: false }).first().waitFor();
+		await files.click();
+		await sample.waitFor();
+		const gitReads = () => requests.filter((r) => r.method.startsWith("git.")).length;
+		const beforeVisibility = gitReads();
+		await page.evaluate(async (cwd) => {
+			document.dispatchEvent(new Event("visibilitychange"));
+			// A round trip puts any refresh requested by the visibility listener before this response.
+			await window.gui.getClient().request("fs.listDir", { path: cwd });
+		}, cwd);
+		assert.equal(gitReads(), beforeVisibility);
+		console.log("PASS word wrap migration, file-tree Git history, restored history, diff and paused background reads");
+
+		if (
+			process.platform !== "win32" &&
+			(await page.evaluate(() => window.gui.getClient().hasCapability("terminal.startDir")))
+		) {
+			await sample.click({ button: "right" });
+			await page.getByRole("menuitem", { name: "Open in terminal" }).click();
+			const screen = panel.locator(".xterm-rows:visible");
+			await screen.filter({ hasText: "argon-pty-ready" }).waitFor();
+			assert.deepEqual(latest("terminal.create"), { cwd, startDir: cwd, cols: 80, rows: 24 });
+			const firstTerminal = latest("terminal.attach").terminalId;
+			await click(panel, "New terminal");
+			const terminals = panel.getByRole("tab");
+			await terminals.nth(1).and(page.locator('[aria-selected="true"]')).waitFor();
+			await screen.filter({ hasText: "argon-pty-ready" }).waitFor();
+			await page.evaluate(
+				(terminalId) => window.gui.getClient().request("terminal.write", { terminalId, data: "other-tab\r" }),
+				firstTerminal,
+			);
+			await terminals.first().click();
+			await screen.filter({ hasText: "other-tab" }).waitFor();
+			assert.ok(latest("terminal.attach").sinceSeq > 0);
+			const viewed = await screen.elementHandle();
+			await select(id);
+			await select(seeded.sessionId);
+			assert.ok(await viewed.evaluate((element) => element.isConnected));
+			await viewed.dispose();
+			await files.click();
+			await page.evaluate(
+				(terminalId) => window.gui.getClient().request("terminal.write", { terminalId, data: "while-hidden\r" }),
+				firstTerminal,
+			);
+			await page.getByRole("tab", { name: "Terminal", exact: true }).click();
+			await screen.filter({ hasText: "while-hidden" }).waitFor();
+			await page.evaluate(
+				() =>
+					new Promise((done) => {
+						const client = window.gui.getClient();
+						const stop = client.onConnectionChange((state) => {
+							if (state.status !== "disconnected") return;
+							stop();
+							done();
+						});
+						client.socket.close();
+					}),
+			);
+			await page.waitForFunction(() => window.gui.app().connection.status === "connected");
+			await screen.filter({ hasText: "while-hidden" }).waitFor();
+			assert.equal(latest("terminal.attach").terminalId, firstTerminal);
+			assert.equal(requests.filter((r) => r.method === "terminal.create").length, 2);
+			assert.equal(
+				requests.some((r) => r.method === "terminal.close"),
+				false,
+			);
+			await files.click();
+			console.log("PASS real PTY start directory, selection, hidden output, detach and reconnect replay");
+		} else console.log("SKIP controlled POSIX PTY unavailable");
 		await writeFile(join(cwd, "navigate.md"), "First line\nQuick target\nLink target\nLast line");
 		seeded.emit({
 			type: "item_added",
@@ -644,13 +731,19 @@ try {
 		if (!/^(PATH|TMPDIR|TEMP|TMP|SystemRoot|LANG|LC_ALL)$/i.test(key)) delete process.env[key];
 	}
 	process.env.HOME = process.env.USERPROFILE = temp;
+	if (process.platform !== "win32") {
+		// Exercise a real PTY without starting the user's login shell or interpreting terminal input.
+		process.env.SHELL = join(temp, "fixture-shell");
+		await writeFile(process.env.SHELL, "#!/bin/sh\necho argon-pty-ready\nexec /bin/cat\n", { mode: 0o700 });
+	}
 	vite = await serve(temp);
 	await vite.listen();
 	browser = await chromium.launch({ channel: "chrome" });
 	const page = await browser.newPage();
 	page.setDefaultTimeout(15000);
 	await page.addInitScript(() => {
-		if (window.top === window) localStorage.setItem("argon.sidePanel", JSON.stringify({ tab: "tree", open: true }));
+		if (window.top === window)
+			localStorage.setItem("argon.sidePanel", JSON.stringify({ tab: "tree", open: true, wordWrap: false }));
 	});
 	await page.goto(new URL("/gui-test", vite.resolvedUrls.local[0]).href);
 	await page.waitForFunction(() => !!window.gui);

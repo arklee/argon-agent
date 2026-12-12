@@ -77,7 +77,7 @@
 - **视觉与主题**：通过 `EditorView.theme` + `HighlightStyle` 绑定 Argon 现有 CSS 变量（`--background`、`--foreground`、`--muted`、`--border`、`--primary` 等）和 `.fs-code` 字体，自动适配明暗模式与主题方案。
 - **保留既有交互**：
   - **跳行高亮（D22）**：带 `line` / `endLine` 打开文件时自动滚动到目标行并高亮。
-  - **自动换行**：用 CM6 `Compartment` 动态开关 `EditorView.lineWrapping`，复用 `useSidePanel.wordWrap`。
+  - **自动换行**：用 CM6 `Compartment` 动态开关 `EditorView.lineWrapping`。[文件视图偏好](../packages/web/src/stores/file-workspace.ts)沿用浏览器级设置，旧版 `argon.sidePanel.wordWrap` 迁移到 `argon.files.wordWrap`。
   - **Markdown**：保留「预览 / 源码」切换；在「源码」模式下用 CM6 编辑，切回「预览」直接渲染当前内存草稿（未保存也能实时预览）。通过文件链接或 Quick Open 显式定位到行时，按 backend 返回的行号进入源码并高亮；普通标签切换保留选择。
   - **只读降级**：backend 未声明 `"fs.write"`，或 `content.truncated === true`（超过 1 MiB 的截断文本，禁止写回以免截断原文件）时只读；图片与二进制文件保持现有分支不变。
 
@@ -87,7 +87,7 @@
 
 - [草稿 store](../packages/web/src/stores/editor-drafts.ts) 按 `environment.id`、会话 cwd、`fs.readFile` 解析的绝对路径区分缓冲区，同一工作区内不同链接打开的同一文件共享草稿。草稿只在当前页面的内存中，不写 `localStorage`。短暂断线保留；同一页面切换环境后再切回可恢复，刷新或关闭页面则丢弃。
 - 存整个 `EditorState` 而不只是文本：切换文件树、其他文件 tab 或其他会话 cwd 时，草稿、撤销历史、选区都保留；滚动位置另存 `scrollTop`。干净且不可见的 tab 可以丢弃 state，下次打开重读。从草稿恢复挂载到 `EditorView` 时，需用 `Compartment.reconfigure` 同步当前的全局设置（`wordWrap`、明暗主题、只读状态）。
-- 与 `side-panel.ts` 的 `closeFile` / `pathMoved` / `pathRemoved` 联动：重命名或移动文件时同步迁移草稿 key，关闭或删除时清理对应条目。
+- [工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)协调文件、草稿和 Git 历史。重命名或移动时先迁移草稿 key，再更新路径；关闭或删除最后一个引用同一路径的文件标签时清理草稿。切换环境不算关闭文件。
 - 脏文件在二级 tab 标题旁显示小圆点 `•`；关闭脏 tab 时弹窗确认（保存 / 丢弃 / 取消）。
 
 ### 手动保存

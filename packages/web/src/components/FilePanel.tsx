@@ -38,6 +38,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { editorInMain } from "@/gui/adapters/file-navigation";
 import { createEditorState } from "@/lib/code-editor";
 import { detectEol, normalizeEol } from "@/lib/editor-text";
 import { setDraggedPath } from "@/lib/file-drag";
@@ -64,7 +65,14 @@ import {
 	saveDraft,
 	useEditorDrafts,
 } from "@/stores/editor-drafts";
-import { cwdPanel, editorInMain, type OpenFile, useSidePanel } from "@/stores/side-panel";
+import {
+	fileWorkspace,
+	type OpenFile,
+	toggleWordWrap,
+	useFileWordWrap,
+	useFileWorkspace,
+} from "@/stores/file-workspace";
+import { useSidePanel } from "@/stores/side-panel";
 
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
 type Reload = { key: string; doc: Text; draft: Draft };
@@ -93,7 +101,7 @@ async function saveWithFeedback(t: TFunction, key: string, options: { force?: bo
 
 /** Reopening the same path reuses the tab key but changes its nonce; a rename changes the key. */
 function stillOpen(cwd: string, key: string, nonce: number) {
-	return cwdPanel(useSidePanel.getState(), cwd).files.some((tab) => tab.key === key && tab.nonce === nonce);
+	return fileWorkspace(useFileWorkspace.getState(), cwd).files.some((tab) => tab.key === key && tab.nonce === nonce);
 }
 
 /**
@@ -119,11 +127,11 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 	const expanded = !!main;
 	const { t } = useTranslation();
 	const connected = useApp((s) => s.connection?.status === "connected");
-	const files = useSidePanel((s) => cwdPanel(s, cwd).files);
-	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
-	const setActiveFile = useSidePanel((s) => s.setActiveFile);
-	const closeFile = useSidePanel((s) => s.closeFile);
-	const reorderFile = useSidePanel((s) => s.reorderFile);
+	const files = useFileWorkspace((s) => fileWorkspace(s, cwd).files);
+	const active = useFileWorkspace((s) => fileWorkspace(s, cwd).active);
+	const setActiveFile = useFileWorkspace((s) => s.setActiveFile);
+	const closeFile = useFileWorkspace((s) => s.closeFile);
+	const reorderFile = useFileWorkspace((s) => s.reorderFile);
 	// The comment tray lives in the side panel; while the editor is in the main area with the panel hidden it
 	// is shown here instead, so comments can still be sent.
 	const panelOpen = useSidePanel((s) => s.open);
@@ -462,14 +470,13 @@ function FilePanelContent({
 	const sessionId = useApp((s) => s.activeSessionId);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
 	const tab = file.view === "changes" && file.diffs?.length ? "changes" : "file";
-	const setTab = (view: "file" | "changes") => useSidePanel.getState().setFileView(sessionCwd, file.key, { view });
-	const setPreview = (preview: boolean) => useSidePanel.getState().setFileView(sessionCwd, file.key, { preview });
+	const setTab = (view: "file" | "changes") => useFileWorkspace.getState().setFileView(sessionCwd, file.key, { view });
+	const setPreview = (preview: boolean) => useFileWorkspace.getState().setFileView(sessionCwd, file.key, { preview });
 	const [compareNonce, setCompareNonce] = useState<number>();
 	const comparing = compareNonce === file.nonce;
-	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
-	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
-	const setResolved = useSidePanel((s) => s.setResolved);
-	const closeFile = useSidePanel((s) => s.closeFile);
+	const wordWrap = useFileWordWrap();
+	const setResolved = useFileWorkspace((s) => s.setResolved);
+	const closeFile = useFileWorkspace((s) => s.closeFile);
 	const connection = useApp((s) => s.connection);
 	const connected = connection?.status === "connected";
 	const request = useRef(0);

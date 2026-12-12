@@ -5,7 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { ArrowDown, ArrowUp, MessageSquarePlus, Plus, RotateCw, Search, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -21,10 +21,11 @@ import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { insertIntoComposer } from "@/lib/composer-insert";
 import { mac } from "@/lib/shortcuts";
 import { terminalFileLinks } from "@/lib/terminal-links";
+import { followTerminal, type TerminalSession, watchTerminals } from "@/lib/terminal-session";
 import { getActiveScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { useTerminalWorkspace } from "@/stores/terminal-workspace";
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -37,78 +38,69 @@ function errorText(error: unknown): string {
  */
 export function TerminalTab({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
-	const connected = useApp((s) => s.connection?.status === "connected");
-	const canRename = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("terminal.rename"),
-	);
-	const active = useSidePanel((s) => cwdPanel(s, cwd).terminal);
-	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
+	const active = useTerminalWorkspace((s) => s.byCwd[cwd]?.terminal);
+	const [session, setSession] = useState<TerminalSession>();
 	const [terminals, setTerminals] = useState<TerminalInfo[]>();
 	const [error, setError] = useState<string>();
 	const [editingId, setEditingId] = useState<string>();
 	const [editingTitle, setEditingTitle] = useState("");
 	const [oscTitles, setOscTitles] = useState<Record<string, string>>({});
 	const [searchOpenFor, setSearchOpenFor] = useState<string>();
-	const autoCreated = useRef(false);
+	const notify = useEffectEvent((error: unknown, creating?: boolean) => {
+		const message = errorText(error);
+		toast.error(creating ? t("terminal.createFailed", { error: message }) : message);
+	});
 
-	const refresh = useCallback(async () => {
-		try {
-			const result = await getClient().request("terminal.list", { cwd });
-			setTerminals(result.terminals);
+	useLayoutEffect(() => {
+		let bound: TerminalSession | undefined;
+		// Observe A → B → A synchronously, even when React batches it into one render. Sessions
+		// sharing this cwd keep the same binding and screen.
+		function sync() {
+			const { activeSessionId, sessionStates, connection, environment } = useApp.getState();
+			const activeCwd = activeSessionId ? sessionStates[activeSessionId]?.cwd : undefined;
+			const next =
+				activeCwd === cwd &&
+				connection?.status === "connected" &&
+				connection.environment.id === environment?.id &&
+				connection.capabilities.includes("terminal")
+					? connection
+					: undefined;
+			if (bound?.connection === next) return;
+			bound?.dispose();
+			bound = next
+				? watchTerminals(getClient(), cwd, {
+						update(list) {
+							setTerminals(list);
+							setError(undefined);
+						},
+						failed: (error) => setError(errorText(error)),
+						notify,
+					})
+				: undefined;
+			setSession(bound);
+			setTerminals(undefined);
 			setError(undefined);
-			return result.terminals;
-		} catch (e) {
-			setError(errorText(e));
-			return undefined;
+			setEditingId(undefined);
+			setOscTitles({});
+			setSearchOpenFor(undefined);
 		}
+		const stop = useApp.subscribe(sync);
+		sync();
+		return () => {
+			stop();
+			bound?.dispose();
+		};
 	}, [cwd]);
 
-	const create = useCallback(async () => {
-		try {
-			const info = await getClient().request("terminal.create", { cwd, cols: 80, rows: 24 });
-			setTerminals((current) => [...(current ?? []).filter((x) => x.terminalId !== info.terminalId), info]);
-			setActiveTerminal(cwd, info.terminalId);
-		} catch (e) {
-			toast.error(t("terminal.createFailed", { error: errorText(e) }));
-		}
-	}, [cwd, setActiveTerminal, t]);
-
-	const close = async (terminalId: string) => {
-		try {
-			await getClient().request("terminal.close", { terminalId });
-		} catch (e) {
-			toast.error(errorText(e));
-		}
-		setTerminals((current) => current?.filter((x) => x.terminalId !== terminalId));
-	};
-
-	const commitRename = async (terminalId: string) => {
+	if (!session || session.cwd !== cwd) return null;
+	const { create, close, select, connection } = session;
+	const canRename = connection.status === "connected" && connection.capabilities.includes("terminal.rename");
+	const commitRename = (terminalId: string) => {
 		const next = editingTitle.trim();
 		setEditingId(undefined);
 		const current = terminals?.find((x) => x.terminalId === terminalId);
-		if (!current || next === current.title) return;
-		try {
-			const updated = await getClient().request("terminal.rename", { terminalId, title: next });
-			setTerminals((list) => list?.map((x) => (x.terminalId === terminalId ? updated : x)));
-		} catch (e) {
-			toast.error(errorText(e));
-		}
+		if (current && next !== current.title) session.rename(terminalId, next);
 	};
-
-	// First view of a cwd without terminals opens one, like an editor's terminal panel (the panel remounts
-	// this tab per cwd).
-	useEffect(() => {
-		if (!connected) return;
-		void refresh().then((list) => {
-			if (list && list.length === 0 && !autoCreated.current) {
-				autoCreated.current = true;
-				void create();
-			}
-		});
-		return getClient().onGlobalEvent((event) => {
-			if (event.type === "terminals_changed" && event.cwd === cwd) void refresh();
-		});
-	}, [connected, cwd, refresh, create]);
 
 	const shown = terminals?.find((x) => x.terminalId === active) ?? terminals?.at(-1);
 
@@ -159,7 +151,7 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 													? `${title} (${t("terminal.renameHint")})`
 													: title
 										}
-										onClick={() => setActiveTerminal(cwd, x.terminalId)}
+										onClick={() => select(x.terminalId)}
 										onDoubleClick={() => {
 											if (!canRename) return;
 											setEditingId(x.terminalId);
@@ -229,7 +221,7 @@ export function TerminalTab({ cwd }: { cwd: string }) {
 				terminals.map((x) => (
 					<TerminalView
 						key={x.terminalId}
-						cwd={cwd}
+						session={session}
 						info={x}
 						hidden={x.terminalId !== shown?.terminalId}
 						searchOpen={searchOpenFor === x.terminalId}
@@ -262,7 +254,7 @@ function readTheme() {
 
 /** One terminal's screen: an xterm.js view kept in step with the backend by `seq`. */
 function TerminalView({
-	cwd,
+	session,
 	info,
 	hidden,
 	searchOpen,
@@ -271,7 +263,7 @@ function TerminalView({
 	onTitleChange,
 	onRestart,
 }: {
-	cwd: string;
+	session: TerminalSession;
 	info: TerminalInfo;
 	hidden: boolean;
 	searchOpen: boolean;
@@ -281,7 +273,8 @@ function TerminalView({
 	onRestart: () => void;
 }) {
 	const { t } = useTranslation();
-	const connected = useApp((s) => s.connection?.status === "connected");
+	const { cwd, client, current } = session;
+	const seq = useRef<number>(undefined);
 	const host = useRef<HTMLDivElement>(null);
 	const term = useRef<Terminal>(undefined);
 	const fit = useRef<FitAddon>(undefined);
@@ -322,6 +315,7 @@ function TerminalView({
 		instance.loadAddon(webLinksAddon);
 		instance.open(element);
 		term.current = instance;
+		seq.current = undefined;
 		fit.current = fitAddon;
 		search.current = searchAddon;
 
@@ -370,12 +364,10 @@ function TerminalView({
 			onTitleChangeRef.current(title.trim());
 		});
 		const input = instance.onData((data) => {
-			if (!runningRef.current) return;
-			void getClient()
-				.request("terminal.write", { terminalId: info.terminalId, data })
-				.catch(() => {
-					// The terminal exited or the connection dropped; the exit event or reconnect updates the view.
-				});
+			if (!runningRef.current || !current()) return;
+			void client.request("terminal.write", { terminalId: info.terminalId, data }).catch(() => {
+				// The terminal exited or the connection dropped; the exit event or reconnect updates the view.
+			});
 		});
 		const select = instance.onSelectionChange(() => setSelection(instance.getSelection()));
 		const themeObserver = new MutationObserver(() => {
@@ -396,54 +388,20 @@ function TerminalView({
 			fit.current = undefined;
 			search.current = undefined;
 		};
-	}, [cwd, info.terminalId]);
+	}, [cwd, info.terminalId, client, current]);
 
-	// Attach (again after every reconnect) and follow the output by seq.
+	// Hidden screens retain their cursor; a new screen after reconnect gets a full replay.
 	useEffect(() => {
-		if (!connected) return;
-		const client = getClient();
-		let seq: number | undefined;
-		let live = true;
-		let attaching: Promise<void> | undefined;
-
-		const attach = () => {
-			attaching ??= client
-				.request("terminal.attach", { terminalId: info.terminalId, sinceSeq: seq })
-				.then((result) => {
-					if (!live) return;
-					if (result.reset) term.current?.reset();
-					if (result.data) term.current?.write(result.data);
-					seq = result.seq;
-				})
-				.catch((e) => {
-					if (live) term.current?.write(`\r\n\x1b[31m${errorText(e)}\x1b[0m\r\n`);
-				})
-				.finally(() => {
-					attaching = undefined;
-				});
-			return attaching;
-		};
-
-		const unsubscribe = client.onTerminalEvent((event) => {
-			if (event.terminalId !== info.terminalId || !live) return;
-			if (event.type !== "output") return;
-			if (seq === undefined || attaching) return; // The attach result covers it.
-			const start = event.seq - event.data.length;
-			if (event.seq <= seq) return;
-			if (start > seq) {
-				void attach(); // Missed output: catch up from what we have.
-				return;
-			}
-			term.current?.write(event.data.slice(seq - start));
-			seq = event.seq;
+		if (hidden) return;
+		return followTerminal(session, info.terminalId, seq.current, {
+			write(data, next, reset) {
+				if (reset) term.current?.reset();
+				if (data) term.current?.write(data);
+				seq.current = next;
+			},
+			failed: (error) => term.current?.write(`\r\n\x1b[31m${errorText(error)}\x1b[0m\r\n`),
 		});
-		void attach();
-		return () => {
-			live = false;
-			unsubscribe();
-			void client.request("terminal.detach", { terminalId: info.terminalId }).catch(() => {});
-		};
-	}, [connected, info.terminalId]);
+	}, [session, hidden, info.terminalId]);
 
 	// Fit to the panel and tell the backend the size.
 	useEffect(() => {
@@ -460,7 +418,8 @@ function TerminalView({
 			last = size;
 			clearTimeout(timer);
 			timer = setTimeout(() => {
-				void getClient()
+				if (!current()) return;
+				void client
 					.request("terminal.resize", { terminalId: info.terminalId, cols: instance.cols, rows: instance.rows })
 					.catch(() => {});
 			}, 100);
@@ -473,7 +432,7 @@ function TerminalView({
 			observer.disconnect();
 			clearTimeout(timer);
 		};
-	}, [hidden, info.terminalId]);
+	}, [hidden, info.terminalId, client, current]);
 
 	useEffect(() => {
 		if (searchOpen && !hidden) {
@@ -514,7 +473,7 @@ function TerminalView({
 	const pasteFromClipboard = () => {
 		if (!runningRef.current) return;
 		void navigator.clipboard.readText().then((text) => {
-			if (text) term.current?.paste(text);
+			if (text && current()) term.current?.paste(text);
 		});
 	};
 	return (

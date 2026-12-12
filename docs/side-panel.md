@@ -31,9 +31,9 @@
 - `stores/file-panel.ts` 升级为 `stores/side-panel.ts`。
 - **面板状态全局一份，内容跟着当前会话的 cwd**（2026-11-29 确定）：
   - 全局：是否展开、当前 tab、宽度。切换会话时面板保持原样，不跟着会话变。
-  - 按 cwd：文件树的展开状态、打开的文件、Git 分组的折叠状态。切到另一个 cwd 的会话时，面板换成那个 cwd 的内容；切回来时恢复。
+  - 同一环境按 cwd：[文件标签与目录展开](../packages/web/src/stores/file-workspace.ts)、[Git 分组折叠与文件历史](../packages/web/src/stores/git-workspace.ts)、[选中的终端](../packages/web/src/stores/terminal-workspace.ts)分别保存。切回同一工作区可以恢复；路径相同但环境不同也不会共用。
   - 没有会话（例如在欢迎页）时，面板不显示内容或整个隐藏。
-  - 现在 `useFilePanel` 记录的 `sessionId` 改为记录 cwd。
+  - [文件树命令](../packages/web/src/gui/adapters/panel-commands.ts)只在对应标签可用时显示；在指定目录新建终端还需要 `terminal.startDir`。切走后迟到的创建结果不抢焦点，也不销毁已经创建的 PTY。
 - 对话里点文件链接时，展开面板并切到“文件”tab，现有 D22 行为不变。
 
 ### 文件 tab
@@ -83,7 +83,7 @@
   - 事件 `terminal_output { terminalId, seq, data }`、`terminal_exit { terminalId, code }`
 - **原生依赖：** 实现使用 `@lydell/node-pty` 的 N-API 预编译包，桌面 Electron utilityProcess 和远程 Node 共用，不需要分别构建两种 ABI。远程运行包构建时检查原生模块加载；Windows 用 ConPTY。
 - **权限：** 终端是用户自己在敲命令，不走 agent 的审批和沙箱。shell 用的环境和 agent 一致（`shell-environment.ts`）。
-- **数量**（2026-11-29 确定）：每个 cwd 可以开多个终端，用二级 tab 切换。第一次切到终端 tab 时自动开一个，用“+”新建；backend 设总数上限。终端在用户关闭或 backend 退出之前一直存在，不随会话结束。
+- **数量**（2026-11-29 确定）：每个 cwd 可以开多个终端，用二级 tab 切换。首次查看空工作区时自动开一个；关闭最后一个后重连不自动重建。手动点“+”每次都新建，先前的创建结果不会覆盖之后的选择。backend 设总数上限。终端在用户关闭或 backend 退出之前一直存在，不随会话结束。
 - **backend 重启**（2026-11-29 确定）：PTY 进程会随 backend 结束，无法保留，只保留输出记录。每个终端在 `$ARGON_HOME` 下保存最后一段输出（有上限，参考 howcode 的 20 万字符）。重启后以只读、置灰的方式显示并标注“已结束”，提供按钮在同一个 cwd 新开 shell。
 - **agent 能否看到终端**（2026-11-29 确定，先做 B）：agent 不能主动读取终端。用户可以选中一段终端输出，拖进输入框或点“发送到对话”，作为附件随消息发出（发送时附上所在 cwd）。以后可能增加的两档：
   - C：给 agent 一个只读工具，读当前 cwd 下终端的最近输出。要先想清楚输出里有密钥时怎么办。
@@ -98,7 +98,7 @@
 
 ## 分阶段
 
-- **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏、`side-panel` store，把现有文件面板迁进“文件”tab，行为不变。实现：`components/SidePanel.tsx`（tab 注册表 `sidePanelTabs`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，按 cwd 的内容在 `byCwd`：打开的文件、展开的目录、Git 分组折叠、当前终端）。面板内按 Esc 收起面板。
+- **R0 外壳（已完成）：** 面板开关按钮（⌘⌥B / Ctrl+Alt+B）、tab 栏和面板内 Esc。实现：`components/SidePanel.tsx`（插槽 `sidePanel.tab`）、`stores/side-panel.ts`（全局 `open / tab / width` 存 localStorage 的 `argon.sidePanel`，工作区数据由各功能管理）。
 - **R1 文件（只读，已完成）：** 文件树（Git 忽略条目可见并置灰）、多个打开的文件用二级 tab 切换、拖进输入框。实现：`components/FileTree.tsx`、`FilePanel.tsx` 的 `FilesTab`、`lib/file-drag.ts`；backend 为 `fs.listDir` 的 `tree` 参数（能力 `fs.tree`）。
 - **R2 Git（只读，已完成）：** 对应 git.md 的 P1，含多仓库分组、最近提交及点击提交展开文件列表和 diff。实现：`components/GitTab.tsx`、`lib/unified-diff.ts`（统一 diff 转成 DiffView 的格式）；backend `git.ts`。历史详情用 `git.commitDiff` 能力独立协商。
 - **R3 终端（已完成）：** backend PTY、协议、xterm.js、断线补发、原生模块打包；每个 cwd 多个终端、重启后保留输出记录、选中输出发进对话。实现：`components/TerminalTab.tsx`、`lib/composer-insert.ts`；backend `terminals.ts`。用 `@lydell/node-pty`，一份 N-API 预编译包同时适用于 Node 和 Electron，不存在两种 ABI 的问题。

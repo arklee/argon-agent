@@ -6,7 +6,8 @@ import { SubagentsTab, useSessionSubagentsSummary } from "@/components/Subagents
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { TerminalTab } from "@/components/TerminalTab";
-import { fileNavigationService } from "@/gui/adapters/file-navigation";
+import { canExpandEditor, fileNavigationService } from "@/gui/adapters/file-navigation";
+import { gitHistoryCommand, openTerminalCommand } from "@/gui/adapters/panel-commands";
 import { registerSlot } from "./registry";
 
 /**
@@ -38,8 +39,8 @@ export function registerBuiltinSlots(): void {
 		icon: FileText,
 		title: (t) => t("sidePanel.files"),
 		component: FilesTab,
-		fileNavigation: fileNavigationService,
-		main: { scope: "workspace", component: FileEditorMainView },
+		commands: { "files.open": fileNavigationService },
+		main: { scope: "workspace", component: FileEditorMainView, canExpand: canExpandEditor },
 	});
 	registerSlot("sidePanel.tab", {
 		id: "git",
@@ -48,6 +49,7 @@ export function registerBuiltinSlots(): void {
 		icon: GitBranch,
 		title: (t) => t("sidePanel.git"),
 		component: GitTab,
+		commands: { "git.history": gitHistoryCommand },
 	});
 	registerSlot("sidePanel.tab", {
 		id: "terminal",
@@ -56,6 +58,7 @@ export function registerBuiltinSlots(): void {
 		icon: SquareTerminal,
 		title: (t) => t("sidePanel.terminal"),
 		component: TerminalTab,
+		commands: { "terminal.open": openTerminalCommand },
 	});
 	registerSlot("sidePanel.tab", {
 		id: "subagents",

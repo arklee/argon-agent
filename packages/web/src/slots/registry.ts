@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import { create } from "zustand";
-import type { FileNavigationService } from "@/gui/adapters/file-navigation";
+import type { WorkspaceCommands } from "@/gui/adapters/workspace-command";
 
 /**
  * GUI slots (decisions D28). Every place an extension may add UI is a named slot; built-in features register
@@ -45,9 +45,13 @@ export interface SlotMap {
 		icon: LucideIcon;
 		title: SlotLabel;
 		component: ComponentType<SidePanelTabProps>;
-		main?: { scope: "session" | "workspace"; component: ComponentType<MainPaneProps> };
-		/** Internal only: the provider is revoked with this tab registration. */
-		fileNavigation?: FileNavigationService;
+		main?: {
+			scope: "session" | "workspace";
+			component: ComponentType<MainPaneProps>;
+			canExpand?(cwd: string): boolean;
+		};
+		/** Internal only: providers are revoked with this tab registration. */
+		commands?: WorkspaceCommands;
 		/** Small indicator after the title (counts, progress). */
 		badge?: ComponentType;
 	};

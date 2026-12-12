@@ -16,13 +16,16 @@ import {
 	storeEditorState,
 	useEditorDrafts,
 } from "@/stores/editor-drafts";
+import { fileWorkspace, useFileWorkspace } from "@/stores/file-workspace";
+import { useGitWorkspace } from "@/stores/git-workspace";
 import { addComment, useReviewComments } from "@/stores/review-comments";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
-import { moveWorkspacePath, watchWorkspaces } from "./workspaces";
+import { useSidePanel } from "@/stores/side-panel";
+import { useTerminalWorkspace } from "@/stores/terminal-workspace";
+import { moveWorkspacePath, removeWorkspacePath, watchWorkspaces } from "./workspaces";
 
 const cwd = "/repo";
 const path = "/repo/file.md";
-const panel = () => cwdPanel(useSidePanel.getState(), cwd);
+const panel = () => fileWorkspace(useFileWorkspace.getState(), cwd);
 
 function connect(id: string) {
 	const environment = { id } as EnvironmentInfo;
@@ -30,7 +33,7 @@ function connect(id: string) {
 }
 
 function edit(text: string) {
-	useSidePanel.getState().openFile(cwd, { target: path, resolved: path, preview: false });
+	useFileWorkspace.getState().openFile(cwd, { target: path, resolved: path, preview: false });
 	const key = draftKey(cwd, path);
 	const state = EditorState.create({ doc: "original" });
 	const base = { size: 8, modifiedAt: 123 };
@@ -50,6 +53,9 @@ afterEach(() => {
 	for (const key of Object.keys(useEditorDrafts.getState().drafts)) discardDraft(key);
 	app.useApp.setState(app.useApp.getInitialState(), true);
 	useSidePanel.setState(useSidePanel.getInitialState(), true);
+	useFileWorkspace.setState(useFileWorkspace.getInitialState(), true);
+	useGitWorkspace.setState(useGitWorkspace.getInitialState(), true);
+	useTerminalWorkspace.setState(useTerminalWorkspace.getInitialState(), true);
 	useReviewComments.setState(useReviewComments.getInitialState(), true);
 });
 
@@ -83,10 +89,46 @@ it("isolates identical paths, comments and pending edits by environment, not con
 	expect(getEditorState(a)?.selection.main.head).toBe(2);
 	expect(getScrollTop(a)).toBe(80);
 	expect(useReviewComments.getState()).toMatchObject({ editing: id, editingText: "unsent" });
-	useSidePanel.getState().closeFile(cwd, first.active!);
+	useFileWorkspace.getState().closeFile(cwd, first.active!);
 	expect(getDraft(a)).toBeUndefined();
 	connect("b");
 	expect(getEditorState(b)?.doc.toString()).toBe("second");
+});
+
+it("isolates feature state by environment, restores it after reconnect, and follows moves and deletions", () => {
+	const git = () => useGitWorkspace.getState().byCwd[cwd];
+	const terminal = () => useTerminalWorkspace.getState().byCwd[cwd]?.terminal;
+	const shell = useSidePanel.getState();
+	const draft = edit("first");
+	useFileWorkspace.getState().setExpanded(cwd, cwd, true);
+	useTerminalWorkspace.getState().setActiveTerminal(cwd, "local");
+	useGitWorkspace.getState().setGitCollapsed(cwd, cwd, true);
+	useGitWorkspace.getState().openFileHistory(cwd, path, { repoRoot: cwd, repoPath: "file.md" });
+	expect(useSidePanel.getState()).toBe(shell);
+	connect("b");
+	expect(panel().expanded).toEqual([]);
+	expect(git()).toBeUndefined();
+	expect(terminal()).toBeUndefined();
+	useTerminalWorkspace.getState().setActiveTerminal(cwd, "remote");
+	useGitWorkspace.getState().openFileHistory(cwd, path);
+	useFileWorkspace.getState().openFile(cwd, { target: "other" });
+	connect("a");
+	connect("a");
+	expect(terminal()).toBe("local");
+	expect(panel().expanded).toEqual([cwd]);
+	expect(getDraft(draft)?.dirty).toBe(true);
+	expect(git()).toMatchObject({ gitCollapsed: [cwd], fileHistory: { path, repoRoot: cwd } });
+	const moved = "/repo/new/file.md";
+	moveWorkspacePath(cwd, path, moved);
+	expect(git()?.fileHistory?.path).toBe(moved);
+	expect(panel().files[0]?.resolved).toBe(moved);
+	removeWorkspacePath(cwd, "/repo/new");
+	expect(git()?.fileHistory).toBeUndefined();
+	expect(panel().files).toEqual([]);
+	connect("b");
+	expect(terminal()).toBe("remote");
+	expect(git()?.fileHistory?.path).toBe(path);
+	expect(panel().files[0]?.target).toBe("other");
 });
 
 it.each(["connecting", "disconnected"] as const)(
@@ -139,11 +181,11 @@ it("moves a draft before pruning and retains it until the last alias closes, wit
 	const after = draftKey(cwd, moved);
 	expect(getDraft(before)).toBeUndefined();
 	expect(getEditorState(after)?.doc.toString()).toBe("draft");
-	const store = useSidePanel.getState();
+	const store = useFileWorkspace.getState();
 	store.openFile(cwd, { target: "new.md:1", resolved: moved });
 	store.closeFile(cwd, panel().active!);
 	expect(getDraft(after)?.dirty).toBe(true);
-	store.pathRemoved(cwd, moved);
+	removeWorkspacePath(cwd, moved);
 	expect(getEditorState(after)).toBeUndefined();
 	expect(hasUnsavedDrafts()).toBe(false);
 });
