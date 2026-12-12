@@ -40,7 +40,6 @@
 - [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
 - [ ] 预设升级的"查看差异并合并"界面（目前只显示"预设有更新"）
 - [ ] `exec_command` 作为 `shellTool` 新取值恢复（先满足 D34 的条件）
-- [ ] Codex VM / PTC 方言接入 pi 1.10 的待定命名空间（`pi.getPendingNamespaces()`）：`exec` 的 `reachesTools` 改为 `[]`，调用属于待定命名空间的工具时在引擎里等它的 `ready`，入口工具描述把这些命名空间标为“连接中”；目前仍返回 `"all"`，一个慢的 MCP 服务器会拖住每次 exec（`vm-codemode/dialects/codex-vm.ts`、`ptc.ts`）
 
 已知限制：重新打开会话后看不到子调用的输出（pi 不记录结果，diff 已由 `argon-nested-diffs` 保存）；Codex 远程压缩已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（上游设计）。
 
@@ -130,6 +129,7 @@
 - [ ] Windows：中文/空格路径、Git Bash 工具审批、OAuth 回调、MCP 子进程退出、安装/卸载、托盘点击切换、关机/注销时不阻塞（`session-end`）；标题栏覆盖、DPI 缩放和系统贴靠；Magpie 插件安装与运行；Windows CI
 - [ ] Windows 上的终端（PTY）与打包后的桌面应用
 - [ ] 受限环境下 `fs.watch` 报 EMFILE 时 Git 面板靠轮询兜底
+- [ ] pi 1.10 收尾：接一个启动慢的 MCP 服务器，在 Codex VM / PTC 预设下看工具行和折叠组的"等待 MCP 连接"及连上后的切换；用 pi 示例扩展跑 TUI 冒烟（1.9.1 起未跑，见 tui-compat.md“冒烟”）
 
 ## 技术债与已知问题
 
@@ -137,8 +137,6 @@
 
 - [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
-- [ ] 子代理分叉的 `captureFork` 在不运行时读 `_baseSystemPromptOptions`：pi 1.10 只在每轮开始前把它的 `model` 改成当前模型，两轮之间切换模型后再分叉会带上旧模型名；可改为读 pi 的 `_currentBaseSystemPromptOptions()`（同样是私有方法）
-- [ ] 设置页和子代理配置的思考等级是写死的六档（含 `off`），而 GPT-6.3 Astra 等模型没有 `off`，选了会被 pi 改成别的档位；应按模型可用等级显示或提示
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
 - [ ] 本地桌面冒烟偶发在剪贴板检查前未获得焦点（`Document is not focused`）；应等待页面实际获得焦点，而不是固定 200ms 延迟
 - [ ] Windows backend 全量测试适配：models-config 的 POSIX mode 断言、sandbox / uploads-gc 的 symlink 权限、session-prefs 的 ENOTDIR 预期失败，以及文件替换 rename EPERM 日志

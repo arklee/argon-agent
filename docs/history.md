@@ -201,6 +201,8 @@
 
 ## 工具预设与工具显示（设计见 decisions D13）
 
+- [x] pi 1.10 待定命名空间：Codex VM 和 PTC 的 `reachesTools` 改为 `[]`，只等脚本实际调用的 MCP 服务（Codex VM 为连接中的服务器预建折叠绑定；PTC 只对声明过的待定命名空间做动态绑定，按声明的命名空间校验、一律视为写操作）；等待中的服务显示在工具行和折叠组标题，支持并发、取消和 yield 后恢复；等待标签只认 Argon 内置的 VM 入口工具，折叠组只汇总本组调用。加入原生 codemode 与 VM 的受控 stdio MCP 回归测试。
+
 - [x] 1. 显示层：协议加 `ToolDisplay` 和 `source`；backend presenter（`backend/src/tool-display.ts`，pi 内置工具名和参数结构只在这里出现）；前端 `web/src/tools/` 按类型划分的渲染器，查找顺序为“来源 + 工具名”覆盖 → 工具名覆盖 → 类型 → 通用；审批卡片使用渲染器的预览
 - [x] 2. 嵌套调用：嵌套事件带上父 id、显示描述和来源，`script` 卡片在源码（语法高亮）和输出之间列出子调用，折叠时显示调用次数；嵌套调用仍随父调用审批，但有 diff 预览；pi 不记录嵌套结果，独立的 inline extension `argon-nested-diffs` 把子调用的 diff 存进父结果的 details，重新打开时从 pi 的 `nestedCalls` 记录恢复子调用（输出不可恢复，状态、参数、错误、耗时、diff 可以）
 - [x] 3. 预设选择：传统 / Codemode / 仅 Codemode（`backend/src/tool-presets.ts`），设置里选默认，顶栏按会话切换（存为 `argon.tool_preset` 记录，运行中切换则本轮结束后生效）。实现上不用 pi 的配置覆盖（reload 会丢）：用 `setActiveToolsByName` 增减 `codemode` 工具，codemode 的 on/only 通过 Argon 注册扩展时传入的 `mode` getter 每轮读取；加载和 reload 后都会按预设校正
@@ -355,6 +357,10 @@
 - [x] 修复套用预设时选别的模式报错（D44 引入）：没写 `modeChoices` 的预设，`defaults.mode` 只是默认选中，可以改选任意已注册模式；只有写了 `modeChoices`（目前只有 `codex`）才限制。`presets.apply` 仍拒绝未知模式。协议注释同步改为“缺省 = 不限制”，前端本来就按这个理解，不升协议版本
 
 ## 技术债与已知问题
+
+- [x] pi 1.10 思考等级：保存并恢复 `max`，统一子代理等级校验；模型目录返回可选的思考等级，设置按模型能力展示或提示，不改写用户偏好。
+- [x] pi 1.10 子代理分叉：空闲分叉经公开接口获取当前模型的提示词配置；运行中保留父会话扩展覆盖，增加切换模型与恢复测试。
+- [x] pi 1.10 收尾：离线对照后保留 Anthropic OAuth 默认名称映射；同步两份项目指令的 SDK 版本与检查清单，补扩展延迟注册和子代理思考等级说明。
 
 - [x] 远程 / WSL 运行时旧版本从不清理（2026-12-11，实测 15 个版本共 5.1 GB）：`systemd --user` 不可转储，读它的 `/proc/<pid>/exe` 得到 EACCES，GC 整体放弃；改为读不到 exe 时看 `cmdline`，两者都读不到才放弃。另外遗留的 `owner.lock` 文件不再阻止 GC，改为检查锁是否被持有
 - [x] Todo 任务中断后仍转圈：折叠栏和展开列表的动画仅在会话运行时启用，停止后保留未完成进度并显示静态图标；补充停止、恢复运行及无活动会话的回归测试。
