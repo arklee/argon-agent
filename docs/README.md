@@ -23,6 +23,9 @@
 | [auto-update.md](auto-update.md)                     | 桌面自动更新与签名                                 |          |
 | [extensions.md](extensions.md)                       | 全局扩展与包管理                                   | D24      |
 | [tui-compat.md](tui-compat.md)                       | pi 扩展的 TUI 兼容                                 | D27      |
+| [gui-plugins.md](gui-plugins.md)                     | GUI 插件架构：宿主、SDK、内置功能与 pi 扩展的边界  | D57      |
+| [gui-plugin-protocol.md](gui-plugin-protocol.md)     | GUI SDK 协议与实现规范：绑定、生命周期和兼容性     | D28、D57 |
+| [gui-plugin-migration.md](gui-plugin-migration.md)   | GUI 插件迁移与验收：从 Todo 到子代理               | D57      |
 | [side-panel.md](side-panel.md)                       | 右侧面板：文件、Git、终端                          | D26      |
 | [editor.md](editor.md)                               | 右侧面板代码编辑（CodeMirror 6）与冲突处理         | D42      |
 | [git.md](git.md)                                     | Git 写操作、审查与 worktree（G1–G5 未实施）        | D26、D54 |

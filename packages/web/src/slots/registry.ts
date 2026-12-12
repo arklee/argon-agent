@@ -1,4 +1,4 @@
-import type { Capability, ExtensionInfo, SessionState } from "@argon/shared";
+import type { Capability, ExtensionClientInfo, ExtensionInfo, SessionState } from "@argon/shared";
 import type { TFunction } from "i18next";
 import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
@@ -16,6 +16,10 @@ export interface SlotOwner {
 	extension?: string;
 	/** Backend capability the entry needs. */
 	capability?: Capability;
+	/** D57: scoped entries never fall back to a different session or the global host. */
+	target?: "session" | "global";
+	capabilities?: readonly string[];
+	client?: { namespace: string; moduleHash: string };
 }
 
 /** Text resolved at render time so it follows the UI language. */
@@ -56,7 +60,12 @@ export interface SlotMap {
 export type SlotName = keyof SlotMap;
 
 /** One registered entry. `order` sorts within the slot (lower first, ties by registration). */
-export type SlotEntry<K extends SlotName> = SlotMap[K] & { id: string; owner?: SlotOwner; order?: number };
+export type SlotEntry<K extends SlotName> = SlotMap[K] & {
+	id: string;
+	owner?: SlotOwner;
+	order?: number;
+	discovery?: number;
+};
 
 interface Registry {
 	entries: { [K in SlotName]: SlotEntry<K>[] };
@@ -68,16 +77,31 @@ export const useSlots = create<Registry>(() => ({
 	entries: { "sidePanel.tab": [], "settings.section": [], "composer.status": [], "composer.action": [] },
 }));
 
-/** Adds an entry to a slot; the returned function removes it. An entry with the same id is replaced. */
-export function registerSlot<K extends SlotName>(slot: K, entry: SlotEntry<K>): () => void {
+export type Registration = { [K in SlotName]: { slot: K; entry: SlotEntry<K> } }[SlotName];
+
+/** Publish one activation atomically. Keep the v1 rule that the newest entry of the same id replaces the old one. */
+export function publishSlots(items: readonly Registration[]): void {
+	if (!items.length) return;
 	useSlots.setState((s) => {
-		const list = (s.entries[slot] as SlotEntry<K>[]).filter((x) => x.id !== entry.id);
-		return { entries: { ...s.entries, [slot]: [...list, entry] } };
+		let entries = s.entries;
+		for (const { slot, entry } of items) {
+			const list = entries[slot].filter((x) => x.id !== entry.id);
+			entries = { ...entries, [slot]: [...list, entry] };
+		}
+		return { entries };
 	});
-	return () =>
-		useSlots.setState((s) => ({
-			entries: { ...s.entries, [slot]: (s.entries[slot] as SlotEntry<K>[]).filter((x) => x !== entry) },
-		}));
+}
+
+export function removeSlot({ slot, entry }: Registration): void {
+	useSlots.setState((s) => ({
+		entries: { ...s.entries, [slot]: s.entries[slot].filter((x) => x !== entry) },
+	}));
+}
+
+export function registerSlot<K extends SlotName>(slot: K, entry: SlotEntry<K>): () => void {
+	const item = { slot, entry } as Registration;
+	publishSlots([item]);
+	return () => removeSlot(item);
 }
 
 export function setGlobalExtensions(items: ExtensionInfo[] | undefined): void {
@@ -88,7 +112,8 @@ export function setGlobalExtensions(items: ExtensionInfo[] | undefined): void {
 export interface SlotContext {
 	capabilities: readonly string[];
 	/** The session in view, if any. */
-	session?: Pick<SessionState, "loadedExtensions">;
+	session?: Pick<SessionState, "loadedExtensions" | "extensionClients">;
+	globalClients?: Record<string, ExtensionClientInfo>;
 	globalExtensions?: readonly ExtensionInfo[];
 }
 
@@ -100,9 +125,15 @@ export interface SlotContext {
 export function isOwnerAvailable(owner: SlotOwner | undefined, ctx: SlotContext): boolean {
 	if (!owner) return true;
 	if (owner.capability && !ctx.capabilities.includes(owner.capability)) return false;
+	if (owner.capabilities?.some((c) => !ctx.capabilities.includes(c))) return false;
+	if (owner.target === "session" && !ctx.session) return false;
+	if (owner.client) {
+		const clients = owner.target === "global" ? ctx.globalClients : ctx.session?.extensionClients;
+		if (clients?.[owner.client.namespace]?.moduleHash !== owner.client.moduleHash) return false;
+	}
 	if (!owner.extension) return true;
 	const id = owner.extension.toLowerCase();
-	const loaded = ctx.session?.loadedExtensions;
+	const loaded = owner.target === "global" ? undefined : ctx.session?.loadedExtensions;
 	if (loaded) return loaded.some((x) => x.toLowerCase() === id);
 	const global = ctx.globalExtensions?.find((x) => x.id.toLowerCase() === id);
 	return global ? global.enabled : true;
@@ -112,6 +143,11 @@ export function isOwnerAvailable(owner: SlotOwner | undefined, ctx: SlotContext)
 export function sortedEntries<K extends SlotName>(list: readonly SlotEntry<K>[]): SlotEntry<K>[] {
 	return list
 		.map((entry, index) => ({ entry, index }))
-		.sort((a, b) => (a.entry.order ?? 0) - (b.entry.order ?? 0) || a.index - b.index)
+		.sort(
+			(a, b) =>
+				(a.entry.order ?? 0) - (b.entry.order ?? 0) ||
+				(a.entry.discovery ?? 0) - (b.entry.discovery ?? 0) ||
+				a.index - b.index,
+		)
 		.map(({ entry }) => entry);
 }

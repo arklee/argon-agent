@@ -1,3 +1,4 @@
+import type { Gui } from "@argon/gui-sdk";
 import type { SessionState } from "@argon/shared";
 import { Puzzle } from "lucide-react";
 import * as React from "react";
@@ -46,7 +47,10 @@ const ui = Object.freeze({
 type AppState = ReturnType<typeof useApp.getState>;
 
 /** The session serving `namespace`: the one in view when it has the extension, else any loaded one. */
-export function hostSessionId(s: AppState, namespace: string): string | undefined {
+export function hostSessionId(
+	s: Pick<AppState, "activeSessionId" | "sessionStates">,
+	namespace: string,
+): string | undefined {
 	const active = s.activeSessionId;
 	if (active && s.sessionStates[active]?.extensionClients?.[namespace]) return active;
 	return Object.values(s.sessionStates).find((x) => x.extensionClients?.[namespace])?.sessionId;
@@ -78,6 +82,7 @@ interface ComposerEntry {
 
 export interface ExtensionHost {
 	version: 1;
+	readonly gui?: Gui;
 	namespace: string;
 	React: typeof React;
 	ui: typeof ui;
@@ -96,7 +101,16 @@ export interface ExtensionHost {
 
 const validId = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
-export function createExtensionHost(namespace: string, track: (dispose: () => void) => void): ExtensionHost {
+/** Shared presentation surface. Built-ins never receive the implicit v1 RPC helpers. */
+export const presentation = Object.freeze({
+	React,
+	ui,
+	notify(level: "info" | "success" | "warning" | "error", message: string) {
+		toast[level](String(message));
+	},
+});
+
+export function createExtensionHost(namespace: string, track: (dispose: () => void) => void, gui?: Gui): ExtensionHost {
 	const prefixed = (id: string) => {
 		if (!validId.test(id)) throw new Error(`Invalid slot entry id: ${id}`);
 		return `ext:${namespace}:${id}`;
@@ -108,6 +122,7 @@ export function createExtensionHost(namespace: string, track: (dispose: () => vo
 			return React.createElement(Component, { sessionId: session.sessionId });
 		};
 	const register = (slot: string, entry: TabEntry | SectionEntry | ComposerEntry) => {
+		if (gui?.signal.aborted) throw new Error("Extension UI has been unloaded");
 		let dispose: () => void;
 		switch (slot) {
 			case "sidePanel.tab":
@@ -146,8 +161,8 @@ export function createExtensionHost(namespace: string, track: (dispose: () => vo
 	return Object.freeze({
 		version: 1 as const,
 		namespace,
-		React,
-		ui,
+		...presentation,
+		gui,
 		registerSlot: register as ExtensionHost["registerSlot"],
 		async call<T>(method: string, params?: unknown) {
 			const sessionId = hostSessionId(useApp.getState(), namespace);
@@ -177,9 +192,6 @@ export function createExtensionHost(namespace: string, track: (dispose: () => vo
 			const sessionId = useApp((s) => hostSessionId(s, namespace));
 			const cwd = useApp((s) => (sessionId ? s.sessionStates[sessionId]?.cwd : undefined));
 			return { sessionId, cwd, language: getLanguage() };
-		},
-		notify(level: "info" | "success" | "warning" | "error", message: string) {
-			toast[level](String(message));
 		},
 	});
 }

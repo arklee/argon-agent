@@ -1,5 +1,7 @@
 # D28. 扩展的 GUI 插槽
 
+**2026-12-12**：[D57](D57-gui-plugin-sdk.md) 将第 1 条的“唯一入口”扩展为 GUI SDK；UI0–UI1 已落地，与以下 S1–S6 兼容。
+
 **日期与状态**：2026-12-01，S1–S6 已实现，给扩展作者的说明见 [扩展的 GUI 界面](../../packages/backend/skills/argon-extension/references/extension-ui.md)。参考了 DeepSeek Harness（`packages/client/ui-slots`、`packages/client/modules`、`ui-settings-subagent`、`ui-sidebar-terminal`）。
 
 **背景**：两个问题实际是同一件事。一是内置扩展（subagent、MCP 等）被禁用后，GUI 里的对应菜单仍在：前端只看 backend 的 `Capability`，不知道某个会话实际加载了哪些扩展。二是 pi 扩展只能影响 TUI（D27），没法在设置页加分节、在右侧面板加 tab、在输入框旁显示状态。
@@ -28,7 +30,7 @@
 - `argon:ui:state { namespace, state? }`：写入 `SessionState.extensionStates[namespace]`，断线后可以恢复。
 - `argon:ui:event { namespace, name, data? }`：瞬时的 `extension_event`，不进入会话状态。
 
-会话重载前清空处理函数和状态，由扩展重新发布。只读会话拒绝 `extensions.call`。前端辅助函数在 `web/src/slots/extension.ts`，示例扩展见 `packages/backend/skills/argon-extension/references/argon-ui-counter/`。namespace 由扩展自己取，和 slot 的 `owner.extension` 不是同一个东西，S5 时再把两者关联起来。
+会话重载前清空处理函数和状态，由扩展重新发布。只读会话拒绝 `extensions.call`。新版绑定在 `web/src/gui/adapters/bindings.ts`，旧版 API 在 `web/src/slots/host.tsx`，示例扩展见 `packages/backend/skills/argon-extension/references/argon-ui-counter/`。namespace 由扩展自己取，和 slot 的 `owner.extension` 不是同一个东西，S5 时再把两者关联起来。
 
 **2026-12-01 增补：S5 已实现，扩展的前端代码在 sandbox iframe 里运行。** 原计划用 `package.json` 的 `argon.client` 声明，最后改成通过事件总线声明，这样单文件扩展也能用，扩展禁用后入口也会跟着消失：
 

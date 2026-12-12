@@ -1,0 +1,180 @@
+import type { Json } from "@argon/gui-sdk";
+import {
+	type AgentClient,
+	AgentClientError,
+	applySessionEvent,
+	type ConnectionState,
+	createEmptySessionState,
+	type GlobalEvent,
+} from "@argon/shared";
+import { afterEach, expect, it, vi } from "vitest";
+import { useGlobalExtensionUi, watchGlobalUi } from "@/slots/global-ui";
+import { workSessionId } from "@/slots/hooks";
+import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
+import { useApp } from "@/stores/app";
+import { Activation } from "../runtime/lifecycle";
+import { Bindings } from "./bindings";
+import { createGui } from "./contributions";
+
+const caps = ["ui.extensions", "ui.extensions.client", "ui.extensions.global"];
+const namespace = "vendor.addon";
+const declaration = { moduleHash: "v1", contributes: [] };
+const policy = { target: "session" as const, client: { namespace, moduleHash: "v1" } };
+const owner = { id: "a", cwd: "one", readOnly: false };
+const display = { id: "b", cwd: "two", readOnly: true };
+const target = { kind: "session" as const, owner, display };
+const session = applySessionEvent(createEmptySessionState({ sessionId: "a", cwd: "one" }), {
+	type: "extension_client_changed",
+	namespace,
+	client: declaration,
+});
+function setup() {
+	const connection = { status: "connected", instanceId: "first", capabilities: caps } as ConnectionState;
+	const request = vi.fn(async (_method: string, _params: unknown): Promise<unknown> => ({ result: "ok" }));
+	const client = {
+		connection,
+		request,
+		hasCapability: (name: string) => caps.includes(name),
+	} as unknown as AgentClient;
+	const instance = new Activation("ext:vendor.addon", "v1", 0);
+	const bindings = new Bindings(instance, client, namespace);
+	const b = { ...session, sessionId: "b", parentSessionId: "a", readOnly: true };
+	useApp.setState({ connection, activeSessionId: "b", sessionStates: { a: session, b } });
+	return { connection, request, client, bindings, instance };
+}
+afterEach(() => {
+	useApp.setState(useApp.getInitialState(), true);
+	useGlobalExtensionUi.setState(useGlobalExtensionUi.getInitialState(), true);
+	useSlots.setState(useSlots.getInitialState(), true);
+});
+
+it("keeps owner separate from display, global, and the foreground session", async () => {
+	const { bindings, request } = setup();
+	expect(workSessionId(useApp.getState())).toBe("a");
+	const binding = bindings.bind(target, policy, declaration);
+	useApp.setState({ activeSessionId: "c" });
+	expect(await binding.scope.extension!.call("clear", {})).toBe("ok");
+	expect(request).toHaveBeenCalledWith("extensions.call", { sessionId: "a", namespace, method: "clear", params: {} });
+	binding.dispose();
+	await expect(binding.scope.extension!.call("clear")).rejects.toMatchObject({ code: "stale" });
+	expect(request).toHaveBeenCalledTimes(1);
+	useGlobalExtensionUi.setState({ clients: { [namespace]: declaration } });
+	const global = bindings.bind({ kind: "global" }, { ...policy, target: "global" }, declaration);
+	await global.scope.extension!.call("read");
+	expect(request.mock.lastCall?.[1]).toStrictEqual({ namespace, method: "read" });
+});
+
+it("refuses non-JSON, read-only, syncing, unloaded, offline and stale writes without fallback", async () => {
+	const { bindings, client, request, connection } = setup();
+	const { scope } = bindings.bind(target, policy, declaration);
+	if (scope.kind !== "session") throw Error();
+	const run = () => scope.extension!.call("clear");
+	expect(() => bindings.requireWritable({ ...scope })).toThrow("forbidden");
+	const cyclic: Record<string, unknown> = {};
+	cyclic.x = cyclic;
+	for (const value of [new Date(), () => null, NaN, cyclic, [undefined]])
+		await expect(scope.extension!.call("set", value as Json)).rejects.toMatchObject({ code: "invalid" });
+	useApp.setState({ sessionStates: { a: { ...session, readOnly: true } } });
+	await expect(run()).rejects.toMatchObject({ code: "forbidden" });
+	useApp.setState({ sessionStates: { a: session }, syncingSessions: { a: true } });
+	await expect(run()).rejects.toMatchObject({ code: "syncing" });
+	useApp.setState({ syncingSessions: {}, unloadedSessions: { a: true } });
+	await expect(run()).rejects.toMatchObject({ code: "stale" });
+	useApp.setState({ unloadedSessions: {} });
+	Object.assign(client, { connection: { status: "disconnected" } });
+	await expect(run()).rejects.toMatchObject({ code: "offline" });
+	Object.assign(client, { connection: { ...connection, instanceId: "restarted" } });
+	await expect(run()).rejects.toMatchObject({ code: "stale" });
+	Object.assign(client, { connection });
+	useApp.setState({
+		sessionStates: { a: applySessionEvent(session, { type: "extension_client_changed", namespace }) },
+	});
+	await expect(run()).rejects.toMatchObject({ code: "stale" });
+	expect(request).not.toHaveBeenCalled();
+});
+
+it("does not retry ambiguous results or deliver a late response to another mount", async () => {
+	const { bindings, request, instance } = setup();
+	const { scope } = bindings.bind(target, policy, declaration);
+	request.mockRejectedValueOnce(new AgentClientError({ code: "timeout", message: "timeout" }));
+	await expect(scope.extension!.call("change")).rejects.toMatchObject({ code: "unknown_outcome" });
+	expect(request).toHaveBeenCalledTimes(1);
+	const pending = scope.extension!.call("change");
+	instance.dispose();
+	await expect(pending).rejects.toMatchObject({ code: "stale" });
+	expect(scope.signal.aborted).toBe(true);
+});
+
+it("requires the declared target and exact client revision; builtin state needs no module", () => {
+	const ctx = { capabilities: caps, session };
+	expect(isOwnerAvailable(policy, ctx)).toBe(true);
+	expect(isOwnerAvailable(policy, { ...ctx, session: {} })).toBe(false);
+	expect(
+		isOwnerAvailable(policy, {
+			...ctx,
+			session: { extensionClients: { [namespace]: { ...declaration, moduleHash: "v2" } } },
+		}),
+	).toBe(false);
+	expect(isOwnerAvailable({ ...policy, target: "global" }, ctx)).toBe(false);
+	const builtin = { target: "session" as const, extension: "builtin:todo", capabilities: ["ui.extensions"] };
+	expect(isOwnerAvailable(builtin, { ...ctx, session: { loadedExtensions: ["builtin:todo"] } })).toBe(true);
+	expect(isOwnerAvailable(builtin, { ...ctx, capabilities: [] })).toBe(false);
+	expect(isOwnerAvailable(builtin, { capabilities: caps })).toBe(false);
+});
+
+it("publishes a batch once, keeps discovery order, rejects duplicate keys and releases handles", () => {
+	const { instance, client, bindings } = setup();
+	const second = new Activation("ext:second", "v1", 1);
+	const gui = createGui(bindings, policy);
+	const item = { id: "demo", component: () => null };
+	const listeners = vi.fn();
+	const off = useSlots.subscribe(listeners);
+	try {
+		const cancel = gui.add("composer.action", item);
+		gui.add("composer.status", item);
+		gui.add("sidePanel.tab", { ...item, title: "Title" });
+		gui.add("settings.section", { ...item, title: "Settings", scope: "global" });
+		cancel();
+		cancel();
+		expect(() => gui.add("composer.status", item)).toThrow("conflict");
+		expect(() => gui.add("composer.status", { ...item, id: "/" })).toThrow("invalid");
+		expect(listeners).not.toHaveBeenCalled();
+		createGui(new Bindings(second, client), {}).add("composer.status", item);
+		second.commit();
+		instance.commit();
+		expect(listeners).toHaveBeenCalledTimes(2);
+		const entries = useSlots.getState().entries;
+		expect(entries["composer.action"]).toHaveLength(0);
+		expect(sortedEntries(entries["composer.status"]).map((e) => e.id)).toEqual([
+			"ext:vendor.addon:demo",
+			"ext:second:demo",
+		]);
+		expect(entries["settings.section"][0]?.owner?.target).toBe("global");
+		instance.dispose();
+		second.dispose();
+		expect(Object.values(useSlots.getState().entries).flat()).toEqual([]);
+	} finally {
+		off();
+	}
+});
+
+it("subscribes before global snapshot and ignores replies after cleanup", async () => {
+	const { client, request } = setup();
+	let emit!: (event: GlobalEvent) => void;
+	const stop = vi.fn();
+	client.onGlobalEvent = (fn) => {
+		emit = fn;
+		return stop;
+	};
+	request.mockResolvedValue({ clients: {}, states: { [namespace]: "old" } });
+	const close = watchGlobalUi(client);
+	emit({ type: "global_extension_state_changed", namespace, state: "new" });
+	emit({ type: "global_extension_client_changed", namespace, client: declaration });
+	await vi.waitFor(() => expect(useGlobalExtensionUi.getState().states[namespace]).toBe("new"));
+	expect(useGlobalExtensionUi.getState().clients[namespace]).toEqual(declaration);
+	close();
+	watchGlobalUi(client)();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(useGlobalExtensionUi.getState().states).toEqual({});
+	expect(stop).toHaveBeenCalledTimes(2);
+});

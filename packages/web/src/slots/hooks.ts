@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { getClient, useApp } from "@/stores/app";
+import { useGlobalExtensionUi } from "./global-ui";
 import {
 	isOwnerAvailable,
 	type SlotEntry,
@@ -11,39 +12,41 @@ import {
 
 const noCapabilities: readonly string[] = [];
 
-/**
- * The entries of a slot that are available now. `scope` "session" judges extensions by the session in view
- * (side panel, composer); "global" by the global policy (settings).
- */
-export function useSlot<K extends SlotName>(slot: K, scope: "session" | "global" = "session"): SlotEntry<K>[] {
+/** A read-only detail belongs to its parent; a composer always supplies its own session. */
+export function workSessionId(s: ReturnType<typeof useApp.getState>) {
+	const id = s.activeSessionId;
+	if (!id) return undefined;
+	const session = s.sessionStates[id];
+	return session?.readOnly ? (s.subagentParents[id]?.sessionId ?? session.parentSessionId ?? id) : id;
+}
+
+/** Use the same owner checks for composer, tab and settings. Subscribe only to eligibility metadata. */
+export function useSlot<K extends SlotName>(
+	slot: K,
+	scope: "session" | "global" = "session",
+	composerId?: string,
+): SlotEntry<K>[] {
 	const list = useSlots((s) => s.entries[slot]) as SlotEntry<K>[];
 	const globalExtensions = useSlots((s) => s.globalExtensions);
+	const globalClients = useGlobalExtensionUi((s) => s.clients);
 	const capabilities = useApp((s) =>
 		s.connection?.status === "connected" ? s.connection.capabilities : noCapabilities,
 	);
-	// Only `loadedExtensions`: subscribing to the whole session re-renders every slot host on each streamed event.
-	// A subagent expanded into the main area is judged by its parent: the panels in view (Subagents among them)
-	// belong to the parent, and a subagent never loads the subagent extension itself.
-	const loaded = useApp((s) => {
-		if (scope !== "session" || !s.activeSessionId) return undefined;
-		const active = s.sessionStates[s.activeSessionId];
-		const parentId = active?.readOnly
-			? (s.subagentParents[s.activeSessionId]?.sessionId ?? active.parentSessionId)
-			: undefined;
-		const parent = parentId ? s.sessionStates[parentId] : undefined;
-		return (parent ?? active)?.loadedExtensions;
-	});
-	return useMemo(
-		() =>
-			sortedEntries(list).filter((entry) =>
-				isOwnerAvailable(entry.owner, {
-					capabilities,
-					session: loaded ? { loadedExtensions: loaded } : undefined,
-					globalExtensions,
-				}),
-			),
-		[list, capabilities, loaded, globalExtensions],
-	);
+	const id = useApp((s) => composerId ?? workSessionId(s));
+	const present = useApp((s) => !!id && !!s.sessionStates[id] && !s.unloadedSessions[id]);
+	const loadedExtensions = useApp((s) => (id ? s.sessionStates[id]?.loadedExtensions : undefined));
+	const extensionClients = useApp((s) => (id ? s.sessionStates[id]?.extensionClients : undefined));
+	return useMemo(() => {
+		const session = present ? { loadedExtensions, extensionClients } : undefined;
+		return sortedEntries(list).filter(({ owner }) =>
+			isOwnerAvailable(owner, {
+				capabilities,
+				globalExtensions,
+				globalClients,
+				session: scope === "global" && !owner?.target ? undefined : session,
+			}),
+		);
+	}, [list, scope, capabilities, present, loadedExtensions, extensionClients, globalExtensions, globalClients]);
 }
 
 /** Keeps the global extension policy current while connected. Mount once. */

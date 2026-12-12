@@ -1,0 +1,52 @@
+import { catalog } from "@argon/gui-plugins";
+import type { AgentClient } from "@argon/shared";
+import { createExtensionHost, presentation } from "@/slots/host";
+import { Bindings } from "./adapters/bindings";
+import { createGui } from "./adapters/contributions";
+import { type Definition, GuiError } from "./runtime/lifecycle";
+import { importClient, readClientCode } from "./runtime/module";
+
+/** This is the only path that assigns a built-in identity. */
+export function builtinDefinitions(client: AgentClient): Definition[] {
+	return catalog.map((definition) => ({
+		id: `builtin:${definition.id}`,
+		revision: "bundled",
+		async activate(instance) {
+			const module = await definition.load();
+			if (instance.signal.aborted) return;
+			const bindings = new Bindings(instance, client, definition.namespace);
+			const gui = createGui(bindings, { extension: definition.extensionId, capabilities: definition.capabilities });
+			return module.default({ ...presentation, gui });
+		},
+	}));
+}
+
+export function externalDefinition(
+	client: AgentClient,
+	source: { sessionId?: string; namespace: string },
+	moduleHash: string,
+): Definition {
+	const { namespace } = source;
+	return {
+		id: `ext:${namespace}`,
+		revision: moduleHash,
+		async activate(instance) {
+			const connection = client.connection;
+			// An AgentClient may have reconnected before the shell has observed the drop.
+			const expired = () => {
+				if (connection !== client.connection) instance.dispose();
+				return instance.signal.aborted;
+			};
+			const code = await readClientCode(client, source, "module", moduleHash);
+			if (expired()) return;
+			const activate = await importClient(code);
+			if (expired()) return;
+			if (typeof activate !== "function") throw new GuiError("invalid", "Expected default export activate(host)");
+			const bindings = new Bindings(instance, client, namespace);
+			const gui = createGui(bindings, { client: { namespace, moduleHash }, capabilities: ["ui.extensions.client"] });
+			const cleanup = await activate(createExtensionHost(namespace, instance.onDispose, gui));
+			expired();
+			return cleanup;
+		},
+	};
+}

@@ -5,7 +5,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
  * that failed, instead of blanking the whole app. Tries again when `resetKey` changes.
  */
 export class RenderBoundary extends Component<
-	{ children: ReactNode; fallback: (error: Error) => ReactNode; resetKey?: unknown },
+	{ children: ReactNode; fallback: (error: Error) => ReactNode; resetKey?: unknown; onError?: () => void },
 	{ error: Error | undefined; resetKey: unknown }
 > {
 	override state = { error: undefined as Error | undefined, resetKey: this.props.resetKey };
@@ -22,6 +22,7 @@ export class RenderBoundary extends Component<
 	}
 
 	override componentDidCatch(error: unknown, info: ErrorInfo) {
+		if (this.props.onError) return this.props.onError();
 		const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
 		const stack = info.componentStack?.trim();
 		console.error(stack ? `Render failed: ${detail}\n${stack}` : `Render failed: ${detail}`);

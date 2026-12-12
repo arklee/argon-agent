@@ -12,6 +12,8 @@
 /** Argon → extension, after the session binds extensions and again after every reload. */
 export interface ArgonUiHello {
 	version: 1;
+	/** Absent on older backends: treat as session. */
+	scope?: "session" | "global";
 }
 
 /** 1–128 chars, chosen by the extension; recommended `author.extension`. */
@@ -49,7 +51,8 @@ export interface ArgonUiClient {
 	module?: string;
 	/** Absolute path on the backend machine to a sandboxed browser script. UTF-8, ≤ 2 MiB, no imports. */
 	path?: string;
-	/** Only used for `path`. At most 16; `id` matches /^[a-z0-9][a-z0-9._-]{0,63}$/i, title ≤ 80, description ≤ 200. */
+	/** Always emit an array, even [] for module-only clients. Optional here for source compatibility.
+	 * At most 16; id matches /^[a-z0-9][a-z0-9._-]{0,63}$/i, title ≤ 80, description ≤ 200. */
 	contributes?: ContributedSlot[];
 }
 
@@ -68,6 +71,65 @@ export interface ArgonUiChannels {
 type ReactLike = any;
 // biome-ignore lint/suspicious/noExplicitAny: component type without a React dependency
 type Component<P = Record<string, never>> = (props: P) => any;
+
+// Scoped API. Test host.gui at runtime; do not import this file in browser code.
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+export type Dispose = () => void;
+export type Text = (key: string, values?: Record<string, string | number>) => string;
+export type Label = string | ((t: Text) => string);
+export type GuiErrorCode =
+	| "invalid"
+	| "conflict"
+	| "unavailable"
+	| "forbidden"
+	| "offline"
+	| "syncing"
+	| "stale"
+	| "unknown_outcome"
+	| "failed";
+
+export interface ExtensionPort {
+	useState(): unknown;
+	useEvent(name: string | undefined, listener: (data: unknown, name: string) => void): void;
+	call(method: string, params?: Json): Promise<unknown>;
+}
+interface BoundScope {
+	readonly key: string;
+	readonly signal: AbortSignal;
+	readonly extension?: ExtensionPort;
+}
+export interface SessionRef {
+	readonly id: string;
+	readonly cwd: string;
+	readonly readOnly: boolean;
+}
+export interface SessionScope extends BoundScope {
+	readonly kind: "session";
+	readonly owner: SessionRef;
+	readonly display: SessionRef;
+	useOwnerStatus(): "idle" | "running";
+}
+export interface GlobalScope extends BoundScope {
+	readonly kind: "global";
+}
+export type Scope = SessionScope | GlobalScope;
+export type SlotProps<S extends Scope> = { readonly scope: S };
+type Item<S extends Scope> = { id: string; order?: number; component: Component<SlotProps<S>> };
+export interface SlotMap {
+	"composer.action": Item<SessionScope>;
+	"composer.status": Item<SessionScope>;
+	"sidePanel.tab": Item<SessionScope> & { title: Label };
+	"settings.section": { title: Label; description?: Label } & (
+		| ({ scope: "global" } & Item<GlobalScope>)
+		| ({ scope: "session" } & Item<SessionScope>)
+	);
+}
+export interface Gui {
+	readonly signal: AbortSignal;
+	add<K extends keyof SlotMap>(slot: K, item: SlotMap[K]): Dispose;
+	onDispose(cleanup: Dispose): Dispose;
+	useT(): Text;
+}
 
 export interface SidePanelTabEntry {
 	id: string;
@@ -96,6 +158,7 @@ export interface ComposerEntry {
 
 export interface ExtensionHost {
 	version: 1;
+	readonly gui?: Gui;
 	namespace: Namespace;
 	React: ReactLike;
 	/** App components: Button, Input, Textarea, Switch, Badge, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue. */

@@ -1,0 +1,165 @@
+import type { Gui, Label, Scope, SessionRef, SlotMap, SlotProps, Text } from "@argon/gui-sdk";
+import { Puzzle } from "lucide-react";
+import { type ComponentType, memo, useLayoutEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { RenderBoundary } from "@/components/RenderBoundary";
+import { useGlobalExtensionUi } from "@/slots/global-ui";
+import { workSessionId } from "@/slots/hooks";
+import { publishSlots, type Registration, removeSlot, type SlotLabel, type SlotOwner } from "@/slots/registry";
+import { useApp } from "@/stores/app";
+import { GuiError } from "../runtime/lifecycle";
+import type { Bindings } from "./bindings";
+
+function useSessionRef(id: string | undefined): SessionRef | undefined {
+	const cwd = useApp((s) => (id ? s.sessionStates[id]?.cwd : undefined));
+	const readOnly = useApp((s) => !!id && !!s.sessionStates[id]?.readOnly);
+	return useMemo(() => (id && cwd !== undefined ? { id, cwd, readOnly } : undefined), [id, cwd, readOnly]);
+}
+
+interface MountProps {
+	id: string;
+	bindings: Bindings;
+	policy: SlotOwner;
+	composerId?: string;
+	component: ComponentType<SlotProps<Scope>>;
+}
+
+/** Create bindings at commit, not during render. StrictMode can discard a mount and create another. */
+const Mount = memo(function Mount({ id, bindings, policy, composerId, component: Component }: MountProps) {
+	const global = policy.target === "global";
+	const ownerId = useApp((s) => (global ? undefined : (composerId ?? workSessionId(s))));
+	const displayId = useApp((s) => (global ? undefined : (composerId ?? s.activeSessionId)));
+	const owner = useSessionRef(ownerId);
+	const display = useSessionRef(displayId);
+	const namespace = policy.client?.namespace;
+	const local = useApp((s) =>
+		namespace && ownerId ? s.sessionStates[ownerId]?.extensionClients?.[namespace] : undefined,
+	);
+	const remote = useGlobalExtensionUi((s) => (global && namespace ? s.clients[namespace] : undefined));
+	const declaration = global ? remote : local;
+	const [bound, setBound] = useState<{ scope: Scope; declaration: typeof declaration }>();
+	useLayoutEffect(() => {
+		if (bindings.instance.signal.aborted) return;
+		const binding = global
+			? bindings.bind({ kind: "global" }, policy, declaration)
+			: owner && display
+				? bindings.bind({ kind: "session", owner, display }, policy, declaration)
+				: undefined;
+		setBound(binding && { scope: binding.scope, declaration });
+		return binding?.dispose;
+	}, [bindings, global, owner, display, policy, declaration]);
+	if (!bound || bound.declaration !== declaration) return null;
+	const { scope } = bound;
+	if (scope.signal.aborted || (scope.kind === "session" && (scope.owner !== owner || scope.display !== display)))
+		return null;
+	return (
+		<RenderBoundary
+			key={scope.key}
+			fallback={() => null}
+			onError={() => console.warn("[GUI] render failed", bindings.instance.id, id)}
+		>
+			<Component scope={scope} />
+		</RenderBoundary>
+	);
+});
+
+function label(value: Label): SlotLabel {
+	if (typeof value === "string") return () => value;
+	if (typeof value !== "function") throw new GuiError("invalid");
+	return (t) => {
+		try {
+			const text = value(t as Text);
+			if (typeof text === "string") return text;
+		} catch {
+			/* A broken label must not take down the tab strip. */
+		}
+		return "?";
+	};
+}
+
+/** Translate the new public entries into the existing D28 registry, not a second set of renderers. */
+export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
+	const { instance } = bindings;
+	const pending = new Map<string, Registration>();
+	let published = false;
+	// Withdraw entries before running arbitrary plugin cleanup, even if a cleanup throws.
+	instance.signal.addEventListener(
+		"abort",
+		() => {
+			if (published) for (const entry of pending.values()) removeSlot(entry);
+			pending.clear();
+			published = false;
+		},
+		{ once: true },
+	);
+	instance.beforeCommit(() => {
+		published = true;
+		publishSlots([...pending.values()]);
+	});
+	const gui: Gui = {
+		signal: instance.signal,
+		onDispose: instance.onDispose,
+		useT() {
+			return useTranslation().t as Text;
+		},
+		add(slot: keyof SlotMap, item: SlotMap[keyof SlotMap]) {
+			if (published || instance.signal.aborted) throw new GuiError("stale");
+			if (
+				!item ||
+				typeof item.id !== "string" ||
+				!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(item.id) ||
+				!(
+					typeof item.component === "function" ||
+					(item.component && typeof item.component === "object" && "$$typeof" in item.component)
+				) ||
+				(item.order !== undefined && !Number.isFinite(item.order))
+			)
+				throw new GuiError("invalid");
+			const target = slot === "settings.section" && "scope" in item ? item.scope : "session";
+			if (slot === "settings.section" && (!("scope" in item) || (target !== "global" && target !== "session")))
+				throw new GuiError("invalid");
+			const policy: SlotOwner = { ...owner, target };
+			if (target === "global" && owner.client)
+				policy.capabilities = [...(owner.capabilities ?? []), "ui.extensions.global"];
+			const props = { id: item.id, policy, bindings, component: item.component as ComponentType<SlotProps<Scope>> };
+			const common = {
+				// A catalog plugin's primary entry retains its original key. External ids are always prefixed.
+				id: instance.id === `builtin:${item.id}` ? item.id : `${instance.id}:${item.id}`,
+				order: item.order ?? (slot === "settings.section" ? 1000 : 100),
+				owner: policy,
+				discovery: instance.order + 1,
+			};
+			const key = `${slot}:${item.id}`;
+			if (pending.has(key)) throw new GuiError("conflict");
+			let registration: Registration;
+			if (slot === "composer.action" || slot === "composer.status") {
+				registration = {
+					slot,
+					entry: { ...common, component: ({ session }) => <Mount {...props} composerId={session.sessionId} /> },
+				};
+			} else if (slot === "sidePanel.tab" && "title" in item) {
+				registration = {
+					slot,
+					entry: { ...common, icon: Puzzle, title: label(item.title), component: () => <Mount {...props} /> },
+				};
+			} else if (slot === "settings.section" && "scope" in item) {
+				registration = {
+					slot,
+					entry: {
+						...common,
+						icon: Puzzle,
+						title: label(item.title),
+						description: label(item.description ?? ""),
+						component: () => <Mount {...props} />,
+					},
+				};
+			} else throw new GuiError("invalid");
+			pending.set(key, registration);
+			return instance.onDispose(() => {
+				pending.delete(key);
+				if (published) removeSlot(registration);
+			});
+		},
+	};
+	return Object.freeze(gui);
+}

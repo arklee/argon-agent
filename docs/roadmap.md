@@ -51,7 +51,6 @@
 - [ ] 独立扩展的磁盘清理
 - [ ] TUI：语义视图里用不了的扩展自有交互（如 Tab 切换标签页）走通用手段，候选：说明文字保留 ANSI 样式、卡片获得焦点时把控件不处理的按键转发给扩展。不为单个扩展做专门组件
 - [ ] TUI 以后：输入框类（`setEditorText` 等）、`registerShortcut` 入口、小游戏与交互式 diff 的适配
-- [ ] GUI 插槽：受信模块的侧栏 tab 不随当前会话切换，以后让 `registerSlot` 支持按会话归属
 - [ ] GUI 插槽：扩展只能使用应用已用到的 Tailwind 类；考虑给宿主 API 提供样式原语或允许扩展注入 CSS
 - [ ] 宿主 API `composer.insertText` / `setText` / `getText`
 - [ ] `extensions.call` 大小上限，大的二进制复用分块上传
@@ -63,6 +62,15 @@
 - [ ] 扩展编写 skill 验收冒烟：计数器侧栏 tab；给用 SettingsList 的示例扩展加设置页；只读审查子代理；给语音输入扩展加输入框按钮（含远程 backend）；桌面打包和远程容器里能找到 skills 目录
 - [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
 - [ ] 内置浏览器 Chrome 扩展模式串联（D37）：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态、经扩展桥接的 CDP 握手实机验证
+
+## GUI 插件迁移
+
+见 [D57](decisions/D57-gui-plugin-sdk.md)、[架构设计](gui-plugins.md)、[协议与实现规范](gui-plugin-protocol.md)。按功能切换，不改 pi 生态兼容路线。
+
+- [ ] [UI2](gui-plugin-migration.md#ui2) 视图与导航：用洞察和文件编辑器验证侧栏、主区、返回、焦点与状态恢复
+- [ ] [UI3](gui-plugin-migration.md#ui3) 服务与命令：迁移文件、终端、Git、Review 和轻量入口，收回侧栏 store 的业务字段
+- [ ] [UI4](gui-plugin-migration.md#ui4) 工具与消息渲染器、可复用对话组件、受控数据源与卸载回退
+- [ ] [UI5](gui-plugin-migration.md#ui5) 子代理 GUI 脱离宿主私有实现，以 pi-subagents 伴生扩展验证第三方能力
 
 ## 右侧面板与 Git
 

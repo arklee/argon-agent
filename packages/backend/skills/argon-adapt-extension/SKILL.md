@@ -25,7 +25,7 @@ Tell the user your assessment and what you propose, and get a yes before editing
 
 The backend may be a remote server. Anything about the user's own computer — microphone, camera, clipboard, speakers, their screen — must run in the trusted module in the app. Files, commands and API calls run in the extension. Example, voice input:
 
-- the trusted module adds a `composer.action` button, records with `navigator.mediaDevices.getUserMedia`, and sends the audio (base64) with `host.call("transcribe", …)`;
+- the trusted module adds a `composer.action` button via `host.gui.add` (skip it on older hosts), records with `navigator.mediaDevices.getUserMedia`, and sends the audio (base64) with the originating `scope.extension.call("transcribe", …)`; stop recording on `scope.signal` abort;
 - the extension transcribes (or calls the API it already uses) and returns the text.
 
 If the original records audio on the backend, that is the part to move.

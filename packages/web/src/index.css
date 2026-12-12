@@ -4,6 +4,8 @@
 @import "@fontsource-variable/geist";
 @import "streamdown/styles.css";
 
+@source "../../gui-plugins/src";
+
 /* Streamdown ships Tailwind classes; paths are relative to the hoisted root node_modules. */
 @source "../../../node_modules/streamdown/dist/*.js";
 @source "../../../node_modules/@streamdown/code/dist/*.js";

@@ -1,18 +1,13 @@
-import type { ExtensionClientContribution, ExtensionClientInfo } from "@argon/shared";
+import type { AgentClient, ExtensionClientContribution, ExtensionClientInfo } from "@argon/shared";
 import { Puzzle } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
+import { builtinDefinitions, externalDefinition } from "@/gui/definitions";
+import { GuiError, GuiRuntime } from "@/gui/runtime/lifecycle";
 import { t } from "@/i18n";
 import { getClient, useApp } from "@/stores/app";
 import { ExtensionFrame } from "./ExtensionFrame";
-import {
-	clearGlobalExtensionUi,
-	setGlobalExtensionClient,
-	setGlobalExtensionState,
-	setGlobalExtensionUiSnapshot,
-	useGlobalExtensionUi,
-} from "./global-ui";
-import { createExtensionHost } from "./host";
+import { useGlobalExtensionUi, watchGlobalUi } from "./global-ui";
 import { registerSlot, type SidePanelTabProps } from "./registry";
 import { useExtensionUiTrusted } from "./trust";
 
@@ -81,153 +76,93 @@ function selectHosts(s: ReturnType<typeof useApp.getState>): string {
 	);
 	const tabs: Host[] = [];
 	const settings = new Map<string, Host>();
+	const conflicts = new Set<string>();
 	for (const session of sessions) {
+		if (s.unloadedSessions[session.sessionId]) continue;
 		for (const [namespace, client] of Object.entries(session.extensionClients ?? {})) {
 			const host = { sessionId: session.sessionId, namespace, client };
 			if (session.sessionId === active) tabs.push(host);
 			if (!settings.has(namespace)) settings.set(namespace, host);
+			else if (settings.get(namespace)?.client.moduleHash !== client.moduleHash) conflicts.add(namespace);
 		}
 	}
-	return JSON.stringify({ tabs, settings: [...settings.values()] });
+	return JSON.stringify({ tabs, settings: [...settings.values()], conflicts: [...conflicts] });
 }
 
-/** Runs while a trusted module is active: its slot registrations, then its own dispose. */
-interface Activation {
-	key: string;
-	dispose(): void;
-}
-
-/** Loads and activates a trusted module (decisions D28 S6). Errors are reported, never thrown at the app. */
-async function activateModule(
-	sessionId: string | undefined,
-	namespace: string,
-	moduleHash: string,
-): Promise<Activation> {
-	const key = `${namespace}\0${moduleHash}`;
-	const disposers: (() => void)[] = [];
-	const dispose = () => {
-		for (const fn of disposers.splice(0).reverse()) {
-			try {
-				fn();
-			} catch (error) {
-				console.warn(`[extension ${namespace}] dispose failed`, error);
-			}
-		}
-	};
-	try {
-		const { code } = await getClient().request("extensions.clientModule", {
-			...(sessionId ? { sessionId } : {}),
-			namespace,
-			kind: "module",
-		});
-		const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-		let module: { default?: unknown };
-		try {
-			module = await import(/* @vite-ignore */ url);
-		} finally {
-			URL.revokeObjectURL(url);
-		}
-		if (typeof module.default !== "function") throw new Error("The module has no default export activate(host)");
-		const host = createExtensionHost(namespace, (fn) => disposers.push(fn));
-		const result = await (module.default as (host: unknown) => unknown)(host);
-		if (typeof result === "function") disposers.push(result as () => void);
-	} catch (error) {
-		dispose();
-		console.warn(`[extension ${namespace}] could not activate its UI module`, error);
-		toast.error(t("extensionFrame.activateFailed", { namespace, error: String(error) }));
-	}
-	return { key, dispose };
-}
-
-/** Keeps the extension slot entries in step with the loaded sessions and global extension host. Mount once. */
+/** One runtime per window. Retain active modules across transient drops, but never across clients or backend restarts. */
 export function useExtensionClientSlots(): void {
 	const connection = useApp((s) => s.connection);
-	const enabled = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.client"),
-	);
-	const globalEnabled = useApp(
-		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("ui.extensions.global"),
-	);
+	const enabled = connection?.status === "connected" && connection.capabilities.includes("ui.extensions.client");
+	const globalEnabled = connection?.status === "connected" && connection.capabilities.includes("ui.extensions.global");
 	const trusted = useExtensionUiTrusted();
 	const sessionHosts = useApp(selectHosts);
 	const globalClients = useGlobalExtensionUi((s) => s.clients);
+	const ready = useGlobalExtensionUi((s) => !globalEnabled || s.connection === connection);
+	useLayoutEffect(() => {
+		if (globalEnabled && connection?.status === "connected") return watchGlobalUi(getClient());
+	}, [globalEnabled, connection]);
 
-	// Sync backend-wide global extension UI clients and states when supported.
-	useEffect(() => {
-		if (!globalEnabled || connection?.status !== "connected") {
-			clearGlobalExtensionUi();
+	const hosts = useMemo(() => {
+		const parsed = JSON.parse(sessionHosts) as { tabs: Host[]; settings: Host[]; conflicts: string[] };
+		const settings = new Map<string, Host>();
+		const conflicts = new Set(parsed.conflicts);
+		if (globalEnabled && ready)
+			for (const [namespace, client] of Object.entries(globalClients)) settings.set(namespace, { namespace, client });
+		for (const host of parsed.settings) {
+			const other = settings.get(host.namespace);
+			if (!other) settings.set(host.namespace, host);
+			else if (other.client.moduleHash !== host.client.moduleHash) conflicts.add(host.namespace);
+		}
+		return JSON.stringify({ tabs: parsed.tabs, settings: [...settings.values()], conflicts: [...conflicts] });
+	}, [sessionHosts, globalClients, globalEnabled, ready]);
+	const epoch = useRef<{ client: AgentClient; instanceId?: string; runtime: GuiRuntime }>(undefined);
+	useLayoutEffect(
+		() => () => {
+			epoch.current?.runtime.dispose();
+			epoch.current = undefined;
+		},
+		[],
+	);
+	useLayoutEffect(() => {
+		if (!connection || connection.status === "failed") {
+			epoch.current?.runtime.dispose();
+			epoch.current = undefined;
+			return;
+		}
+		if (connection.status !== "connected") {
+			epoch.current?.runtime.suspend(trusted);
 			return;
 		}
 		const client = getClient();
-		let alive = true;
-		void client
-			.request("extensions.globalUi", {})
-			.then(({ clients, states }) => {
-				if (alive) setGlobalExtensionUiSnapshot(clients, states);
-			})
-			.catch((error) => console.warn("[extension global ui] initial load failed", error));
-		const unsubscribe = client.onGlobalEvent((event) => {
-			if (!alive) return;
-			if (event.type === "global_extension_client_changed") setGlobalExtensionClient(event.namespace, event.client);
-			else if (event.type === "global_extension_state_changed") setGlobalExtensionState(event.namespace, event.state);
-		});
-		return () => {
-			alive = false;
-			unsubscribe();
-		};
-	}, [globalEnabled, connection]);
-
-	const hosts = (() => {
-		const parsed = JSON.parse(sessionHosts) as { tabs: Host[]; settings: Host[] };
-		const settings = new Map<string, Host>();
-		for (const [namespace, client] of Object.entries(globalClients)) {
-			settings.set(namespace, { namespace, client });
-		}
-		for (const host of parsed.settings) {
-			if (!settings.has(host.namespace)) settings.set(host.namespace, host);
-		}
-		return JSON.stringify({ tabs: parsed.tabs, settings: [...settings.values()] });
-	})();
-
-	// Trusted modules, one per namespace; kept across effect runs while their code is unchanged.
-	const active = useRef(new Map<string, Promise<Activation>>());
-	useEffect(() => {
-		const { settings } = JSON.parse(hosts) as { settings: Host[] };
-		const wanted = new Map<string, Host>();
-		if (enabled && trusted) for (const host of settings) if (host.client.moduleHash) wanted.set(host.namespace, host);
-		for (const [namespace, activation] of active.current) {
-			const host = wanted.get(namespace);
-			void activation.then((a) => {
-				if (!host || a.key !== `${namespace}\0${host.client.moduleHash}`) a.dispose();
+		if (epoch.current?.client !== client || epoch.current.instanceId !== connection.instanceId) {
+			epoch.current?.runtime.dispose();
+			const runtime = new GuiRuntime((id, error) => {
+				const code = error instanceof GuiError ? error.code : "failed";
+				console.warn("[GUI] activation failed", id, code);
+				toast.error(t("extensionFrame.activateFailed", { namespace: id, error: code }));
 			});
-			if (!host) active.current.delete(namespace);
+			epoch.current = { client, instanceId: connection.instanceId, runtime };
 		}
-		for (const [namespace, host] of wanted) {
-			const key = `${namespace}\0${host.client.moduleHash}`;
-			const current = active.current.get(namespace);
-			const next = (current ?? Promise.resolve(undefined)).then((a) =>
-				a?.key === key ? a : activateModule(host.sessionId, namespace, host.client.moduleHash as string),
-			);
-			active.current.set(namespace, next);
+		const { runtime } = epoch.current;
+		const wanted = builtinDefinitions(client);
+		if (enabled && trusted && ready) {
+			const { settings, conflicts } = JSON.parse(hosts) as { settings: Host[]; conflicts: string[] };
+			for (const ns of conflicts) console.warn("[GUI] conflicting client revisions", ns);
+			for (const host of settings)
+				if (host.client.moduleHash) wanted.push(externalDefinition(client, host, host.client.moduleHash));
 		}
-	}, [enabled, trusted, hosts]);
-	useEffect(() => {
-		const map = active.current;
-		return () => {
-			for (const activation of map.values()) void activation.then((a) => a.dispose());
-			map.clear();
-		};
-	}, []);
+		runtime.sync(wanted, enabled && trusted && !ready);
+	}, [connection, enabled, hosts, trusted, ready]);
 
 	// Declared contributions run in iframes, except for namespaces whose trusted module is active instead.
 	useEffect(() => {
-		if (!enabled) return;
+		if (!enabled || !ready) return;
 		const { tabs, settings } = JSON.parse(hosts) as { tabs: Host[]; settings: Host[] };
-		const viaModule = (host: Host) => trusted && Boolean(host.client.moduleHash);
+		const modules = new Set(settings.filter((host) => trusted && host.client.moduleHash).map((host) => host.namespace));
 		const disposers: (() => void)[] = [];
 		let index = 0;
 		const add = (host: Host, slot: ExtensionClientContribution["slot"]) => {
-			if (viaModule(host)) return;
+			if (modules.has(host.namespace) || (trusted && host.client.moduleHash)) return;
 			for (const item of host.client.contributes)
 				if (item.slot === slot) disposers.push(register(host.sessionId, host.namespace, host.client, item, index++));
 		};
@@ -236,5 +171,5 @@ export function useExtensionClientSlots(): void {
 		return () => {
 			for (const dispose of disposers) dispose();
 		};
-	}, [enabled, trusted, hosts]);
+	}, [enabled, trusted, hosts, ready]);
 }

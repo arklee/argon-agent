@@ -12,7 +12,7 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 - pi extensions in general: pi's own documentation (`docs/extensions.md`, linked from your system prompt). Read it before writing the backend half.
 - Argon's GUI API: [references/extension-ui.md](references/extension-ui.md) (in Chinese; the code is the contract).
 - Types: [references/argon-extension.d.ts](references/argon-extension.d.ts).
-- A complete working example: [references/argon-ui-counter/](references/argon-ui-counter/) — `index.ts` (backend), `ui.mjs` (trusted module), `client.js` (sandboxed script). Start from a copy of it.
+- Start from [references/argon-ui-counter/](references/argon-ui-counter/): `index.ts` (backend), `client.js` (sandbox), `ui.mjs` (legacy trusted module). Point `module` at [scoped.mjs](references/argon-ui-counter/scoped.mjs) instead for the new scoped API.
 
 ## Decide before writing
 
@@ -23,7 +23,8 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 ## Rules that are easy to miss
 
 - Make the extension a **directory** with a single entry `index.ts`. pi loads every `.js`/`.ts` file directly inside an extensions directory, so a loose browser file would run as Node code.
-- Register GUI slots and handlers inside `pi.events.on("argon:ui:hello", …)`. Argon sends it after every reload and clears earlier registrations first. In the pi CLI it never arrives, so the extension keeps working there; do not break its CLI behaviour.
+- Declare the client and handlers inside `pi.events.on("argon:ui:hello", …)` after every reload. Check `hello.scope ?? "session"`; the global host is separate and should not run session-only code. Always send `contributes: []` for a module without a sandbox script. Keep pi CLI behaviour independent of this handshake.
+- In `activate(host)` prefer `host.gui.add`. If `!host.gui`, return or use only the legacy API. Components receive `{ scope }`: use `scope.extension.useState/useEvent/call` together, not the legacy implicit target. Choose `scope: "global"` or `"session"` for settings. Stop async UI work on `scope.signal`; never retry an unknown outcome automatically.
 - Frontend files: no `import` statements at all. In a trusted module, React and components come from `host` (`host.React`, `host.ui`); never bundle React. Write `const h = host.React.createElement` by hand rather than adding a bundler for one extension.
 - Styling: only Tailwind classes the app already uses take effect. When unsure, use inline `style`. Use the theme variables (`var(--border)`, `var(--muted-foreground)`, …) for colours so light and dark both work.
 - Everything crossing `call`, state and events must be JSON. `call` times out after 60 s.

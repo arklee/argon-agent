@@ -12,6 +12,8 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"@argon/gui-plugins": "*",
+		"@argon/gui-sdk": "*",
 		"@argon/shared": "*",
 		"@codemirror/autocomplete": "^6.20.4",
 		"@codemirror/commands": "^6.11.2",

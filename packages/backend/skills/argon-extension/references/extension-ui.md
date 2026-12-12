@@ -23,7 +23,7 @@
 
 ### 等待 `argon:ui:hello`
 
-会话启动、扩展绑定完成后，Argon 发出 `argon:ui:hello`（内容是 `{ version: 1 }`）。下面的注册都要在收到它之后进行。会话每次重载，Argon 都会清空上一次注册的方法、状态和前端声明，然后再发一次 hello，所以把注册逻辑都写在这个监听器里即可。
+绑定完成后，Argon 发出 `argon:ui:hello { version: 1, scope }`。每个会话的 `scope` 是 `"session"`（旧端未传时也按会话处理）；全局宿主另发 `"global"`，不要求打开会话。只做会话功能时忽略全局 hello。重载会清除原来的方法、状态和前端声明，再发一次 hello；把下面的注册都放在监听器内。不要用 hello 推断浏览器支持哪些功能。
 
 ```ts
 export default function myExtension(pi: ExtensionAPI) {
@@ -80,7 +80,7 @@ pi.events.emit("argon:ui:client", {
 ```
 
 - `module` 和 `path` 都是 backend 所在机器上的绝对路径，至少要给一个。文件必须是 UTF-8，不超过 2 MiB。Argon 在收到消息时就会读取文件，之后修改文件需要重载扩展才会生效。
-- `contributes` 只在运行沙箱脚本时使用，声明脚本出现在哪些位置，最多 16 项。`id` 只能包含字母、数字、`.`、`_`、`-`，最长 64 个字符；`title` 最长 80 个字符，`description` 最长 200 个字符。受信模块用 `registerSlot` 自己注册入口，不读这个列表。
+- **只提供 module 也必须发 `contributes: []`**，桥会检查数组。列表只决定沙箱脚本的位置，最多 16 项。`id` 以字母或数字开头，后续还可用 `.`、`_`、`-`，共 1–64 字符；`title` 最长 80 个字符，`description` 最长 200 个字符。受信模块自己在代码里注册。
 - 标题按原样显示，Argon 不做翻译。
 
 ### 目录结构
@@ -99,6 +99,30 @@ pi 会把扩展目录下的每个 `.js` / `.ts` 文件都当作扩展加载，�
 ## 前端：受信模块
 
 受信模块是一个 ES 模块，默认导出 `activate(host)`，可以返回一个清理函数，在模块被卸载时调用。
+
+### 推荐：显式绑定目标（可选的 `host.gui`）
+
+保持 `host.version === 1`。先检查 `host.gui`，旧端可直接退出，或仅在缺少它时使用下方旧 API。**不要同时注册两份**。从 [ui.mjs](argon-ui-counter/ui.mjs) 迁移时，保留每个入口的 id，把注册及状态、事件、调用一起换掉。完整示例见 [scoped.mjs](argon-ui-counter/scoped.mjs)，在 `index.ts` 将 module 文件名改成它即可。
+
+```js
+export default function activate(host) {
+  const { gui, React } = host;
+  if (!gui) return;
+  function Status({ scope }) {
+    const state = scope.extension.useState();
+    return Number.isSafeInteger(state?.count) ? React.createElement("span", null, state.count) : null;
+  }
+  return gui.add("composer.status", { id: "counter", component: Status });
+}
+```
+
+- 在激活期间同步调用 `gui.add(slot, { id, order?, component, ... })`，成功后一起发布。每种位置的局部 id 不得重复，默认排序同旧版。返回值只撤销本项；`gui.onDispose(fn)` 的返回值会立即执行并移除此清理，两者均可重复调用。模块卸载时 `gui.signal` 中止并自动清理。
+- 四种组件都接收 `{ scope }`。输入框绑定该输入框所属会话，侧栏绑定工作会话。侧栏和设置须提供 `title`，设置可带 `description`，两者可为字符串或 `(t) => string`。组件内的翻译用 `gui.useT()`。设置还必须指定 `scope: "session"`（跟随工作会话）或 `scope: "global"`（全局宿主需独立声明模块并注册方法）。只有目标声明了相同 namespace、相同版本的模块才显示；不会借用其他会话。
+- `scope.kind === "session"` 时，`owner`、`display` 均有只读的 `id/cwd/readOnly`，分别是操作目标和当前查看的会话；`scope.useOwnerStatus()` 返回 `idle` 或 `running`。全局没有这些字段。不要持久化 `scope.key`，换目标、卸载时 `scope.signal` 中止；丢弃旧结果并停止录音、计时器等工作。
+- `scope.extension.useState()` 返回自己的最新快照；`useEvent(name, (data, name) => ...)` 只收临时事件，name 可为 undefined。所有 hook 放在组件顶层。调用 `scope.extension.call(method, params?)` 得到结果；入参限 JSON，校验结果和状态再用。不要混用旧版的自动选目标方法。
+- 捕获失败并检查 `error.code`：`stale` 丢弃；`forbidden/unavailable/offline/syncing` 不换目标；`unknown_outcome` 表示可能已经生效，先核对状态，不能自动重试。`invalid/conflict` 检查参数和注册，`failed` 报告失败。
+
+### 兼容：旧版注册示例
 
 ```js
 export default function activate(host) {
@@ -155,7 +179,7 @@ export default function activate(host) {
 
 `id` 的规则和 `contributes` 相同，Argon 会自动加上 `ext:<namespace>:` 前缀，所以不会和内置入口或其他扩展冲突。`order` 决定排序：输入框的两个 slot 默认 100，排在内置条目之后；侧栏 tab 默认 100，排在内置 tab 之后；设置分节默认 1000，排在左栏“能力”分组的末尾（内置分节的 order 决定分组，见 `SettingsDialog.tsx` 的 `groupOf`）。
 
-已知限制：受信模块只要被任一会话加载就会注册，所以它的侧栏 tab 不会随当前会话切换。没有任何已加载会话时，设置页里不会出现扩展的分节。
+旧 `registerSlot` 的侧栏 tab 不随当前会话切换；旧 `host.call` 仍按当前或其他已加载会话自动选择，不会自动改成全局调用。需要精确目标时使用上面的 `gui.add`。
 
 ## 前端：沙箱脚本
 
@@ -196,5 +220,5 @@ export default function activate(host) {
 
 - 安装：把扩展目录放进 `~/.argon/agent/extensions/`（或项目的 `.argon/extensions/`，项目受信后才会加载），然后在 设置 → 扩展 里点"重载 / 重试"。
 - backend 读不了前端文件、或者消息格式不对时，会在 backend 日志里打出 `argon:ui:client` 相关的警告。
-- 受信模块加载失败时，应用会弹出提示，并在浏览器控制台里输出完整错误；沙箱脚本的错误会以 `[extension <namespace>]` 为前缀输出到控制台。
+- 受信模块加载失败时，应用会弹出提示，控制台记录模块 id 和错误码；沙箱脚本的错误会以 `[extension <namespace>]` 为前缀输出到控制台。
 - 想对比两种运行方式，切换 设置 → 扩展 → 已安装 里的"在应用内运行扩展界面"即可，不需要重载。

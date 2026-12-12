@@ -42,7 +42,7 @@
 | [D25](D25-remote-backend.md)                 | 远程 backend：常驻服务与桌面连接管理                 | 本机 / SSH / WSL 已实施            |                                           |
 | [D26](D26-side-panel.md)                     | 右侧面板：文件、Git、终端                            | R0–R3 已实施                       | 第 3 条被 D42、第 4 条被 D54 修订         |
 | [D27](D27-tui-compat.md)                     | pi 扩展的 TUI 兼容                                   | 已实施                             |                                           |
-| [D28](D28-gui-slots.md)                      | 扩展的 GUI 插槽                                      | S1–S6 已实施                       |                                           |
+| [D28](D28-gui-slots.md)                      | 扩展的 GUI 插槽                                      | S1–S6 已实施                       | 第 1 条由 D57 扩充                        |
 | [D29](D29-user-presets.md)                   | 用户自定义预设：模式 + 提示词 + 工具                 | 大部分已实施                       | 被 D35、D44 修订                          |
 | [D30](D30-multi-account.md)                  | 同一供应商多账号                                     | 实现中                             |                                           |
 | [D31](D31-account-pool.md)                   | 号池：新会话自动挑账号                               | 实现中                             | 依赖 D30                                  |
@@ -71,3 +71,4 @@
 | [D54](D54-git-worktree.md)                   | Git 写操作与 worktree：工作区挂会话，提交由用户发起  | 未实施                             | 修订 D26 第 4 条                          |
 | [D55](D55-turn-per-user-message.md)          | 子代理结果续跑并入同一轮，折叠只管已结束的段         | 已实施                             | 补充 D45、D51                             |
 | [D56](D56-idle-session-unload.md)            | 无人查看的空闲会话由 backend 定时卸载                | 已实施                             | 补充边界 6、D47                           |
+| [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                        | UI0 已实施                         | 修订 D28 第 1 条                          |

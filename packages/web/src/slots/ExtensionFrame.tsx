@@ -1,6 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { readClientCode } from "@/gui/runtime/module";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { type FrameContext, frameDocument, readTheme } from "./frame-document";
@@ -13,9 +14,7 @@ function loadCode(sessionId: string | undefined, namespace: string, hash: string
 	const key = `${namespace}\0${hash}`;
 	let code = codeCache.get(key);
 	if (!code) {
-		code = getClient()
-			.request("extensions.clientModule", { ...(sessionId ? { sessionId } : {}), namespace })
-			.then((r) => r.code);
+		code = readClientCode(getClient(), { sessionId, namespace }, "script", hash);
 		code.catch(() => codeCache.delete(key));
 		codeCache.set(key, code);
 	}

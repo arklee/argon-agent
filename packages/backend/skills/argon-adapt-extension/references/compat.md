@@ -26,3 +26,5 @@ An extension that depends on these needs Argon GUI instead (a `composer.action` 
 ## Argon GUI an adaptation can add
 
 `sidePanel.tab`, `settings.section`, `composer.action`, `composer.status`, plus `call` / state / events between the extension and its UI. See the `argon-extension` skill.
+
+Use `hello.scope ?? "session"` and emit `contributes: []` even for module-only clients. Prefer `host.gui.add` with `{ scope }` components. For a migration, keep the local id, move state, events and calls together to `scope.extension`, and declare the settings scope explicitly. A global page requires its own global declaration and handler. Never look for another session if the scope expires. Use the old `registerSlot` version only inside a `!host.gui` branch, or leave the original TUI as fallback.

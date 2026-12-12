@@ -339,6 +339,8 @@
 
 ## 扩展的 GUI 插槽（设计见 decisions D28）
 
+- [x] UI0：新增 [GUI SDK](../packages/gui-sdk/src/index.ts)、[运行时](../packages/web/src/gui/runtime/lifecycle.ts)和内置清单，四种插槽共用按会话/全局绑定的注册表。保留 v1 和 iframe，补充[旧侧栏迁移示例](../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs)。
+
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement
 - [x] 修复语音音量条随上传积压改变刷新频率的问题：显示按独立的 100ms 音频窗口采样，避免开头粗、后面细

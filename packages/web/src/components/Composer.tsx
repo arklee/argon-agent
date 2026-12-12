@@ -28,10 +28,8 @@ import { targetOf } from "@/lib/folderless";
 import { collapseLargeBlocks, expandPastes, type Paste, rememberSentFold } from "@/lib/pastes";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
+import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
-
-const NO_CAPABILITIES: readonly never[] = [];
 
 export function Composer({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
@@ -196,15 +194,8 @@ export function Composer({ session }: { session: SessionState }) {
 	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
-	const capabilities = useApp((s) =>
-		s.connection?.status === "connected" ? s.connection.capabilities : NO_CAPABILITIES,
-	);
-	const globalExtensions = useSlots((s) => s.globalExtensions);
-	const statusSlots = useSlots((s) => s.entries["composer.status"]);
-	const actionSlots = useSlots((s) => s.entries["composer.action"]);
-	const slotCtx = { capabilities, session, globalExtensions };
-	const visibleStatusSlots = sortedEntries(statusSlots).filter((entry) => isOwnerAvailable(entry.owner, slotCtx));
-	const visibleActionSlots = sortedEntries(actionSlots).filter((entry) => isOwnerAvailable(entry.owner, slotCtx));
+	const visibleStatusSlots = useSlot("composer.status", "session", session.sessionId);
+	const visibleActionSlots = useSlot("composer.action", "session", session.sessionId);
 
 	const submit = async (behavior?: "steer" | "followUp") => {
 		// Markers of folded pastes become the pasted text again: the model sees the original.
