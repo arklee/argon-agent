@@ -2484,6 +2484,8 @@ export const en = {
 		minimal: "Minimal",
 		off: "Off",
 		xhigh: "Extra high",
+		max: "Maximum",
+		unsupported: "{{level}} (unsupported by this model)",
 	},
 	subagents: {
 		status: {

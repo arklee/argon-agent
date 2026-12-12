@@ -19,7 +19,9 @@ describe("subagent runner & display helpers", () => {
 	});
 
 	it("resolves thinking level in priority order", () => {
-		expect(resolveThinkingLevel("high", "low", "minimal")).toBe("high");
+		expect(resolveThinkingLevel("max", "low", "minimal")).toBe("max");
+		expect(resolveThinkingLevel("invalid", "max", "low")).toBe("max");
+		expect(resolveThinkingLevel(undefined, undefined, "max")).toBe("max");
 		expect(resolveThinkingLevel("invalid", "medium", "low")).toBe("medium");
 		expect(resolveThinkingLevel(undefined, undefined, "low")).toBe("low");
 		expect(resolveThinkingLevel(undefined, undefined, undefined)).toBeUndefined();

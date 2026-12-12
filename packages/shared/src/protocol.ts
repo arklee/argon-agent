@@ -257,12 +257,20 @@ export interface ModelRef {
 export interface ModelInfo extends ModelRef {
 	name: string;
 	reasoning: boolean;
+	/** In display order. Absent on older backends. */
+	thinkingLevels?: ThinkingLevel[];
 	contextWindow?: number;
 	/** Supports provider-native web search (the built-in `web_search` tool). Absent from older backends. */
 	webSearch?: boolean;
 }
 
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {});
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type KnownThinkingLevel = (typeof THINKING_LEVELS)[number];
+export type ThinkingLevel = KnownThinkingLevel | (string & {});
+
+export function isKnownThinkingLevel(value: unknown): value is KnownThinkingLevel {
+	return THINKING_LEVELS.some((level) => level === value);
+}
 
 /**
  * "read-only": reading files (outside read-deny) is automatic; file writes and shell commands run

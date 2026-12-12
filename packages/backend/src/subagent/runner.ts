@@ -10,6 +10,7 @@ import type {
 	SubagentSettings,
 	ThinkingLevel,
 } from "@argon/shared";
+import { isKnownThinkingLevel } from "@argon/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { canonicalPath } from "../sandbox-policy.ts";
@@ -18,8 +19,6 @@ import { forkPrompt } from "./fork.ts";
 import { type SubagentPolicy, subagentPermissionMode } from "./policy.ts";
 import { buildSubagentCore, describeBoundaries, REPORT_GUIDE } from "./prompt.ts";
 import { type SubagentRunSummary, summarizeSubagentRun } from "./summary.ts";
-
-const VALID_THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
 
 export interface SingleSubagentResult {
 	index?: number;
@@ -269,7 +268,7 @@ export function resolveThinkingLevel(
 	frontmatter: ThinkingLevel | undefined,
 ): ThinkingLevel | undefined {
 	for (const candidate of [callOverride, prefOverride, frontmatter]) {
-		if (candidate && VALID_THINKING.has(candidate)) return candidate as ThinkingLevel;
+		if (isKnownThinkingLevel(candidate)) return candidate;
 	}
 	return undefined;
 }

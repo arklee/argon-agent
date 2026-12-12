@@ -117,7 +117,7 @@ describe("discoverAgents", () => {
 });
 
 describe("preset serialization and user preset management", () => {
-	it("round-trips serialized markdown through parseAgentMarkdown", () => {
+	it.each(["high", "max"])("round-trips %s through markdown", (thinking) => {
 		const markdown = serializeAgentMarkdown({
 			name: "code-reviewer",
 			description: 'Reviews diffs: checks "security" & style (中文)',
@@ -125,7 +125,7 @@ describe("preset serialization and user preset management", () => {
 			tools: ["read", "grep", "find"],
 			deny: ["bash: rm *", "write"],
 			model: "anthropic/claude-sonnet-4-5",
-			thinking: "high",
+			thinking,
 			permissionMode: "workspace-write",
 			inheritContext: true,
 			maxTurns: 15,
@@ -142,7 +142,7 @@ describe("preset serialization and user preset management", () => {
 			tools: ["read", "grep", "find"],
 			deny: ["bash: rm *", "write"],
 			model: "anthropic/claude-sonnet-4-5",
-			thinking: "high",
+			thinking,
 			permissionMode: "workspace-write",
 			inheritContext: true,
 			maxTurns: 15,

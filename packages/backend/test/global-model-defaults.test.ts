@@ -4,11 +4,19 @@ import { join } from "node:path";
 import { CONFIG_DIR_NAME, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it } from "vitest";
 import { globalModelDefaults } from "../src/managed-session.ts";
+import { readPiSettings, writePiSettings } from "../src/settings.ts";
 
 let root: string | undefined;
 afterEach(() => {
 	if (root) rmSync(root, { recursive: true, force: true });
 	root = undefined;
+});
+
+it("keeps the global max default when passed an invalid level", async () => {
+	root = mkdtempSync(join(tmpdir(), "argon-thinking-default-"));
+	await writePiSettings(root, { defaultThinkingLevel: "max" });
+	await writePiSettings(root, { defaultThinkingLevel: "invalid" });
+	expect(readPiSettings(root, undefined).pi.defaultThinkingLevel).toBe("max");
 });
 
 it("reads the default model and thinking level from global settings only", async () => {

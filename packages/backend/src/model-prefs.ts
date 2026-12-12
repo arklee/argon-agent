@@ -2,11 +2,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ThinkingLevel } from "@argon/shared";
+import { isKnownThinkingLevel, type ThinkingLevel } from "@argon/shared";
 import { baseProviderOf } from "./accounts.ts";
 import { log } from "./log.ts";
 
-const VALID_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
 type Model = { provider: string; id: string };
 
 export class ModelPrefs {
@@ -22,7 +21,7 @@ export class ModelPrefs {
 			const entries = data.thinking;
 			if (!entries || typeof entries !== "object" || Array.isArray(entries)) return;
 			for (const [key, level] of Object.entries(entries)) {
-				if (typeof level === "string" && VALID_LEVELS.has(level)) this.thinking.set(key, level);
+				if (isKnownThinkingLevel(level)) this.thinking.set(key, level);
 			}
 		} catch {
 			// Missing or malformed preferences are treated as empty.
@@ -34,7 +33,7 @@ export class ModelPrefs {
 	}
 
 	setThinkingLevel(model: Model, level: ThinkingLevel): Promise<void> {
-		if (!VALID_LEVELS.has(level)) return Promise.resolve();
+		if (!isKnownThinkingLevel(level)) return Promise.resolve();
 		this.thinking.set(`${baseProviderOf(model.provider)}/${model.id}`, level);
 		const data = { thinking: Object.fromEntries(this.thinking) };
 		this.writing = this.writing.then(async () => {

@@ -10,6 +10,16 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
+it("replaces high with max in memory and on disk", async () => {
+	const prefs = new ModelPrefs(home);
+	const model = { provider: "openai", id: "gpt-6.3-astra" };
+	for (const level of ["high", "max"]) {
+		await prefs.setThinkingLevel(model, level);
+		expect(prefs.thinkingLevel(model)).toBe(level);
+		expect(new ModelPrefs(home).thinkingLevel(model)).toBe(level);
+	}
+});
+
 it("persists levels by base provider and serializes queued writes", async () => {
 	const prefs = new ModelPrefs(home);
 	void prefs.setThinkingLevel({ provider: "openai@acct2", id: "model" }, "high");

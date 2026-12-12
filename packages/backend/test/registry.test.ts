@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelRef } from "@argon/shared";
+import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { ManagedSession, type SessionTarget } from "../src/managed-session.ts";
@@ -339,20 +340,51 @@ it("broadcasts session-list changes when subagent activity flips", async () => {
 	(registry as unknown as { sessions: Map<string, unknown> }).sessions.delete(parent.sessionId);
 });
 
+it("lists thinking levels per provider and refreshes capabilities", async () => {
+	await setup();
+	const id = "gpt-6.3-astra";
+	const openai = getBuiltinModel("openai", id)!;
+	const codex = getBuiltinModel("openai-codex", id)!;
+	const getAvailable = vi.fn().mockResolvedValue([openai, codex, { ...openai, id: "plain", reasoning: false }]);
+	registry!.modelRuntime.getAvailable = getAvailable;
+	expect((await registry!.listModels()).models.map((m) => m.thinkingLevels)).toEqual([
+		["low", "medium", "high", "xhigh", "max"],
+		["minimal", "low", "medium", "high", "xhigh", "max"],
+		["off"],
+	]);
+	getAvailable.mockResolvedValue([
+		{ ...openai, thinkingLevelMap: { off: null, minimal: null, high: null, xhigh: "xhigh" } },
+	]);
+	expect((await registry!.listModels()).models[0]?.thinkingLevels).toEqual(["low", "medium", "xhigh"]);
+});
+
+it("persists only known subagent thinking preferences", async () => {
+	await setup();
+	const store = new ArgonSettingsStore(home);
+	await store.update({ subagents: { ...store.get().subagents, thinking: { valid: "max", bad: "ultra" } } });
+	const reloaded = new ArgonSettingsStore(home);
+	await reloaded.load();
+	expect(reloaded.get().subagents?.thinking).toEqual({ valid: "max" });
+});
+
 it("remembers current model thinking and restores it on selection while saving the global model", async () => {
 	const { settings } = await setup();
 	const sessions = (registry as unknown as { sessions: Map<string, unknown> }).sessions;
 	const session = {
-		setModel: vi.fn(),
+		setModel: vi.fn((next: ModelRef) => {
+			model = next;
+		}),
 		setThinkingLevel: vi.fn(),
-		snapshot: () => ({ state: { model: { provider: "base@a", id: "m" }, modelPool: "base" } }),
+		snapshot: () => ({ state: { model, modelPool: model.provider === "base@a" ? "base" : undefined } }),
 	};
+	let model: ModelRef = { provider: "base@a", id: "m" };
 	sessions.set("test", session);
 	try {
-		await registry!.setThinkingLevel("test", "high");
+		await registry!.setThinkingLevel("test", "max");
+		await registry!.setModel("test", { provider: "other", id: "m" });
+		await registry!.setThinkingLevel("test", "low");
 		await registry!.setModel("test", { provider: "base@b", id: "m" });
-		expect(session.setThinkingLevel).toHaveBeenCalledTimes(2);
-		expect(session.setThinkingLevel).toHaveBeenLastCalledWith("high");
+		expect(session.setThinkingLevel.mock.calls).toEqual([["max"], ["low"], ["max"]]);
 		expect(settings.getGlobalSettings().defaultProvider).toBe("base@b");
 		expect(settings.getGlobalSettings().defaultModel).toBe("m");
 		// writePiSettings opens its own SettingsManager: fail every instance's write.

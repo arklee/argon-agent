@@ -1,4 +1,4 @@
-import type { ProjectPrefs, SessionSummary } from "@argon/shared";
+import { isKnownThinkingLevel, type ProjectPrefs, type SessionSummary } from "@argon/shared";
 import { getLanguage, t } from "@/i18n";
 import { FOLDERLESS } from "@/lib/folderless";
 
@@ -104,18 +104,8 @@ export function formatElapsed(ms: number): string {
 	return t("format.minutesAndSeconds", { minutes, seconds: total % 60 });
 }
 
-const thinkingKeys = new Map<string, `thinking.${"off" | "minimal" | "low" | "medium" | "high" | "xhigh"}`>([
-	["off", "thinking.off"],
-	["minimal", "thinking.minimal"],
-	["low", "thinking.low"],
-	["medium", "thinking.medium"],
-	["high", "thinking.high"],
-	["xhigh", "thinking.xhigh"],
-]);
-
 export function thinkingLevelLabel(level: string, translate: typeof t): string {
-	const key = thinkingKeys.get(level);
-	return key ? translate(key) : level;
+	return isKnownThinkingLevel(level) ? translate(`thinking.${level}`) : level;
 }
 
 /** "12.3 MB"-style sizes (decimal units, like the download sizes people see elsewhere). */

@@ -5,7 +5,6 @@ import type {
 	SubagentMemoryScope,
 	SubagentPresetInput,
 	SubagentSettings,
-	ThinkingLevel,
 } from "@argon/shared";
 import { ChevronDown, Copy, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
@@ -29,11 +28,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { AGENT_COLOR_NAMES, agentColor } from "@/lib/agent-color";
 import { thinkingLevelLabel } from "@/lib/format";
 import { useAsyncSubagents } from "@/lib/subagents";
+import { thinkingOptions } from "@/lib/thinking-options";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const READ_ONLY_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
 const INHERIT_VALUE = "__inherit__";
 const CUSTOM_LIST_VALUE = "__custom__";
@@ -76,6 +75,7 @@ type ConfirmState = { kind: "delete" | "reset"; agent: SubagentInfo };
 
 export function SubagentsSection() {
 	const { t } = useTranslation();
+	const models = useApp((s) => s.models);
 	const supported = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("subagents"),
 	);
@@ -275,9 +275,15 @@ export function SubagentsSection() {
 								const isProject = agent.source === "project";
 								const isReadOnlyTools = isSameToolList(agent.tools, READ_ONLY_TOOLS);
 								const modelOverride = current.models?.[agent.name];
-								const thinkingOverride = current.thinking?.[agent.name] ?? INHERIT_VALUE;
+								const saved = current.thinking?.[agent.name];
+								const thinkingOverride = saved ?? INHERIT_VALUE;
+								const thinking = thinkingOptions(models, modelOverride ?? agent.model, saved ?? agent.thinking);
+								const label = (level: string) =>
+									level === thinking.unsupported
+										? t("thinking.unsupported", { level: thinkingLevelLabel(level, t) })
+										: thinkingLevelLabel(level, t);
 								const inheritThinkingLabel = agent.thinking
-									? t("settings.subagents.inheritWith", { value: thinkingLevelLabel(agent.thinking, t) })
+									? t("settings.subagents.inheritWith", { value: label(agent.thinking) })
 									: t("settings.subagents.inherit");
 
 								return (
@@ -446,7 +452,13 @@ export function SubagentsSection() {
 													ariaLabel={t("settings.subagents.thinkingLabel", { name: agent.name })}
 													options={[
 														{ value: INHERIT_VALUE, label: inheritThinkingLabel },
-														...THINKING_LEVELS.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) })),
+														...thinking.levels
+															.filter((level) => saved || level !== thinking.unsupported)
+															.map((level) => ({
+																value: level,
+																label: label(level),
+																disabled: level === thinking.unsupported,
+															})),
 													]}
 												/>
 											</div>

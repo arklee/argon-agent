@@ -30,7 +30,7 @@ import type {
 	ThinkingLevel,
 	WebSearchSettings,
 } from "@argon/shared";
-import { normalizePermissionMode } from "@argon/shared";
+import { isKnownThinkingLevel, normalizePermissionMode } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { configVersion } from "./models-config.ts";
@@ -42,7 +42,6 @@ import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
 import { parseShellEnvironmentSetting } from "./shell-environment-setting.ts";
 import { isValidHttpUrl } from "./transcription-services.ts";
 
-type ThinkingArg = Parameters<SettingsManager["setDefaultThinkingLevel"]>[0];
 type TrustArg = Parameters<SettingsManager["setDefaultProjectTrust"]>[0];
 
 function sources(list: unknown): string[] {
@@ -97,7 +96,7 @@ export function readPiSettings(
 export async function writePiSettings(agentDir: string, patch: Partial<PiSettings>): Promise<void> {
 	const manager = SettingsManager.create(process.cwd(), agentDir);
 	if (patch.defaultModel) manager.setDefaultModelAndProvider(patch.defaultModel.provider, patch.defaultModel.id);
-	if (patch.defaultThinkingLevel) manager.setDefaultThinkingLevel(patch.defaultThinkingLevel as ThinkingArg);
+	if (isKnownThinkingLevel(patch.defaultThinkingLevel)) manager.setDefaultThinkingLevel(patch.defaultThinkingLevel);
 	if ("enabledModels" in patch) manager.setEnabledModels(patch.enabledModels?.length ? patch.enabledModels : undefined);
 	if (patch.steeringMode) manager.setSteeringMode(patch.steeringMode);
 	if (patch.followUpMode) manager.setFollowUpMode(patch.followUpMode);
@@ -426,7 +425,8 @@ function sanitizeSubagentSettings(raw: unknown): SubagentSettings {
 	if (obj.thinking && typeof obj.thinking === "object" && !Array.isArray(obj.thinking)) {
 		const thinking: Record<string, ThinkingLevel> = {};
 		for (const [name, level] of Object.entries(obj.thinking as Record<string, unknown>)) {
-			if (typeof level === "string" && level.trim()) thinking[name] = level.trim();
+			const trimmed = typeof level === "string" ? level.trim() : undefined;
+			if (isKnownThinkingLevel(trimmed)) thinking[name] = trimmed;
 		}
 		if (Object.keys(thinking).length > 0) base.thinking = thinking;
 	}

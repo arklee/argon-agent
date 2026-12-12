@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	isKnownThinkingLevel,
 	normalizePermissionMode,
 	type PermissionMode,
 	type SubagentInfo,
@@ -19,8 +20,6 @@ export type AgentSource = "builtin" | "user" | "project";
 export const DEFAULT_AGENT = "general-purpose";
 export const DEFAULT_MAX_TURNS = 60;
 export const READ_ONLY_AGENT_TOOLS = ["read", "bash", "grep", "find", "ls"] as const;
-
-const VALID_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"]);
 
 export interface SubagentDefinition {
 	name: string;
@@ -207,7 +206,7 @@ export function parseAgentMarkdown(
 	const rawThinking = typeof frontmatter.thinking === "string" ? frontmatter.thinking.trim() : "";
 	let thinking: ThinkingLevel | undefined;
 	if (rawThinking) {
-		if (VALID_THINKING_LEVELS.has(rawThinking)) thinking = rawThinking as ThinkingLevel;
+		if (isKnownThinkingLevel(rawThinking)) thinking = rawThinking;
 		else warnings.push(`Invalid thinking level: "${rawThinking}"`);
 	}
 
@@ -510,10 +509,10 @@ function validateAndNormalizePreset(preset: SubagentPresetInput): NormalizedPres
 	let thinking: ThinkingLevel | undefined;
 	if (preset.thinking !== undefined && preset.thinking !== "") {
 		const t = String(preset.thinking).trim();
-		if (!VALID_THINKING_LEVELS.has(t)) {
+		if (!isKnownThinkingLevel(t)) {
 			throw new RequestError("bad_request", `Invalid thinking level: "${t}"`);
 		}
-		thinking = t as ThinkingLevel;
+		thinking = t;
 	}
 
 	let permissionMode: PermissionMode | undefined;

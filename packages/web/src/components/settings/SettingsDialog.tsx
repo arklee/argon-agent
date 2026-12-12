@@ -63,6 +63,7 @@ import {
 } from "@/lib/fonts";
 import { basename, displayPath, thinkingLevelLabel } from "@/lib/format";
 import { setThemePreference, type ThemePreference, useThemePreference } from "@/lib/theme";
+import { thinkingOptions } from "@/lib/thinking-options";
 import { setTurnFoldMode, type TurnFoldMode, useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
@@ -391,8 +392,6 @@ function PlanModeRow() {
 	);
 }
 
-const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
-
 function DefaultModel() {
 	const { t } = useTranslation();
 	const models = useApp((s) => s.models);
@@ -671,11 +670,13 @@ function LinuxWindowGroup() {
 
 function GeneralDefaults() {
 	const { t } = useTranslation();
+	const models = useApp((s) => s.models);
 	const { project, values: pi, update } = useScopedPi();
 	const updatePi = useSettings((s) => s.updatePi);
 	const argon = useSettings((s) => s.settings?.argon);
 	if (!pi || !argon) return <Loading />;
 	const global = project === undefined;
+	const thinking = thinkingOptions(models, pi.defaultModel, pi.defaultThinkingLevel, true);
 	const queueModes = [
 		{ value: "one-at-a-time", label: t("settings.general.oneAtATime") },
 		{ value: "all", label: t("settings.general.allAtOnce") },
@@ -696,7 +697,13 @@ function GeneralDefaults() {
 							<Choice
 								value={pi.defaultThinkingLevel}
 								placeholder={t("settings.general.notSet")}
-								options={THINKING.map((level) => ({ value: level, label: thinkingLevelLabel(level, t) }))}
+								options={thinking.levels.map((level) => ({
+									value: level,
+									label:
+										level === thinking.unsupported
+											? t("thinking.unsupported", { level: thinkingLevelLabel(level, t) })
+											: thinkingLevelLabel(level, t),
+								}))}
 								onChange={(defaultThinkingLevel) => void updatePi({ defaultThinkingLevel })}
 							/>
 						</Row>

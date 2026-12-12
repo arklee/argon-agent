@@ -24,6 +24,7 @@ import type {
 	ThinkingLevel,
 } from "@argon/shared";
 import { ModelsError } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import {
 	type DefaultProjectTrust,
 	getAgentDir,
@@ -1221,6 +1222,7 @@ export class SessionRegistry {
 			id: model.id,
 			name: model.name ?? model.id,
 			reasoning: Boolean(model.reasoning),
+			thinkingLevels: getSupportedThinkingLevels(model),
 			contextWindow: model.contextWindow,
 			webSearch: supportsNativeWebSearch(model),
 		}));

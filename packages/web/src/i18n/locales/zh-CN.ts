@@ -2423,6 +2423,8 @@ export const zhCN = {
 		minimal: "极低",
 		off: "关闭",
 		xhigh: "极高",
+		max: "最高",
+		unsupported: "{{level}}（此模型不支持）",
 	},
 	subagents: {
 		status: {

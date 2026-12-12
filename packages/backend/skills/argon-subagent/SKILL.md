@@ -25,7 +25,7 @@ color: teal # red blue green yellow purple orange pink cyan amber teal indigo gr
 tools: [read, grep, find, ls, bash] # allowlist; omit for all tools. Claude Code names (Read, Glob, …) are accepted
 deny: ["bash: rm *"] # denied tools or "tool: pattern" rules; disallowed_tools is merged in
 model: provider/model-id # omit to use the parent's model
-thinking: medium # off minimal low medium high xhigh
+thinking: medium # off minimal low medium high xhigh max (available levels depend on the model)
 permissionMode: ask # ask | auto
 inherit_context: false # true: starts with the parent conversation
 max_turns: 30
