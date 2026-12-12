@@ -34,7 +34,7 @@ packages/web      React 19 + Vite + Tailwind v4 + shadcn/ui（radix-nova）+ zus
 8. **改 pi 的优先级：** inline extension（例如 `backend/src/permissions.ts`）> SDK 参数 > patch-package > fork。能用扩展解决的，就不要打补丁。
 9. **只用第三方代码的一部分时，放进 `packages/backend/vendor/`**（见 D18 和 `vendor/README.md`）：只取用到的文件，改动越少越好，用 `npm run vendor -- sync` 跟随上游。不要为了一个功能整包安装，也不要按 Argon 风格重写上游代码。
 
-## pi SDK 注意事项（当前钉在 1.9.1）
+## pi SDK 注意事项（当前钉在 1.10.0）
 
 - 用 `createAgentSessionRuntime`，不要直接用 `createAgentSession`。原因是 `runtime.dispose()` 会发出 `session_shutdown`，MCP 等扩展靠这个事件关闭子进程；单独调用 `session.dispose()` 不会发。
 - 先 `subscribe` 再 `bindExtensions`，否则 `session_start` 阶段产生的事件会丢。
