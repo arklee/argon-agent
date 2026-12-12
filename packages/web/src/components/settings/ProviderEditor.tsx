@@ -5,7 +5,7 @@
  */
 
 import { type CustomModelConfig, type CustomProviderConfig, PROVIDER_APIS, type ProviderInfo } from "@argon/shared";
-import { Check, ChevronRight, Download, Eye, EyeOff, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Download, Eye, EyeOff, Loader2, Plus, Search, Trash2, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -16,12 +16,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { getClient } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 interface ModelDraft {
 	key: string;
 	id: string;
 	name: string;
+	api: string;
 	reasoning: boolean;
 	image: boolean;
 	contextWindow: string;
@@ -68,6 +69,7 @@ function modelDraft(model: Partial<CustomModelConfig> & { id: string }): ModelDr
 		key: newKey(),
 		id: model.id,
 		name: model.name ?? "",
+		api: model.api ?? "",
 		reasoning: model.reasoning ?? false,
 		image: model.input?.includes("image") ?? false,
 		contextWindow: model.contextWindow?.toString() ?? "",
@@ -97,13 +99,27 @@ function parseCount(text: string): number | undefined {
 	return Number.isInteger(value) && value > 0 ? value : Number.NaN;
 }
 
-function toConfig(draft: Draft, builtin: boolean): CustomProviderConfig {
+/** `builtinModels`: the backend applies `models` on built-in providers ("providers.builtinModels"). */
+function toConfig(draft: Draft, builtin: boolean, builtinModels: boolean): CustomProviderConfig {
 	const headers = Object.fromEntries(
 		draft.headers.filter((h) => h.name.trim()).map((h) => [h.name.trim(), h.value] as const),
 	);
+	const models: CustomModelConfig[] = draft.models
+		.filter((m) => m.id.trim())
+		.map((m) => ({
+			id: m.id.trim(),
+			name: m.name.trim() || undefined,
+			api: m.api || undefined,
+			reasoning: m.reasoning || undefined,
+			input: m.image ? ["text", "image"] : undefined,
+			contextWindow: parseCount(m.contextWindow),
+			maxTokens: parseCount(m.maxTokens),
+		}));
 	const config: CustomProviderConfig = {
 		baseUrl: draft.baseUrl.trim() || undefined,
 		headers: Object.keys(headers).length > 0 ? headers : undefined,
+		// Older backends ignore built-in models: leave them out so the save does not look like it kept them.
+		models: builtin && !builtinModels ? undefined : models,
 	};
 	if (builtin) return config;
 	return {
@@ -112,16 +128,6 @@ function toConfig(draft: Draft, builtin: boolean): CustomProviderConfig {
 		api: draft.api,
 		apiKey: draft.apiKey.trim() || undefined,
 		authHeader: draft.authHeader || undefined,
-		models: draft.models
-			.filter((m) => m.id.trim())
-			.map((m) => ({
-				id: m.id.trim(),
-				name: m.name.trim() || undefined,
-				reasoning: m.reasoning || undefined,
-				input: m.image ? ["text", "image"] : undefined,
-				contextWindow: parseCount(m.contextWindow),
-				maxTokens: parseCount(m.maxTokens),
-			})),
 	};
 }
 
@@ -130,7 +136,6 @@ function validate(draft: Draft, builtin: boolean, create: boolean, t: (key: stri
 	if (!builtin && !draft.baseUrl.trim()) return t("settings.providerEditor.baseUrlRequired");
 	const url = draft.baseUrl.trim();
 	if (url && !/^https?:\/\/\S+$/.test(url)) return t("settings.providerEditor.invalidUrl");
-	if (builtin) return undefined;
 	const ids = draft.models.map((m) => m.id.trim()).filter(Boolean);
 	if (new Set(ids).size !== ids.length) return t("settings.providerEditor.duplicateModel");
 	for (const m of draft.models) {
@@ -155,6 +160,18 @@ export function ProviderEditor({
 	const { t } = useTranslation();
 	const create = !provider;
 	const builtin = provider !== undefined && provider.origin !== "custom";
+	const builtinModels = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("providers.builtinModels"),
+	);
+	const showModels = !builtin || builtinModels;
+	const allModels = useApp((s) => s.models);
+	// Catalog IDs a custom model would replace. A saved custom model is in the catalog too, under its own
+	// ID; it only counts when the user did not add it here before.
+	const shadowable = useMemo(() => {
+		if (!builtin) return new Set<string>();
+		const saved = new Set((provider.config?.models ?? []).map((m) => m.id));
+		return new Set(allModels.filter((m) => m.provider === provider.id && !saved.has(m.id)).map((m) => m.id));
+	}, [builtin, provider, allModels]);
 	const [draft, setDraft] = useState(() => toDraft(provider));
 	const [template, setTemplate] = useState<TemplateId>("custom");
 	const [showKey, setShowKey] = useState(false);
@@ -190,7 +207,7 @@ export function ProviderEditor({
 		try {
 			await getClient().request("providers.save", {
 				id: create ? draft.id.trim() : provider.id,
-				config: toConfig(draft, builtin),
+				config: toConfig(draft, builtin, builtinModels),
 				create,
 			});
 			onOpenChange(false);
@@ -332,12 +349,18 @@ export function ProviderEditor({
 						</Field>
 					)}
 
-					{!builtin && (
+					{showModels && (
 						<section className="space-y-2">
 							<div className="flex items-center justify-between gap-2">
 								<div>
-									<h3 className="text-sm font-medium">{t("settings.providerEditor.models")}</h3>
-									<p className="text-xs text-muted-foreground">{t("settings.providerEditor.modelsHint")}</p>
+									<h3 className="text-sm font-medium">
+										{builtin ? t("settings.providerEditor.customModels") : t("settings.providerEditor.models")}
+									</h3>
+									<p className="text-xs text-muted-foreground">
+										{builtin
+											? t("settings.providerEditor.customModelsHint", { name: provider.name })
+											: t("settings.providerEditor.modelsHint")}
+									</p>
 								</div>
 								<div className="flex shrink-0 gap-1.5">
 									{canDiscover && (
@@ -368,7 +391,7 @@ export function ProviderEditor({
 							</div>
 							{draft.models.length === 0 ? (
 								<p className="rounded-lg border border-dashed py-6 text-center text-xs text-muted-foreground">
-									{t("settings.providerEditor.noModels")}
+									{builtin ? t("settings.providerEditor.noCustomModels") : t("settings.providerEditor.noModels")}
 								</p>
 							) : (
 								<div className="divide-y rounded-lg border">
@@ -376,6 +399,8 @@ export function ProviderEditor({
 										<ModelRow
 											key={model.key}
 											model={model}
+											showApi={builtin}
+											shadows={shadowable.has(model.id.trim())}
 											onChange={(patch) => updateModel(model.key, patch)}
 											onRemove={() => setDraft((d) => ({ ...d, models: d.models.filter((m) => m.key !== model.key) }))}
 										/>
@@ -385,7 +410,7 @@ export function ProviderEditor({
 						</section>
 					)}
 
-					<Collapsible defaultOpen={builtin || draft.headers.length > 0 || draft.authHeader}>
+					<Collapsible defaultOpen={draft.headers.length > 0 || draft.authHeader}>
 						<CollapsibleTrigger className="group flex items-center gap-1 text-sm font-medium">
 							<ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
 							{t("settings.providerEditor.advanced")}
@@ -487,16 +512,27 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 	);
 }
 
+const AUTO_API = "__default__";
+
 function ModelRow({
 	model,
+	showApi,
+	shadows,
 	onChange,
 	onRemove,
 }: {
 	model: ModelDraft;
+	showApi: boolean;
+	/** The ID is a built-in catalog model, which this entry replaces as a whole. */
+	shadows: boolean;
 	onChange(patch: Partial<ModelDraft>): void;
 	onRemove(): void;
 }) {
 	const { t } = useTranslation();
+	const apis: string[] =
+		!model.api || PROVIDER_APIS.includes(model.api as (typeof PROVIDER_APIS)[number])
+			? [...PROVIDER_APIS]
+			: [...PROVIDER_APIS, model.api];
 	return (
 		<div className="space-y-2 p-3">
 			<div className="flex gap-2">
@@ -521,6 +557,27 @@ function ModelRow({
 				</Button>
 			</div>
 			<div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+				{showApi && (
+					// biome-ignore lint/a11y/noLabelWithoutControl: the control is the child
+					<label className="flex items-center gap-1.5">
+						{t("settings.providerEditor.api")}
+						<Select value={model.api || AUTO_API} onValueChange={(v) => onChange({ api: v === AUTO_API ? "" : v })}>
+							<SelectTrigger size="sm" className="h-6 w-40 px-2 font-mono text-xs">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent position="popper">
+								<SelectItem value={AUTO_API} className="text-xs">
+									{t("settings.providerEditor.apiAuto")}
+								</SelectItem>
+								{apis.map((api) => (
+									<SelectItem key={api} value={api} className="font-mono text-xs">
+										{api}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</label>
+				)}
 				<NumberField
 					label={t("settings.providerEditor.contextWindow")}
 					value={model.contextWindow}
@@ -544,6 +601,12 @@ function ModelRow({
 					onChange={(image) => onChange({ image })}
 				/>
 			</div>
+			{shadows && (
+				<p className="flex gap-1.5 text-xs text-amber-600 dark:text-amber-500">
+					<TriangleAlert className="mt-px size-3.5 shrink-0" />
+					{t("settings.providerEditor.shadowsBuiltin")}
+				</p>
+			)}
 		</div>
 	);
 }

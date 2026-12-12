@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { AddProviderDialog } from "@/components/settings/AddProviderDialog";
 import { FlowPanel } from "@/components/settings/AuthFlowPanel";
 import { AuthJsonEditor, ModelsJsonEditor } from "@/components/settings/ModelsJsonEditor";
@@ -57,6 +58,39 @@ export interface RowActions {
 export interface ProviderTree {
 	base: ProviderInfo;
 	accounts: ProviderInfo[];
+}
+
+let catalogRefresh: Promise<void> | undefined;
+
+/** Fetch the built-in model catalogs now (`models.refreshCatalog`) and report the outcome as a toast. */
+function refreshModelCatalog(providers: ProviderInfo[]): Promise<void> {
+	catalogRefresh ??= (async () => {
+		const id = toast.loading(t("settings.accounts.refreshCatalog"));
+		const nameOf = (pid: string) => providers.find((p) => p.id === pid)?.name ?? pid;
+		const names = (ids: string[]) => ids.map(nameOf).join(", ");
+		try {
+			const { failed, reloginRequired } = await getClient().request("models.refreshCatalog", {});
+			if (failed.length > 0) {
+				const description =
+					failed.length > 1 ? failed.map((f) => `${nameOf(f.providerId)}: ${f.error}`).join("\n") : failed[0]?.error;
+				toast.error(
+					t("settings.accounts.refreshCatalogPartial", { providers: names(failed.map((f) => f.providerId)) }),
+					{ id, description },
+				);
+				if (reloginRequired.length > 0)
+					toast.warning(t("settings.accounts.refreshCatalogRelogin", { providers: names(reloginRequired) }));
+			} else if (reloginRequired.length > 0)
+				toast.warning(t("settings.accounts.refreshCatalogRelogin", { providers: names(reloginRequired) }), { id });
+			else toast.success(t("settings.accounts.refreshCatalogDone"), { id });
+		} catch (e) {
+			toast.error(t("settings.accounts.refreshCatalogFailed", { error: e instanceof Error ? e.message : String(e) }), {
+				id,
+			});
+		} finally {
+			catalogRefresh = undefined;
+		}
+	})();
+	return catalogRefresh;
 }
 
 function useMultiAccount() {
@@ -159,6 +193,9 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 	const openPlugins = onPlugins ?? (() => setSection("plugins"));
 	const { actions, dialogs } = useProviderDialogs();
 	const [adding, setAdding] = useState(false);
+	const canRefreshCatalog = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("models.catalogRefresh"),
+	);
 	if (!providers) return <Loading />;
 
 	const trees = buildProviderTrees(providers).filter((tree) => tree.base.origin !== "plugin");
@@ -184,6 +221,11 @@ export function AccountsSection({ onPlugins }: { onPlugins?: () => void } = {}) 
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end" className="min-w-52">
 								<DropdownMenuItem onSelect={actions.addCustom}>{t("settings.accounts.addCustom")}</DropdownMenuItem>
+								{canRefreshCatalog && (
+									<DropdownMenuItem onSelect={() => void refreshModelCatalog(providers)}>
+										{t("settings.accounts.refreshCatalog")}
+									</DropdownMenuItem>
+								)}
 								<DropdownMenuSeparator />
 								<DropdownMenuItem onSelect={() => actions.editJson("models")}>
 									{t("settings.accounts.editFile", { file: "models.json" })}
@@ -520,13 +562,24 @@ function SingleProviderRow({ provider, actions }: { provider: ProviderInfo; acti
 function OriginBadge({ provider }: { provider: ProviderInfo }) {
 	const { t } = useTranslation();
 	if (provider.origin === "custom") return <Badge variant="secondary">{t("settings.accounts.custom")}</Badge>;
-	if (provider.origin === "builtin" && provider.config?.baseUrl)
-		return (
-			<Badge variant="outline" title={provider.config.baseUrl}>
-				{t("settings.accounts.customEndpoint")}
-			</Badge>
-		);
-	return null;
+	if (provider.origin !== "builtin") return null;
+	const hasBaseUrl = Boolean(provider.config?.baseUrl);
+	const customModels = provider.config?.models ?? [];
+	if (!hasBaseUrl && customModels.length === 0) return null;
+	return (
+		<>
+			{hasBaseUrl && (
+				<Badge variant="outline" title={provider.config?.baseUrl}>
+					{t("settings.accounts.customEndpoint")}
+				</Badge>
+			)}
+			{customModels.length > 0 && (
+				<Badge variant="outline" title={customModels.map((m) => m.id).join(", ")}>
+					{t("settings.accounts.customModelCount", { count: customModels.length })}
+				</Badge>
+			)}
+		</>
+	);
 }
 
 /** Endpoint changes for a built-in or custom provider (plugin providers are defined by their plugin). */

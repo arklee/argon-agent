@@ -179,6 +179,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"auth.config.set": "free",
 	"models.config.get": "free",
 	"models.config.set": "free",
+	"models.refreshCatalog": "free",
 	"providers.save": "free",
 	"providers.remove": "free",
 	"providers.discoverModels": "free",
@@ -653,6 +654,7 @@ export function createHandlers(
 		"auth.config.set": ({ text, version }) => registry.writeAuthText(text, version),
 		"models.config.get": () => registry.modelsConfig.get(),
 		"models.config.set": ({ text, version }) => registry.modelsConfig.set(text, version),
+		"models.refreshCatalog": () => registry.refreshModelCatalog(),
 		"providers.save": async ({ id, config, create }) => {
 			await registry.modelsConfig.saveProvider(id, config, create);
 			return {};
@@ -942,6 +944,8 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					minProtocolVersion: MIN_PROTOCOL_VERSION,
 					instanceId,
 					capabilities: [
+						"models.catalogRefresh",
+						"providers.builtinModels",
 						"audio.transcribe",
 						"audio.transcribe.services",
 						"webSearch.services",

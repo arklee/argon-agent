@@ -23,6 +23,7 @@ import type {
 	SubagentPresetInput,
 	ThinkingLevel,
 } from "@argon/shared";
+import { ModelsError } from "@earendil-works/pi-ai";
 import {
 	type DefaultProjectTrust,
 	getAgentDir,
@@ -47,6 +48,8 @@ import { BUILTIN_PRESETS } from "./presets.ts";
 import { supportsNativeWebSearch } from "./web-search/index.ts";
 
 const log = createLogger("registry");
+const MODEL_CATALOG_REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const MODEL_CATALOG_REFRESH_TIMEOUT_MS = 15_000;
 
 import { MagpieHost } from "./magpie-host.ts";
 import {
@@ -193,6 +196,8 @@ export interface RegistryOptions {
 	settings: ArgonSettingsStore;
 	/** The user's documents directory (ARGON_DOCUMENTS_DIR), for the default folderless root (D53). */
 	documentsDir?: string;
+	/** Defaults to enabled outside Vitest. Tests can opt in with a stubbed ModelRuntime. */
+	backgroundModelCatalogRefresh?: boolean;
 }
 
 export class SessionRegistry {
@@ -215,6 +220,10 @@ export class SessionRegistry {
 	private trustRevision = 0;
 	private disposed = false;
 	private folderlessSweep?: Promise<void>;
+	private catalogRefresh?: Promise<MethodResult<"models.refreshCatalog">>;
+	private manualCatalogRefresh?: Promise<MethodResult<"models.refreshCatalog">>;
+	private catalogRefreshController?: AbortController;
+	private catalogRefreshTimer?: ReturnType<typeof setInterval>;
 
 	readonly magpie: MagpieHost;
 	readonly autoCheckin: AutoCheckin;
@@ -518,6 +527,86 @@ export class SessionRegistry {
 		for (const session of this.sessions.values()) session.refreshToolSet();
 	}
 
+	async refreshModelCatalog(): Promise<MethodResult<"models.refreshCatalog">> {
+		if (this.disposed) throw new RequestError("disconnected", "Backend is shutting down.");
+		if (process.env.PI_OFFLINE !== undefined)
+			throw new RequestError("bad_request", "Model catalog network access is disabled by PI_OFFLINE.");
+		if (this.manualCatalogRefresh) return this.manualCatalogRefresh;
+		// A background pass respects freshness; a manual request must still force a fetch after it finishes.
+		const background = this.catalogRefresh;
+		this.manualCatalogRefresh = (async () => {
+			if (background) await background.catch(() => undefined);
+			if (this.disposed) throw new RequestError("disconnected", "Backend is shutting down.");
+			return this.fetchModelCatalog(true);
+		})().finally(() => {
+			this.manualCatalogRefresh = undefined;
+		});
+		return this.manualCatalogRefresh;
+	}
+
+	private fetchModelCatalog(force: boolean): Promise<MethodResult<"models.refreshCatalog">> {
+		const controller = new AbortController();
+		this.catalogRefreshController = controller;
+		let timedOut = false;
+		const timeout = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, MODEL_CATALOG_REFRESH_TIMEOUT_MS);
+		timeout.unref();
+		this.catalogRefresh = (async () => {
+			try {
+				const result = await this.modelRuntime.refresh({
+					allowNetwork: true,
+					...(force ? { force: true } : {}),
+					signal: controller.signal,
+				});
+				if (this.disposed && !timedOut) throw new RequestError("disconnected", "Backend is shutting down.");
+				if (timedOut || result.aborted || controller.signal.aborted)
+					throw new RequestError("timeout", "Model catalog refresh timed out.");
+				const failed: MethodResult<"models.refreshCatalog">["failed"] = [];
+				const reloginRequired: string[] = [];
+				for (const [providerId, error] of result.errors) {
+					if (error instanceof ModelsError && error.code === "oauth") reloginRequired.push(providerId);
+					else failed.push({ providerId, error: error.message });
+				}
+				// Every session uses this same runtime; refresh() has already reloaded its model snapshot.
+				if (!this.disposed) this.notifyProvidersChanged();
+				return { failed, reloginRequired };
+			} catch (error) {
+				if (timedOut) throw new RequestError("timeout", "Model catalog refresh timed out.");
+				if (this.disposed && controller.signal.aborted)
+					throw new RequestError("disconnected", "Backend is shutting down.");
+				if (controller.signal.aborted) throw new RequestError("timeout", "Model catalog refresh timed out.");
+				throw error;
+			} finally {
+				clearTimeout(timeout);
+				if (this.catalogRefreshController === controller) this.catalogRefreshController = undefined;
+			}
+		})().finally(() => {
+			this.catalogRefresh = undefined;
+		});
+		return this.catalogRefresh;
+	}
+
+	private startModelCatalogRefresh(): void {
+		if (!(this.options.backgroundModelCatalogRefresh ?? process.env.VITEST !== "true")) return;
+		const refresh = () => {
+			if (this.disposed || process.env.PI_OFFLINE !== undefined || this.catalogRefresh || this.manualCatalogRefresh)
+				return;
+			void this.fetchModelCatalog(false)
+				.then(({ failed, reloginRequired }) => {
+					if (failed.length) log.warn("Background model catalog refresh failed for providers", { failed });
+					if (reloginRequired.length) log.debug("Model catalogs need provider sign-in", { reloginRequired });
+				})
+				.catch((error) => {
+					if (!this.disposed) log.warn("Background model catalog refresh", error);
+				});
+		};
+		refresh();
+		this.catalogRefreshTimer = setInterval(refresh, MODEL_CATALOG_REFRESH_INTERVAL_MS);
+		this.catalogRefreshTimer.unref();
+	}
+
 	getPresets(sessionId?: string): MethodResult<"presets.get"> {
 		const session =
 			(sessionId ? this.sessions.get(sessionId) : undefined) ??
@@ -644,6 +733,7 @@ export class SessionRegistry {
 		});
 		await registry.migrateLegacyWebSearch().catch((error) => log.warn("Web search settings migration", error));
 		await registry.migrateLegacyOpenaiSettings().catch((error) => log.warn("OpenAI settings migration", error));
+		registry.startModelCatalogRefresh();
 		return registry;
 	}
 
@@ -1203,6 +1293,8 @@ export class SessionRegistry {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		clearInterval(this.catalogRefreshTimer);
+		this.catalogRefreshController?.abort();
 		await this.folderlessSweep?.catch(() => undefined);
 		await this.searchTools.dispose().catch(() => undefined);
 		await this.packages.dispose();

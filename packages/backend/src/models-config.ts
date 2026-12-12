@@ -9,7 +9,7 @@ import { RequestError } from "./request-error.ts";
 const builtinIds = new Set(builtinProviders().map((p) => p.id));
 export const isBuiltinProvider = (id: string) => builtinIds.has(id);
 const providerFields = ["name", "baseUrl", "api", "apiKey", "headers", "authHeader"] as const;
-const modelFields = ["id", "name", "reasoning", "input", "contextWindow", "maxTokens"] as const;
+const modelFields = ["id", "name", "api", "reasoning", "input", "contextWindow", "maxTokens"] as const;
 type Entry = Record<string, unknown>;
 function object(value: unknown): value is Entry {
 	return !!value && typeof value === "object" && !Array.isArray(value);
@@ -148,8 +148,25 @@ export class ModelsConfigStore {
 			const entry = object(old) ? old : {};
 			if (!config || typeof config !== "object" || Array.isArray(config))
 				throw new RequestError("bad_request", "Expected provider configuration");
+			const applyModels = (next: Entry) => {
+				if (
+					config.models !== undefined &&
+					(!Array.isArray(config.models) || config.models.some((model) => !object(model)))
+				)
+					throw new RequestError("bad_request", "Expected an array of model objects");
+				const previous = new Map(
+					(Array.isArray(entry.models) ? entry.models : []).filter(object).map((m) => [m.id, m]),
+				);
+				if (config.models?.length)
+					next.models = config.models.map((m) => merge(previous.get(m.id) ?? {}, m, modelFields));
+				else delete next.models;
+			};
 			if (isBuiltinProvider(id)) {
-				providers[id] = merge(entry, config, ["baseUrl", "headers"]);
+				const next = merge(entry, config, ["baseUrl", "headers"]);
+				// Clients without "providers.builtinModels" leave `models` out: keep the entry's models as they are.
+				if (config.models !== undefined) applyModels(next);
+				if (Object.keys(next).length === 0) delete providers[id];
+				else providers[id] = next;
 				return;
 			}
 			if (
@@ -160,15 +177,7 @@ export class ModelsConfigStore {
 			)
 				throw new RequestError("bad_request", "Custom providers require baseUrl and api");
 			const next = merge(entry, config, providerFields);
-			const previous = new Map((Array.isArray(entry.models) ? entry.models : []).filter(object).map((m) => [m.id, m]));
-			if (
-				config.models !== undefined &&
-				(!Array.isArray(config.models) || config.models.some((model) => !object(model)))
-			)
-				throw new RequestError("bad_request", "Expected an array of model objects");
-			if (config.models?.length)
-				next.models = config.models.map((m) => merge(previous.get(m.id) ?? {}, m, modelFields));
-			else delete next.models;
+			applyModels(next);
 			providers[id] = next;
 		});
 	}

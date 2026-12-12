@@ -64,6 +64,9 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   Backends with it no longer declare "subagents.steer" (a child session's composer uses `subagents.steer`).
  * - "planMode": Plan Mode (decisions D50, docs/plan-mode.md): `SessionState.planMode`, the `plan_mode_changed`
  *   event, `sessions.setPlanMode`, `plan_approval` interactions, and `ArgonSettings.planMode`.
+ * - "providers.builtinModels": `providers.save` on a built-in provider applies `models` (custom models added to, or
+ *   replacing same-ID entries of, its catalog) and `CustomModelConfig.api`. Without it only `baseUrl` / `headers` apply.
+ * - "models.catalogRefresh": `models.refreshCatalog` (fetch the built-in model catalogs now, like `pi update --models`).
  * - "providers.account": plugin provider account usage/quota reads (`providers.accountUsage`) and
  *   daily check-ins (`providers.checkin`), plus `ProviderInfo.accountFeatures`.
  * - "providers.autoCheckin": backend-managed daily auto check-in (`ArgonSettings.autoCheckin` and
@@ -126,6 +129,8 @@ export type Capability =
 	| "subagents.mention"
 	| "subagents.async"
 	| "planMode"
+	| "models.catalogRefresh"
+	| "providers.builtinModels"
 	| "providers.account"
 	| "providers.autoCheckin"
 	| "providers.multiAccount"
@@ -844,6 +849,8 @@ export interface CustomModelConfig {
 	/** Model ID sent to the API. */
 	id: string;
 	name?: string;
+	/** Optional API protocol override (useful on built-in providers that support multiple APIs, e.g. openai-responses). */
+	api?: string;
 	reasoning?: boolean;
 	input?: ("text" | "image")[];
 	contextWindow?: number;
@@ -853,7 +860,8 @@ export interface CustomModelConfig {
 /**
  * A provider entry in pi's models.json (`$ARGON_HOME/agent/models.json`): the subset Argon's form
  * edits. Saving keeps every other field of the entry (compat, cost, modelOverrides, ...) as it was;
- * a managed field left out is removed. On a built-in provider only `baseUrl` and `headers` apply.
+ * a managed field left out is removed. On a built-in provider `baseUrl`, `headers` and (with the
+ * "providers.builtinModels" capability) `models` apply; `models` left out keeps the entry's models.
  */
 export interface CustomProviderConfig {
 	name?: string;
@@ -2832,6 +2840,17 @@ export interface Methods {
 	"providers.save": {
 		params: { id: string; config: CustomProviderConfig; create: boolean };
 		result: Record<string, never>;
+	};
+	/**
+	 * Fetch the built-in providers' model catalogs now ("models.catalogRefresh"), skipping the usual freshness
+	 * window, as `pi update --models` does; then reload models for all sessions and emit `providers_changed`.
+	 * A provider whose catalog could not be fetched is listed in `failed`; one skipped because its sign-in has
+	 * expired is in `reloginRequired` (the other catalogs are still refreshed). Rejected with "timeout" when the
+	 * fetch does not finish in time, and "bad_request" when the backend runs offline (`PI_OFFLINE`).
+	 */
+	"models.refreshCatalog": {
+		params: Record<string, never>;
+		result: { failed: { providerId: string; error: string }[]; reloginRequired: string[] };
 	};
 	/** Remove the provider's models.json entry (a custom provider disappears; a built-in one loses its overrides). */
 	"providers.remove": { params: { id: string }; result: Record<string, never> };
