@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { renderReturnValue, textPrefix } from "./output.ts";
 import { transformCell } from "./transform.ts";
 import type {
 	VmBindingSummary,
@@ -548,13 +549,21 @@ export class VmEngine {
 
 		switch (msg.kind) {
 			case "output": {
-				const textLen = msg.item.type === "image" ? 512 : msg.item.text.length;
-				if (active.outputChars + textLen > active.maxOutputChars) {
+				if (active.outputTruncated) return;
+				const item = msg.item;
+				const remaining = active.maxOutputChars - active.outputChars;
+				const length = item.type === "image" ? 512 : item.text.length;
+				if (length > remaining) {
 					active.outputTruncated = true;
+					if (item.type !== "image") {
+						const text = textPrefix(item.text, remaining);
+						if (text) active.output.push({ ...item, text });
+						active.outputChars += text.length;
+					}
 					return;
 				}
-				active.outputChars += textLen;
-				active.output.push(msg.item);
+				active.outputChars += length;
+				active.output.push(item);
 				break;
 			}
 			case "tool_call": {
@@ -564,10 +573,24 @@ export class VmEngine {
 			case "done": {
 				let value: unknown;
 				if (!active.options.discardReturn && msg.valueJson !== undefined) {
-					try {
-						value = JSON.parse(msg.valueJson);
-					} catch {
-						value = msg.valueJson;
+					const remaining = active.maxOutputChars - active.outputChars;
+					if (active.outputTruncated || remaining <= 0) {
+						active.outputTruncated = true;
+					} else {
+						try {
+							value = JSON.parse(msg.valueJson);
+						} catch {
+							value = msg.valueJson;
+						}
+						const rendered = renderReturnValue(value);
+						if (rendered !== undefined) {
+							const kept = textPrefix(rendered, remaining);
+							if (kept.length < rendered.length) {
+								value = kept;
+								active.outputTruncated = true;
+							}
+							active.outputChars += kept.length;
+						}
 					}
 				}
 				this.finishRun(active, {
@@ -695,6 +718,7 @@ export class VmEngine {
 							callId,
 							valueJson,
 							inspectText: res.inspectText,
+							inspectBlocksJson: res.inspectBlocks === undefined ? undefined : JSON.stringify(res.inspectBlocks),
 							toolName: name,
 						});
 					},

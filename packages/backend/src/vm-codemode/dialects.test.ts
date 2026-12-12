@@ -168,6 +168,35 @@ describe("dialects SDK & loadout descriptions", () => {
 		await engine.dispose();
 	});
 
+	it("budgets Codex returns and keeps PTC returns discarded", async () => {
+		const registerTool = vi.fn();
+		const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;
+		const engine = new VmEngine();
+		try {
+			registerCodexVmDialect(pi, engine);
+			registerPtcDialect(pi, engine);
+			const [exec, , runCode] = registerTool.mock.calls.map(([tool]) => tool);
+			const execute = (tool: typeof exec, code: string, args = {}) =>
+				tool.execute("call", { code, ...args }, undefined, undefined, { tools: [] });
+			const exact = await execute(exec, 'text("A"); return { answer: 42 };');
+			expect(exact.content).toEqual([
+				{ type: "text", text: expect.stringMatching(/^Script completed \(\d+ms\)\nA\n\{\n {2}"answer": 42\n\}$/) },
+			]);
+			const capped = await execute(exec, 'text("A"); return "x".repeat(2000);', { max_output_tokens: 300 });
+			expect(capped.content[0].text.split("\n").slice(1, 3)).toEqual(["A", "x".repeat(1199)]);
+			expect(capped.details.outputTruncated).toBe(true);
+			const run = vi.spyOn(engine, "run");
+			const discarded = await execute(runCode, 'text("A"); "x".repeat(100_000);');
+			expect(run).toHaveBeenCalledWith(expect.objectContaining({ discardReturn: true, maxOutputChars: 64_000 }));
+			expect(discarded.content).toEqual([
+				{ type: "text", text: expect.stringMatching(/^Script completed \(\d+ms\)\nA$/) },
+			]);
+			expect(discarded.details.outputTruncated).toBe(false);
+		} finally {
+			await engine.dispose();
+		}
+	});
+
 	it("applies exponential backoff on repeated yielded wait calls and resets on completion/terminate", async () => {
 		const registerTool = vi.fn();
 		const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;

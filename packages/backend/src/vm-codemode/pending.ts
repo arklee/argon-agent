@@ -1,23 +1,27 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { textPrefix } from "./output.ts";
 import { mcpNamespace, sanitizeJsIdentifier } from "./sdk-declarations.ts";
 
 type Entry = ReturnType<ExtensionAPI["getPendingNamespaces"]>[number];
+const MAX_SUMMARY_CHARS = 250;
+
+function pendingMcpEntries(pi: ExtensionAPI) {
+	return pi.getPendingNamespaces().filter(({ namespace }) => namespace.name.startsWith("mcp__"));
+}
 
 export function pendingServers(pi: ExtensionAPI) {
-	return new Map(
-		pi
-			.getPendingNamespaces()
-			.filter((e) => e.namespace.name.startsWith("mcp__"))
-			.map((e) => [e.namespace.name, e.ready]),
-	);
+	return new Map(pendingMcpEntries(pi).map((e) => [e.namespace.name, e.ready]));
 }
 
 export function connecting(pi: ExtensionAPI, flat = false) {
-	return [...pendingServers(pi).keys()]
-		.map(
-			(name) =>
-				`\n- tools.${sanitizeJsIdentifier(name)}${flat ? "__<tool>" : ""} (connecting; calls wait for this server)`,
-		)
+	return pendingMcpEntries(pi)
+		.map(({ namespace: { name, description } }) => {
+			const line = `\n- tools.${sanitizeJsIdentifier(name)}${flat ? "__<tool>" : ""} (connecting; calls wait for this server)`;
+			const summary = description?.replace(/\s+/g, " ").trim();
+			if (!summary) return line;
+			const capped = summary.length > MAX_SUMMARY_CHARS ? `${textPrefix(summary, MAX_SUMMARY_CHARS - 1)}…` : summary;
+			return `${line}: ${capped}`;
+		})
 		.join("");
 }
 

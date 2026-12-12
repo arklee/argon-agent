@@ -18,6 +18,8 @@ export interface VmToolResult {
 	value: unknown;
 	/** Host-authored text shown when the unmodified `value` is passed directly to `inspect()` or `text()`. */
 	inspectText?: string;
+	/** Ordered content for inspecting an unmodified tool result that includes images. */
+	inspectBlocks?: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 }
 
 export type VmOutputItem =

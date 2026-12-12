@@ -51,12 +51,12 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
     }
   };
 
-  const getUnchangedInspectText = (value) => {
+  const getUnchangedInspectMeta = (value) => {
     if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined;
     const meta = inspectMeta.get(value);
     if (!meta) return undefined;
     try {
-      if (stringify(value) === meta.snapshot) return meta.text;
+      if (stringify(value) === meta.snapshot) return meta;
     } catch {
       return undefined;
     }
@@ -90,9 +90,9 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
   };
 
   const text = (value) => {
-    const direct = getUnchangedInspectText(value);
-    if (direct !== undefined) {
-      if (direct.length > 0) emitText(direct);
+    const meta = getUnchangedInspectMeta(value);
+    if (meta) {
+      if (meta.text) emitText(meta.text);
       return;
     }
     emitText(formatPlain(value));
@@ -108,10 +108,15 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
       }
     };
     for (const v of values) {
-      const direct = getUnchangedInspectText(v);
-      if (direct !== undefined) {
+      const meta = getUnchangedInspectMeta(v);
+      if (meta?.blocks !== undefined) {
         flushBuffer();
-        if (direct.length > 0) emitText(direct);
+        content(meta.blocks);
+        continue;
+      }
+      if (meta?.text !== undefined) {
+        flushBuffer();
+        if (meta.text.length > 0) emitText(meta.text);
         continue;
       }
       const img = extractImage(v);
@@ -126,7 +131,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
   };
 
   const content = (blocks) => {
-    const list = Array.isArray(blocks) ? blocks : [blocks];
+    const list = getUnchangedInspectMeta(blocks)?.blocks ?? (Array.isArray(blocks) ? blocks : [blocks]);
     for (const block of list) {
       if (!block || typeof block !== "object") {
         text(block);
@@ -245,7 +250,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
           .map((d) => Object.freeze({ name: d.exposed, description: d.description ?? "", guidelines: Object.freeze(d.guidelines ?? []) }))
       );
     },
-    settle(id, valueJson, inspectText, errorMsg, toolName) {
+    settle(id, valueJson, inspectText, inspectBlocksJson, errorMsg, toolName) {
       const req = pending.get(id);
       if (!req) return;
       pending.delete(id);
@@ -258,9 +263,10 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
         return;
       }
       const value = valueJson === "" || valueJson === undefined ? undefined : parse(valueJson);
-      if (typeof inspectText === "string" && value !== null && typeof value === "object") {
+      if ((typeof inspectText === "string" || inspectBlocksJson !== undefined) && value !== null && typeof value === "object") {
         try {
-          inspectMeta.set(value, { snapshot: stringify(value), text: inspectText });
+          const blocks = inspectBlocksJson === undefined ? undefined : parse(inspectBlocksJson);
+          inspectMeta.set(value, { snapshot: stringify(value), text: inspectText, blocks });
         } catch {}
       }
       req.resolve(value);
@@ -379,7 +385,7 @@ parentPort?.on("message", async (msg) => {
       break;
     }
     case "tool_result": {
-      control.settle(msg.callId, msg.valueJson, msg.inspectText, msg.error, msg.toolName);
+      control.settle(msg.callId, msg.valueJson, msg.inspectText, msg.inspectBlocksJson, msg.error, msg.toolName);
       break;
     }
     case "cancel": {

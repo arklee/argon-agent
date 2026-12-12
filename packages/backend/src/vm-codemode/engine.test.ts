@@ -13,6 +13,160 @@ describe("VmEngine", () => {
 		await Promise.all(engines.splice(0).map((e) => e.dispose()));
 	});
 
+	describe("output budget", () => {
+		const options = {
+			stateMode: "stateless" as const,
+			stripTypes: false,
+			allowTopLevelReturn: true,
+			discardReturn: false,
+			errorClass: "Error" as const,
+			maxOutputChars: 8,
+			tools: [],
+			callTool: async () => ({ value: null }),
+		};
+
+		it.each([
+			['text("hi"); return "123456"', "123456", false],
+			['text("hi"); return "1234567"', "123456", true],
+			['return { big: "a".repeat(100_000) }', '{\n  "big', true],
+			['text("hi"); return "12345🙂"', "12345", true],
+			['text("12345678"); return ""', undefined, true],
+			['text("123456789"); return "x"', undefined, true],
+		])("budgets the return from %s", async (code, value, outputTruncated) => {
+			const result = await createEngine().run({ ...options, code });
+			expect(result).toMatchObject({ status: "completed", value, outputTruncated });
+		});
+
+		it.each([
+			["text", "text"],
+			["console.log", "console"],
+		])("keeps the prefix of an overflowing %s item and closes the segment", async (emit, type) => {
+			const result = await createEngine().run({
+				...options,
+				code: `text("hi"); ${emit}("甲乙丙丁戊🙂" + "x".repeat(100_000)); text("z");`,
+			});
+			expect(result).toMatchObject({
+				status: "completed",
+				output: [
+					{ type: "text", text: "hi" },
+					{ type, text: "甲乙丙丁戊" },
+				],
+				outputTruncated: true,
+			});
+		});
+
+		it("drops an overflowing image and any subsequent items", async () => {
+			const result = await createEngine().run({
+				...options,
+				maxOutputChars: 513,
+				code: `text("hi"); image("data:image/png;base64,YQ=="); text("later"); return "value";`,
+			});
+			expect(result).toMatchObject({
+				status: "completed",
+				output: [{ type: "text", text: "hi" }],
+				value: undefined,
+				outputTruncated: true,
+			});
+		});
+
+		it("replays image-only results without printing their base64 through text()", async () => {
+			const image = { type: "image" as const, data: "YQ==", mimeType: "image/png" };
+			const result = await createEngine().run({
+				...options,
+				maxOutputChars: 1024,
+				code: "const result = await tools.read({}); text(result); inspect(result); content(result);",
+				tools: [{ name: "read", exposed: "read" }],
+				callTool: async () => ({ value: image, inspectBlocks: [image] }),
+			});
+			expect(result).toMatchObject({
+				status: "completed",
+				output: [image, image],
+				outputTruncated: false,
+			});
+		});
+
+		it("resets the budget and truncation flag after a yield", async () => {
+			const engine = createEngine();
+			engine.setTimersPaused(true);
+			const gate = Promise.withResolvers<void>();
+			const started = Promise.withResolvers<void>();
+			const running = engine.run({
+				...options,
+				code: `text("123456789"); text("dropped"); await tools.gate({}); text("next"); return "done";`,
+				yieldTimeMs: 10,
+				tools: [{ name: "gate", exposed: "gate" }],
+				callTool: async () => {
+					started.resolve();
+					await gate.promise;
+					return { value: null };
+				},
+			});
+			await started.promise;
+			engine.setTimersPaused(false);
+			const first = await running;
+			expect(first).toMatchObject({
+				status: "yielded",
+				output: [{ type: "text", text: "12345678" }],
+				outputTruncated: true,
+			});
+			if (first.status !== "yielded") throw new Error("Expected yield");
+			const waiting = engine.wait(first.cellId);
+			gate.resolve();
+			expect(await waiting).toMatchObject({
+				status: "completed",
+				output: [{ type: "text", text: "next" }],
+				value: "done",
+				outputTruncated: false,
+			});
+		});
+	});
+
+	it.each([
+		{
+			label: "mixed result",
+			value: { text: "A\nB", images: [{ type: "image", data: "YQ==", mimeType: "image/png" }] },
+		},
+		{ label: "object", value: { field: "original" } },
+		{ label: "array", value: ["original"] },
+	])("replays image blocks only for the unchanged $label from a tool call", async ({ value }) => {
+		const engine = createEngine();
+		const image = { type: "image" as const, data: "YQ==", mimeType: "image/png" };
+		const blocks = [{ type: "text" as const, text: "A" }, image, { type: "text" as const, text: "B" }];
+		const result = await engine.run({
+			code: `
+					const result = await tools.read({});
+					inspect(result);
+					content(result);
+					text(result);
+					inspect({ ...result });
+					content({ ...result });
+					result.changed = true;
+					if (Array.isArray(result)) result.push("changed");
+					inspect(result);
+				`,
+			stateMode: "stateless",
+			stripTypes: false,
+			allowTopLevelReturn: false,
+			discardReturn: true,
+			errorClass: "Error",
+			tools: [{ name: "read", exposed: "read" }],
+			callTool: async () => ({ value, inspectText: "A\nB", inspectBlocks: blocks }),
+		});
+		const emitted = [blocks[0], { ...image, detail: "high" }, blocks[2]];
+		const modified = Array.isArray(value) ? [...value, "changed"] : { ...value, changed: true };
+		expect(result).toMatchObject({
+			status: "completed",
+			output: [
+				...emitted,
+				...emitted,
+				{ type: "text", text: "A\nB" },
+				{ type: "text", text: JSON.stringify({ ...value }, null, 2) },
+				{ type: "text", text: JSON.stringify({ ...value }, null, 2) },
+				{ type: "text", text: JSON.stringify(modified, null, 2) },
+			],
+		});
+	});
+
 	it("exposes full tool metadata and guidelines in ALL_TOOLS", async () => {
 		const engine = createEngine();
 		const result = await engine.run({

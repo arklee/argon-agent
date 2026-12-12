@@ -3,7 +3,25 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { registerCodexVmDialect } from "./dialects/codex-vm.ts";
 import { registerPtcDialect } from "./dialects/ptc.ts";
 import { VmEngine } from "./engine.ts";
-import { hasNamespaceTools, namespaceResolver } from "./pending.ts";
+import { connecting, hasNamespaceTools, namespaceResolver } from "./pending.ts";
+
+it.each([false, true])("includes optional connecting summaries (flat=%s)", (flat) => {
+	const long = "a".repeat(249);
+	const pi = {
+		getPendingNamespaces: () => [
+			{ namespace: { name: "mcp__my-server", description: "  Search\n\t our  docs  " } },
+			{ namespace: { name: "mcp__long", description: `${long}more` } },
+			{ namespace: { name: "mcp__plain" } },
+			{ namespace: { name: "mcp__blank", description: " \n " } },
+			{ namespace: { name: "other", description: "Not MCP" } },
+		],
+	} as unknown as ExtensionAPI;
+	const line = (name: string) =>
+		`\n- tools.mcp__${name}${flat ? "__<tool>" : ""} (connecting; calls wait for this server)`;
+	expect(connecting(pi, flat)).toBe(
+		`${line("my_server")}: Search our docs${line("long")}: ${long}…${line("plain")}${line("blank")}`,
+	);
+});
 
 function setup(register = registerCodexVmDialect) {
 	const engine = new VmEngine();

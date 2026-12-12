@@ -1,22 +1,31 @@
 import type { AgentToolCallOutcome, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { renderReturnValue, textPrefix } from "./output.ts";
 import type { VmRunOutcome, VmToolResult } from "./types.ts";
+
+const OUTPUT_TRUNCATED_NOTE =
+	"[output truncated: the output budget was reached here. Tool calls in this script already ran; do not re-run side-effecting calls just to see the missing output. Emit less, or re-run read-only code.]";
+const MAX_ERROR_CHARS = 8_000;
 
 /**
  * Convert a Pi `AgentToolCallOutcome` into a `VmToolResult` with structured value
- * and optional `inspectText` for direct inspection.
+ * and optional metadata for direct inspection.
  */
 export function extractToolResult(
 	outcome: AgentToolCallOutcome,
 ): { ok: true; result: VmToolResult } | { ok: false; error: string } {
 	const textParts: string[] = [];
-	const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
+	const images: ImageContent[] = [];
+	const blocks: NonNullable<VmToolResult["inspectBlocks"]> = [];
 
 	for (const block of outcome.result.content ?? []) {
 		if (block.type === "text") {
 			textParts.push(block.text);
+			if (block.text) blocks.push({ type: "text", text: block.text });
 		} else if (block.type === "image") {
-			images.push({ type: "image", data: block.data, mimeType: block.mimeType });
+			const image: ImageContent = { type: "image", data: block.data, mimeType: block.mimeType };
+			images.push(image);
+			blocks.push(image);
 		}
 	}
 	const inspectText = textParts.join("\n");
@@ -32,6 +41,7 @@ export function extractToolResult(
 			result: {
 				value: structured,
 				...(inspectText ? { inspectText } : {}),
+				...(images.length ? { inspectBlocks: blocks } : {}),
 			},
 		};
 	}
@@ -39,7 +49,7 @@ export function extractToolResult(
 	if (images.length === 1 && !inspectText) {
 		return {
 			ok: true,
-			result: { value: images[0]! },
+			result: { value: images[0]!, inspectBlocks: blocks },
 		};
 	}
 
@@ -49,6 +59,7 @@ export function extractToolResult(
 			result: {
 				value: { text: inspectText, images },
 				...(inspectText ? { inspectText } : {}),
+				inspectBlocks: blocks,
 			},
 		};
 	}
@@ -101,14 +112,14 @@ export function formatOutcomeToAgentToolResult(
 
 	if (outcome.status === "completed") {
 		if (outcome.value !== undefined) {
-			const rendered = typeof outcome.value === "string" ? outcome.value : JSON.stringify(outcome.value, null, 2);
+			const rendered = renderReturnValue(outcome.value);
 			if (rendered !== undefined) textLines.push(rendered);
 		}
 		if (consoleLines.length > 0) {
 			textLines.push(`<console_output>\n${consoleLines.join("\n")}\n</console_output>`);
 		}
 		if (outcome.outputTruncated) {
-			textLines.push("[output truncated due to output budget]");
+			textLines.push(OUTPUT_TRUNCATED_NOTE);
 		}
 		if (options.includeBindings && outcome.bindings.length > 0) {
 			const summary = outcome.bindings.map((b) => `${b.name}: ${b.summary}`).join(", ");
@@ -132,7 +143,7 @@ export function formatOutcomeToAgentToolResult(
 			textLines.push(`<console_output>\n${consoleLines.join("\n")}\n</console_output>`);
 		}
 		if (outcome.outputTruncated) {
-			textLines.push("[output truncated due to output budget]");
+			textLines.push(OUTPUT_TRUNCATED_NOTE);
 		}
 		flushText();
 		return {
@@ -151,10 +162,13 @@ export function formatOutcomeToAgentToolResult(
 		textLines.push(`<console_output>\n${consoleLines.join("\n")}\n</console_output>`);
 	}
 	if (outcome.outputTruncated) {
-		textLines.push("[output truncated due to output budget]");
+		textLines.push(OUTPUT_TRUNCATED_NOTE);
 	}
 	const resetNote = outcome.stateReset ? " (VM state was reset)" : "";
-	textLines.push(`Script error (${outcome.kind})${resetNote}: ${outcome.error}`);
+	const head = textPrefix(outcome.error, MAX_ERROR_CHARS);
+	const omitted = outcome.error.length - head.length;
+	const error = omitted > 0 ? `${head}… [error truncated, ${omitted} chars omitted]` : head;
+	textLines.push(`Script error (${outcome.kind})${resetNote}: ${error}`);
 	flushText();
 	return {
 		content,
