@@ -12,6 +12,7 @@ import { type CacheSnapshot, Virtualizer, type VirtualizerHandle } from "virtua"
 import { Collapse } from "@/components/Collapse";
 import { Markdown } from "@/components/Markdown";
 import { RenderBoundary } from "@/components/RenderBoundary";
+import { SubagentNoticeLine } from "@/components/subagents/SubagentNotice";
 import { isPinnedCall, ToolCallCard } from "@/components/ToolCallCard";
 import { Notice } from "@/components/transcript/Notice";
 import { ProcessGroup, sameTools } from "@/components/transcript/ProcessGroup";
@@ -80,6 +81,7 @@ function rowEntryId(rows: readonly Row[], index: number): string | undefined {
 			if (row.item.id !== "sending") return row.item.id;
 			continue;
 		}
+		if (row.kind === "turnNotice") return row.item.id;
 		return row.turn.items[0]?.id;
 	}
 	return undefined;
@@ -87,7 +89,7 @@ function rowEntryId(rows: readonly Row[], index: number): string | undefined {
 
 function rowHasEntry(row: Row, ids: ReadonlySet<string>): boolean {
 	if (row.kind === "status" || ("folded" in row && row.folded)) return false;
-	if (row.kind === "user" || row.kind === "notice") return ids.has(row.item.id);
+	if (row.kind === "user" || row.kind === "notice" || row.kind === "turnNotice") return ids.has(row.item.id);
 	return row.turn.items.some((item) => ids.has(item.id));
 }
 
@@ -174,8 +176,16 @@ export function Transcript({ session, compact = false }: { session: SessionState
 			),
 		[running, session.status, session.compacting, session.retry, session.workingMessage, sendingNow],
 	);
+	// The timer counts the stretch that runs: from the user message, or from the subagent results that resumed
+	// the turn (decisions D55).
+	const tail = segments.at(-1);
 	const startedAt =
-		sendingItem?.timestamp ?? (running ? session.items.findLast((item) => item.kind === "user")?.timestamp : undefined);
+		sendingItem?.timestamp ??
+		(running
+			? tail?.type === "turn" && tail.turn.status === "running"
+				? tail.turn.liveStartedAt
+				: session.items.findLast((item) => item.kind === "user")?.timestamp
+			: undefined);
 	const foldMode = useTurnFoldMode();
 	const rows = useMemo(() => {
 		void choicesVersion;
@@ -382,6 +392,12 @@ export function Transcript({ session, compact = false }: { session: SessionState
 		const idSet = new Set(scrollChatRequest.entryIds);
 		const targetIndex = rowsRef.current.findIndex((row) => rowHasEntry(row, idSet));
 		if (targetIndex < 0) return;
+		// Handled once: the list remounts on every session switch, and a request left in the store would scroll
+		// it back to that entry each time. Kept until handled, since it may be made while the list is not
+		// mounted (leaving the expanded inspector).
+		const nonce = scrollChatRequest.nonce;
+		if (useTreeView.getState().scrollChatRequest?.nonce === nonce)
+			useTreeView.setState({ scrollChatRequest: undefined });
 		pinned.current = false;
 		suppressTreeSyncUntilRef.current = performance.now() + 500;
 		list.current?.scrollToIndex(targetIndex, { align: "start", smooth: true });
@@ -414,6 +430,8 @@ export function Transcript({ session, compact = false }: { session: SessionState
 				);
 			case "reply":
 				return <Markdown text={row.reply.text} streaming={row.reply.streaming} />;
+			case "turnNotice":
+				return row.item.subagent ? <SubagentNoticeLine info={row.item.subagent} /> : <Notice item={row.item} />;
 			case "pinned":
 				return <PinnedRow call={row.call} tools={toolsFor([row.call.toolCallId])} pending={pendingApprovals} />;
 			case "footer": {

@@ -1,6 +1,7 @@
 import type { SessionTreeStep } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { buildTurnTimeline, findToolCall, summarizeToolArgs } from "./tree-steps";
+import { requestSummary } from "@/components/inspector/labels";
+import { buildTurnTimeline, findToolCall, requestTiming, summarizeToolArgs, timingSpan } from "./tree-steps";
 
 const user: SessionTreeStep = { entryId: "u", kind: "user", timestamp: 1, preview: "hi" };
 const llm1: SessionTreeStep = {
@@ -52,5 +53,56 @@ describe("summarizeToolArgs", () => {
 		expect(summarizeToolArgs('{"n":1}')).toBe('{"n":1}');
 		expect(summarizeToolArgs("{}")).toBe("");
 		expect(summarizeToolArgs('{"broken')).toBe('{"broken');
+	});
+});
+
+describe("request rows", () => {
+	const llm: SessionTreeStep = {
+		entryId: "a",
+		kind: "llm_call",
+		timestamp: 1000,
+		durationMs: 400,
+		preview: "",
+		toolCalls: [
+			{ id: "x", name: "bash", argsJson: '{"command":"ls -la"}' },
+			{ id: "y", name: "bash", argsJson: '{"command":"pwd"}' },
+		],
+	};
+	const rx: SessionTreeStep = {
+		entryId: "rx",
+		kind: "tool_result",
+		timestamp: 1300,
+		durationMs: 250,
+		preview: "",
+		toolCallId: "x",
+	};
+	const ry: SessionTreeStep = {
+		entryId: "ry",
+		kind: "tool_result",
+		timestamp: 1200,
+		durationMs: 150,
+		preview: "",
+		toolCallId: "y",
+	};
+
+	it("times the model and the tools, overlapping parallel tools", () => {
+		const [item] = buildTurnTimeline([llm, rx, ry]);
+		if (item?.type !== "llm") throw new Error("expected a request");
+		const timing = requestTiming(item);
+		expect(timing).toEqual({ start: 600, modelEnd: 1000, toolStart: 1050, toolEnd: 1300 });
+		expect(timingSpan([timing])).toEqual({ start: 600, end: 1300 });
+		expect(requestSummary(item.calls)).toEqual({ tools: "bash × 2", script: false });
+	});
+
+	it("shows the arguments of a lone call, nested in a script or not", () => {
+		const [item] = buildTurnTimeline([{ ...llm, toolCalls: [llm.toolCalls![0]!] }]);
+		if (item?.type !== "llm") throw new Error("expected a request");
+		expect(requestSummary(item.calls)).toEqual({ tools: "bash", args: "ls -la", script: false });
+		const script = {
+			call: { id: "s", name: "codemode", argsJson: "{}" },
+			llmStep: llm,
+			result: { ...rx, nestedCalls: [{ id: "n", name: "read", status: "ok" as const, argsJson: '{"path":"a.ts"}' }] },
+		};
+		expect(requestSummary([script])).toEqual({ tools: "read", args: "a.ts", script: true });
 	});
 });

@@ -69,3 +69,4 @@
 | [D52](D52-remote-lifecycle-ux.md)            | 远端运行时状态由 main 统一诊断，界面只给一个主操作   | 已实施                             | 补充 D25 的 UI 部分                       |
 | [D53](D53-folderless-sessions.md)            | 无文件夹会话：每个会话一个目录，随会话删除           | 已实施                             | 取代共用 scratch 目录的临时做法           |
 | [D54](D54-git-worktree.md)                   | Git 写操作与 worktree：工作区挂会话，提交由用户发起  | 未实施                             | 修订 D26 第 4 条                          |
+| [D55](D55-turn-per-user-message.md)          | 子代理结果续跑并入同一轮，折叠只管已结束的段         | 已实施                             | 补充 D45、D51                             |

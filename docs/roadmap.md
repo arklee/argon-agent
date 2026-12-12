@@ -135,6 +135,8 @@
 
 ## 技术债与已知问题
 
+- [ ] 洞察面板靠 backend 写给模型的 `<subagent_notification>` 文字识别子代理结果（`inspector/labels.ts` 的 `subagentResultHandles`），对话里用的是结构化的 `SubagentNoticeInfo`。改成 session tree 的步骤带上结构化字段（可选字段，不升协议版本），前端就不依赖这段文字
+- [ ] 子代理续跑并入一轮后（D55），同一文件在几段里都改过时页脚是各段 diff 拼接，增删行数可能偏大；要准确的净 diff，需要 backend 不在续跑通知处切断 `TurnDiff`
 - [ ] 发版前依赖审计：`npm audit` 报告 23 项漏洞（7 low / 15 moderate / 1 high）；高危项为 electron-builder / node-gyp 间接依赖的 `tar@7.5.23`（仅开发依赖，0.1.40 已存在），需升级构建工具链并回归各平台打包
 
 - [ ] PTC 在 MCP 服务器连接期间无法发现真实工具名：提示只有 `tools.mcp__<server>__<tool>`，`ALL_TOOLS` 在运行开始时冻结，同一轮内只能猜名字或等下一轮。可选方案：等待命名空间后刷新 `ALL_TOOLS`，或新增按服务器列工具的入口（会改变 PTC 的扁平接口，需先定设计）

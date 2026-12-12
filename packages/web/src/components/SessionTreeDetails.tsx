@@ -5,19 +5,7 @@ import type {
 	SessionTreeStep,
 	UsageInfo,
 } from "@argon/shared";
-import {
-	Brain,
-	ChevronDown,
-	ChevronRight,
-	CircleCheck,
-	CircleDashed,
-	CircleX,
-	GitBranch,
-	GitCommitHorizontal,
-	ImageIcon,
-	MessageSquare,
-	Wrench,
-} from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ImageIcon, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { scriptSource, toolCallTitle } from "@/components/inspector/labels";
@@ -26,7 +14,7 @@ import { CopyButton } from "@/components/MessageActions";
 import type { t as i18nT } from "@/i18n";
 import { formatCurrency, formatDuration, formatNumber, formatTokens, relativeTime } from "@/lib/format";
 import { cacheHitPercent } from "@/lib/tree-stats";
-import { type PairedToolCall, summarizeToolArgs, type TurnTimelineItem } from "@/lib/tree-steps";
+import { type PairedToolCall, summarizeToolArgs } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 
@@ -44,19 +32,6 @@ export function stepKindLabel(kind: SessionTreeStep["kind"], translate: typeof i
 			return translate("tree.stepKind.branchSummary");
 		default:
 			return translate("tree.stepKind.custom");
-	}
-}
-
-export function StepKindIcon({ kind }: { kind: SessionTreeStep["kind"] }) {
-	switch (kind) {
-		case "user":
-			return <MessageSquare className="size-3 shrink-0 text-sky-500" />;
-		case "llm_call":
-			return <GitCommitHorizontal className="size-3 shrink-0 text-primary" />;
-		case "tool_result":
-			return <Wrench className="size-3 shrink-0 text-amber-500" />;
-		default:
-			return <GitBranch className="size-3 shrink-0 text-muted-foreground" />;
 	}
 }
 
@@ -236,129 +211,6 @@ function MetaRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Steps of a turn: each request with the tool calls it made nested under it. */
-export function TurnTimeline({
-	items,
-	onSelectStep,
-	onSelectToolCall,
-}: {
-	items: TurnTimelineItem[];
-	onSelectStep: (entryId: string) => void;
-	onSelectToolCall: (call: PairedToolCall) => void;
-}) {
-	const { t } = useTranslation();
-	let requestIndex = 0;
-	return (
-		<div className="space-y-2">
-			{items.map((item) => {
-				if (item.type === "step") {
-					const s = item.step;
-					return (
-						<button
-							key={s.entryId}
-							type="button"
-							onClick={() => onSelectStep(s.entryId)}
-							className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
-						>
-							<span className="mt-0.5">
-								<StepKindIcon kind={s.kind} />
-							</span>
-							<span className="min-w-0 flex-1">
-								<span className="block font-medium text-foreground">
-									{s.kind === "tool_result" && s.toolNames?.[0] ? (
-										<span className="font-mono text-[11.5px]">{s.toolNames[0]}</span>
-									) : (
-										stepKindLabel(s.kind, t)
-									)}
-								</span>
-								<span className="block truncate text-[11.5px] text-muted-foreground">{s.preview}</span>
-							</span>
-						</button>
-					);
-				}
-				requestIndex++;
-				const s = item.step;
-				// The text the model wrote; without any, the tool rows below already say what it did.
-				const showPreview = Boolean(s.fullText) || (!s.thinking && item.calls.length === 0);
-				return (
-					<div key={s.entryId} className="rounded-lg bg-muted/30">
-						<button
-							type="button"
-							onClick={() => onSelectStep(s.entryId)}
-							className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/60"
-						>
-							<span className="min-w-0 flex-1">
-								<span className="flex items-center gap-2">
-									<span className="font-medium text-foreground">
-										{t("inspector.requestN", { index: requestIndex })}
-									</span>
-									{s.isError && <span className="text-[11px] text-destructive">{t("tree.errorBadge")}</span>}
-									{s.aborted && (
-										<span className="text-[11px] text-amber-600 dark:text-amber-400">{t("tree.abortedBadge")}</span>
-									)}
-									<span className="flex-1" />
-									<span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
-										{s.usage?.totalTokens ? <span>{formatTokens(s.usage.totalTokens)}</span> : null}
-										{s.durationMs !== undefined && <span>{formatDuration(s.durationMs)}</span>}
-									</span>
-								</span>
-								{s.thinking && !s.fullText && (
-									<span className="mt-0.5 flex items-center gap-1 text-[11.5px] text-muted-foreground italic">
-										<Brain className="size-3 shrink-0" />
-										<span className="truncate">{s.thinking.replace(/\s+/g, " ")}</span>
-									</span>
-								)}
-								{showPreview && (
-									<span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{s.preview}</span>
-								)}
-							</span>
-						</button>
-						{item.calls.length > 0 && (
-							<div className="space-y-px px-1 pb-1">
-								{item.calls.map((pc) => {
-									const { title, via } = toolCallTitle(pc);
-									const nested = pc.result?.nestedCalls;
-									const single = nested?.length === 1 ? nested[0] : undefined;
-									const summary = via
-										? single
-											? summarizeToolArgs(single.argsJson ?? "")
-											: ""
-										: summarizeToolArgs(pc.call.argsJson);
-									return (
-										<button
-											key={pc.call.id}
-											type="button"
-											onClick={() => onSelectToolCall(pc)}
-											className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-background/80"
-										>
-											<ToolStatusIcon result={pc.result} />
-											<span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-foreground">
-												{title}
-											</span>
-											{via && (
-												<span className="shrink-0 text-[10.5px] text-muted-foreground">
-													{t("tools.via", { name: via })}
-												</span>
-											)}
-											<span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
-												{summary}
-											</span>
-											{pc.result?.durationMs !== undefined && (
-												<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-													{formatDuration(pc.result.durationMs)}
-												</span>
-											)}
-										</button>
-									);
-								})}
-							</div>
-						)}
-					</div>
-				);
-			})}
-		</div>
-	);
-}
-
 /** Detail of one LLM call: what the model thought, said and asked to call, plus optional in-memory HTTP payload. */
 export function LlmCallDetail({
 	sessionId,

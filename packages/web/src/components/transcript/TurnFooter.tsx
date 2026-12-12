@@ -148,11 +148,11 @@ function TurnMeta({ turn, tools, turnDiff }: { turn: Turn; tools: Tools; turnDif
 	const last = turn.items.at(-1);
 	const parts: ReactNode[] = [];
 	// A folded turn's header already says how long it worked.
-	if (timing.endedAt && !foldable(turn))
+	if (timing.workMs && !foldable(turn))
 		parts.push(
 			<span key="time" className="flex items-center gap-1">
 				<Clock className="size-3" />
-				{formatElapsed(timing.endedAt - timing.startedAt)}
+				{formatElapsed(timing.workMs)}
 			</span>,
 		);
 	if (timing.tokensPerSecond)

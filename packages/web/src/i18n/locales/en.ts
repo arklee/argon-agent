@@ -122,6 +122,8 @@ export const en = {
 		projects: "Projects",
 		worked: "Worked",
 		workedFor: "Worked for {{duration}}",
+		subagentCount_one: "1 subagent",
+		subagentCount_other: "{{count, number}} subagents",
 		working: "Working…",
 	},
 	commands: {
@@ -2378,6 +2380,10 @@ export const en = {
 		showBreakdown: "Breakdown",
 		switchBranch: "Switch branch",
 		syncScroll: "Follow chat scroll",
+		timingModel: "Model {{duration}}",
+		timingTools: "Tools {{duration}}",
+		subagentResults: "Subagent results",
+		subagentResultsFrom: "Results from {{names}}",
 		timelineOverview: "Timeline",
 		tokensInOut: "In / Out",
 		tool: "Tool",
@@ -2518,6 +2524,8 @@ export const en = {
 		},
 		notice: {
 			started: "You started @{{name}}",
+			finished: "finished",
+			viewResult: "Open",
 			results_one: "A subagent finished",
 			results_other: "{{count, number}} subagents finished",
 			held_one: "A subagent finished while the agent was stopped",

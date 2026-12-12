@@ -78,7 +78,9 @@ export type TurnEntry =
 	 */
 	| { type: "reply"; key: string; text: string; streaming: boolean; final: boolean }
 	/** A call that must stay in view (its renderer has an inline view: images, sources, subagents). */
-	| { type: "pinned"; key: string; call: CallRef };
+	| { type: "pinned"; key: string; call: CallRef }
+	/** A notice that continued the turn instead of ending it: subagent results (decisions D55). */
+	| { type: "notice"; key: string; item: NoticeItem };
 
 export type TurnStatus = "running" | "done" | "failed" | "stopped";
 
@@ -97,6 +99,17 @@ export interface Turn {
 	endedAt?: number;
 	/** Output tokens per second over the messages that report both. */
 	tokensPerSecond?: number;
+	/**
+	 * Entries before this index belong to stretches of the turn that already ended normally (decisions D55):
+	 * only they fold. All entries for a turn that ended normally, none for a single stretch still running.
+	 */
+	settled: number;
+	/** Working time of the settled stretches, without the waits between them. */
+	settledMs?: number;
+	/** Working time of every stretch that is not running. */
+	workMs?: number;
+	/** When the last stretch started: the user message, else the notice that continued the turn. */
+	liveStartedAt: number;
 }
 
 /** A transcript item that is not part of a turn. */
@@ -134,6 +147,8 @@ export type Row =
 	| { kind: "group"; key: string; turn: Turn; group: Group; open: boolean; folded?: boolean }
 	| { kind: "reply"; key: string; turn: Turn; reply: Extract<TurnEntry, { type: "reply" }>; folded?: boolean }
 	| { kind: "pinned"; key: string; turn: Turn; call: CallRef }
+	/** A notice inside a turn (decisions D55): one process-style line. */
+	| { kind: "turnNotice"; key: string; turn: Turn; item: NoticeItem; folded?: boolean }
 	/** After a turn that is not running: failure / stopped notice, actions, time and changes. */
 	| { kind: "footer"; key: string; turn: Turn; last: boolean }
 	/** While the session works: timer and what it waits on. Always the last row. */

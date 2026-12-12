@@ -18,6 +18,8 @@ const turn = (status: Turn["status"] = "done"): Turn => ({
 	],
 	status,
 	startedAt: 0,
+	settled: status === "done" ? 4 : 0,
+	liveStartedAt: 0,
 });
 const choices: OpenChoices = { turns: new Map(), groups: new Map() };
 
@@ -109,5 +111,43 @@ describe("liveStatus", () => {
 		[{ status: "idle", compacting: false }, false, undefined],
 	] as const)("resolves precedence", (state, sending, type) => {
 		expect(liveStatus(state, sending)?.type).toBe(type);
+	});
+
+	it("folds only the settled stretches of a turn that subagent results resumed (D55)", () => {
+		const notice = {
+			kind: "notice" as const,
+			id: "n",
+			variant: "subagent" as const,
+			subagent: { event: "results" as const, subagentIds: ["s1"] },
+			title: "",
+			timestamp: 0,
+		};
+		const resumed: Turn = {
+			...turn("running"),
+			entries: [
+				{ type: "group", group },
+				{ type: "reply", key: "first", text: "first", streaming: false, final: true },
+				{ type: "notice", key: "notice:n", item: notice },
+				{ type: "group", group: { ...group, key: "g2" } },
+			],
+			settled: 2,
+		};
+		expect(foldable(resumed)).toBe(true);
+		const rows = transcriptRows([{ type: "turn", turn: resumed }], choices, undefined, "complete");
+		expect(rows.map((r) => [r.kind, "folded" in r ? r.folded : undefined])).toEqual([
+			["turnHeader", undefined],
+			["group", true],
+			["reply", undefined],
+			["turnNotice", undefined],
+			["group", undefined],
+		]);
+		// The same turn once its last stretch ended: the notice and the second group fold too, the answers stay.
+		const done = { ...resumed, status: "done" as const, settled: 4 };
+		const settledRows = transcriptRows([{ type: "turn", turn: done }], choices, undefined, "complete");
+		expect(settledRows.filter((r) => !("folded" in r && r.folded)).map((r) => r.kind)).toEqual([
+			"turnHeader",
+			"reply",
+			"footer",
+		]);
 	});
 });

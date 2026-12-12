@@ -124,6 +124,8 @@ export const zhCN = {
 		projects: "项目",
 		worked: "已处理",
 		workedFor: "已处理 {{duration}}",
+		subagentCount_one: "1 个子代理",
+		subagentCount_other: "{{count, number}} 个子代理",
 		working: "正在处理…",
 	},
 	commands: {
@@ -2317,6 +2319,10 @@ export const zhCN = {
 		showBreakdown: "明细",
 		switchBranch: "切换分支",
 		syncScroll: "跟随聊天滚动",
+		timingModel: "模型 {{duration}}",
+		timingTools: "工具 {{duration}}",
+		subagentResults: "子代理结果",
+		subagentResultsFrom: "子代理结果：{{names}}",
 		timelineOverview: "耗时概览",
 		tokensInOut: "输入 / 输出",
 		tool: "工具",
@@ -2457,6 +2463,8 @@ export const zhCN = {
 		},
 		notice: {
 			started: "你启动了 @{{name}}",
+			finished: "已完成",
+			viewResult: "查看",
 			results_one: "1 个子代理已完成",
 			results_other: "{{count, number}} 个子代理已完成",
 			held_one: "agent 停止期间，1 个子代理已完成",

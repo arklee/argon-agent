@@ -70,7 +70,8 @@ interface TreeViewState extends Stored {
 	selectedStepId?: string;
 	/** A tool call inside the selected node; shows the call and its result together. */
 	selectedToolCallId?: string;
-	expandedNodeIds: Record<string, true>;
+	/** The user's choices; a turn they have not touched follows the default (the latest turn is open). */
+	expandedNodeIds: Record<string, boolean>;
 	focusRequest?: { sessionId: string; nodeId: string; nonce: number };
 	scrollChatRequest?: { sessionId: string; entryIds: string[]; nonce: number };
 	/** Node matching the chat scroll position. Highlight only: unlike selection it never opens the inspector. */
@@ -81,7 +82,7 @@ interface TreeViewState extends Stored {
 	loadContextBreakdown(sessionId: string): Promise<ContextBreakdownSnapshot | undefined>;
 	selectNode(nodeId?: string, stepId?: string, toolCallId?: string): void;
 	clearSelection(): void;
-	toggleNodeExpanded(nodeId: string): void;
+	setNodeExpanded(nodeId: string, open: boolean): void;
 	setViewMode(mode: InspectorViewMode): void;
 	toggleExpandCalls(): void;
 	setSyncWithChat(sync: boolean): void;
@@ -152,13 +153,8 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			set({ selectedNodeId: undefined, selectedStepId: undefined, selectedToolCallId: undefined });
 		},
 
-		toggleNodeExpanded(nodeId) {
-			set((s) => {
-				const next = { ...s.expandedNodeIds };
-				if (next[nodeId]) delete next[nodeId];
-				else next[nodeId] = true;
-				return { expandedNodeIds: next };
-			});
+		setNodeExpanded(nodeId, open) {
+			set((s) => ({ expandedNodeIds: { ...s.expandedNodeIds, [nodeId]: open } }));
 		},
 
 		setViewMode(viewMode) {

@@ -77,3 +77,44 @@ export function summarizeToolArgs(argsJson: string, max = 120): string {
 	const clean = text.replace(/\s+/g, " ").trim();
 	return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
+
+/** One request of a turn as the inspector lists it: when the model ran and when its tools ran. */
+export interface RequestTiming {
+	/** Request start, model end; absent without a duration. */
+	start?: number;
+	modelEnd?: number;
+	/** First tool start to last tool end, over the tools that report a duration. */
+	toolStart?: number;
+	toolEnd?: number;
+}
+
+/**
+ * Times a request from its step (stamped when the message ended, `durationMs` back to its start) and its tool
+ * results (stamped when each ended, `durationMs` back to its start). Tools that ran in parallel overlap.
+ */
+export function requestTiming(item: Extract<TurnTimelineItem, { type: "llm" }>): RequestTiming {
+	const timing: RequestTiming = {};
+	const { step } = item;
+	if (step.durationMs !== undefined && step.timestamp > 0) {
+		timing.start = step.timestamp - step.durationMs;
+		timing.modelEnd = step.timestamp;
+	}
+	for (const { result } of item.calls) {
+		if (!result || result.durationMs === undefined || !(result.timestamp > 0)) continue;
+		const start = result.timestamp - result.durationMs;
+		timing.toolStart = Math.min(timing.toolStart ?? start, start);
+		timing.toolEnd = Math.max(timing.toolEnd ?? result.timestamp, result.timestamp);
+	}
+	return timing;
+}
+
+/** The time a turn's requests cover, from the first start to the last end. */
+export function timingSpan(timings: readonly RequestTiming[]): { start: number; end: number } | undefined {
+	let start = Number.POSITIVE_INFINITY;
+	let end = Number.NEGATIVE_INFINITY;
+	for (const t of timings) {
+		for (const v of [t.start, t.toolStart]) if (v !== undefined) start = Math.min(start, v);
+		for (const v of [t.modelEnd, t.toolEnd]) if (v !== undefined) end = Math.max(end, v);
+	}
+	return end > start ? { start, end } : undefined;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSegments, categoryOf, summarizeCalls, thoughtTitle, turnCalls, turnChanges, turnDiffFor } from "./build";
-import type { AssistantItem, CallRef, Tools, Turn } from "./types";
+import type { AssistantItem, CallRef, NoticeItem, Tools, Turn } from "./types";
 
 const assistant = (id: string, blocks: AssistantItem["blocks"], extra: Partial<AssistantItem> = {}): AssistantItem => ({
 	kind: "assistant",
@@ -291,6 +291,110 @@ describe("buildSegments", () => {
 			).toBeUndefined();
 			expect(turnDiffFor(turn, tools, undefined)).toBeUndefined();
 			expect(turnChanges(turn, tools).map((c) => c.diff)).toEqual(["+1 a\n-1 a\n+1 b", "+1 y"]);
+		});
+	});
+
+	describe("subagent results continue the turn (D55)", () => {
+		const results = (id: string, timestamp: number, extra: Partial<NonNullable<NoticeItem["subagent"]>> = {}) =>
+			({
+				kind: "notice",
+				id,
+				variant: "subagent",
+				subagent: { event: "results", subagentIds: [id], ...extra },
+				title: "results",
+				timestamp,
+			}) as NoticeItem;
+		const user = { kind: "user" as const, id: "u", text: "go", imageCount: 0, timestamp: 0 };
+		const ended = (id: string, blocks: AssistantItem["blocks"], timestamp: number, completedAt: number) =>
+			assistant(id, blocks, { timestamp, completedAt, stopReason: "stop" });
+		const turnAt = (segments: ReturnType<typeof buildSegments>, index: number) => {
+			const segment = segments[index];
+			return segment?.type === "turn" ? segment.turn : undefined;
+		};
+		const segmentsOf = (items: Parameters<typeof buildSegments>[0], running = false) =>
+			buildSegments(items, {}, { running, isPinned: () => false });
+
+		it("joins resumed stretches into one turn, keeping each stretch's answer", () => {
+			const segments = segmentsOf([
+				user,
+				ended("a", [call("1"), text("waiting")], 1, 10),
+				results("n1", 100),
+				ended("b", [call("2"), text("done")], 100, 130),
+			]);
+			expect(segments.map((s) => s.type)).toEqual(["item", "turn"]);
+			const turn = turnAt(segments, 1);
+			expect(turn?.entries.map((e) => (e.type === "reply" ? `reply:${e.final}` : e.type))).toEqual([
+				"group",
+				"reply:true",
+				"notice",
+				"group",
+				"reply:true",
+			]);
+			expect(turn).toMatchObject({ settled: 5, settledMs: 40, workMs: 40, liveStartedAt: 100, status: "done" });
+		});
+
+		it("settles only the stretches that ended while the last one runs", () => {
+			const segments = segmentsOf(
+				[user, ended("a", [call("1"), text("waiting")], 1, 10), results("n1", 100), assistant("b", [call("2")])],
+				true,
+			);
+			const turn = turnAt(segments, 1);
+			expect(turn).toMatchObject({ status: "running", settled: 2, settledMs: 10, liveStartedAt: 100 });
+			expect(turn?.entries.at(-1)).toMatchObject({ type: "group", group: { live: true } });
+		});
+
+		it("keeps results steered in mid-loop inside the running stretch", () => {
+			const segments = segmentsOf(
+				[user, assistant("a", [call("1")], { stopReason: "toolUse" }), results("n1", 5), assistant("b", [call("2")])],
+				true,
+			);
+			const turn = turnAt(segments, 1);
+			expect(turn?.entries.map((e) => e.type)).toEqual(["group", "notice", "group"]);
+			expect(turn).toMatchObject({ settled: 0, liveStartedAt: 0 });
+		});
+
+		it.each([
+			["held results", results("n1", 100, { held: true }), "stop"],
+			["an @ run", results("n1", 100, { event: "started" }), "stop"],
+			["results after a stopped run", results("n1", 100), "aborted"],
+			["results after a failed run", results("n1", 100), "error"],
+		] as const)("ends the turn at %s", (_name, notice, stopReason) => {
+			const segments = segmentsOf([
+				user,
+				assistant("a", [text("x")], { stopReason }),
+				notice,
+				ended("b", [text("y")], 100, 110),
+			]);
+			expect(segments.map((s) => s.type)).toEqual(["item", "turn", "item", "turn"]);
+		});
+
+		it("joins the backend's net diffs of each stretch", () => {
+			const tools: Tools = {
+				e1: { toolCallId: "e1", name: "edit", args: {}, status: "done", diffs: [{ path: "x", diff: "+a" }] },
+				e2: { toolCallId: "e2", name: "edit", args: {}, status: "done", diffs: [{ path: "x", diff: "+b" }] },
+				e3: { toolCallId: "e3", name: "edit", args: {}, status: "done", diffs: [{ path: "y", diff: "+y" }] },
+			};
+			const segments = buildSegments(
+				[
+					user,
+					ended("a", [call("e1", "edit"), text("w")], 1, 10),
+					results("n1", 100),
+					ended("b", [call("e2", "edit"), call("e3", "edit"), text("d")], 100, 110),
+				],
+				tools,
+				{ running: false, isPinned: () => false },
+			);
+			const turn = turnAt(segments, 1);
+			const first = { id: "d1", toolCallIds: ["e1"], files: [{ path: "x", diff: "+a" }] };
+			const second = { id: "d2", toolCallIds: ["e2", "e3"], files: [{ path: "x", diff: "+b" }, { path: "y" }] };
+			const diff = turnDiffFor(turn!, tools, { d2: second, d1: first });
+			expect(diff).toEqual({
+				id: "d1",
+				toolCallIds: ["e1", "e2", "e3"],
+				files: [{ path: "x", diff: "+a\n+b" }, { path: "y" }],
+			});
+			// The same parts give the same object, so memoized footers do not redraw.
+			expect(turnDiffFor(turn!, tools, { d1: first, d2: second })).toBe(diff);
 		});
 	});
 });

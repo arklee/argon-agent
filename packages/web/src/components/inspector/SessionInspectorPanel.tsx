@@ -9,6 +9,7 @@ import { TrajectoryList } from "@/components/inspector/TrajectoryList";
 import { Button } from "@/components/ui/button";
 import { formatNumber, formatTokens } from "@/lib/format";
 import { buildActiveTrajectory, computeSessionTrajectoryStats } from "@/lib/trajectory";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 import { useTreeView } from "@/stores/tree-view";
@@ -72,10 +73,14 @@ export function SessionInspectorTab(_props: { cwd: string }) {
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<SessionContextCard session={session} stats={stats} variant={hasSelection ? "compact" : "full"} />
-			{hasSelection ? (
-				<StepDetailDrawer session={session} snapshot={snapshot} mode="drawer" />
-			) : (
+			{/* The detail opens under the list instead of replacing it, so the list keeps its place and context. */}
+			<div className={cn("flex min-h-0 flex-col", hasSelection ? "flex-[2]" : "flex-1")}>
 				<TrajectoryList session={session} snapshot={snapshot} loading={loading} />
+			</div>
+			{hasSelection && (
+				<div className="flex min-h-0 flex-[3] flex-col border-t">
+					<StepDetailDrawer session={session} snapshot={snapshot} mode="drawer" />
+				</div>
 			)}
 		</div>
 	);

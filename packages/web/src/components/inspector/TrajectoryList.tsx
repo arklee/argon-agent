@@ -1,24 +1,23 @@
-import type { SessionState, SessionTreeNode, SessionTreeSnapshot } from "@argon/shared";
+import type { SessionState, SessionTreeNode, SessionTreeSnapshot, SessionTreeStep } from "@argon/shared";
 import {
+	Brain,
 	ChevronRight,
 	CircleAlert,
-	CircleCheck,
-	CircleDashed,
-	CircleX,
 	Code2,
 	Link2,
 	Loader2,
 	Maximize2,
+	MessageSquare,
 	MoreHorizontal,
 	Search,
 	Tag,
 	Wrench,
 	X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BranchPill } from "@/components/inspector/BranchPill";
-import { CODE_CONTAINER_TOOLS, isContinuedTurn, nodeTitle, toolCallTitle } from "@/components/inspector/labels";
+import { isContinuedTurn, nodeTitle, requestSummary, subagentResultHandles } from "@/components/inspector/labels";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
@@ -35,10 +34,13 @@ import {
 	type OutlineRow,
 } from "@/lib/trajectory";
 import { cacheHitPercent } from "@/lib/tree-stats";
-import { buildTurnTimeline, summarizeToolArgs } from "@/lib/tree-steps";
+import { buildTurnTimeline, type RequestTiming, requestTiming, timingSpan } from "@/lib/tree-steps";
 import { cn } from "@/lib/utils";
 import { useSidePanel } from "@/stores/side-panel";
 import { useTreeView } from "@/stores/tree-view";
+
+/** The focus request the list last scrolled to (see the effect in TrajectoryList). */
+let lastFocusedNonce = 0;
 
 /** Large inputs that barely hit the cache usually mean the prompt prefix changed. */
 function isLowCacheHit(usage: SessionTreeNode["totalUsage"], hitRate: number | undefined): boolean {
@@ -50,144 +52,167 @@ function formatDelta(delta: number): string {
 	return delta > 0 ? `+${formatTokens(delta)}` : `−${formatTokens(Math.abs(delta))}`;
 }
 
-/** Labelled metadata joined by dots; only anomalies get a colour. */
-function MetaLine({ parts, className }: { parts: ReactNode[]; className?: string }) {
-	const shown = parts.filter(Boolean);
-	if (shown.length === 0) return null;
+/** Where a request's model time (solid) and tool time (light) fall within its turn. */
+function TimingBar({
+	timing,
+	span,
+	className,
+}: {
+	timing: RequestTiming;
+	span?: { start: number; end: number };
+	className?: string;
+}) {
+	const total = span ? span.end - span.start : 0;
+	const segment = (from: number | undefined, to: number | undefined) => {
+		if (!span || from === undefined || to === undefined || total <= 0) return undefined;
+		const left = Math.min(((from - span.start) / total) * 100, 100);
+		const width = ((to - from) / total) * 100;
+		// At least a few pixels, so a fast step still shows where it happened; kept inside the track.
+		return { left: `min(${left}%, calc(100% - 3px))`, width: `${width}%`, minWidth: "3px" };
+	};
+	const model = segment(timing.start, timing.modelEnd);
+	const tools = segment(timing.toolStart, timing.toolEnd);
 	return (
-		<div
-			className={cn("flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground tabular-nums", className)}
-		>
-			{shown.map((part, i) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: static, ordered parts
-				<span key={i} className="inline-flex items-center gap-1.5">
-					{i > 0 && <span aria-hidden="true">·</span>}
-					{part}
-				</span>
-			))}
-		</div>
+		<span aria-hidden="true" className={cn("relative h-1.5 shrink-0 rounded-full bg-muted", className)}>
+			{tools && <span className="absolute inset-y-0 rounded-full bg-muted-foreground/30" style={tools} />}
+			{model && <span className="absolute inset-y-0 rounded-full bg-foreground/55" style={model} />}
+		</span>
 	);
 }
 
-function ToolIcon({ name, failed, done }: { name: string; failed?: boolean; done: boolean }) {
-	if (!done) return <CircleDashed className="size-3 shrink-0 text-muted-foreground" />;
-	if (failed) return <CircleX className="size-3 shrink-0 text-destructive" />;
-	if (CODE_CONTAINER_TOOLS.has(name)) return <Code2 className="size-3 shrink-0 text-muted-foreground" />;
-	return <CircleCheck className="size-3 shrink-0 text-muted-foreground/80" />;
+function RequestIcon({
+	step,
+	script,
+	hasText,
+	hasCalls,
+}: {
+	step: SessionTreeStep;
+	script: boolean;
+	hasText: boolean;
+	hasCalls: boolean;
+}) {
+	const base = "size-3 shrink-0";
+	if (step.isError) return <CircleAlert className={cn(base, "text-destructive")} />;
+	if (step.aborted) return <CircleAlert className={cn(base, "text-amber-500")} />;
+	if (hasText) return <MessageSquare className={cn(base, "text-muted-foreground")} />;
+	if (script) return <Code2 className={cn(base, "text-muted-foreground")} />;
+	if (hasCalls) return <Wrench className={cn(base, "text-muted-foreground")} />;
+	return <Brain className={cn(base, "text-muted-foreground")} />;
 }
 
-/** The requests and tool calls of one turn, shown inline under its row. */
-function TurnCalls({
+/**
+ * The requests of one turn, one row each, under its row: what the model said (or the tools it called, with the
+ * arguments when there is one), and a bar placing its model and tool time in the turn. Clicking opens the
+ * request, which lists its calls.
+ */
+function TurnRequests({
 	node,
+	wide,
 	selectedStepId,
 	selectedToolCallId,
 	onSelectStep,
-	onSelectToolCall,
 }: {
 	node: SessionTreeNode;
+	wide: boolean;
 	selectedStepId?: string;
 	selectedToolCallId?: string;
 	onSelectStep: (stepId: string) => void;
-	onSelectToolCall: (stepId: string, callId: string) => void;
 }) {
 	const { t } = useTranslation();
 	const timeline = useMemo(() => buildTurnTimeline(node.steps), [node.steps]);
-	let requestIndex = 0;
+	const timings = useMemo(
+		() =>
+			new Map(
+				timeline.flatMap((item) => (item.type === "llm" ? [[item.step.entryId, requestTiming(item)] as const] : [])),
+			),
+		[timeline],
+	);
+	const span = useMemo(() => timingSpan([...timings.values()]), [timings]);
 	const rowClass = (selected: boolean) =>
 		cn(
-			"flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11.5px] transition-colors",
+			"flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-[12px] transition-colors",
 			selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
 		);
 
 	return (
-		<div className="mt-0.5 mb-1 ml-[1.375rem] space-y-px border-l pl-2">
+		<div className="mt-0.5 mb-1 ml-[1.375rem] border-l pl-2">
 			{timeline.map((item) => {
-				if (item.type === "llm") {
-					requestIndex += 1;
-					const step = item.step;
-					const hitRate = step.usage ? cacheHitPercent(step.usage) : undefined;
-					const lowHit = isLowCacheHit(step.usage, hitRate);
-					const text = step.fullText ? step.preview : undefined;
+				if (item.type === "step") {
+					if (item.step.kind === "user") return null;
 					return (
-						<div key={step.entryId}>
-							<button
-								type="button"
-								onClick={() => onSelectStep(step.entryId)}
-								className={rowClass(selectedStepId === step.entryId && !selectedToolCallId)}
-							>
-								<span className="shrink-0 font-medium text-foreground/90">
-									{t("inspector.requestN", { index: requestIndex })}
-								</span>
-								{(step.isError || step.aborted) && (
-									<CircleAlert
-										className={cn("size-3 shrink-0", step.isError ? "text-destructive" : "text-amber-500")}
-									/>
-								)}
-								<span className="min-w-0 flex-1 truncate text-muted-foreground">{text}</span>
-								{lowHit && hitRate !== undefined && (
-									<span
-										className="shrink-0 text-[11px] text-amber-600 tabular-nums dark:text-amber-400"
-										title={t("inspector.lowCacheHitHint")}
-									>
-										{t("inspector.metaCache", { percent: hitRate })}
-									</span>
-								)}
-								{step.durationMs !== undefined && step.durationMs > 0 && (
-									<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-										{formatDuration(step.durationMs)}
-									</span>
-								)}
-							</button>
-							{item.calls.map((pc) => {
-								const { title, via } = toolCallTitle(pc);
-								const nested = pc.result?.nestedCalls;
-								const single = nested?.length === 1 ? nested[0] : undefined;
-								const args = via
-									? single
-										? summarizeToolArgs(single.argsJson ?? "", 64)
-										: ""
-									: summarizeToolArgs(pc.call.argsJson, 64);
-								return (
-									<button
-										key={pc.call.id}
-										type="button"
-										onClick={() => onSelectToolCall(step.entryId, pc.call.id)}
-										className={cn(rowClass(selectedToolCallId === pc.call.id), "pl-4")}
-									>
-										<ToolIcon name={pc.call.name} done={Boolean(pc.result)} failed={pc.result?.isError} />
-										<span className="max-w-[55%] shrink-0 truncate font-mono text-[11px] text-foreground/90">
-											{title}
-										</span>
-										{via && (
-											<span className="shrink-0 text-[10.5px] text-muted-foreground">
-												{t("tools.via", { name: via })}
-											</span>
-										)}
-										<span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground">
-											{args}
-										</span>
-										{pc.result?.durationMs !== undefined && pc.result.durationMs > 0 && (
-											<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-												{formatDuration(pc.result.durationMs)}
-											</span>
-										)}
-									</button>
-								);
-							})}
-						</div>
+						<button
+							key={item.step.entryId}
+							type="button"
+							onClick={() => onSelectStep(item.step.entryId)}
+							className={rowClass(selectedStepId === item.step.entryId && !selectedToolCallId)}
+						>
+							<Wrench className="size-3 shrink-0 text-muted-foreground" />
+							<span className="min-w-0 flex-1 truncate text-muted-foreground">
+								{item.step.preview || t("tree.stepKind.custom")}
+							</span>
+						</button>
 					);
 				}
-				if (item.step.kind === "user") return null;
+				const { step, calls } = item;
+				const timing = timings.get(step.entryId) ?? {};
+				const summary = requestSummary(calls);
+				const text = step.fullText ? step.preview : undefined;
+				const hitRate = step.usage ? cacheHitPercent(step.usage) : undefined;
+				const lowHit = isLowCacheHit(step.usage, hitRate);
+				const start = timing.start ?? timing.toolStart;
+				const end = timing.toolEnd ?? timing.modelEnd;
+				const total = start !== undefined && end !== undefined ? end - start : step.durationMs;
+				const toolMs =
+					timing.toolStart !== undefined && timing.toolEnd !== undefined
+						? timing.toolEnd - timing.toolStart
+						: undefined;
+				const timingTitle = [
+					step.durationMs !== undefined
+						? t("inspector.timingModel", { duration: formatDuration(step.durationMs) })
+						: null,
+					toolMs !== undefined ? t("inspector.timingTools", { duration: formatDuration(toolMs) }) : null,
+					lowHit && hitRate !== undefined
+						? `${t("inspector.metaCache", { percent: hitRate })} · ${t("inspector.lowCacheHitHint")}`
+						: null,
+				]
+					.filter(Boolean)
+					.join(" · ");
 				return (
 					<button
-						key={item.step.entryId}
+						key={step.entryId}
 						type="button"
-						onClick={() => onSelectStep(item.step.entryId)}
-						className={rowClass(selectedStepId === item.step.entryId && !selectedToolCallId)}
+						title={timingTitle || undefined}
+						onClick={() => onSelectStep(step.entryId)}
+						className={rowClass(selectedStepId === step.entryId && !selectedToolCallId)}
 					>
-						<Wrench className="size-3 shrink-0 text-muted-foreground" />
-						<span className="min-w-0 flex-1 truncate text-muted-foreground">
-							{item.step.preview || t("tree.stepKind.custom")}
+						<RequestIcon step={step} script={summary.script} hasText={Boolean(text)} hasCalls={calls.length > 0} />
+						<span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
+							{text ? (
+								<>
+									<span className="min-w-0 truncate text-foreground/90">{text}</span>
+									{summary.tools && (
+										<span className="max-w-[45%] min-w-0 shrink-[2] truncate font-mono text-[11px] text-muted-foreground">
+											{summary.tools}
+										</span>
+									)}
+								</>
+							) : summary.tools ? (
+								<>
+									<span className="shrink-0 font-mono text-[11.5px] text-foreground/90">{summary.tools}</span>
+									{summary.args && (
+										<span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{summary.args}</span>
+									)}
+								</>
+							) : (
+								<span className="min-w-0 truncate text-muted-foreground italic">
+									{step.thinking?.replace(/\s+/g, " ") || step.preview}
+								</span>
+							)}
+						</span>
+						{lowHit && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
+						<TimingBar timing={timing} span={span} className={wide ? "w-28" : "w-16"} />
+						<span className="w-11 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+							{total !== undefined && total > 0 ? formatDuration(total) : ""}
 						</span>
 					</button>
 				);
@@ -253,7 +278,7 @@ export function TrajectoryList({
 	const selectedStepId = useTreeView((s) => s.selectedStepId);
 	const selectedToolCallId = useTreeView((s) => s.selectedToolCallId);
 	const expandedNodeIds = useTreeView((s) => s.expandedNodeIds);
-	const toggleNodeExpanded = useTreeView((s) => s.toggleNodeExpanded);
+	const setNodeExpanded = useTreeView((s) => s.setNodeExpanded);
 	const selectNode = useTreeView((s) => s.selectNode);
 	const focusRequest = useTreeView((s) => s.focusRequest);
 	const scrollHighlight = useTreeView((s) =>
@@ -264,7 +289,6 @@ export function TrajectoryList({
 
 	const [query, setQuery] = useState("");
 	const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
-	const lastFocusNonceRef = useRef<number>(0);
 
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
 	const outlineRows = useMemo(() => (viewMode === "outline" ? buildOutlineRows(snapshot) : []), [snapshot, viewMode]);
@@ -273,9 +297,12 @@ export function TrajectoryList({
 
 	useEffect(() => {
 		if (!focusRequest || focusRequest.sessionId !== session.sessionId) return;
-		if (focusRequest.nonce === lastFocusNonceRef.current) return;
-		lastFocusNonceRef.current = focusRequest.nonce;
-		rowRefs.current.get(focusRequest.nodeId)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+		if (focusRequest.nonce === lastFocusedNonce) return;
+		const row = rowRefs.current.get(focusRequest.nodeId);
+		if (!row) return;
+		// Module-wide, not per mount: the list remounts when the panel or session changes, and must not replay it.
+		lastFocusedNonce = focusRequest.nonce;
+		row.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	}, [focusRequest, session.sessionId]);
 
 	const mutationsDisabled = session.readOnly || session.status === "running" || session.compacting;
@@ -304,7 +331,7 @@ export function TrajectoryList({
 					type="button"
 					onClick={() => handleSelect(node.id)}
 					className={cn(
-						"shrink-0 rounded-full px-2 py-0.5 text-[11px] transition-colors",
+						"max-w-[75%] min-w-0 truncate rounded-full px-2 py-0.5 text-[11px] transition-colors",
 						isSelected
 							? "bg-accent text-accent-foreground"
 							: "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -327,7 +354,8 @@ export function TrajectoryList({
 
 	const renderTurn = (row: ActiveTrajectoryRow) => {
 		const { node, turnNumber, contextTokens, contextDelta, durationMs, siblings, activeSiblingIndex } = row;
-		if (node.kind === "compaction" || node.kind === "branch_summary") return renderMilestone(row);
+		if (node.kind === "compaction" || node.kind === "branch_summary" || subagentResultHandles(node))
+			return renderMilestone(row);
 
 		const isSelected = selectedNodeId === node.id && !selectedStepId && !selectedToolCallId;
 		const containsSelection = selectedNodeId === node.id;
@@ -336,19 +364,20 @@ export function TrajectoryList({
 		const hitRate = node.totalUsage ? cacheHitPercent(node.totalUsage) : undefined;
 		const lowHit = isLowCacheHit(node.totalUsage, hitRate);
 		const hasInner = node.llmCallCount > 0 || node.toolCallCount > 0;
-		const isExpanded = hasInner && (Boolean(expandedNodeIds[node.id]) || expandCalls || searching);
+		// The latest turn starts open; the user's choice wins after that.
+		const isExpanded =
+			hasInner && (searching || expandCalls || (expandedNodeIds[node.id] ?? Boolean(node.isActiveLeaf)));
 		const continued = isContinuedTurn(node);
-
-		const cachePart =
-			hitRate !== undefined ? (
-				<span
-					key="cache"
-					className={cn(lowHit && "text-amber-600 dark:text-amber-400")}
-					title={lowHit ? t("inspector.lowCacheHitHint") : t("inspector.cacheHit")}
-				>
-					{t("inspector.metaCache", { percent: hitRate })}
-				</span>
-			) : null;
+		const metaTitle = [
+			node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : null,
+			contextTokens !== undefined
+				? `${t("inspector.metaContext", { tokens: formatTokens(contextTokens) })}${contextDelta ? ` ${formatDelta(contextDelta)}` : ""}`
+				: null,
+			hitRate !== undefined ? t("inspector.metaCache", { percent: hitRate }) : null,
+			lowHit ? t("inspector.lowCacheHitHint") : null,
+		]
+			.filter(Boolean)
+			.join(" · ");
 
 		return (
 			<div key={node.id} ref={setRowRef(node.id)} className="relative">
@@ -364,7 +393,7 @@ export function TrajectoryList({
 					{hasInner ? (
 						<button
 							type="button"
-							onClick={() => toggleNodeExpanded(node.id)}
+							onClick={() => setNodeExpanded(node.id, !isExpanded)}
 							aria-expanded={isExpanded}
 							aria-label={isExpanded ? t("inspector.collapseCalls") : t("inspector.expandCalls")}
 							className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground"
@@ -377,7 +406,11 @@ export function TrajectoryList({
 
 					<button
 						type="button"
-						onClick={() => handleSelect(node.id)}
+						title={metaTitle || undefined}
+						onClick={() => {
+							handleSelect(node.id);
+							if (hasInner) setNodeExpanded(node.id, true);
+						}}
 						className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
 					>
 						<span className="w-5 shrink-0 pt-px text-right text-[11px] text-muted-foreground tabular-nums">
@@ -406,6 +439,12 @@ export function TrajectoryList({
 										<span className="truncate">{node.label}</span>
 									</span>
 								)}
+								{lowHit && (
+									<span
+										aria-hidden="true"
+										className={cn("size-1.5 shrink-0 rounded-full bg-amber-500", wide && "@2xl:hidden")}
+									/>
+								)}
 								{durationMs !== undefined && durationMs > 0 && (
 									<span
 										className={cn("shrink-0 text-[11px] text-muted-foreground tabular-nums", wide && "@2xl:hidden")}
@@ -414,23 +453,6 @@ export function TrajectoryList({
 									</span>
 								)}
 							</span>
-							{
-								<MetaLine
-									className={cn("mt-0.5", wide && "@2xl:hidden")}
-									parts={[
-										node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : null,
-										contextTokens !== undefined ? (
-											<span key="context">
-												{t("inspector.metaContext", { tokens: formatTokens(contextTokens) })}
-												{contextDelta !== undefined && contextDelta !== 0 && (
-													<span className="ml-1 opacity-75">{formatDelta(contextDelta)}</span>
-												)}
-											</span>
-										) : null,
-										cachePart,
-									]}
-								/>
-							}
 						</span>
 					</button>
 
@@ -481,12 +503,12 @@ export function TrajectoryList({
 				</div>
 
 				{isExpanded && (
-					<TurnCalls
+					<TurnRequests
 						node={node}
+						wide={wide}
 						selectedStepId={containsSelection ? selectedStepId : undefined}
 						selectedToolCallId={containsSelection ? selectedToolCallId : undefined}
 						onSelectStep={(stepId) => handleSelect(node.id, stepId)}
-						onSelectToolCall={(stepId, callId) => handleSelect(node.id, stepId, callId)}
 					/>
 				)}
 			</div>

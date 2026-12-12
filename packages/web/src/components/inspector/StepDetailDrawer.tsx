@@ -4,13 +4,7 @@ import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { nodeTitle, toolCallTitle } from "@/components/inspector/labels";
 import { SessionContextCard } from "@/components/inspector/SessionContextCard";
-import {
-	LlmCallDetail,
-	stepKindLabel,
-	ToolCallDetail,
-	TurnTimeline,
-	UsageSummaryGrid,
-} from "@/components/SessionTreeDetails";
+import { LlmCallDetail, stepKindLabel, ToolCallDetail, UsageSummaryGrid } from "@/components/SessionTreeDetails";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -272,7 +266,6 @@ export function StepDetailDrawer({
 	};
 
 	const crumbs: Crumb[] = [];
-	if (mode === "drawer") crumbs.push({ key: "root", label: t("sidePanel.inspector"), onClick: clearSelection });
 	crumbs.push({
 		key: "turn",
 		label: turnNumber !== undefined ? `${turnNumber}  ${nodeTitle(node, t)}` : nodeTitle(node, t),
@@ -307,17 +300,15 @@ export function StepDetailDrawer({
 		>
 			<div className="flex items-center gap-1 border-b px-2 py-1.5">
 				<Breadcrumb crumbs={crumbs} />
-				{mode === "sidebar" && (
-					<Button
-						variant="ghost"
-						size="icon-xs"
-						onClick={clearSelection}
-						aria-label={t("common.close")}
-						title={t("common.close")}
-					>
-						<X />
-					</Button>
-				)}
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					onClick={clearSelection}
+					aria-label={t("common.close")}
+					title={t("common.close")}
+				>
+					<X />
+				</Button>
 			</div>
 
 			{atTurnLevel && (
@@ -436,20 +427,14 @@ export function StepDetailDrawer({
 						</div>
 					</div>
 				) : (
-					<div className="space-y-3">
-						<UsageSummaryGrid
-							usage={node.totalUsage}
-							contextTokens={contextTokens}
-							contextDelta={contextDelta}
-							llmCallCount={node.llmCallCount}
-							toolCallCount={node.toolCallCount}
-						/>
-						<TurnTimeline
-							items={turnTimeline}
-							onSelectStep={(stepId) => selectNode(node.id, stepId)}
-							onSelectToolCall={(paired) => selectNode(node.id, paired.llmStep.entryId, paired.call.id)}
-						/>
-					</div>
+					// The list beside or above already shows the turn's requests.
+					<UsageSummaryGrid
+						usage={node.totalUsage}
+						contextTokens={contextTokens}
+						contextDelta={contextDelta}
+						llmCallCount={node.llmCallCount}
+						toolCallCount={node.toolCallCount}
+					/>
 				)}
 			</div>
 

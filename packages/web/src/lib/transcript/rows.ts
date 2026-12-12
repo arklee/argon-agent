@@ -1,5 +1,5 @@
 import type { TurnFoldMode } from "./fold-mode";
-import type { LiveStatus, OpenChoices, Row, Segment, Turn } from "./types";
+import type { LiveStatus, OpenChoices, Row, Segment, Turn, TurnEntry } from "./types";
 
 /**
  * Flattens transcript segments into the rows shown by the virtual list. Nothing here opens or closes by
@@ -26,9 +26,10 @@ export function transcriptRows(
 		const fold = foldable(turn);
 		const open = choices.turns.get(turn.id) ?? !foldedByDefault(foldMode, segmentIndex < lastUserIndex);
 		if (fold) rows.push({ kind: "turnHeader", key: `turn-${turn.id}`, turn, open });
-		for (const entry of turn.entries) {
+		for (const [entryIndex, entry] of turn.entries.entries()) {
 			// What the turn's fold hides stays in the list, marked, so folding animates instead of cutting rows.
-			const foldable = fold && (entry.type === "group" || (entry.type === "reply" && !entry.final));
+			// Only settled stretches fold: a stretch that runs, or ended badly, stays open (decisions D55).
+			const foldable = fold && entryIndex < turn.settled && foldsAway(entry);
 			const folded = foldable ? { folded: !open } : {};
 			if (entry.type === "group")
 				rows.push({
@@ -41,6 +42,8 @@ export function transcriptRows(
 				});
 			else if (entry.type === "reply")
 				rows.push({ kind: "reply", key: `reply-${entry.key}`, turn, reply: entry, ...folded });
+			else if (entry.type === "notice")
+				rows.push({ kind: "turnNotice", key: `turn-notice-${entry.item.id}`, turn, item: entry.item, ...folded });
 			else rows.push({ kind: "pinned", key: `pinned-${entry.key}`, turn, call: entry.call });
 		}
 		if (turn.status !== "running")
@@ -78,10 +81,15 @@ export function liveStatus(
 	return undefined;
 }
 
-/** Whether a completed turn has process content or commentary that can be folded. */
+/** Whether an entry goes under the turn's fold: process, notices and commentary; not answers or pinned calls. */
+function foldsAway(entry: TurnEntry): boolean {
+	return entry.type === "group" || entry.type === "notice" || (entry.type === "reply" && !entry.final);
+}
+
+/**
+ * Whether a turn has a fold: its settled stretches (those that ended normally, decisions D55) have process,
+ * notices or commentary. A running turn has one once an earlier stretch settled, so resuming never unfolds it.
+ */
 export function foldable(turn: Turn): boolean {
-	return (
-		turn.status === "done" &&
-		turn.entries.some((entry) => entry.type === "group" || (entry.type === "reply" && !entry.final))
-	);
+	return turn.entries.slice(0, turn.settled).some(foldsAway);
 }

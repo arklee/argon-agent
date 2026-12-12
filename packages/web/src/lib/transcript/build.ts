@@ -6,6 +6,7 @@ import type {
 	CallRef,
 	CategoryCount,
 	Group,
+	NoticeItem,
 	Segment,
 	Step,
 	ToolCategory,
@@ -14,6 +15,21 @@ import type {
 	TurnEntry,
 	UserItem,
 } from "./types";
+
+/**
+ * A notice that continues the turn before it instead of ending it (decisions D55): results of subagents the
+ * model is told about and resumes for. Held results, `@` runs and every other notice still end the turn.
+ */
+export function continuesTurn(item: TranscriptItem): item is NoticeItem {
+	return (
+		item.kind === "notice" && item.variant === "subagent" && item.subagent?.event === "results" && !item.subagent.held
+	);
+}
+
+/** An assistant message that ended in error or was stopped: nothing continues the turn past it. */
+function brokeOff(item: AssistantItem): boolean {
+	return item.stopReason === "aborted" || item.stopReason === "error" || Boolean(item.errorMessage);
+}
 
 /** Builds transcript turns and standalone items from the authoritative item stream. */
 export function buildSegments(items: readonly TranscriptItem[], tools: Tools, options: BuildOptions): Segment[] {
@@ -29,32 +45,78 @@ export function buildSegments(items: readonly TranscriptItem[], tools: Tools, op
 			index++;
 			continue;
 		}
-		const turnItems: AssistantItem[] = [];
-		while (items[index]?.kind === "assistant") turnItems.push(items[index++] as AssistantItem);
+		const parts: TurnPart[] = [];
+		let lastAssistant: AssistantItem | undefined;
+		for (let next = items[index]; next; next = items[index]) {
+			if (next.kind === "assistant") lastAssistant = next;
+			else if (!(continuesTurn(next) && lastAssistant && !brokeOff(lastAssistant))) break;
+			parts.push(next);
+			index++;
+		}
 		segments.push({
 			type: "turn",
-			turn: buildTurn(turnItems, user, tools, options, options.running && index === items.length),
+			turn: buildTurn(parts, user, tools, options, options.running && index === items.length),
 		});
 	}
 	return segments;
 }
 
+type TurnPart = AssistantItem | NoticeItem;
+
+/** One stretch of a turn: from its start (the user message, or the notice that resumed it) to its last message. */
+interface Stretch {
+	parts: TurnPart[];
+	startedAt: number;
+	status: Turn["status"];
+	last?: AssistantItem;
+	lastToolIndex: number;
+}
+
+function statusOf(item: AssistantItem): Turn["status"] {
+	return item.stopReason === "aborted"
+		? "stopped"
+		: item.errorMessage || item.stopReason === "error"
+			? "failed"
+			: "done";
+}
+
+/**
+ * Cuts a turn into stretches. A notice starts a new one only after a message that really ended (the model
+ * stopped and waited); a notice steered in while the model was mid-loop is just a step of the current one.
+ */
+function stretchesOf(parts: TurnPart[], startedAt: number, running: boolean): Stretch[] {
+	const groups: { parts: TurnPart[]; startedAt: number }[] = [{ parts: [], startedAt }];
+	let previous: AssistantItem | undefined;
+	for (const part of parts) {
+		if (part.kind === "assistant") previous = part;
+		else if (previous && !previous.streaming && previous.stopReason && previous.stopReason !== "toolUse")
+			groups.push({ parts: [], startedAt: part.timestamp });
+		groups.at(-1)!.parts.push(part);
+	}
+	return groups.map((group, i) => {
+		const last = group.parts.findLast((part): part is AssistantItem => part.kind === "assistant");
+		const isLast = i === groups.length - 1;
+		return {
+			...group,
+			...(last ? { last } : {}),
+			status: isLast && running ? "running" : last ? statusOf(last) : "done",
+			lastToolIndex: last ? last.blocks.findLastIndex((block) => block.type === "toolCall") : -1,
+		};
+	});
+}
+
 function buildTurn(
-	items: AssistantItem[],
+	parts: TurnPart[],
 	user: UserItem | undefined,
 	tools: Tools,
 	options: BuildOptions,
 	running: boolean,
 ): Turn {
+	const items = parts.filter((part): part is AssistantItem => part.kind === "assistant");
 	const last = items.at(-1)!;
-	const lastToolIndex = last.blocks.findLastIndex((block) => block.type === "toolCall");
-	const status = running
-		? "running"
-		: last.stopReason === "aborted"
-			? "stopped"
-			: last.errorMessage || last.stopReason === "error"
-				? "failed"
-				: "done";
+	const status = running ? "running" : statusOf(last);
+	const startedAt = user?.timestamp ?? items[0]!.timestamp;
+	const stretches = stretchesOf(parts, startedAt, running);
 	const entries: TurnEntry[] = [];
 	let steps: Step[] = [];
 	/**
@@ -116,41 +178,61 @@ function buildTurn(
 		}
 		push({ type: "call", key: `call:${call.toolCallId}`, call });
 	};
-	for (const item of items) {
-		for (let blockIndex = 0; blockIndex < item.blocks.length; blockIndex++) {
-			const block = item.blocks[blockIndex];
-			if (!block) continue;
-			if (block.type === "thinking" && (block.redacted || !block.text.trim())) continue;
-			if (block.type === "text" && !block.text.trim()) continue;
-			const key = `${item.id}:${blockIndex}`;
-			if (key !== blockKey) {
-				blockKey = key;
-				blockGroups = 0;
-			}
-			const streaming = item.streaming && blockIndex === item.blocks.length - 1;
-			if (block.type === "text") {
+	let settled = 0;
+	let settledOpen = true;
+	let settledMs = 0;
+	let workMs = 0;
+	for (const stretch of stretches) {
+		for (const item of stretch.parts) {
+			if (item.kind === "notice") {
 				flush();
-				entries.push({
-					type: "reply",
-					key,
-					text: block.text,
-					streaming,
-					final: status === "done" && item === last && blockIndex > lastToolIndex,
-				});
-			} else if (block.type === "thinking") {
-				push({ type: "thought", key, text: block.text, streaming });
-			} else {
-				const tool = tools[block.toolCallId];
-				appendCall({
-					toolCallId: block.toolCallId,
-					name: block.name,
-					args: tool?.args ?? block.args,
-					argsText: block.argsText,
-					display: displayFor(block.name, tool?.args ?? block.args, block.display ?? tool?.display, block.argsText),
-					source: block.source ?? tool?.source,
-				});
+				entries.push({ type: "notice", key: `notice:${item.id}`, item });
+				continue;
+			}
+			for (let blockIndex = 0; blockIndex < item.blocks.length; blockIndex++) {
+				const block = item.blocks[blockIndex];
+				if (!block) continue;
+				if (block.type === "thinking" && (block.redacted || !block.text.trim())) continue;
+				if (block.type === "text" && !block.text.trim()) continue;
+				const key = `${item.id}:${blockIndex}`;
+				if (key !== blockKey) {
+					blockKey = key;
+					blockGroups = 0;
+				}
+				const streaming = item.streaming && blockIndex === item.blocks.length - 1;
+				if (block.type === "text") {
+					flush();
+					entries.push({
+						type: "reply",
+						key,
+						text: block.text,
+						streaming,
+						// Each stretch that ended keeps its answer in view: the user may have read it already (D55).
+						final: stretch.status === "done" && item === stretch.last && blockIndex > stretch.lastToolIndex,
+					});
+				} else if (block.type === "thinking") {
+					push({ type: "thought", key, text: block.text, streaming });
+				} else {
+					const tool = tools[block.toolCallId];
+					appendCall({
+						toolCallId: block.toolCallId,
+						name: block.name,
+						args: tool?.args ?? block.args,
+						argsText: block.argsText,
+						display: displayFor(block.name, tool?.args ?? block.args, block.display ?? tool?.display, block.argsText),
+						source: block.source ?? tool?.source,
+					});
+				}
 			}
 		}
+		if (stretch.status === "running") continue;
+		flush();
+		const ms = stretch.last?.completedAt !== undefined ? Math.max(0, stretch.last.completedAt - stretch.startedAt) : 0;
+		workMs += ms;
+		if (settledOpen && stretch.status === "done") {
+			settled = entries.length;
+			settledMs += ms;
+		} else settledOpen = false;
 	}
 	flush();
 	const lastEntry = entries.at(-1);
@@ -175,9 +257,13 @@ function buildTurn(
 		entries,
 		status,
 		...(status === "failed" ? { errorMessage: last.errorMessage ?? last.stopReason } : {}),
-		startedAt: user?.timestamp ?? items[0]!.timestamp,
+		startedAt,
 		...(endedAt === undefined ? {} : { endedAt }),
 		...(ms > 0 && tokens > 0 ? { tokensPerSecond: (tokens / ms) * 1000 } : {}),
+		settled,
+		...(settledMs > 0 ? { settledMs } : {}),
+		...(workMs > 0 ? { workMs } : {}),
+		liveStartedAt: stretches.at(-1)!.startedAt,
 	};
 }
 
@@ -278,9 +364,14 @@ function turnToolIds(turn: Turn, tools: Tools): string[] {
 	return [...visited];
 }
 
+/** Combined diffs, reused while their parts are the same objects so memoized rows keep their props. */
+const combined = new WeakMap<TurnDiff, { parts: TurnDiff[]; diff: TurnDiff }>();
+
 /**
- * The backend's net diff for a turn: the one whose calls all belong to the turn and that covers every call in it
- * with a diff. Undefined for older backends and sessions, or when the two disagree about where the turn ends.
+ * The backend's net diff for a turn: the ones whose calls all belong to the turn, if together they cover every
+ * call in it with a diff. Undefined for older backends and sessions, or when the two disagree about where the
+ * turn ends. The backend cuts its diffs at every notice, so a turn that subagent results continued (D55) has
+ * several: they are joined, a file changed in more than one keeping each one's diff in order.
  */
 export function turnDiffFor(
 	turn: Turn,
@@ -289,12 +380,36 @@ export function turnDiffFor(
 ): TurnDiff | undefined {
 	if (!turnDiffs) return undefined;
 	const ids = new Set(turnToolIds(turn, tools));
-	for (const diff of Object.values(turnDiffs)) {
-		if (!diff.toolCallIds.length || !diff.toolCallIds.every((id) => ids.has(id))) continue;
-		const covered = new Set(diff.toolCallIds);
-		if ([...ids].every((id) => covered.has(id) || !tools[id]?.diffs?.length)) return diff;
-	}
-	return undefined;
+	const parts = Object.values(turnDiffs).filter(
+		(diff) => diff.toolCallIds.length > 0 && diff.toolCallIds.every((id) => ids.has(id)),
+	);
+	if (!parts.length) return undefined;
+	const covered = new Set(parts.flatMap((diff) => diff.toolCallIds));
+	if (![...ids].every((id) => covered.has(id) || !tools[id]?.diffs?.length)) return undefined;
+	if (parts.length === 1) return parts[0];
+	const order = new Map(turnCalls(turn).map((call, i) => [call.toolCallId, i]));
+	const position = (diff: TurnDiff) =>
+		Math.min(...diff.toolCallIds.map((id) => order.get(id) ?? Number.POSITIVE_INFINITY));
+	parts.sort((a, b) => position(a) - position(b));
+	const cached = combined.get(parts[0]!);
+	if (cached && cached.parts.length === parts.length && cached.parts.every((part, i) => part === parts[i]))
+		return cached.diff;
+	const files = new Map<string, { path: string; diffs: (string | undefined)[] }>();
+	for (const part of parts)
+		for (const file of part.files) {
+			const found = files.get(file.path);
+			if (found) found.diffs.push(file.diff);
+			else files.set(file.path, { path: file.path, diffs: [file.diff] });
+		}
+	const diff: TurnDiff = {
+		id: parts[0]!.id,
+		toolCallIds: parts.flatMap((part) => part.toolCallIds),
+		files: [...files.values()].map(({ path, diffs }) =>
+			diffs.every((d) => d !== undefined) ? { path, diff: diffs.join("\n") } : { path },
+		),
+	};
+	combined.set(parts[0]!, { parts, diff });
+	return diff;
 }
 
 /**
