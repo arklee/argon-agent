@@ -10,13 +10,18 @@ import { currentPage, type MainPage, popPage } from "../runtime/navigation";
 
 /** Use the existing, filtered tab definition. No independent registry or plugin-specific route. */
 export function useMainPane(session: SessionState, tabs: readonly SlotEntry<"sidePanel.tab">[]) {
-	const page = useSidePanel((s) => currentPage(s.mainViews, session.sessionId));
-	const Main = tabs.find((tab) => tab.id === page?.tab)?.main;
+	const page = useSidePanel((s) => currentPage(s.mainViews, session.sessionId, session.cwd));
+	const Main = tabs.find((tab) => tab.id === page?.tab)?.main?.component;
 	const connected = useApp((s) => s.connection?.status === "connected");
-	const focus = useRef<MainPage>(undefined);
-	const leave = useCallback((target: MainPage, restore: boolean) => {
-		if (useSidePanel.getState().leaveMain(target, restore)) focus.current = target;
-	}, []);
+	const focus = useRef<{ sessionId: string; tab: string }>(undefined);
+	const leave = useCallback(
+		(target: MainPage, restore: boolean) => {
+			if (useApp.getState().activeSessionId !== session.sessionId) return;
+			if (useSidePanel.getState().leaveMain(target, restore) && (restore || target.sessionId !== undefined))
+				focus.current = { sessionId: session.sessionId, tab: target.tab };
+		},
+		[session.sessionId],
+	);
 	useEffect(() => {
 		// Drop an ineligible page, but don't lose navigation during a transient disconnect.
 		if (page && !Main && connected) useSidePanel.setState((s) => ({ mainViews: popPage(s.mainViews, page) }));
@@ -33,7 +38,7 @@ export function useMainPane(session: SessionState, tabs: readonly SlotEntry<"sid
 	}, [page, session.sessionId, Main, connected]);
 	return page && Main ? (
 		<MainPane
-			key={JSON.stringify([page.sessionId, page.tab])}
+			key={JSON.stringify([page.sessionId, page.cwd, page.tab])}
 			page={page}
 			session={session}
 			component={Main}

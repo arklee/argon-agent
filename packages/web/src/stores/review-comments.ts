@@ -48,6 +48,8 @@ interface ReviewCommentsState {
 	comments: ReviewComment[];
 	/** The comment whose text box is open; a new comment opens with an empty body. */
 	editing?: string;
+	/** In-progress text follows the editor between panes without being sent as a finished comment. */
+	editingText?: string;
 	/** Hide inline comment boxes in editors and diffs while keeping line markers and the tray. */
 	collapsed: boolean;
 }
@@ -67,6 +69,7 @@ export function addComment(comment: Omit<FileComment, "id" | "body"> | Omit<Diff
 			{ ...comment, id, body: "" } as ReviewComment,
 		],
 		editing: id,
+		editingText: undefined,
 		collapsed: false,
 	}));
 	return id;
@@ -81,7 +84,7 @@ export function updateComment(id: string, patch: Partial<Pick<ReviewComment, "bo
 export function removeComment(id: string): void {
 	useReviewComments.setState((s) => ({
 		comments: s.comments.filter((c) => c.id !== id),
-		editing: s.editing === id ? undefined : s.editing,
+		...(s.editing === id ? { editing: undefined, editingText: undefined } : {}),
 	}));
 }
 
@@ -91,6 +94,7 @@ export function setEditingComment(id: string | undefined): void {
 		const closing = s.editing !== id ? s.comments.find((c) => c.id === s.editing && !c.body.trim()) : undefined;
 		return {
 			editing: id,
+			editingText: s.editing === id ? s.editingText : undefined,
 			...(id !== undefined ? { collapsed: false } : {}),
 			comments: closing ? s.comments.filter((c) => c.id !== closing.id) : s.comments,
 		};
@@ -109,7 +113,9 @@ export function toggleCommentsCollapsed(): void {
 export function clearComments(cwd: string): void {
 	useReviewComments.setState((s) => ({
 		comments: s.comments.filter((c) => c.cwd !== cwd),
-		editing: s.comments.some((c) => c.id === s.editing && c.cwd === cwd) ? undefined : s.editing,
+		...(s.comments.some((c) => c.id === s.editing && c.cwd === cwd)
+			? { editing: undefined, editingText: undefined }
+			: {}),
 	}));
 }
 

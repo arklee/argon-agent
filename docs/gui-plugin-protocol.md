@@ -180,13 +180,14 @@ const todo = {
 
 ## 5. UI2：视图与导航
 
-**UI2a：会话页面，仅供 Web 内部使用。** [会话洞察](session-inspector.md)在原 `sidePanel.tab` 注册项上提供可选的 [main 组件](../packages/web/src/slots/registry.ts)，接收当前显示的 `session`、`back` 和 `restore`。这不是 `host.gui.add` 的参数，不向外部模块提供完整会话。旧 tab、设置、输入框入口和线协议不变。
+**UI2 仅供 Web 内部使用。** 原 `sidePanel.tab` 注册项可提供 [main](../packages/web/src/slots/registry.ts)，声明 `scope` 和主区组件。组件接收当前显示的 `session`、`back` 和 `restore`。这不是 `host.gui.add` 的参数，不向外部模块提供完整会话。旧 tab、设置、输入框入口和线协议不变。
 
-- [主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)沿用侧栏过滤后的注册项，不另设路由器。ChatView 不判断洞察 id。页面抛错时仍可返回；没有可用页面时显示原生界面。
-- [历史](../packages/web/src/gui/runtime/navigation.ts)按显示会话隔离，同一 tab 不重复入栈。返回或主区 Esc 恢复上一页，栈空时回到原来的编辑器或聊天；缩回还会打开对应侧栏。窄屏展开时暂时收起覆盖主区的侧栏。定位到聊天直接退出该会话的主区页面和当前目录的放大编辑器。
-- 历史不保存镜像、组件或插件句柄。可见会话已有 [D56](decisions/D56-idle-session-unload.md) 保活，不额外持有引用。卸载会话、撤销注册、切换连接或 backend 实例变化会清理相关页面。重新挂载时，选中项、筛选和列表位置由洞察自己的有界缓存恢复。
+- [主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)沿用侧栏过滤后的注册项。ChatView 不判断具体 tab；页面抛错时仍可返回，没有可用页面时显示原生对话。
+- [导航顺序](../packages/web/src/gui/runtime/navigation.ts)是当前会话的页面栈 → 当前工作区的主区页面 → 对话。`session` 页面（[洞察](session-inspector.md)，`tree`）按显示会话隔离，同一 tab 不重复入栈。`workspace` 页面（[编辑器](editor.md)，`files`）在同环境、同 cwd 的会话间共享，切换时接收新会话的状态和操作。展开编辑器退出当前会话的页面栈，不动其他会话的栈。
+- 返回或主区 Esc 退一层，不拦截编辑器、输入框或弹窗的 Esc。缩回还会打开对应侧栏。窄屏展开时暂时收起覆盖主区的侧栏；洞察返回会恢复被收起的面板，编辑器的「返回对话」则让聊天保持可见。显式定位到聊天或发送评论直接退出两层。
+- 历史不保存镜像、组件或插件句柄。可见会话已有 [D56](decisions/D56-idle-session-unload.md) 保活，不额外持有引用。卸载会话只移除其页面，关闭或删除最后一个文件移除该工作区的编辑器。撤销注册清理对应页面，切换连接或 backend 实例变化清空导航。
 
-**UI2b 待验证**：编辑器移动时不能丢草稿，工作区选择不能跨环境串用。用文件编辑器确定怎样识别同一工作区视图、是否需要显式分区、移动与返回如何恢复焦点。若新视图需要额外保活，必须配对取得和释放。暂不定公开接口。
+**恢复与隔离**：洞察用自己的有界缓存恢复选中项、筛选和列表位置。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)在同一页面内按 `environment.id` 切换侧栏目录状态和评论，短暂断线不切换。文件顺序、选中项和预览模式跟随工作区；[草稿](../packages/web/src/stores/editor-drafts.ts)按环境、cwd 和 backend 解析的文件路径隔离，移动视图不会重置光标、覆盖未保存编辑或消除冲突。刷新或关闭页面不恢复内存草稿。
 
 ## 6. UI3：服务、命令和存储（草案）
 

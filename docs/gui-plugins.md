@@ -1,6 +1,6 @@
 # Argon GUI 插件架构
 
-**2026-12-12 · UI0、UI1 已实现，UI2a 仅供 Web 内部使用，UI2b–UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**2026-12-13 · UI0、UI1 已实现，UI2 仅供 Web 内部使用，UI3–UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
 近期的主要收益是让宿主能独立重构。目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 
@@ -8,7 +8,7 @@
 
 今天的 [builtin.tsx](../packages/web/src/slots/builtin.tsx) 已把不少入口放进注册表，但有三处耦合：
 
-- [ChatView](../packages/web/src/components/ChatView.tsx) 仍直接选择文件编辑器或对话，还知道子代理 tab、返回、停止、插话和审批。会话洞察已改走[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
+- [ChatView](../packages/web/src/components/ChatView.tsx) 仍知道子代理 tab、返回、停止、插话和审批。会话洞察和文件编辑器已改走[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
 - [side-panel.ts](../packages/web/src/stores/side-panel.ts) 同时管理宽度、打开的文件、终端、Git 分组和子代理详情。其他功能通过修改它的内部状态进行导航。
 - [host.tsx](../packages/web/src/slots/host.tsx) 的旧接口按当前会话或任一已加载会话寻找 namespace。侧栏显示子会话、两个项目加载同名模块、异步操作中途切换项目时，这个推断不能代表用户点击的对象。
 
@@ -77,7 +77,7 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 ## 4. 怎样选扩展点
 
-除已发布的插槽外，下表是设计方向。会话洞察使用 [UI2a 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，尚未迁出 Web。下一步是文件编辑器；不预先承诺两者的公开 API。
+除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，尚未迁出 Web，不预先承诺两者的公开 API。
 
 | 要做的事                   | 使用的机制                       | Argon 的例子                            |
 | -------------------------- | -------------------------------- | --------------------------------------- |

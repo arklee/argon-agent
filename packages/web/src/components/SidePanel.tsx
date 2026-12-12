@@ -125,7 +125,10 @@ export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 	useLayoutEffect(
 		() =>
 			useSidePanel.getState().bindHost({
-				activeSessionId: () => useApp.getState().activeSessionId,
+				activeSession: () => {
+					const { activeSessionId, sessionStates } = useApp.getState();
+					return activeSessionId ? sessionStates[activeSessionId] : undefined;
+				},
 				// Follow this panel's container query, not the window width or a duplicated breakpoint.
 				coversMain: () => !!panel.current && getComputedStyle(panel.current).position === "absolute",
 			}),
@@ -198,7 +201,9 @@ export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 					!resizing && "transition-[width] duration-200 ease-out motion-reduce:transition-none",
 				)}
 				onKeyDown={(e) => {
-					if (e.key === "Escape" && !e.nativeEvent.isComposing) setOpen(false);
+					if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+					if (e.target instanceof HTMLElement && e.target.isContentEditable) return;
+					setOpen(false);
 				}}
 			>
 				<div className="sliding-side-panel-content flex h-full flex-col border-l bg-background">

@@ -8,7 +8,7 @@ import { moveComments } from "@/stores/review-comments";
 
 /**
  * Edit buffers of the side panel's files tab (decisions D42, docs/editor.md). In memory only: a buffer
- * outlives its tab's view (switching tabs, sessions or cwds) but not the page. Keyed by the session cwd
+ * outlives its tab's view (switching tabs, sessions or cwds) but not the page. Keyed by environment, cwd
  * and the absolute path fs.readFile resolved, so tabs of the same file share one buffer.
  *
  * The CodeMirror states (doc, undo history, selection) live in a plain map beside the store: they change
@@ -48,6 +48,8 @@ export const useEditorDrafts = create<DraftsState>(() => ({ drafts: {} }));
 const states = new Map<string, EditorState>();
 const views = new Map<string, EditorView>();
 const scrollTops = new Map<string, number>();
+// A close or rename may free a key while the old buffer's save is still in flight.
+const pendingWrites = new Map<string, Draft>();
 
 export function getScrollTop(key: string): number | undefined {
 	return scrollTops.get(key);
@@ -57,8 +59,16 @@ export function setScrollTop(key: string, scrollTop: number): void {
 	scrollTops.set(key, scrollTop);
 }
 
+function environmentPrefix(id: string | undefined): string {
+	return `${JSON.stringify(id ?? null)}\0`;
+}
+
+export function draftPrefix(cwd: string): string {
+	return `${environmentPrefix(useApp.getState().environment?.id)}${cwd}\0`;
+}
+
 export function draftKey(cwd: string, path: string): string {
-	return `${cwd}\0${path}`;
+	return draftPrefix(cwd) + path;
 }
 
 export function getDraft(key: string): Draft | undefined {
@@ -99,9 +109,9 @@ export function attachView(key: string, view: EditorView | undefined): void {
 
 /** Record the buffer's state after a transaction and refresh its dirty flag. */
 export function storeEditorState(key: string, state: EditorState): void {
-	states.set(key, state);
 	const draft = getDraft(key);
 	if (!draft) return;
+	states.set(key, state);
 	const dirty = !state.doc.eq(draft.baseDoc);
 	if (dirty !== draft.dirty) patchDraft(key, { dirty });
 }
@@ -131,6 +141,7 @@ export function replaceDoc(key: string, text: string): void {
 }
 
 export function discardDraft(key: string): void {
+	pendingWrites.delete(key);
 	states.delete(key);
 	views.delete(key);
 	scrollTops.delete(key);
@@ -143,7 +154,7 @@ export function discardDraft(key: string): void {
 
 /** Forget the buffers of `cwd` whose file is not among `keep` (paths of the tabs still open). */
 export function pruneDrafts(cwd: string, keep: ReadonlySet<string>): void {
-	const prefix = `${cwd}\0`;
+	const prefix = draftPrefix(cwd);
 	for (const key of Object.keys(useEditorDrafts.getState().drafts)) {
 		if (key.startsWith(prefix) && !keep.has(key.slice(prefix.length))) discardDraft(key);
 	}
@@ -165,10 +176,18 @@ export type SaveResult =
  * recreates a deleted file. A refused save marks the draft (conflict / deleted) and never touches the buffer.
  */
 export async function saveDraft(key: string, options: { force?: boolean } = {}): Promise<SaveResult> {
+	const { connection } = useApp.getState();
+	if (
+		connection?.status !== "connected" ||
+		!connection.capabilities.includes("fs.write") ||
+		!key.startsWith(environmentPrefix(connection.environment.id))
+	)
+		return { ok: false, reason: "error" };
 	const draft = getDraft(key);
 	const state = getEditorState(key);
 	if (!draft || !state || draft.readOnly || draft.saving) return { ok: false, reason: "error" };
 	const doc = state.doc;
+	pendingWrites.set(key, draft);
 	patchDraft(key, { saving: true });
 	try {
 		const result = await getClient().request("fs.writeFile", {
@@ -177,6 +196,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 			...(draft.deleted ? {} : { expected: draft.base }),
 			...(options.force ? { force: true } : {}),
 		});
+		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "error" };
 		const base: Baseline = { size: result.size, modifiedAt: result.modifiedAt, hash: result.hash };
 		// Typing may have gone on while the request was out: dirty compares against what was written.
 		const current = getEditorState(key)?.doc ?? doc;
@@ -190,6 +210,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 		});
 		return { ok: true, base };
 	} catch (error) {
+		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "error" };
 		if (error instanceof AgentClientError && error.code === "conflict") {
 			patchDraft(key, { saving: false, conflict: getDraft(key)?.conflict ?? {} });
 			return { ok: false, reason: "conflict" };
@@ -200,6 +221,8 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 		}
 		patchDraft(key, { saving: false });
 		return { ok: false, reason: "error", message: error instanceof Error ? error.message : String(error) };
+	} finally {
+		if (pendingWrites.get(key) === draft) pendingWrites.delete(key);
 	}
 }
 
@@ -209,7 +232,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
  */
 export function moveDrafts(cwd: string, from: string, to: string): void {
 	moveComments(cwd, from, to, (path) => draftKey(cwd, path));
-	const prefix = `${cwd}\0`;
+	const prefix = draftPrefix(cwd);
 	const under = (p: string) => p === from || p.startsWith(`${from}/`) || p.startsWith(`${from}\\`);
 	for (const key of Object.keys(useEditorDrafts.getState().drafts)) {
 		const path = key.startsWith(prefix) ? key.slice(prefix.length) : undefined;
@@ -223,7 +246,7 @@ export function moveDrafts(cwd: string, from: string, to: string): void {
 		discardDraft(key);
 		states.set(next, state);
 		if (scrollTop !== undefined) scrollTops.set(next, scrollTop);
-		useEditorDrafts.setState((s) => ({ drafts: { ...s.drafts, [next]: { ...draft, path: moved } } }));
+		useEditorDrafts.setState((s) => ({ drafts: { ...s.drafts, [next]: { ...draft, path: moved, saving: false } } }));
 	}
 }
 

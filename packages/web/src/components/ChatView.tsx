@@ -1,12 +1,11 @@
 import type { SessionState } from "@argon/shared";
 import { ArrowLeft, Minimize2, Square } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { Composer } from "@/components/Composer";
 import { ContextMeter } from "@/components/ContextMeter";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
-import { FileEditorMainView } from "@/components/FilePanel";
 import { InteractionCard } from "@/components/InteractionCard";
 import { McpPanel } from "@/components/McpPanel";
 import { ProjectPicker } from "@/components/ProjectPicker";
@@ -36,7 +35,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
-import { cwdPanel, editorInMain, useSidePanel } from "@/stores/side-panel";
+import { useSidePanel } from "@/stores/side-panel";
 import { findToolCallBlock } from "@/tools";
 
 export function ChatView({ session }: { session: SessionState }) {
@@ -45,9 +44,6 @@ export function ChatView({ session }: { session: SessionState }) {
 	const tabs = useSlot("sidePanel.tab");
 	const panelVisible = panelOpen && tabs.length > 0;
 	const mainPane = useMainPane(session, tabs);
-	const editorExpanded = useSidePanel(
-		(s) => editorInMain(s, session.cwd, session.sessionId) && cwdPanel(s, session.cwd).files.length > 0,
-	);
 	const connection = useApp((s) => s.connection);
 	const environment = useApp((s) => s.environment);
 	const summary = useApp((s) => s.sessions.find((x) => x.sessionId === session.sessionId));
@@ -198,11 +194,7 @@ export function ChatView({ session }: { session: SessionState }) {
 				) : (
 					<ProjectTrustBanner session={session} />
 				)}
-				{mainPane ? (
-					mainPane
-				) : editorExpanded ? (
-					<FileEditorMainView cwd={session.cwd} session={session} />
-				) : (
+				{mainPane ?? (
 					<>
 						{empty ? (
 							// A blank session: greeting, folder and composer sit together in the middle, like a draft.
@@ -351,8 +343,10 @@ export function ChatView({ session }: { session: SessionState }) {
 					</>
 				)}
 			</div>
-			<SidePanel cwd={session.cwd} />
-			<QuickOpen cwd={session.cwd} />
+			<Fragment key={environment?.id}>
+				<SidePanel cwd={session.cwd} />
+				<QuickOpen cwd={session.cwd} />
+			</Fragment>
 		</div>
 	);
 }

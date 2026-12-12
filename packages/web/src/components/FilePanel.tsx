@@ -1,4 +1,4 @@
-import { AgentClientError, type FileContent, type SessionState } from "@argon/shared";
+import { AgentClientError, type FileContent } from "@argon/shared";
 import { Text } from "@codemirror/state";
 import {
 	ArrowLeft,
@@ -45,6 +45,7 @@ import { coalescer, watchFileTree } from "@/lib/file-tree-refresh";
 import { basename, displayPath } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
+import type { MainPaneProps } from "@/slots/registry";
 import { getClient, useApp } from "@/stores/app";
 import {
 	agentRunningIn,
@@ -52,10 +53,10 @@ import {
 	createDraft,
 	discardDraft,
 	draftKey,
+	draftPrefix,
 	getDraft,
 	getEditorState,
 	patchDraft,
-	pruneDrafts,
 	replaceDoc,
 	saveDraft,
 	useEditorDrafts,
@@ -63,6 +64,11 @@ import {
 import { cwdPanel, editorInMain, type OpenFile, useSidePanel } from "@/stores/side-panel";
 
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
+
+/** Reopening the same path reuses the tab key but changes its nonce; a rename changes the key. */
+function stillOpen(cwd: string, key: string, nonce: number) {
+	return cwdPanel(useSidePanel.getState(), cwd).files.some((tab) => tab.key === key && tab.nonce === nonce);
+}
 
 /**
  * The files tab of the side panel (decisions D22, D26): the cwd's file tree and the files opened from
@@ -78,27 +84,19 @@ export function FilesTab({ cwd }: { cwd: string }) {
 	return <FileWorkspace cwd={cwd} />;
 }
 
-export function FileEditorMainView({ cwd, session }: { cwd: string; session: SessionState }) {
-	return <FileWorkspace cwd={cwd} session={session} expanded />;
+export function FileEditorMainView(main: MainPaneProps) {
+	return <FileWorkspace cwd={main.session.cwd} main={main} />;
 }
 
-function FileWorkspace({
-	cwd,
-	session,
-	expanded = false,
-}: {
-	cwd: string;
-	session?: SessionState;
-	expanded?: boolean;
-}) {
+function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
+	const session = main?.session;
+	const expanded = !!main;
 	const { t } = useTranslation();
 	const files = useSidePanel((s) => cwdPanel(s, cwd).files);
 	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
 	const setActiveFile = useSidePanel((s) => s.setActiveFile);
 	const closeFile = useSidePanel((s) => s.closeFile);
 	const reorderFile = useSidePanel((s) => s.reorderFile);
-	const setEditorExpanded = useSidePanel((s) => s.setEditorExpanded);
-	const showTab = useSidePanel((s) => s.show);
 	// The comment tray lives in the side panel; while the editor is in the main area with the panel hidden it
 	// is shown here instead, so comments can still be sent.
 	const panelOpen = useSidePanel((s) => s.open);
@@ -106,8 +104,8 @@ function FileWorkspace({
 	const panelVisible = panelOpen && hasSidePanel;
 	const file = files.find((x) => x.key === active) ?? (expanded ? files[0] : undefined);
 	// Paths of this cwd's buffers with unsaved edits, as one string so the tab row re-renders only when it changes.
+	const prefix = draftPrefix(cwd);
 	const dirtyPaths = useEditorDrafts((s) => {
-		const prefix = `${cwd}\0`;
 		return Object.entries(s.drafts)
 			.filter(([key, draft]) => key.startsWith(prefix) && draft.dirty)
 			.map(([, draft]) => draft.path)
@@ -122,11 +120,6 @@ function FileWorkspace({
 	const [closingBusy, setClosingBusy] = useState(false);
 	const [draggingKey, setDraggingKey] = useState<string>();
 	const [dragOverKey, setDragOverKey] = useState<string>();
-
-	// Buffers follow open tabs: closing the last tab of a file (or deleting it from the tree) drops its buffer.
-	useEffect(() => {
-		pruneDrafts(cwd, new Set(files.flatMap((x) => (x.resolved ? [x.resolved] : []))));
-	}, [cwd, files]);
 
 	const requestClose = (targets: OpenFile[]) => {
 		const closingKeys = new Set(targets.map((x) => x.key));
@@ -150,11 +143,15 @@ function FileWorkspace({
 
 	const closeWith = async (action: "save" | "discard") => {
 		if (!closing?.resolved) return;
-		const key = draftKey(cwd, closing.resolved);
+		if (!stillOpen(cwd, closing.key, closing.nonce)) return cancelClosing();
+		const key = prefix + closing.resolved;
 		if (action === "save") {
 			setClosingBusy(true);
+			const { connection } = useApp.getState();
 			const result = await saveDraft(key);
 			setClosingBusy(false);
+			if (connection !== useApp.getState().connection || !stillOpen(cwd, closing.key, closing.nonce))
+				return cancelClosing();
 			if (!result.ok) {
 				toast.error(
 					result.reason === "conflict"
@@ -167,6 +164,7 @@ function FileWorkspace({
 				setActiveFile(cwd, closing.key);
 				return;
 			}
+			if (getDraft(key)?.dirty) return cancelClosing();
 		} else discardDraft(key);
 		closeFile(cwd, closing.key);
 		nextClosing();
@@ -183,7 +181,7 @@ function FileWorkspace({
 						<button
 							type="button"
 							title={hasApproval ? t("editor.pendingApproval") : t("editor.backToChat")}
-							onClick={() => setEditorExpanded(undefined)}
+							onClick={main.back}
 							className="flex shrink-0 items-center gap-1.5 border-r px-3 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground"
 						>
 							<ArrowLeft className="size-3.5" />
@@ -330,7 +328,7 @@ function FileWorkspace({
 							size="xs"
 							className="h-6 gap-1 px-2 text-xs"
 							onClick={() => {
-								for (const path of dirty) void saveDraft(draftKey(cwd, path));
+								for (const path of dirty) void saveDraft(prefix + path);
 							}}
 						>
 							<Save className="size-3.5" />
@@ -345,10 +343,7 @@ function FileWorkspace({
 							size="icon-xs"
 							aria-label={t("editor.collapseToPanel")}
 							title={t("editor.collapseToPanel")}
-							onClick={() => {
-								setEditorExpanded(undefined);
-								showTab("files");
-							}}
+							onClick={main.restore}
 						>
 							<Minimize2 />
 						</Button>
@@ -437,19 +432,19 @@ function FilePanelContent({
 }) {
 	const { t } = useTranslation();
 	const homeDir = useApp((s) => s.environment?.homeDir);
+	const sessionId = useApp((s) => s.activeSessionId);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
-	const initialTab = file.view === "changes" && file.diffs?.length ? "changes" : "file";
-	const [tab, setTab] = useState<"file" | "changes">(initialTab);
-	// Opening the shown file again (same key, so no remount) switches to the tab it was opened for.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs per open (nonce), not when the tab changes.
-	useEffect(() => setTab(initialTab), [file.nonce]);
-	const [preview, setPreview] = useState(true);
+	const tab = file.view === "changes" && file.diffs?.length ? "changes" : "file";
+	const preview = file.preview ?? true;
+	const setTab = (view: "file" | "changes") => useSidePanel.getState().setFileView(sessionCwd, file.key, { view });
+	const setPreview = (preview: boolean) => useSidePanel.getState().setFileView(sessionCwd, file.key, { preview });
 	const [comparing, setComparing] = useState(false);
 	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
 	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
 	const setResolved = useSidePanel((s) => s.setResolved);
 	const closeFile = useSidePanel((s) => s.closeFile);
-	const connected = useApp((s) => s.connection?.status === "connected");
+	const connection = useApp((s) => s.connection);
+	const connected = connection?.status === "connected";
 	const request = useRef(0);
 	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
 	const known = useRef<{ size: number; modifiedAt: number }>(undefined);
@@ -462,7 +457,12 @@ function FilePanelContent({
 	wrapRef.current = wordWrap;
 
 	const fetchFile = useCallback(async () => {
-		const id = request.current;
+		if (connection?.status !== "connected" || connection !== useApp.getState().connection) return;
+		const id = ++request.current;
+		const currentRequest = () =>
+			id === request.current &&
+			connection === useApp.getState().connection &&
+			stillOpen(sessionCwd, file.key, file.nonce);
 		setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
 		try {
 			const content = await getClient().request("fs.readFile", {
@@ -471,8 +471,9 @@ function FilePanelContent({
 				...(file.literal ? { literal: true } : {}),
 				...(known.current ? { ifChanged: known.current } : {}),
 			});
-			if (id !== request.current) return;
+			if (!currentRequest()) return;
 			known.current = { size: content.size, modifiedAt: content.modifiedAt };
+			resolvedRef.current = content.path;
 			setResolved(sessionCwd, file.key, content.path);
 			if ("unchanged" in content) return;
 			if (content.kind === "text" && content.text !== undefined) {
@@ -498,40 +499,34 @@ function FilePanelContent({
 					: { status: "ready", content },
 			);
 		} catch (error) {
-			if (id !== request.current) return;
+			if (!currentRequest()) return;
 			known.current = undefined;
 			const notFound = error instanceof AgentClientError && error.code === "not_found";
 			// Unsaved edits of a file deleted on disk stay on screen, with a banner offering to recreate it.
-			setLoad((current) => {
-				const resolvedPath = current.status === "ready" ? current.content.path : resolvedRef.current;
-				if (notFound && resolvedPath) {
-					const key = draftKey(sessionCwd, resolvedPath);
-					const existing = getDraft(key);
-					if (existing?.dirty) {
-						patchDraft(key, { deleted: true, conflict: undefined });
-						if (current.status === "ready") return current;
-						return {
-							status: "ready",
-							content: {
-								path: resolvedPath,
-								kind: "text",
-								text: getEditorState(key)?.doc.toString() ?? "",
-								size: existing.base.size,
-								modifiedAt: existing.base.modifiedAt,
-								hash: existing.base.hash,
-							},
-						};
-					}
+			const resolvedPath = resolvedRef.current;
+			if (notFound && resolvedPath) {
+				const key = draftKey(sessionCwd, resolvedPath);
+				const existing = getDraft(key);
+				if (existing?.dirty) {
+					patchDraft(key, { deleted: true, conflict: undefined });
+					const content: FileContent = {
+						path: resolvedPath,
+						kind: "text",
+						text: getEditorState(key)?.doc.toString() ?? "",
+						...existing.base,
+					};
+					setLoad((current) => (current.status === "ready" ? current : { status: "ready", content }));
+					return;
 				}
-				return {
-					status: "error",
-					message: notFound
-						? t("files.notFound")
-						: t("files.error", { error: error instanceof Error ? error.message : String(error) }),
-				};
+			}
+			setLoad({
+				status: "error",
+				message: notFound
+					? t("files.notFound")
+					: t("files.error", { error: error instanceof Error ? error.message : String(error) }),
 			});
 		}
-	}, [file.target, file.cwd, file.literal, file.key, sessionCwd, setResolved, t]);
+	}, [connection, file.target, file.cwd, file.literal, file.key, file.nonce, sessionCwd, setResolved, t]);
 
 	useEffect(() => {
 		if (!connected) return;
@@ -604,6 +599,7 @@ function FilePanelContent({
 		if (!force && !current.dirty && !current.deleted) return;
 		if (!force && agentRunningIn(sessionCwd)) toast.warning(t("editor.agentRunning"));
 		const result = await saveDraft(key, { force });
+		if (connection !== useApp.getState().connection || !stillOpen(sessionCwd, file.key, file.nonce)) return;
 		if (result.ok) {
 			known.current = { size: result.base.size, modifiedAt: result.base.modifiedAt };
 			setComparing(false);
@@ -748,11 +744,8 @@ function FilePanelContent({
 						size="icon-xs"
 						aria-label={t("editor.expandToMain")}
 						title={t("editor.expandToMain")}
-						onClick={() => {
-							const panel = useSidePanel.getState();
-							panel.setEditorExpanded(sessionCwd);
-							panel.show("files");
-						}}
+						data-expand-main
+						onClick={() => sessionId && useSidePanel.getState().expandTab(sessionId, "files")}
 					>
 						<Maximize2 />
 					</Button>

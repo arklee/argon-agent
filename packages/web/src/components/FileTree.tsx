@@ -38,6 +38,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { moveWorkspacePath } from "@/gui/adapters/workspaces";
 import { addPathToComposer } from "@/lib/composer-insert";
 import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
 import { scheduleFileTree } from "@/lib/file-tree-refresh";
@@ -45,7 +46,6 @@ import { basename } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
-import { moveDrafts } from "@/stores/editor-drafts";
 import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 
 type Dir =
@@ -81,7 +81,6 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const collapseAll = useSidePanel((s) => s.collapseAll);
 	const openFile = useSidePanel((s) => s.openFile);
 	const openFileHistory = useSidePanel((s) => s.openFileHistory);
-	const pathMoved = useSidePanel((s) => s.pathMoved);
 	const pathRemoved = useSidePanel((s) => s.pathRemoved);
 	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
 	const showTab = useSidePanel((s) => s.show);
@@ -116,6 +115,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const vlistRef = useRef<VListHandle>(null);
 	const modalInputRef = useRef<HTMLInputElement>(null);
 	const connection = useApp((s) => s.connection);
+	const stale = () => connection !== useApp.getState().connection;
 	const panelOpen = useSidePanel((s) => s.open);
 	const scheduler = useRef<ReturnType<typeof scheduleFileTree> | undefined>(undefined);
 	const refresh = () => scheduler.current?.refresh();
@@ -218,8 +218,8 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 				to,
 				operationId: operationId(),
 			});
-			pathMoved(cwd, fromPath, path);
-			moveDrafts(cwd, fromPath, path);
+			if (stale()) return;
+			moveWorkspacePath(cwd, fromPath, path);
 			setExpanded(cwd, toDir, true);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : String(error));
@@ -314,8 +314,8 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 						to: dest,
 						operationId: operationId(),
 					});
-					pathMoved(cwd, item.path, path);
-					moveDrafts(cwd, item.path, path);
+					if (stale()) return;
+					moveWorkspacePath(cwd, item.path, path);
 				} else {
 					await getClient().request("fs.copy", {
 						from: item.path,
@@ -323,6 +323,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 						uniqueSuffix: ` ${t("files.copySuffix")}`,
 						operationId: operationId(),
 					});
+					if (stale()) return;
 				}
 			}
 			if (clipboard.mode === "cut") setClipboard(undefined);
@@ -363,6 +364,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const openTerminalAt = async (dir: string) => {
 		try {
 			const info = await getClient().request("terminal.create", { cwd, cols: 80, rows: 24, startDir: dir });
+			if (stale()) return;
 			setActiveTerminal(cwd, info.terminalId);
 			showTab("terminal");
 		} catch (error) {
@@ -393,10 +395,12 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 				const target = joinPath(modal.dir, name);
 				if (modal.kind === "newFile") {
 					const { path } = await getClient().request("fs.createFile", { path: target, operationId: operationId() });
+					if (stale()) return;
 					setExpanded(cwd, modal.dir, true);
 					openFile(cwd, { target: path, cwd, literal: true });
 				} else {
 					await getClient().request("fs.createDir", { path: target, operationId: operationId() });
+					if (stale()) return;
 					setExpanded(cwd, modal.dir, true);
 				}
 			} else if (modal.kind === "rename") {
@@ -411,13 +415,14 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					to,
 					operationId: operationId(),
 				});
-				pathMoved(cwd, modal.entry.path, path);
-				moveDrafts(cwd, modal.entry.path, path);
+				if (stale()) return;
+				moveWorkspacePath(cwd, modal.entry.path, path);
 				toast(t("files.renamed"));
 			} else if (modal.kind === "delete") {
 				for (const entry of modal.entries) {
 					if (useTrash) await trashLocalPath(entry.path);
 					else await getClient().request("fs.delete", { path: entry.path, operationId: operationId() });
+					if (stale()) return;
 					pathRemoved(cwd, entry.path);
 					if (clipboard) {
 						const remaining = clipboard.items.filter((i) => !under(i.path, entry.path));

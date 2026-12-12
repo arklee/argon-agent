@@ -124,6 +124,6 @@ UI2–UI5 按真实功能做行为验收；内部实现边界与待定问题见[
    npm run smoke:gui
    ```
 
-2. [smoke:gui](../scripts/gui-smoke.mjs) 需要已安装的 Chrome，使用 Vite 和两个隔离的[本地 backend](remote.md#6-无-ssh-时的联调)，分别测受信和 iframe。不调用模型，不依赖用户的 Argon 配置。涉及桌面能力再测 Electron 打包版。真实会话按需跑 `npm run smoke`，报告未跑的环境，不把单测等同于真实验收。
+2. [smoke:gui](../scripts/gui-smoke.mjs) 需要已安装的 Chrome，使用 Vite 和两个独立 `ARGON_HOME` 的[本地 backend](remote.md#6-无-ssh-时的联调)，测受信模块、iframe 和主区导航。两端故意打开同一个临时目录，验证相同路径的编辑器状态按环境隔离。不调用模型，不依赖用户的 Argon 配置。涉及桌面能力再测 Electron 打包版。真实会话按需跑 `npm run smoke`，报告未跑的环境，不把单测等同于真实验收。
 3. 迁移单位是一个可独立回退的功能。切换点在清单/旧装配处，同一个入口只能有一个提供者。不双写状态、不同时订阅两份业务事件；回退只恢复旧装配和可读偏好，不要求降级远端或改写会话文件。已发布 SDK 的消费者不能随内置功能回退而失去兼容。
 4. 每批记录：删掉的宿主分支、剩余受限接口及理由、失败退路、测试结果。对外 API 同步 D36 资料；按实际完成情况从 roadmap 移到 history，不提前把设计当成已交付功能。

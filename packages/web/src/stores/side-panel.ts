@@ -36,6 +36,8 @@ export interface OpenFile {
 	diffs?: FileDiff[];
 	/** Tab to show when opened: "changes" (needs `diffs`) or the file itself (default). */
 	view?: "file" | "changes";
+	/** Keep Markdown source/preview choice when the workspace moves between panes. */
+	preview?: boolean;
 	/** Bumped on every open, so opening the same file again scrolls back to its line. */
 	nonce: number;
 }
@@ -64,7 +66,7 @@ export const SIDE_PANEL_CHAT_MIN_WIDTH = 360;
 
 /** Read the mounted panel's context at action time, including after an async operation. */
 interface PanelHost {
-	activeSessionId(): string | undefined;
+	activeSession(): { sessionId: string; cwd: string } | undefined;
 	coversMain(): boolean;
 }
 
@@ -118,14 +120,11 @@ interface SidePanelState extends Stored {
 	bindHost(host: PanelHost): () => void;
 	byCwd: Record<string, CwdPanelState>;
 	mainViews: MainHistory;
-	/** Cwd whose file editor is currently expanded into the main chat area. */
-	editorExpandedCwd?: string;
 	subagentDetailByParent: Record<string, string | undefined>;
 	expandTab(sessionId: string, tab: string): void;
 	leaveMain(page: MainPage, restore?: boolean): boolean;
 	returnToChat(sessionId: string, cwd: string): void;
 	forgetViews(sessionId?: string): void;
-	setEditorExpanded(cwd?: string): void;
 	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
 	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
 	setOpen(open: boolean): void;
@@ -140,6 +139,7 @@ interface SidePanelState extends Stored {
 	closeFile(cwd: string, key: string): void;
 	/** Record the absolute path a tab's target resolved to (see OpenFile.resolved). */
 	setResolved(cwd: string, key: string, resolved: string): void;
+	setFileView(cwd: string, key: string, patch: Pick<OpenFile, "view" | "preview">): void;
 	/** Show an open file, or the file tree (undefined). */
 	setActiveFile(cwd: string, key: string | undefined): void;
 	/** Move an open file tab to another tab's position. */
@@ -169,9 +169,8 @@ export function cwdPanel(state: { byCwd: Record<string, CwdPanelState> }, cwd: s
 	return state.byCwd[cwd] ?? emptyCwd;
 }
 
-/** Until the workspace editor migrates, Back from a session page can reveal it again. */
 export function editorInMain(state: SidePanelState, cwd: string, sessionId: string | undefined) {
-	return state.editorExpandedCwd === cwd && !currentPage(state.mainViews, sessionId);
+	return currentPage(state.mainViews, sessionId, cwd)?.tab === "files";
 }
 
 let nonce = 0;
@@ -185,7 +184,13 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 	const patchCwd = (cwd: string, patch: (current: CwdPanelState) => Partial<CwdPanelState>) =>
 		set((s) => {
 			const current = cwdPanel(s, cwd);
-			return { byCwd: { ...s.byCwd, [cwd]: { ...current, ...patch(current) } } };
+			const next = { ...current, ...patch(current) };
+			// Closing or deleting the last file also removes the editor underneath any session pages.
+			const editor = current.files.length && !next.files.length ? currentPage(s.mainViews, undefined, cwd) : undefined;
+			return {
+				byCwd: { ...s.byCwd, [cwd]: next },
+				mainViews: editor?.tab === "files" ? popPage(s.mainViews, editor) : s.mainViews,
+			};
 		});
 	return {
 		...read(),
@@ -197,46 +202,44 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 		},
 		byCwd: {},
 		mainViews: [],
-		editorExpandedCwd: undefined,
 		subagentDetailByParent: {},
 		expandTab(sessionId, tab) {
-			if (host?.activeSessionId() !== sessionId) return;
-			if (!useSlots.getState().entries["sidePanel.tab"].some((entry) => entry.id === tab && entry.main)) return;
+			const session = host?.activeSession();
+			if (!host || session?.sessionId !== sessionId) return;
+			const main = useSlots.getState().entries["sidePanel.tab"].find((entry) => entry.id === tab)?.main;
+			if (!main || (tab === "files" && !cwdPanel(get(), session.cwd).files.length)) return;
 			const overlay = get().open && host.coversMain();
 			set((s) => ({
-				mainViews: pushPage(s.mainViews, { sessionId, tab, overlay }),
+				mainViews:
+					main.scope === "workspace"
+						? pushPage(withoutSession(s.mainViews, sessionId), { cwd: session.cwd, tab, overlay })
+						: pushPage(s.mainViews, { sessionId, tab, overlay }),
 				...(overlay ? { open: false } : {}),
 			}));
 		},
 		leaveMain(page, restore = false) {
-			if (host?.activeSessionId() !== page.sessionId) return false;
+			const session = host?.activeSession();
+			if (!session || currentPage(get().mainViews, session.sessionId, session.cwd) !== page) return false;
 			const mainViews = popPage(get().mainViews, page);
-			if (mainViews === get().mainViews) return false;
-			const show = restore || (page.overlay && !get().open);
+			// Workspace Back goes to chat even on narrow screens; only Dock reopens its panel.
+			const show = restore || (page.sessionId !== undefined && page.overlay && !get().open);
 			set({ mainViews, ...(show ? { open: true, tab: page.tab } : {}) });
 			if (show) write(get());
 			return true;
 		},
 		returnToChat(sessionId, cwd) {
-			if (host?.activeSessionId() !== sessionId) return;
+			const session = host?.activeSession();
+			if (!host || session?.sessionId !== sessionId || session.cwd !== cwd) return;
 			const open = get().open && !host.coversMain();
 			set((s) => ({
-				mainViews: withoutSession(s.mainViews, sessionId),
-				editorExpandedCwd: s.editorExpandedCwd === cwd ? undefined : s.editorExpandedCwd,
+				mainViews: withoutSession(s.mainViews, sessionId, cwd),
 				open,
 			}));
 		},
 		forgetViews(sessionId) {
-			if (!sessionId) set({ mainViews: [], editorExpandedCwd: undefined });
+			if (!sessionId) set({ mainViews: [] });
 			else if (currentPage(get().mainViews, sessionId))
 				set((s) => ({ mainViews: withoutSession(s.mainViews, sessionId) }));
-		},
-		setEditorExpanded(editorExpandedCwd) {
-			const id = host?.activeSessionId();
-			set((s) => ({
-				editorExpandedCwd,
-				mainViews: editorExpandedCwd && id ? withoutSession(s.mainViews, id) : s.mainViews,
-			}));
 		},
 		setSubagentDetail: (parentSessionId, childSessionId) =>
 			set((s) => ({
@@ -258,11 +261,18 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			const key = fileKey(file);
 			patchCwd(cwd, (current) => {
 				const index = current.files.findIndex((x) => x.key === key);
-				const opened: OpenFile = { resolved: current.files[index]?.resolved, ...file, key, nonce: ++nonce };
+				const previous = current.files[index];
+				const opened: OpenFile = {
+					resolved: previous?.resolved,
+					preview: previous?.preview,
+					...file,
+					key,
+					nonce: ++nonce,
+				};
 				const files = index < 0 ? [...current.files, opened] : current.files.map((x, i) => (i === index ? opened : x));
 				return { files, active: key };
 			});
-			if (!editorInMain(get(), cwd, host?.activeSessionId())) update({ open: true, tab: "files" });
+			if (!editorInMain(get(), cwd, host?.activeSession()?.sessionId)) update({ open: true, tab: "files" });
 		},
 		setResolved(cwd, key, resolved) {
 			patchCwd(cwd, (current) =>
@@ -270,6 +280,11 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					? { files: current.files.map((x) => (x.key === key ? { ...x, resolved } : x)) }
 					: {},
 			);
+		},
+		setFileView(cwd, key, patch) {
+			patchCwd(cwd, (current) => ({
+				files: current.files.map((file) => (file.key === key ? { ...file, ...patch } : file)),
+			}));
 		},
 		closeFile(cwd, key) {
 			patchCwd(cwd, (current) => {
@@ -279,9 +294,6 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 				const active = current.active === key ? (files[index] ?? files[index - 1])?.key : current.active;
 				return { files, active };
 			});
-			if (get().editorExpandedCwd === cwd && cwdPanel(get(), cwd).files.length === 0) {
-				set({ editorExpandedCwd: undefined });
-			}
 		},
 		setActiveFile(cwd, key) {
 			patchCwd(cwd, () => ({ active: key }));
@@ -363,9 +375,6 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 					fileHistory: current.fileHistory && under(current.fileHistory.path, path) ? undefined : current.fileHistory,
 				};
 			});
-			if (get().editorExpandedCwd === cwd && cwdPanel(get(), cwd).files.length === 0) {
-				set({ editorExpandedCwd: undefined });
-			}
 		},
 	};
 });

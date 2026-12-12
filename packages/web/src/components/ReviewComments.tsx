@@ -32,17 +32,16 @@ export function CommentBox({ id, onLayout }: { id: string; onLayout?: () => void
 	const { t } = useTranslation();
 	const comment = useReviewComments((s) => s.comments.find((c) => c.id === id));
 	const editing = useReviewComments((s) => s.editing === id);
-	const [text, setText] = useState(comment?.body ?? "");
+	const text = useReviewComments((s) => (s.editing === id ? (s.editingText ?? comment?.body ?? "") : ""));
 	const input = useRef<HTMLTextAreaElement>(null);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset the text only when the box opens
 	useEffect(() => {
-		if (!editing) return;
-		setText(comment?.body ?? "");
-		requestAnimationFrame(() => {
+		if (!editing || useReviewComments.getState().editingText !== undefined) return;
+		const frame = requestAnimationFrame(() => {
 			input.current?.focus();
 			input.current?.setSelectionRange(input.current.value.length, input.current.value.length);
 		});
+		return () => cancelAnimationFrame(frame);
 	}, [editing]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the height changes with these
@@ -85,7 +84,7 @@ export function CommentBox({ id, onLayout }: { id: string; onLayout?: () => void
 					placeholder={t("review.placeholder")}
 					aria-label={t("review.placeholder")}
 					className="block field-sizing-content max-h-40 min-h-[2.75rem] w-full resize-none bg-transparent px-3 pt-2.5 pb-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground/70"
-					onChange={(e) => setText(e.target.value)}
+					onChange={(e) => useReviewComments.setState({ editingText: e.target.value })}
 					onKeyDown={(e) => {
 						if (e.nativeEvent.isComposing) return;
 						if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -251,12 +250,16 @@ export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 	};
 
 	const clear = () => {
+		const environment = useApp.getState().environment?.id;
 		const removed = useReviewComments.getState().comments.filter((c) => c.cwd === cwd && c.body.trim());
 		clearComments(cwd);
 		toast(t("review.cleared", { count: removed.length }), {
 			action: {
 				label: t("common.undo"),
-				onClick: () => useReviewComments.setState((s) => ({ comments: [...s.comments, ...removed] })),
+				onClick: () => {
+					if (environment === useApp.getState().environment?.id)
+						useReviewComments.setState((s) => ({ comments: [...s.comments, ...removed] }));
+				},
 			},
 		});
 	};

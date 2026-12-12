@@ -44,7 +44,7 @@ export interface SlotMap {
 		icon: LucideIcon;
 		title: SlotLabel;
 		component: ComponentType<SidePanelTabProps>;
-		main?: ComponentType<MainPaneProps>;
+		main?: { scope: "session" | "workspace"; component: ComponentType<MainPaneProps> };
 		/** Small indicator after the title (counts, progress). */
 		badge?: ComponentType;
 	};

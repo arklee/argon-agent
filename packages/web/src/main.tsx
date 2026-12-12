@@ -2,6 +2,7 @@ import "./i18n";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { watchWorkspaces } from "./gui/adapters/workspaces";
 import { applyFonts } from "./lib/fonts";
 import { initTheme } from "./lib/theme";
 import { registerBuiltinSlots } from "./slots/builtin";
@@ -18,6 +19,8 @@ if (/mac/i.test(platform)) document.documentElement.dataset.platform = "mac";
 
 applyFonts();
 initTheme();
+const stopWorkspaces = watchWorkspaces();
+import.meta.hot?.dispose(stopWorkspaces);
 registerBuiltinSlots();
 
 createRoot(document.getElementById("root")!).render(

@@ -85,7 +85,7 @@
 
 ### 纯内存草稿 Store
 
-- 新增 `stores/editor-drafts.ts`（纯内存，不写 `localStorage`），按文件 tab 键维护：`{ state: EditorState, baseText, baseStat: { size, modifiedAt, hash? }, eol, diskContent?, saving, error? }`。
+- [草稿 store](../packages/web/src/stores/editor-drafts.ts) 按 `environment.id`、会话 cwd、`fs.readFile` 解析的绝对路径区分缓冲区，同一工作区内不同链接打开的同一文件共享草稿。草稿只在当前页面的内存中，不写 `localStorage`。短暂断线保留；同一页面切换环境后再切回可恢复，刷新或关闭页面则丢弃。
 - 存整个 `EditorState` 而不只是文本：切换文件树、其他文件 tab 或其他会话 cwd 时，草稿、撤销历史、选区都保留；滚动位置另存 `scrollTop`。干净且不可见的 tab 可以丢弃 state，下次打开重读。从草稿恢复挂载到 `EditorView` 时，需用 `Compartment.reconfigure` 同步当前的全局设置（`wordWrap`、明暗主题、只读状态）。
 - 与 `side-panel.ts` 的 `closeFile` / `pathMoved` / `pathRemoved` 联动：重命名或移动文件时同步迁移草稿 key，关闭或删除时清理对应条目。
 - 脏文件在二级 tab 标题旁显示小圆点 `•`；关闭脏 tab 时弹窗确认（保存 / 丢弃 / 取消）。
@@ -121,9 +121,9 @@
 
 用户可把文件编辑器从右侧面板放大到主区域，让侧栏专职充当目录树：
 
-- **状态与返回**：`stores/side-panel.ts` 的 `editorExpandedCwd` 仍按目录记录放大状态。同一 `cwd` 下切会话保持放大，关闭该目录最后一个文件 tab 时取消放大。[会话洞察](gui-plugin-protocol.md#5-ui2视图与导航)展开后暂时占用主区，返回时恢复编辑器；显式定位到聊天或发送评论则回到对话。
+- **状态与返回**：`files` 通过[主区导航](gui-plugin-protocol.md#5-ui2视图与导航)注册工作区页面。同一环境和 cwd 下切会话共享文件顺序、选中项、Markdown 源码/预览和放大状态。会话洞察可以盖在编辑器上，返回时恢复编辑器；关闭或删除最后一个文件会移除下层的编辑器。「返回对话」恢复聊天，「收回到侧栏」另会打开文件面板，窄屏也能区分两者。
 - **放大态布局**：
-  - **主区（`ChatView`）**：顶部渲染「返回对话」按钮（若当前会话有 `pendingInteractions` 或 `status === "running"` 则附带状态圆点提示）、打开文件的二级 tab 栏与「收回到侧栏」按钮，下方渲染 `FilePanelContent`。
+  - **主区（`FileEditorMainView`）**：顶部渲染「返回对话」按钮（若当前会话有 `pendingInteractions` 或 `status === "running"` 则附带状态圆点提示）、打开文件的二级 tab 栏与「收回到侧栏」按钮，下方渲染 `FilePanelContent`。
   - **右侧面板**：`Files` tab 专职显示 `FileTree`（点击文件直接在主区打开/切换）；`Git`、`终端` tab 及底部 `ReviewCommentsTray` 照常可用。
 - **无损切换**：借助 `editor-drafts.ts` 的 `EditorState` 和 `scrollTop` 缓存，主区与侧栏之间来回切换时草稿、撤销栈、光标、选区、滚动位置与行内评论完整保留。
 - **评论联动**：放大态点击 `ReviewCommentsTray` 的「发送到对话」时，自动退出主区放大回到对话视图，待 `Composer` 挂载后将评论插入输入框。
@@ -141,7 +141,7 @@
   - Git tab 的 diff 详情（工作区和提交的 diff）每行的行号上有同样的 "+"：点击评论单行，Shift 点击从上次点的行到这一行，先选中跨行文本再点则评论选中的行。
   - 文件 tab 的"改动"子 tab（工具修改的 diff）和文件 Git 历史里的提交 diff 同样可以评论；Markdown 预览和对话里工具卡片的 diff 暂不支持。
 - **评论框**：嵌在所评论的行下方（编辑器里是 CM6 的 block widget，内容是独立 React root 渲染的 `CommentBox`；diff 里是表格中的一行）。⌘/Ctrl+Enter 提交，Esc 取消；空评论关闭即丢弃，同一时间只开一个框。已写的评论悬停可编辑、删除；被评论的行有浅色底，编辑器评论栏在起始行显示圆点。同一行可以有多条评论：点评论栏总是新建，已有评论用评论框上的编辑按钮修改。
-- **存储**：`stores/review-comments.ts`，按会话 cwd 存在内存（同草稿，刷新页面即丢）。文件评论记 draftKey 和起止行；diff 评论记 `diffKey`（仓库 + 文件 + 哪份改动：未暂存 / 已暂存 / 某次提交）、给 agent 看的标签和所评论的行（类型、行号、文本）。
+- **存储**：`stores/review-comments.ts`，按环境和会话 cwd 存在内存（同草稿，刷新页面即丢）。移动编辑器保留正在输入的评论，确认前不会发送。文件评论记 draftKey 和起止行；diff 评论记 `diffKey`（仓库 + 文件 + 哪份改动：未暂存 / 已暂存 / 某次提交）、给 agent 看的标签和所评论的行（类型、行号、文本）。
 - **行号跟随编辑**：编辑器状态里用 StateField 保存每条评论的位置，随每次变更（用户输入、从磁盘重新加载的最小替换）映射，再把行号写回 store；buffer 卸载期间的映射在重新挂载时以编辑器为准。文件树重命名 / 移动时评论随 `moveDrafts` 一起改路径。diff 评论按"类型 + 行号"找回所在行，diff 刷新后对不上的评论不再内嵌显示，但仍在汇总里。
 - **汇总与发送**：有评论时面板底部出现一条栏：评论数（点开列出全部，文件评论可点击跳回所在行）、清空（toast 可撤销）、"发送到对话"。发送时 `lib/review-format.ts` 把评论格式化成一段 Markdown，插入当前会话输入框（`insertIntoComposer`，没有输入框时提示并保留评论），然后清空这些评论；用户可以再补充说明后自己发送，不自动发出。每条评论的格式：
   - 第一行是 `` `相对路径:行范围` ``。路径在会话 cwd 内时写相对路径。diff 评论后面括号注明哪份改动；只评论了删除行时注明旧文件里的行号。

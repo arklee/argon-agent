@@ -86,10 +86,13 @@ async function openWorkspaceFile(
 		openFile(cwd, { target: repoPath, cwd: repoRoot });
 		return;
 	}
+	const { connection } = useApp.getState();
 	try {
 		await getClient().request("fs.readFile", { target: repoPath, cwd: repoRoot });
+		if (connection !== useApp.getState().connection) return;
 		openFile(cwd, { target: repoPath, cwd: repoRoot });
 	} catch (error) {
+		if (connection !== useApp.getState().connection) return;
 		if (error instanceof AgentClientError && error.code === "not_found") {
 			toast.error(t("git.fileNotInWorkspace"));
 		} else {
@@ -1152,20 +1155,15 @@ function DiffDetail({
 	const openInFiles = async () => {
 		if (opening || !canOpen) return;
 		if (target.source === "work") {
+			const { connection } = useApp.getState();
 			const diffs = diff.status === "ready" ? diff.value.diffs : await loadWork();
+			if (connection !== useApp.getState().connection) return;
 			openFile(cwd, { target: target.file.path, cwd: target.repoRoot, diffs });
 			return;
 		}
 		setOpening(true);
 		try {
-			await getClient().request("fs.readFile", { target: target.path, cwd: target.repoRoot });
-			openFile(cwd, { target: target.path, cwd: target.repoRoot });
-		} catch (error) {
-			if (error instanceof AgentClientError && error.code === "not_found") {
-				toast.error(t("git.fileNotInWorkspace"));
-			} else {
-				toast.error(t("files.error", { error: errorText(error) }));
-			}
+			await openWorkspaceFile(cwd, target.repoRoot, target.path, true, openFile, t);
 		} finally {
 			setOpening(false);
 		}

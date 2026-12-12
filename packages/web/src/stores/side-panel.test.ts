@@ -6,7 +6,14 @@ import { useApp } from "./app";
 import { cwdPanel, editorInMain, useSidePanel } from "./side-panel";
 
 const cwd = "/repo";
-const tab = { id: "test", icon: Activity, title: () => "Test", component: () => null, main: () => null };
+const tab = {
+	id: "test",
+	icon: Activity,
+	title: () => "Test",
+	component: () => null,
+	main: { scope: "session" as const, component: () => null },
+};
+const editor = { ...tab, id: "files", main: { scope: "workspace" as const, component: () => null } };
 const pageFor = (id: string) => currentPage(useSidePanel.getState().mainViews, id);
 let overlay = false;
 
@@ -14,7 +21,10 @@ beforeEach(() => {
 	overlay = false;
 	useSidePanel.setState(useSidePanel.getInitialState(), true);
 	return useSidePanel.getState().bindHost({
-		activeSessionId: () => useApp.getState().activeSessionId,
+		activeSession: () => {
+			const sessionId = useApp.getState().activeSessionId;
+			return sessionId ? { sessionId, cwd } : undefined;
+		},
 		coversMain: () => overlay,
 	});
 });
@@ -67,17 +77,64 @@ it("returns to the workspace editor after a session page, and collapses when the
 	const key = files()[0]!.key;
 
 	registerSlot("sidePanel.tab", tab);
-	store.setEditorExpanded(cwd);
+	registerSlot("sidePanel.tab", editor);
+	store.expandTab("sess-1", "files");
 	store.expandTab("sess-1", tab.id);
 	expect(editorInMain(useSidePanel.getState(), cwd, "sess-1")).toBe(false);
 	expect(editorInMain(useSidePanel.getState(), cwd, "sess-2")).toBe(true);
 	store.leaveMain(pageFor("sess-1")!);
 	expect(editorInMain(useSidePanel.getState(), cwd, "sess-1")).toBe(true);
 	store.expandTab("sess-1", tab.id);
-	store.setEditorExpanded(cwd);
+	store.expandTab("sess-1", "files");
 	expect(currentPage(useSidePanel.getState().mainViews, "sess-1")).toBeUndefined();
 	store.closeFile(cwd, key);
-	expect(useSidePanel.getState().editorExpandedCwd).toBeUndefined();
+	expect(useSidePanel.getState().mainViews).toEqual([]);
+});
+
+it("keeps workspace selection on eviction but removes a deleted editor beneath a session page", () => {
+	const store = useSidePanel.getState();
+	useApp.setState({ activeSessionId: "a" });
+	registerSlot("sidePanel.tab", editor);
+	registerSlot("sidePanel.tab", tab);
+	store.expandTab("a", "files");
+	expect(useSidePanel.getState().mainViews).toEqual([]);
+	store.openFile(cwd, { target: "/repo/one.md" });
+	store.openFile(cwd, { target: "/repo/two.md" });
+	const [one, two] = files();
+	store.setFileView(cwd, two!.key, { preview: false, view: "file" });
+	store.reorderFile(cwd, two!.key, one!.key);
+	store.expandTab("a", "files");
+	store.expandTab("a", tab.id);
+	store.forgetViews("a");
+	expect(editorInMain(useSidePanel.getState(), cwd, "b")).toBe(true);
+	expect(editorInMain(useSidePanel.getState(), "/elsewhere", "b")).toBe(false);
+	expect(cwdPanel(useSidePanel.getState(), cwd)).toMatchObject({
+		active: two!.key,
+		files: [{ key: two!.key, preview: false, view: "file" }, one],
+	});
+	store.expandTab("a", tab.id);
+	store.pathRemoved(cwd, cwd);
+	expect(pageFor("a")?.tab).toBe(tab.id);
+	store.leaveMain(pageFor("a")!);
+	expect(useSidePanel.getState().mainViews).toEqual([]);
+});
+
+it("on narrow screens workspace Back reveals chat, Dock reopens Files", () => {
+	overlay = true;
+	useApp.setState({ activeSessionId: "a" });
+	registerSlot("sidePanel.tab", editor);
+	const store = useSidePanel.getState();
+	store.openFile(cwd, { target: "a.md" });
+	store.expandTab("a", "files");
+	const page = currentPage(useSidePanel.getState().mainViews, "a", cwd)!;
+	expect(page.overlay).toBe(true);
+	store.leaveMain(page);
+	expect(useSidePanel.getState()).toMatchObject({ open: false, mainViews: [] });
+	store.show("files");
+	store.expandTab("a", "files");
+	expect(store.leaveMain(page, true)).toBe(false);
+	store.leaveMain(currentPage(useSidePanel.getState().mainViews, "a", cwd)!, true);
+	expect(useSidePanel.getState()).toMatchObject({ open: true, tab: "files", mainViews: [] });
 });
 
 it("keeps Back separate from docking and restores a temporarily hidden overlay", () => {
@@ -106,8 +163,8 @@ it("keeps Back separate from docking and restores a temporarily hidden overlay",
 it("ignores late host cleanup and rejects navigation after the panel unmounts", () => {
 	const store = useSidePanel.getState();
 	registerSlot("sidePanel.tab", tab);
-	const detachFirst = store.bindHost({ activeSessionId: () => "a", coversMain: () => false });
-	const detachSecond = store.bindHost({ activeSessionId: () => "b", coversMain: () => false });
+	const detachFirst = store.bindHost({ activeSession: () => ({ sessionId: "a", cwd }), coversMain: () => false });
+	const detachSecond = store.bindHost({ activeSession: () => ({ sessionId: "b", cwd }), coversMain: () => false });
 	detachFirst();
 	store.expandTab("b", tab.id);
 	const page = pageFor("b")!;

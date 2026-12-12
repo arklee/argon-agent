@@ -2,6 +2,7 @@
 import { lazy, StrictMode, Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useTranslation } from "react-i18next";
+import { watchWorkspaces } from "@/gui/adapters/workspaces";
 import { setLanguagePreference } from "@/i18n";
 import { useExtensionClientSlots } from "@/slots/extension-clients";
 import { useGlobalExtensionsSync, useSlot } from "@/slots/hooks";
@@ -9,6 +10,7 @@ import { useSlots } from "@/slots/registry";
 import { useExtensionUiTrusted, useSetExtensionUiTrusted } from "@/slots/trust";
 import { getClient, useApp } from "@/stores/app";
 
+watchWorkspaces();
 const Chat = lazy(() => import("./chat.jsx"));
 
 function Plugins() {
@@ -18,7 +20,8 @@ function Plugins() {
 }
 
 function Slots({ bare }) {
-	const [showChat, setShowChat] = useState(false);
+	const environment = useApp((s) => s.environment?.id);
+	const [chatEnvironment, setChatEnvironment] = useState();
 	const trusted = useExtensionUiTrusted();
 	const trust = useSetExtensionUiTrusted();
 	const { t } = useTranslation();
@@ -35,19 +38,30 @@ function Slots({ bare }) {
 			</section>
 		));
 	}
-	if (showChat) return <Suspense>{session && <Chat session={session} bare={bare} />}</Suspense>;
+	if (!environment) return null;
+	if (chatEnvironment === environment) return <Suspense>{session && <Chat session={session} bare={bare} />}</Suspense>;
 	return (
 		<>
-			<button type="button" onClick={() => setShowChat(true)}>
+			<button type="button" onClick={() => setChatEnvironment(environment)}>
 				Open chat
 			</button>
 			<button type="button" onClick={() => trust(!trusted)}>
 				{trusted ? "Sandbox" : "Trust"}
 			</button>
-			<div id="settings">{render(settings, {})}</div>
+			<div id="settings">
+				{render(
+					settings.filter((x) => x.id.startsWith("ext:")),
+					{},
+				)}
+			</div>
 			{session && (
 				<>
-					<div id="tabs">{render(tabs, { cwd: session.cwd })}</div>
+					<div id="tabs">
+						{render(
+							tabs.filter((x) => x.id.startsWith("ext:")),
+							{ cwd: session.cwd },
+						)}
+					</div>
 					<div id="actions">{render(actions, { session })}</div>
 					<div id="statuses">{render(statuses, { session })}</div>
 				</>

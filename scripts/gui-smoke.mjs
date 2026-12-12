@@ -64,8 +64,9 @@ async function backend(page, home, run) {
 	const { agentDir, argonHome } = config;
 	const extensions = join(agentDir, "extensions");
 	const scoped = join(extensions, "scoped");
-	const cwd = join(home, "workspace");
-	await mkdir(cwd);
+	// Same absolute path on both hosts: a cwd-only workspace key must not pass this test.
+	const cwd = join(home, "..", "workspace");
+	await mkdir(cwd, { recursive: true });
 	await cp(counter, join(extensions, "counter"), { recursive: true });
 	await cp(fixtures, join(extensions, "smoke"), { recursive: true });
 	// Run both shipped clients side by side, using the example backend in independent namespaces.
@@ -117,7 +118,10 @@ async function smoke(page, temp) {
 	const requests = [];
 	const warnings = [];
 	const errors = [];
-	page.on("pageerror", (error) => errors.push(error.message));
+	page.on("pageerror", (error) => {
+		console.error(error);
+		errors.push(error.message);
+	});
 	page.on("console", (message) => {
 		if (message.text().startsWith("[GUI]")) warnings.push(message.text());
 	});
@@ -139,7 +143,10 @@ async function smoke(page, temp) {
 			return app.sessionStates[app.activeSessionId].extensionClients["example.scoped"]?.moduleHash;
 		});
 	const text = (locator, value) => locator.getByText(value, { exact: true }).waitFor();
-	await backend(page, join(temp, "one"), async (create, folder, registry) => {
+	const panel = page.getByRole("tabpanel");
+	const files = page.getByRole("tab", { name: "Files", exact: true });
+	const editor = page.locator('.cm-content[contenteditable="true"]');
+	await backend(page, join(temp, "one"), async (create, folder, registry, cwd) => {
 		await click(global, "Increment");
 		await text(global, "Latest event: 1");
 		assert.deepEqual(latest("extensions.call"), { namespace: "example.scoped", method: "increment" });
@@ -283,6 +290,16 @@ async function smoke(page, temp) {
 			requests.filter((r) => r.method === "sessions.prompt").map((r) => r.params.text),
 			["/goal clear"],
 		);
+		await writeFile(join(cwd, "sample.txt"), "A sentence");
+		await click(page, "Open chat");
+		await files.click();
+		await page.getByRole("treeitem", { name: /sample.txt/ }).click();
+		await click(panel, "Open in main area");
+		await text(editor, "A sentence");
+		await editor.press("ArrowRight");
+		await page.keyboard.insertText(" private");
+		await text(editor, "A private sentence");
+		await page.getByRole("tab", { name: "Insights" }).click();
 	});
 	requests.length = 0;
 	await backend(page, join(temp, "two"), async (create, _folder, registry, cwd) => {
@@ -317,7 +334,6 @@ async function smoke(page, temp) {
 		const expand = page.locator("[data-expand-main]");
 		const dock = page.getByRole("button", { name: "Dock to panel" });
 		const filter = page.getByRole("textbox", { name: "Filter turns, tools, or labels" });
-		const panel = page.getByRole("tabpanel");
 		const row = panel.getByRole("button", { name: /Inspect this turn/ });
 		await filter.fill("Inspect");
 		await row.click();
@@ -352,15 +368,83 @@ async function smoke(page, temp) {
 		await expand.click();
 		await page.getByRole("button", { name: "Locate in chat" }).first().click();
 		await page.locator("#argon-composer").waitFor();
-		await writeFile(join(cwd, "sample.txt"), "Editor navigation");
-		await page.getByRole("tab", { name: "Files" }).click();
+		await files.click();
 		await page.getByRole("treeitem", { name: /sample.txt/ }).click();
 		await click(panel, "Open in main area");
+		await text(editor, "A sentence");
+		await editor.press("ArrowRight");
+		await page.keyboard.insertText("n edit");
+		await text(editor, "An edit sentence");
+		await editor.press("Escape");
+		await select(id);
+		await page.getByRole("button", { name: "Back to chat" }).waitFor();
+		await text(editor, "An edit sentence");
+		await select(seeded.sessionId);
+		await text(editor, "An edit sentence");
 		await page.getByRole("tab", { name: "Insights" }).click();
 		await expand.click();
+		await dock.waitFor();
+		await writeFile(join(cwd, "sample.txt"), "Changed on disk");
 		await click(page, "Back");
-		await click(page, "Back to chat");
+		await text(page, "This file changed on disk");
+		await text(editor, "An edit sentence");
+		await editor.press("e");
+		await page.keyboard.press("d");
+		await text(editor, "An edited sentence");
+		await click(page, "Comment on selected lines");
+		const comment = page.getByPlaceholder("Comment for the agent…");
+		await comment.fill("Unsent review");
+		await click(page, "Move back to side panel");
+		await text(panel, "This file changed on disk");
+		await text(panel, "An edited sentence");
+		await page.waitForFunction(() => document.activeElement?.hasAttribute("data-expand-main"));
+		assert.equal(await comment.inputValue(), "Unsent review");
+		await comment.press("Escape");
+		console.log("PASS editor environment isolation, shared selection, caret, unsaved edits, comments and conflict");
 		await page.setViewportSize({ width: 600, height: 800 });
+		await click(panel, "Open in main area");
+		await click(page, "Back to chat");
+		await page.locator("#argon-composer").waitFor();
+		await page.getByRole("button", { name: /^Show side panel/ }).click();
+		await click(panel, "Open in main area");
+		await click(page, "Move back to side panel");
+		await click(panel, "Close sample.txt");
+		await text(page, "Save changes to sample.txt?");
+		await click(page, "Don’t save");
+
+		// Hold one real response until after closing and reopening the very same path.
+		await page.evaluate(() => {
+			const client = window.gui.getClient();
+			const request = client.request.bind(client);
+			client.request = async (...args) => {
+				if (args[0] !== "fs.readFile") return request(...args);
+				client.request = request;
+				const content = await request(...args);
+				await new Promise((resolve) => {
+					window.releaseRead = resolve;
+				});
+				return content;
+			};
+		});
+		const sample = page.getByRole("treeitem", { name: /sample.txt/ });
+		await sample.click();
+		await page.waitForFunction(() => !!window.releaseRead);
+		await click(panel, "Close sample.txt");
+		await writeFile(join(cwd, "sample.txt"), "A disk copy");
+		await sample.click();
+		await text(panel, "A disk copy");
+		const reopened = panel.locator('.cm-content[contenteditable="true"]');
+		await reopened.press("ArrowRight");
+		await page.evaluate(() => window.releaseRead());
+		await page.keyboard.insertText(" new");
+		await text(panel, "A new disk copy");
+		const revert = panel.getByRole("button", { name: "Revert unsaved changes" });
+		await revert.waitFor();
+		await reopened.press("ControlOrMeta+s");
+		await revert.waitFor({ state: "hidden" });
+		assert.equal(await readFile(join(cwd, "sample.txt"), "utf8"), "A new disk copy");
+		console.log("PASS closing while loading, stale reads and editor save shortcut");
+		await page.getByRole("tab", { name: "Insights" }).click();
 		await expand.click();
 		await dock.click();
 		await expand.waitFor();
