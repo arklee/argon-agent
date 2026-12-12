@@ -2475,6 +2475,25 @@ export const en = {
 		truncated: "Showing first {{count}} matches",
 		matchCount: "{{count}} matches in {{files}} files",
 	},
+	goal: {
+		status: {
+			active: "Active goal",
+			paused: "Goal paused",
+			blocked: "Goal blocked",
+			complete: "Goal complete",
+			budget_limited: "Goal budget reached",
+			turn_limited: "Goal turn limit reached",
+		},
+		actions: {
+			pause: "Pause goal",
+			resume: "Resume goal",
+			edit: "Edit goal",
+			complete: "Mark goal complete",
+			clear: "Clear goal",
+		},
+		usage: "Goal turns: {{turns}} · Non-cached tokens: {{tokens}}",
+		increase: "Resume with a higher total budget: /goal resume --tokens N",
+	},
 	todo: {
 		progress: "{{done}}/{{total}}",
 		completed: "All steps completed",

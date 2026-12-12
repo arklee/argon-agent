@@ -37,6 +37,8 @@ const BUILTIN_AUTO_ALLOW: Record<string, string> = {
 	steer_subagent: "builtin:subagent",
 	stop_subagent: "builtin:subagent",
 	update_plan: "builtin:todo",
+	get_goal: "builtin:goal",
+	update_goal: "builtin:goal",
 	exit_plan_mode: "builtin:argon-plan-mode",
 };
 

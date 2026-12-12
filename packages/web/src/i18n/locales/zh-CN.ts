@@ -2414,6 +2414,19 @@ export const zhCN = {
 		truncated: "仅显示前 {{count}} 条匹配",
 		matchCount: "在 {{files}} 个文件中找到 {{count}} 条匹配",
 	},
+	goal: {
+		status: {
+			active: "目标进行中",
+			paused: "目标已暂停",
+			blocked: "目标受阻",
+			complete: "目标已完成",
+			budget_limited: "目标预算已用完",
+			turn_limited: "已达目标轮次上限",
+		},
+		actions: { pause: "暂停目标", resume: "继续目标", edit: "编辑目标", complete: "标记目标已完成", clear: "清除目标" },
+		usage: "目标轮次：{{turns}} · 非缓存 Token：{{tokens}}",
+		increase: "提高总预算后继续：/goal resume --tokens N",
+	},
 	todo: {
 		progress: "{{done}}/{{total}}",
 		completed: "全部步骤已完成",

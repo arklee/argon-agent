@@ -1,6 +1,7 @@
 import { Activity, Bot, FileText, GitBranch, Loader2, Plug, SquareTerminal } from "lucide-react";
 import { FilesTab } from "@/components/FilePanel";
 import { GitTab } from "@/components/GitTab";
+import { GoalBar } from "@/components/GoalBar";
 import { SessionInspectorTab } from "@/components/inspector/SessionInspectorPanel";
 import { PlanModeToggle } from "@/components/PlanModeToggle";
 import { SubagentsTab, useSessionSubagentsSummary } from "@/components/SubagentsPanel";
@@ -92,6 +93,12 @@ export function registerBuiltinSlots(): void {
 		title: (t) => t("settings.subagents.title"),
 		description: (t) => t("settings.subagents.description"),
 		component: SubagentsSection,
+	});
+	registerSlot("composer.status", {
+		id: "goal",
+		order: 5,
+		owner: { extension: "builtin:goal" },
+		component: GoalBar,
 	});
 	registerSlot("composer.status", {
 		id: "todo",

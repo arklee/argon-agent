@@ -60,6 +60,7 @@ const llamaExtension = await loadLlamaExtension();
 export const BUILTIN_EXTENSION_NAMES = [
 	"ask",
 	"todo",
+	"goal",
 	"browser",
 	"web-search",
 	"subagent",

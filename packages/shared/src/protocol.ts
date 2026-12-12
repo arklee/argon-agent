@@ -1845,6 +1845,15 @@ export interface ExtensionClientInfo {
 	contributes: ExtensionClientContribution[];
 }
 
+/** Branch-local state published on the builtin:goal extension channel. */
+export interface GoalState {
+	objective: string;
+	status: "active" | "paused" | "blocked" | "complete" | "budget_limited" | "turn_limited";
+	turns: number;
+	tokens: number;
+	budget?: number;
+}
+
 /** Full, self-contained state of one loaded session. Clients rebuild from it after (re)connect. */
 export interface SessionState {
 	sessionId: string;

@@ -91,6 +91,7 @@ const log = createLogger("session");
 
 import { RESPONSES_COMPACTION_APIS } from "../vendor/codex-compact/src/model-api.ts";
 import { imagegenAvailable } from "./codex-imagegen.ts";
+import { createGoalExtension } from "./goal.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
@@ -910,6 +911,19 @@ export class ManagedSession {
 							},
 						},
 						...builtinFactories,
+						...(fork
+							? [createGoalExtension()]
+							: !isReadOnlyTarget
+								? [
+										createGoalExtension({
+											start: (text) =>
+												self!.startPromptRun(randomUUID(), (preflightResult) =>
+													self!.session.prompt(text, { source: "rpc", expandPromptTemplates: false, preflightResult }),
+												),
+											abort: () => self!.abort(),
+										}),
+									]
+								: []),
 						...(!subagentConfig || fork || subagentConfig.enableMcp ? [mcp.extension] : []),
 						// Registered last so it records the payload after every other extension has rewritten it.
 						{
