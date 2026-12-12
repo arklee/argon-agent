@@ -93,6 +93,25 @@ it("contains activation and cleanup failures; revoking trust leaves built-ins ru
 	}
 });
 
+it("retries a failed bundled activation only after suspension and resync", async () => {
+	const report = vi.fn();
+	const runtime = new GuiRuntime(report);
+	const error = new Error("fail");
+	const activate = vi.fn(async () => undefined).mockRejectedValueOnce(error);
+	const builtin = { id: "builtin:todo", revision: "bundled", activate };
+	runtime.sync([builtin]);
+	await Promise.resolve();
+	expect(report).toHaveBeenCalledWith(builtin.id, error);
+	runtime.sync([builtin]);
+	expect(activate).toHaveBeenCalledOnce();
+	runtime.suspend(true);
+	runtime.sync([builtin]);
+	await Promise.resolve();
+	expect(activate).toHaveBeenCalledTimes(2);
+	expect(report).toHaveBeenCalledOnce();
+	runtime.dispose();
+});
+
 it("keeps committed modules on a transient drop, but discards expired loads and does not stall built-ins", async () => {
 	const report = vi.fn();
 	const runtime = new GuiRuntime(report);

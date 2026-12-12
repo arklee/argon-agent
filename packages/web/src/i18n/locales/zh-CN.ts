@@ -2217,6 +2217,14 @@ export const zhCN = {
 		title: "键盘快捷键",
 		type: "在输入框中输入",
 	},
+	gui: {
+		errors: {
+			offline: "未连接到后端。",
+			syncing: "会话正在同步，请稍后再试。",
+			forbidden: "你无权执行此操作。",
+			unavailable: "此功能当前不可用。",
+		},
+	},
 	extensionFrame: {
 		resultUnknown: "操作可能已生效，请先确认当前状态再重试。",
 		activateFailed: "扩展 {{namespace}} 的界面加载失败：{{error}}",

@@ -2277,6 +2277,14 @@ export const en = {
 		title: "Keyboard shortcuts",
 		type: "Type in composer",
 	},
+	gui: {
+		errors: {
+			offline: "Not connected to the backend.",
+			syncing: "The session is syncing. Try again shortly.",
+			forbidden: "You don’t have permission to perform this action.",
+			unavailable: "This feature is currently unavailable.",
+		},
+	},
 	extensionFrame: {
 		resultUnknown: "The action may have succeeded. Check its status before trying again.",
 		activateFailed: "Extension {{namespace}} could not load its UI: {{error}}",

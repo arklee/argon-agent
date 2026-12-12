@@ -3,6 +3,7 @@ import type { BuiltinHost, GoalAction } from "@argon/gui-sdk/builtin";
 import { cn } from "cn";
 import { Check, CheckCircle2, ChevronDown, Pause, Pencil, Play, Target, X } from "lucide-react";
 import { useState } from "react";
+import { reportError } from "../common/report-error.ts";
 
 export default function activate(host: BuiltinHost) {
 	return host.gui.add("composer.status", {
@@ -49,9 +50,9 @@ function GoalBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
 			className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
 			disabled={scope.owner.readOnly || (busy && !active)}
 			onClick={() =>
-				void host.goal!.run(scope, command).catch((error) => {
-					if (!scope.signal.aborted && error?.code !== "stale") host.notify("error", t("chat.requestFailed"));
-				})
+				void host
+					.goal!.run(scope, command)
+					.catch((error) => reportError(host, t, scope, error, "notifications.connectToSend"))
 			}
 		>
 			<Icon className="size-3.5" />

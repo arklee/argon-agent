@@ -63,7 +63,7 @@ const Mount = memo(function Mount({ id, bindings, policy, composerId, component:
 	);
 });
 
-function label(value: Label): SlotLabel {
+function label(value: Label, fallback: string): SlotLabel {
 	if (typeof value === "string") return () => value;
 	if (typeof value !== "function") throw new GuiError("invalid");
 	return (t) => {
@@ -73,7 +73,7 @@ function label(value: Label): SlotLabel {
 		} catch {
 			/* A broken label must not take down the tab strip. */
 		}
-		return "?";
+		return fallback;
 	};
 }
 
@@ -140,7 +140,7 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 			} else if (slot === "sidePanel.tab" && "title" in item) {
 				registration = {
 					slot,
-					entry: { ...common, icon: Puzzle, title: label(item.title), component: () => <Mount {...props} /> },
+					entry: { ...common, icon: Puzzle, title: label(item.title, item.id), component: () => <Mount {...props} /> },
 				};
 			} else if (slot === "settings.section" && "scope" in item) {
 				registration = {
@@ -148,8 +148,8 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 					entry: {
 						...common,
 						icon: Puzzle,
-						title: label(item.title),
-						description: label(item.description ?? ""),
+						title: label(item.title, item.id),
+						description: label(item.description ?? "", ""),
 						component: () => <Mount {...props} />,
 					},
 				};

@@ -29,7 +29,11 @@ function allowed(from: string, spec: string) {
 	}
 	if (!dest.startsWith(`${workspace}/src/`)) return false;
 	if (workspace === "gui-sdk") return !dest.startsWith("gui-sdk/src/builtin") || from === "gui-sdk/src/builtin.ts";
-	return plugin === "catalog.ts" || dest.startsWith(`gui-plugins/src/${plugin}/`);
+	return (
+		plugin === "catalog.ts" ||
+		dest.startsWith("gui-plugins/src/common/") ||
+		dest.startsWith(`gui-plugins/src/${plugin}/`)
+	);
 }
 
 it("keeps the SDK host-free and GUI plugins independent of web and each other", () => {
@@ -45,6 +49,20 @@ it("keeps the SDK host-free and GUI plugins independent of web and each other", 
 		}
 	}
 	expect(violations).toEqual([]);
+});
+
+it("allows shared helpers without letting them import plugins, the catalog or web", () => {
+	const helper = "gui-plugins/src/common/report-error.ts";
+	expect(allowed("gui-plugins/src/goal/index.tsx", "../common/report-error.ts")).toBe(true);
+	expect(allowed(helper, "@argon/gui-sdk")).toBe(true);
+	for (const spec of [
+		"../goal/index.tsx",
+		"../catalog.ts",
+		"@argon/gui-plugins",
+		"@/stores/app",
+		"../../../web/src/lib",
+	])
+		expect(allowed(helper, spec)).toBe(false);
 });
 
 it("rejects aliases, deep paths, node modules and private re-exports", () => {

@@ -93,7 +93,8 @@ export class GuiRuntime {
 		} catch (error) {
 			if (instance.signal.aborted) return;
 			instance.dispose();
-			// Keep a failed revision until it is withdrawn or replaced, not a retry per streamed update.
+			// Keep the failed revision in active across streamed updates until withdrawal, replacement or suspend().
+			// Built-ins have a fixed bundled revision, so normally only a sync after reconnect retries them.
 			this.report(instance.id, error);
 		}
 	}

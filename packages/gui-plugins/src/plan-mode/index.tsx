@@ -3,6 +3,7 @@ import type { BuiltinHost } from "@argon/gui-sdk/builtin";
 import { cn } from "cn";
 import { Compass } from "lucide-react";
 import { useState } from "react";
+import { reportError } from "../common/report-error.ts";
 
 export default function activate(host: BuiltinHost) {
 	return host.gui.add("composer.action", {
@@ -26,10 +27,7 @@ function PlanModeToggle({ host, scope }: { host: BuiltinHost; scope: SessionScop
 		try {
 			await host.planMode!.setActive(scope, !active);
 		} catch (error) {
-			if (scope.signal.aborted) return;
-			if (error instanceof Error && "code" in error && error.code === "unknown_outcome")
-				host.notify("warning", t("extensionFrame.resultUnknown"));
-			else host.notify("error", error instanceof Error ? error.message : t("chat.requestFailed"));
+			reportError(host, t, scope, error);
 		} finally {
 			setPending(false);
 		}

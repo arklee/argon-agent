@@ -3,6 +3,7 @@ import type { BuiltinHost } from "@argon/gui-sdk/builtin";
 import { cn } from "cn";
 import { Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, X } from "lucide-react";
 import { useState } from "react";
+import { reportError } from "../common/report-error.ts";
 
 export default function activate(host: BuiltinHost) {
 	return host.gui.add("composer.status", {
@@ -53,11 +54,7 @@ function TodoBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
 		setClearing(true);
 		void port
 			.call("clear", {})
-			.catch((error) => {
-				if (scope.signal.aborted || error?.code === "stale") return;
-				if (error?.code === "unknown_outcome") host.notify("warning", t("extensionFrame.resultUnknown"));
-				else host.notify("error", t("chat.requestFailed"));
-			})
+			.catch((error) => reportError(host, t, scope, error))
 			.finally(() => setClearing(false));
 	};
 

@@ -8,6 +8,7 @@ import {
 	type GlobalEvent,
 } from "@argon/shared";
 import { afterEach, expect, it, vi } from "vitest";
+import { t } from "@/i18n";
 import { useGlobalExtensionUi, watchGlobalUi } from "@/slots/global-ui";
 import { workSessionId } from "@/slots/hooks";
 import { isOwnerAvailable, sortedEntries, useSlots } from "@/slots/registry";
@@ -95,6 +96,24 @@ it("refuses non-JSON, read-only, syncing, unloaded, offline and stale writes wit
 	expect(request).not.toHaveBeenCalled();
 });
 
+it.each(["client switch", "backend restart"])(
+	"rejects late results and writes after a %s even with the same session id",
+	async (change) => {
+		const { bindings, client, request, connection } = setup();
+		const binding = bindings.bind(target, policy, declaration);
+		const call = () => binding.scope.extension!.call("change");
+		const pending = call();
+		// Keep even the same declaration object: only the connection identity or instance id can distinguish them.
+		const next = change === "client switch" ? { ...connection } : { ...connection, instanceId: "restarted" };
+		if (change === "backend restart") Object.assign(client, { connection: next });
+		useApp.setState({ connection: next, sessionStates: { a: { ...session } } });
+		await expect(pending).rejects.toMatchObject({ code: "stale" });
+		await expect(call()).rejects.toMatchObject({ code: "stale" });
+		expect(request).toHaveBeenCalledOnce();
+		binding.dispose();
+	},
+);
+
 it("does not retry ambiguous results or deliver a late response to another mount", async () => {
 	const { bindings, request, instance } = setup();
 	const { scope } = bindings.bind(target, policy, declaration);
@@ -160,6 +179,28 @@ it("publishes a batch once, keeps discovery order, rejects duplicate keys and re
 	}
 });
 
+it("falls back to local titles and an empty description when label callbacks throw", () => {
+	const { instance, bindings } = setup();
+	const gui = createGui(bindings, policy);
+	const broken = () => {
+		throw new Error("label failure");
+	};
+	gui.add("sidePanel.tab", { id: "tab", title: broken, component: () => null });
+	gui.add("settings.section", {
+		id: "settings",
+		scope: "session",
+		title: broken,
+		description: broken,
+		component: () => null,
+	});
+	instance.commit();
+	const entries = useSlots.getState().entries;
+	expect(entries["sidePanel.tab"][0]?.title(t)).toBe("tab");
+	expect(entries["settings.section"][0]?.title(t)).toBe("settings");
+	expect(entries["settings.section"][0]?.description(t)).toBe("");
+	instance.dispose();
+});
+
 it("keeps the three catalog entries in their old positions, without exposing services to namesakes", async () => {
 	const { client, bindings } = setup();
 	const catalog = builtinDefinitions(client);
@@ -212,6 +253,19 @@ it("routes Goal and Plan Mode only to the originating owner and rejects a foreig
 	await expect(plan.setActive(second.scope, false)).rejects.toMatchObject({ code: "stale" });
 	expect(request).toHaveBeenCalledTimes(1);
 	expect(sendPrompt).toHaveBeenCalledTimes(1);
+});
+
+it("propagates Goal preflight errors but not failures already reported by sendPrompt", async () => {
+	const { client, bindings } = setup();
+	const { scope } = bindings.bind(target, policy, declaration);
+	if (scope.kind !== "session") throw Error();
+	const goal = builtinServices("goal", bindings).goal!;
+	const sendPrompt = vi.fn().mockRejectedValue(new Error("already reported"));
+	useApp.setState({ sendPrompt });
+	await expect(goal.run(scope, "pause")).resolves.toBeUndefined();
+	Object.assign(client, { connection: { status: "disconnected" } });
+	await expect(goal.run(scope, "pause")).rejects.toMatchObject({ code: "offline" });
+	expect(sendPrompt).toHaveBeenCalledOnce();
 });
 
 it("Todo ignores the global namesake, uses state events, and never clears B while A is in flight", async () => {

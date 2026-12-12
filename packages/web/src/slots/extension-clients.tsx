@@ -139,7 +139,8 @@ export function useExtensionClientSlots(): void {
 			const runtime = new GuiRuntime((id, error) => {
 				const code = error instanceof GuiError ? error.code : "failed";
 				console.warn("[GUI] activation failed", id, code);
-				toast.error(t("extensionFrame.activateFailed", { namespace: id, error: code }));
+				const namespace = id.replace(/^(builtin|ext):/, "");
+				toast.error(t("extensionFrame.activateFailed", { namespace, error: code }));
 			});
 			epoch.current = { client, instanceId: connection.instanceId, runtime };
 		}

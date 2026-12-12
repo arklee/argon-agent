@@ -11,7 +11,7 @@ export function builtinServices(id: string, bindings: Bindings): Pick<BuiltinHos
 				async run(scope, action) {
 					if (!["resume", "pause", "edit", "clear", "complete"].includes(action)) throw new GuiError("invalid");
 					const sessionId = bindings.requireWritable(scope);
-					// Keep retention, command handling, deduplication and error notifications on the normal prompt path.
+					// sendPrompt already notifies before rethrowing. Only preflight failures should reach the Goal bar.
 					await useApp
 						.getState()
 						.sendPrompt(`/goal ${action}`, undefined, undefined, sessionId)
