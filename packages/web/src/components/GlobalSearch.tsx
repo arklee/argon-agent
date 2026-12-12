@@ -6,20 +6,20 @@ import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import type { FileNavigation } from "@/gui/adapters/file-navigation";
 import { basename } from "@/lib/format";
 import { getClient, useApp } from "@/stores/app";
-import { useSidePanel } from "@/stores/side-panel";
 
 export function useCanGlobalSearch() {
 	return useApp((s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.search"));
 }
 
 export function GlobalSearch({
-	cwd,
+	files,
 	open,
 	onOpenChange,
 }: {
-	cwd: string;
+	files: FileNavigation;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }) {
@@ -34,12 +34,7 @@ export function GlobalSearch({
 	const [error, setError] = useState<string>();
 
 	useEffect(() => {
-		if (!open) {
-			setError(undefined);
-		}
-	}, [open]);
-
-	useEffect(() => {
+		setError(undefined);
 		if (!open || !can || !query.trim()) {
 			setMatches([]);
 			setTruncated(false);
@@ -49,16 +44,19 @@ export function GlobalSearch({
 		let cancelled = false;
 		setLoading(true);
 		const timer = setTimeout(() => {
+			if (files.signal.aborted) {
+				setLoading(false);
+				return;
+			}
 			getClient()
-				.request("fs.search", { root: cwd, query, caseSensitive, regex, limit: 200 })
+				.request("fs.search", { root: files.cwd, query, caseSensitive, regex, limit: 200 })
 				.then((res) => {
-					if (cancelled) return;
+					if (cancelled || files.signal.aborted) return;
 					setMatches(res.matches);
 					setTruncated(res.truncated);
-					setError(undefined);
 				})
 				.catch((e) => {
-					if (cancelled) return;
+					if (cancelled || files.signal.aborted) return;
 					setMatches([]);
 					setTruncated(false);
 					setError(e instanceof Error ? e.message : String(e));
@@ -71,7 +69,7 @@ export function GlobalSearch({
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [open, can, cwd, query, caseSensitive, regex]);
+	}, [open, can, files, query, caseSensitive, regex]);
 
 	const grouped = useMemo(() => {
 		const map = new Map<string, SearchMatch[]>();
@@ -146,8 +144,7 @@ export function GlobalSearch({
 											key={`${m.path}:${m.line}:${m.column}`}
 											type="button"
 											onClick={() => {
-												useSidePanel.getState().openFile(cwd, { target: `${m.path}:${m.line}:${m.column}`, cwd });
-												onOpenChange(false);
+												if (files.open({ target: `${m.path}:${m.line}:${m.column}` })) onOpenChange(false);
 											}}
 											className="flex w-full items-baseline gap-2 rounded px-3 py-1 text-left font-mono text-xs hover:bg-muted"
 										>

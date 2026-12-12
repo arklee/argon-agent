@@ -38,6 +38,7 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { type FileNavigation, useFileNavigation } from "@/gui/adapters/file-navigation";
 import { moveWorkspacePath } from "@/gui/adapters/workspaces";
 import { addPathToComposer } from "@/lib/composer-insert";
 import { hasDraggedPath, readDraggedPath, setDraggedPath } from "@/lib/file-drag";
@@ -79,7 +80,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	});
 	const setExpanded = useSidePanel((s) => s.setExpanded);
 	const collapseAll = useSidePanel((s) => s.collapseAll);
-	const openFile = useSidePanel((s) => s.openFile);
+	const files = useFileNavigation(cwd);
 	const openFileHistory = useSidePanel((s) => s.openFileHistory);
 	const pathRemoved = useSidePanel((s) => s.pathRemoved);
 	const setActiveTerminal = useSidePanel((s) => s.setActiveTerminal);
@@ -110,7 +111,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const [filterQuery, setFilterQuery] = useState("");
 	const [hideIgnored, setHideIgnored] = useState(false);
 	const [dropTargetDir, setDropTargetDir] = useState<string>();
-	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+	const [searchTarget, setSearchTarget] = useState<FileNavigation>();
 	const canGlobalSearch = useCanGlobalSearch();
 	const vlistRef = useRef<VListHandle>(null);
 	const modalInputRef = useRef<HTMLInputElement>(null);
@@ -401,7 +402,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					const { path } = await getClient().request("fs.createFile", { path: target, operationId: operationId() });
 					if (stale()) return;
 					setExpanded(cwd, modal.dir, true);
-					openFile(cwd, { target: path, cwd, literal: true });
+					files?.open({ target: path, literal: true });
 				} else {
 					await getClient().request("fs.createDir", { path: target, operationId: operationId() });
 					if (stale()) return;
@@ -462,13 +463,13 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 						{t("files.selectedCount", { count: selectedPaths.size })}
 					</button>
 				)}
-				{canGlobalSearch && (
+				{canGlobalSearch && files && (
 					<Button
 						variant="ghost"
 						size="icon-xs"
 						aria-label={t("files.searchInFiles")}
 						title={t("files.searchInFiles")}
-						onClick={() => setGlobalSearchOpen(true)}
+						onClick={() => setSearchTarget(files)}
 					>
 						<Search />
 					</Button>
@@ -621,7 +622,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 								if (current.entry.isDir) {
 									setExpanded(cwd, current.entry.path, !current.expanded);
 								} else {
-									openFile(cwd, { target: current.entry.path, cwd, literal: true });
+									files?.open({ target: current.entry.path, literal: true });
 								}
 							} else if (e.key === "F2" && current) {
 								e.preventDefault();
@@ -762,7 +763,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 											if (row.entry.isDir) {
 												setExpanded(cwd, row.entry.path, !row.expanded);
 											} else {
-												openFile(cwd, { target: row.entry.path, cwd, literal: true });
+												files?.open({ target: row.entry.path, literal: true });
 											}
 										}}
 										menu={
@@ -784,7 +785,8 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 												) : (
 													<>
 														<ContextMenuItem
-															onSelect={() => openFile(cwd, { target: row.entry.path, cwd, literal: true })}
+															disabled={!files}
+															onSelect={() => files?.open({ target: row.entry.path, literal: true })}
 														>
 															{t("files.open")}
 														</ContextMenuItem>
@@ -969,7 +971,13 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
-			{canGlobalSearch && <GlobalSearch cwd={cwd} open={globalSearchOpen} onOpenChange={setGlobalSearchOpen} />}
+			{canGlobalSearch && files && (
+				<GlobalSearch
+					files={files}
+					open={searchTarget === files}
+					onOpenChange={(open) => setSearchTarget(open ? files : undefined)}
+				/>
+			)}
 		</div>
 	);
 }

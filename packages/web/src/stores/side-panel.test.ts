@@ -62,6 +62,34 @@ it("keeps the resolved path when the same target is opened again", () => {
 	expect(files()[0]!.resolved).toBe("/repo/src/a.ts");
 });
 
+it("reuses ordinary absolute targets between tree and chat in either order", () => {
+	const store = useSidePanel.getState();
+	const target = "/repo/a.ts";
+	store.openFile(cwd, { target, cwd, literal: true, resolved: target });
+	const key = files()[0]!.key;
+	store.openFile(cwd, { target, cwd });
+	expect(files()).toMatchObject([{ key, resolved: target }]);
+	store.openFile(cwd, { target, cwd, literal: true });
+	expect(files()).toMatchObject([{ key, resolved: target }]);
+});
+
+it("distinguishes exact names from line links and merges anchors onto the active tab on rename", () => {
+	const store = useSidePanel.getState();
+	const path = "/repo/a.md";
+	const target = `${path}:12`;
+	store.openFile(cwd, { target, cwd, literal: true, resolved: target });
+	store.openFile(cwd, { target, cwd, resolved: path });
+	store.openFile(cwd, { target: `${path}:34`, cwd, resolved: path, preview: false });
+	expect(files()).toHaveLength(3);
+	const moved = "/repo/b.md:42";
+	store.pathMoved(cwd, path, moved);
+	expect(files()).toMatchObject([
+		{ target, resolved: target, literal: true },
+		{ target: moved, resolved: moved, literal: true, preview: false },
+	]);
+	expect(cwdPanel(useSidePanel.getState(), cwd).active).toBe(files()[1]?.key);
+});
+
 it("leaves unrelated tabs alone", () => {
 	const store = useSidePanel.getState();
 	store.openFile(cwd, { target: "/repo/src-other/b.ts", cwd });

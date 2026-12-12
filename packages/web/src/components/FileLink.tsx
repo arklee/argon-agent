@@ -13,26 +13,12 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { addPathToComposer } from "@/lib/composer-insert";
 import { fileLinkIconName, resolveFileLinkPaths } from "@/lib/file-links";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 import { useDesktop } from "@/stores/desktop";
-import { useSidePanel } from "@/stores/side-panel";
-
-/** Open `target` (a path as a tool or model wrote it) in the active session's file panel. */
-export function openFileInPanel(
-	target: string,
-	options?: { cwd?: string; diffs?: FileDiff[]; view?: "file" | "changes" },
-): void {
-	const { activeSessionId, sessionStates } = useApp.getState();
-	if (!activeSessionId) return;
-	const sessionCwd = sessionStates[activeSessionId]?.cwd;
-	if (sessionCwd === undefined) return;
-	useSidePanel
-		.getState()
-		.openFile(sessionCwd, { target, cwd: options?.cwd ?? sessionCwd, diffs: options?.diffs, view: options?.view });
-}
 
 /** A path that opens in the file panel. */
 export function FileLink({
@@ -47,13 +33,15 @@ export function FileLink({
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation();
+	const files = useFileNavigation();
 	return (
 		<button
 			type="button"
+			disabled={!files}
 			title={`${t("files.open")}: ${target}`}
 			onClick={(e) => {
 				e.stopPropagation();
-				openFileInPanel(target, { diffs });
+				files?.open({ target, diffs });
 			}}
 			className={cn("min-w-0 truncate text-left hover:underline", className)}
 		>
@@ -75,6 +63,8 @@ export function OpenFileButton({
 	onOpen?: () => void;
 }) {
 	const { t } = useTranslation();
+	const files = useFileNavigation();
+	if (!files) return null;
 	return (
 		<Button
 			variant="ghost"
@@ -83,8 +73,7 @@ export function OpenFileButton({
 			title={t("files.open")}
 			onClick={(e) => {
 				e.stopPropagation();
-				onOpen?.();
-				openFileInPanel(target, { diffs });
+				if (files.open({ target, diffs })) onOpen?.();
 			}}
 			className={cn("shrink-0 text-muted-foreground", className)}
 		>
@@ -139,6 +128,8 @@ export function MarkdownFileLink({ target, cwd, children }: { target: string; cw
 	const { t } = useTranslation();
 	const activeCwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
 	const effectiveCwd = cwd ?? activeCwd;
+	const files = useFileNavigation();
+	const open = () => files?.open({ target, relativeTo: cwd });
 	const iconName = fileLinkIconName(target);
 
 	return (
@@ -149,7 +140,8 @@ export function MarkdownFileLink({ target, cwd, children }: { target: string; cw
 						<button
 							type="button"
 							data-streamdown="link"
-							onClick={() => openFileInPanel(target, { cwd })}
+							aria-disabled={!files}
+							onClick={open}
 							className="wrap-anywhere -mx-0.5 appearance-none rounded px-1 text-start font-normal text-file-link transition-colors hover:bg-muted dark:hover:bg-white/10"
 						>
 							<FileIcon name={iconName} className="mr-1 inline-block size-3.5 shrink-0 align-[-0.18em]" />
@@ -162,7 +154,9 @@ export function MarkdownFileLink({ target, cwd, children }: { target: string; cw
 				</TooltipContent>
 			</Tooltip>
 			<ContextMenuContent>
-				<ContextMenuItem onSelect={() => openFileInPanel(target, { cwd })}>{t("files.open")}</ContextMenuItem>
+				<ContextMenuItem disabled={!files} onSelect={open}>
+					{t("files.open")}
+				</ContextMenuItem>
 				<FilePathMenuItems target={target} cwd={effectiveCwd} />
 			</ContextMenuContent>
 		</ContextMenu>

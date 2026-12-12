@@ -462,7 +462,6 @@ function FilePanelContent({
 	const sessionId = useApp((s) => s.activeSessionId);
 	const [load, setLoad] = useState<Load>({ status: "loading" });
 	const tab = file.view === "changes" && file.diffs?.length ? "changes" : "file";
-	const preview = file.preview ?? true;
 	const setTab = (view: "file" | "changes") => useSidePanel.getState().setFileView(sessionCwd, file.key, { view });
 	const setPreview = (preview: boolean) => useSidePanel.getState().setFileView(sessionCwd, file.key, { preview });
 	const [compareNonce, setCompareNonce] = useState<number>();
@@ -591,6 +590,8 @@ function FilePanelContent({
 	}, [connected, sessionCwd, fetchFile]);
 
 	const content = load.status === "ready" ? load.content : undefined;
+	// Only the backend interprets anchors. A line target needs source, not the rendered Markdown.
+	const preview = file.preview ?? content?.line === undefined;
 	const path = content?.path ?? file.target;
 	const diffs = file.diffs?.length ? file.diffs : undefined;
 	const markdown = content?.kind === "text" && isMarkdownPath(content.path);

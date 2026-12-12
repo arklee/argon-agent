@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { useApp } from "@/stores/app";
-import { useQuickOpenRequest } from "@/stores/quick-open";
+import { showQuickOpen } from "@/stores/quick-open";
 import { openSettings } from "@/stores/settings";
 import { useSidePanel } from "@/stores/side-panel";
 import { useSidebar } from "@/stores/sidebar";
@@ -24,24 +24,26 @@ export function useGlobalShortcuts() {
 	const [helpOpen, setHelpOpen] = useState(false);
 	useEffect(() => {
 		function onKey(event: KeyboardEvent) {
-			if (
-				event.defaultPrevented ||
-				event.isComposing ||
-				document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="select-content"]')
-			)
+			if (event.defaultPrevented || event.isComposing) return;
+			const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+			const state = useApp.getState();
+			const modal = document.querySelector(
+				'[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="select-content"]',
+			);
+			if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p" && state.activeSessionId) {
+				// Within a session this chord belongs to Quick Open even if unavailable or already open.
+				event.preventDefault();
+				if (!modal) showQuickOpen();
 				return;
+			}
+			if (modal) return;
 			const composer = document.querySelector<HTMLTextAreaElement>("#argon-composer");
 			const target = document.activeElement;
 			const editable =
 				target instanceof HTMLElement && (target.matches("input,textarea,select") || target.isContentEditable);
-			const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-			const state = useApp.getState();
 			if (mod && !event.shiftKey && !event.altKey && event.key === "," && state.environment) {
 				event.preventDefault();
 				openSettings();
-			} else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "p" && state.activeSessionId) {
-				event.preventDefault();
-				useQuickOpenRequest.getState().setOpen(true);
 			} else if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
 				event.preventDefault();
 				useSidebar.getState().toggle();

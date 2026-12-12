@@ -15,7 +15,7 @@ export interface FileAttachment {
 	name: string;
 	/** Path inserted into the prompt (relative to cwd for workspace files, backend path for uploads). */
 	ref: string;
-	/** Path passed to `openFileInPanel` (backend path or workspace-relative path). */
+	/** Navigation target (backend path or workspace-relative path). */
 	openPath: string;
 	isDir: boolean;
 	source: FileAttachmentSource;

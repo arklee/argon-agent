@@ -6,6 +6,7 @@ import { SubagentsTab, useSessionSubagentsSummary } from "@/components/Subagents
 import { McpSection } from "@/components/settings/McpSection";
 import { SubagentsSection } from "@/components/settings/SubagentsSection";
 import { TerminalTab } from "@/components/TerminalTab";
+import { fileNavigationService } from "@/gui/adapters/file-navigation";
 import { registerSlot } from "./registry";
 
 /**
@@ -37,6 +38,7 @@ export function registerBuiltinSlots(): void {
 		icon: FileText,
 		title: (t) => t("sidePanel.files"),
 		component: FilesTab,
+		fileNavigation: fileNavigationService,
 		main: { scope: "workspace", component: FileEditorMainView },
 	});
 	registerSlot("sidePanel.tab", {

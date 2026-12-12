@@ -1,6 +1,6 @@
 # Argon GUI 插件架构
 
-**2026-12-13 · UI0、UI1 已实现，UI2 仅供 Web 内部使用，UI3–UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**UI0、UI1 已实现，UI2 和 UI3a 仅供 Web 内部使用，其余为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
 近期的主要收益是让宿主能独立重构。目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 
@@ -9,7 +9,7 @@
 今天的 [builtin.tsx](../packages/web/src/slots/builtin.tsx) 已把不少入口放进注册表，但有三处耦合：
 
 - [ChatView](../packages/web/src/components/ChatView.tsx) 仍知道子代理 tab、返回、停止、插话和审批。会话洞察和文件编辑器已改走[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
-- [side-panel.ts](../packages/web/src/stores/side-panel.ts) 同时管理宽度、打开的文件、终端、Git 分组和子代理详情。其他功能通过修改它的内部状态进行导航。
+- [side-panel.ts](../packages/web/src/stores/side-panel.ts) 同时管理宽度、打开的文件、终端、Git 分组和子代理详情。文件定位已改用服务，打开 Git 历史等操作仍直接修改这个 store。
 - [host.tsx](../packages/web/src/slots/host.tsx) 的旧接口按当前会话或任一已加载会话寻找 namespace。侧栏显示子会话、两个项目加载同名模块、异步操作中途切换项目时，这个推断不能代表用户点击的对象。
 
 新设计把三件事拆开：**插件声明能做什么，宿主在具体位置绑定目标，视图实例持有自己的展示状态。** 例如“文件”是一个插件，“编辑器”是它的一种视图，“在项目 P 打开的编辑器”是实例，“显示在右栏还是主区”只是实例的当前位置。
@@ -77,7 +77,7 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 ## 4. 怎样选扩展点
 
-除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，尚未迁出 Web，不预先承诺两者的公开 API。
+除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，文件定位使用 [UI3a 内部服务](gui-plugin-protocol.md#6-ui3服务命令和存储)，都尚未迁出 Web。
 
 | 要做的事                   | 使用的机制                       | Argon 的例子                            |
 | -------------------------- | -------------------------------- | --------------------------------------- |
@@ -111,9 +111,9 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 [内置 Todo](../packages/backend/src/todo.ts) 通过 `builtin:todo` 发布状态和 `clear`，并没有声明 `argon:ui:client`。清单负责把随包 UI 与这个 namespace 关联。插件按输入框所属会话订阅状态和运行标志，Clear 发给同一会话；操作完成后由状态事件移除条目。没有任务时不显示，不能读到另一个项目的 Todo。这个例子检验 SDK 是否把代码发现和业务归属分开。
 
-### 文件：一个服务，多个调用者（草案）
+### 文件：一个服务，多个调用者（Web 内部）
 
-Git 点文件、终端点路径、对话点文件链接，都通过同一份文件定位契约给出工作区与不透明定位信息。文件插件决定复用哪个编辑器实例；移动到主区不重新读取覆盖未保存的编辑。宿主只管容器、位置和返回。文件插件不可用时，其他插件能继续工作，入口置灰或退到已有的安全操作，不改用本机文件系统。
+Git、终端、对话链接、Quick Open、全局搜索和文件评论通过同一份[文件定位契约](../packages/web/src/gui/adapters/file-navigation.ts)请求打开文件。工作区在发起操作前绑定；复用哪个标签、怎么定位评论由提供方决定。文件服务不可用时，定位入口隐藏或禁用，Git 仍能看变更，链接仍可复制，不改用本机文件系统。
 
 ### 子代理：用公开 UI 接口完成主区和侧栏联动（草案）
 

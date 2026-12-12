@@ -5,18 +5,11 @@ import { useTranslation } from "react-i18next";
 import { FileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { type FileNavigation, useFileNavigation, useRecentFiles } from "@/gui/adapters/file-navigation";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { getClient, useApp } from "@/stores/app";
-import { useQuickOpenRequest } from "@/stores/quick-open";
-import { useSidePanel } from "@/stores/side-panel";
-
-/** Quick Open (decisions D43): fuzzy file search under the session's cwd, scored by the backend. */
-export const useQuickOpen = useQuickOpenRequest;
-
-export function useCanQuickOpen() {
-	return useApp((s) => s.connection?.status === "connected" && s.connection.capabilities.includes("fs.findFiles"));
-}
+import { useApp } from "@/stores/app";
+import { canQuickOpen, closeQuickOpen, findFiles, showQuickOpen, useQuickOpenRequest } from "@/stores/quick-open";
 
 /** `foo.ts:12`, `foo.ts:12:3`, `foo.ts#L12` → query `foo.ts` plus the anchor to append when opening. */
 export function splitAnchor(input: string): { query: string; anchor: string } {
@@ -59,7 +52,9 @@ function Highlighted({ text, matches }: { text: string; matches: number[] }) {
 
 interface Row {
 	key: string;
-	path: string;
+	target: string;
+	relativeTo?: string;
+	literal?: boolean;
 	name: string;
 	dir: string;
 	nameMatches: number[];
@@ -68,76 +63,62 @@ interface Row {
 
 export function QuickOpenButton() {
 	const { t } = useTranslation();
-	const can = useCanQuickOpen();
-	const setOpen = useQuickOpen((s) => s.setOpen);
-	if (!can) return null;
+	const files = useFileNavigation();
+	const can = useApp(canQuickOpen);
+	if (!can || !files) return null;
 	const label = t("quickOpen.open", { shortcut: shortcutLabels.quickOpen });
 	return (
-		<Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={() => setOpen(true)}>
+		<Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={() => showQuickOpen(files)}>
 			<Search />
 		</Button>
 	);
 }
 
 export function QuickOpen({ cwd }: { cwd: string }) {
+	const { target, nonce } = useQuickOpenRequest();
+	return target?.cwd === cwd ? <QuickOpenDialog key={nonce} files={target} /> : null;
+}
+
+function QuickOpenDialog({ files }: { files: FileNavigation }) {
 	const { t } = useTranslation();
-	const open = useQuickOpen((s) => s.open);
-	const setOpen = useQuickOpen((s) => s.setOpen);
-	const can = useCanQuickOpen();
+	const { cwd } = files;
 	const [input, setInput] = useState("");
-	const [results, setResults] = useState<FoundFile[]>([]);
-	const [loading, setLoading] = useState(false);
-	const [error, setError] = useState<string>();
+	const [result, setResult] = useState<{ query: string; files: FoundFile[]; error?: string }>();
 	const [selected, setSelected] = useState(0);
 	const list = useRef<HTMLDivElement>(null);
-	const openTabs = useSidePanel((s) => s.byCwd[cwd]?.files);
+	const openTabs = useRecentFiles(files);
 
 	const { query, anchor } = splitAnchor(input);
 
 	useEffect(() => {
-		if (!open) {
-			setInput("");
-			setResults([]);
-			setError(undefined);
-		}
-	}, [open]);
-
-	useEffect(() => {
-		if (!open || !query) {
-			setResults([]);
-			setLoading(false);
-			return;
-		}
+		if (!query) return;
 		let cancelled = false;
-		setLoading(true);
 		const timer = setTimeout(() => {
-			getClient()
-				.request("fs.findFiles", { root: cwd, query, limit: 50 })
-				.then((res) => {
-					if (cancelled) return;
-					setResults(res.files);
-					setError(undefined);
-				})
-				.catch((err: unknown) => {
-					if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-				})
-				.finally(() => {
-					if (!cancelled) setLoading(false);
-				});
+			findFiles(files, query).then(
+				(found) => {
+					if (!cancelled && !files.signal.aborted) setResult({ query, files: found });
+				},
+				(err: unknown) => {
+					if (!cancelled && !files.signal.aborted)
+						setResult({ query, files: [], error: err instanceof Error ? err.message : String(err) });
+				},
+			);
 		}, 80);
 		return () => {
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [open, query, cwd]);
+	}, [files, query]);
 
 	const rows = useMemo<Row[]>(() => {
 		if (query) {
-			return results.map((f) => {
+			if (result?.query !== query) return [];
+			return result.files.map((f) => {
 				const cut = f.relative.lastIndexOf("/");
 				return {
 					key: f.path,
-					path: f.path,
+					target: f.path,
+					literal: true,
 					name: f.name,
 					dir: cut < 0 ? "" : f.relative.slice(0, cut),
 					nameMatches: f.nameMatches,
@@ -148,8 +129,8 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 		// Empty query: the files already open in the side panel, most recent tab last → first.
 		const seen = new Set<string>();
 		const recent: Row[] = [];
-		for (const file of [...(openTabs ?? [])].reverse()) {
-			const path = file.resolved ?? file.target;
+		for (const file of [...openTabs].reverse()) {
+			const { path } = file;
 			if (seen.has(path)) continue;
 			seen.add(path);
 			const name = basename(path);
@@ -158,7 +139,9 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 			const cut = rel.length - name.length - 1;
 			recent.push({
 				key: path,
-				path,
+				target: file.target,
+				literal: file.literal,
+				relativeTo: file.relativeTo,
 				name,
 				dir: cut > 0 ? rel.slice(0, cut) : "",
 				nameMatches: [],
@@ -166,7 +149,7 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 			});
 		}
 		return recent;
-	}, [query, results, openTabs, cwd]);
+	}, [query, result, openTabs, cwd]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset the selection whenever the list changes
 	useEffect(() => setSelected(0), [rows]);
@@ -177,14 +160,17 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 
 	function choose(row: Row | undefined) {
 		if (!row) return;
-		setOpen(false);
-		useSidePanel.getState().openFile(cwd, { target: `${row.path}${anchor}`, cwd });
+		if (files.open({ target: row.target + anchor, literal: !anchor && row.literal, relativeTo: row.relativeTo }))
+			closeQuickOpen();
 	}
 
-	if (!can) return null;
-
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
+		<Dialog
+			open
+			onOpenChange={(open) => {
+				if (!open) closeQuickOpen();
+			}}
+		>
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}
@@ -196,7 +182,10 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 					<input
 						autoFocus
 						value={input}
-						onChange={(e) => setInput(e.target.value)}
+						onChange={(e) => {
+							if (splitAnchor(e.target.value).query !== query) setResult(undefined);
+							setInput(e.target.value);
+						}}
 						onKeyDown={(e) => {
 							if (e.nativeEvent.isComposing) return;
 							if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
@@ -250,9 +239,9 @@ export function QuickOpen({ cwd }: { cwd: string }) {
 							)}
 						</div>
 					))}
-					{query && !loading && rows.length === 0 && (
+					{query && result?.query === query && rows.length === 0 && (
 						<div className="px-2 py-6 text-center text-muted-foreground text-sm">
-							{error ? t("quickOpen.error", { error }) : t("quickOpen.empty")}
+							{result.error ? t("quickOpen.error", { error: result.error }) : t("quickOpen.empty")}
 						</div>
 					)}
 					{!query && rows.length === 0 && (

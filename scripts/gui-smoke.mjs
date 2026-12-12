@@ -113,13 +113,13 @@ async function backend(page, home, run) {
 	}
 }
 
-// Hold one real full read; ignore background stat checks. Release after the consumer changes state.
-async function holdRead(page, trigger) {
-	await page.evaluate(() => {
+// Hold one real read or search; ignore background stat checks. Release after the consumer changes state.
+async function holdRead(page, trigger, method = "fs.readFile") {
+	await page.evaluate((method) => {
 		const client = window.gui.getClient();
 		const request = client.request.bind(client);
 		client.request = async (...args) => {
-			if (args[0] !== "fs.readFile" || args[1].ifChanged) return request(...args);
+			if (args[0] !== method || args[1].ifChanged) return request(...args);
 			client.request = request;
 			const content = await request(...args);
 			await new Promise((resolve) => {
@@ -127,7 +127,7 @@ async function holdRead(page, trigger) {
 			});
 			return content;
 		};
-	});
+	}, method);
 	await trigger();
 	await page.waitForFunction(() => !!window.releaseRead);
 	return () =>
@@ -522,12 +522,56 @@ async function smoke(page, temp) {
 		console.log("PASS Insights navigation, session restoration, chat location and narrow layout");
 
 		await page.setViewportSize({ width: 1280, height: 800 });
+		await writeFile(join(cwd, "navigate.md"), "First line\nQuick target\nLink target\nLast line");
+		seeded.emit({
+			type: "item_added",
+			item: {
+				id: "file-link",
+				kind: "assistant",
+				streaming: false,
+				timestamp: Date.now(),
+				blocks: [{ type: "text", text: "[Follow file](navigate.md#L3-L4)" }],
+			},
+		});
+		const link = page.getByRole("button", { name: "Follow file" });
+		await link.click();
+		const highlighted = panel.locator(".cm-argon-target");
+		await highlighted.filter({ hasText: "Link target" }).waitFor();
+		assert.deepEqual(await highlighted.allTextContents(), ["Link target", "Last line"]);
+		await click(panel, "Preview");
+		await reopened.waitFor({ state: "detached" });
+		await link.click();
+		await highlighted.filter({ hasText: "Link target" }).waitFor();
+		const go = page.getByRole("button", { name: /^Go to file/ });
+		const picker = page.getByRole("dialog", { name: "Go to file" });
+		const query = picker.getByRole("combobox");
+		await go.click();
+		await picker.getByRole("option").filter({ hasText: "navigate.md" }).waitFor();
+		const releaseSearch = await holdRead(page, () => query.fill("navigate.md:2"), "fs.findFiles");
+		await select(id);
+		await picker.waitFor({ state: "detached" });
+		await select(seeded.sessionId);
+		await page.keyboard.press("ControlOrMeta+p");
+		await query.waitFor();
+		await releaseSearch();
+		assert.equal(await query.inputValue(), "");
+		await query.fill("sample.txt");
+		await picker.getByRole("option").filter({ hasText: "sample.txt" }).waitFor();
+		await page.keyboard.press("ControlOrMeta+p");
+		assert.equal(await query.inputValue(), "sample.txt");
+		await query.fill("navigate.md:2:1");
+		assert.equal(await picker.getByRole("option").filter({ hasText: "sample.txt" }).count(), 0);
+		await picker.getByRole("option").filter({ hasText: "navigate.md" }).waitFor();
+		await query.press("Enter");
+		await highlighted.filter({ hasText: "Quick target" }).waitFor();
+		assert.equal(latest("fs.findFiles").root, cwd);
+		console.log("PASS Markdown links and Quick Open line targets, recents and stale search after session switch");
 		await writeFile(join(cwd, "review.md"), `${"above\n".repeat(100)}# Title\n${"below\n".repeat(100)}`);
 		await page.evaluate(async () => {
-			const { openFileInPanel } = await import("/src/components/FileLink.tsx");
-			openFileInPanel("review.md:101", { diffs: [{ path: "review.md", diff: "-1 old\n+1 new" }] });
+			const { getFileNavigation } = await import("/src/gui/adapters/file-navigation.ts");
+			getFileNavigation().open({ target: "review.md:101", diffs: [{ path: "review.md", diff: "-1 old\n+1 new" }] });
 		});
-		await click(panel, "Source");
+		await highlighted.filter({ hasText: "# Title" }).waitFor();
 		await reopened.waitFor();
 		await click(panel, "Comment on selected lines");
 		await comment.fill("Review this title");
@@ -555,7 +599,25 @@ async function smoke(page, temp) {
 		});
 		assert.equal(await page.evaluate(() => document.activeElement?.id), "argon-composer");
 		console.log("PASS comment jump from a different tab restores Markdown source after a slow read");
+		await go.click();
+		await query.waitFor();
 		await page.evaluate(() => window.gui.disablePlugins());
+		await picker.waitFor({ state: "detached" });
+		await go.waitFor({ state: "detached" });
+		assert.equal(await link.getAttribute("aria-disabled"), "true");
+		const prevented = await page.evaluate(async () => {
+			const { mac } = await import("/src/lib/shortcuts.ts");
+			const key = new KeyboardEvent("keydown", {
+				key: "p",
+				ctrlKey: !mac,
+				metaKey: mac,
+				bubbles: true,
+				cancelable: true,
+			});
+			return !document.dispatchEvent(key);
+		});
+		assert.equal(prevented, true);
+		assert.equal(await picker.count(), 0);
 		await panel.waitFor({ state: "detached" });
 		await page.locator("#argon-composer").waitFor();
 		await text(page.getByRole("region", { name: "Transcript" }), "Inspect this turn");

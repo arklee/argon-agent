@@ -5,9 +5,10 @@ import { ClipboardPaste, Folder, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { FileIcon } from "@/components/FileIcon";
-import { openFileInPanel } from "@/components/FileLink";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import {
 	buildComposerDoc,
 	type ComposerTag,
@@ -230,8 +231,9 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 	const placeholderCompartment = useRef(new Compartment()).current;
 	const nextPasteIdRef = useRef(Math.max(0, ...initialPastes.map((p) => p.id)) + 1);
 
-	const callbacks = useRef({ onChange, onCursorChange, onKeyDown, onPasteFiles });
-	callbacks.current = { onChange, onCursorChange, onKeyDown, onPasteFiles };
+	const files = useFileNavigation();
+	const callbacks = useRef({ onChange, onCursorChange, onKeyDown, onPasteFiles, files });
+	callbacks.current = { onChange, onCursorChange, onKeyDown, onPasteFiles, files };
 
 	// The view is created once; later changes of the initial props are ignored, like an uncontrolled input.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: mount-only
@@ -241,7 +243,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 		const initial = buildComposerDoc(initialText, initialPastes, initialFiles);
 		const onOpen = (tag: ComposerTag) => {
 			if (tag.kind === "paste") setPreview({ id: tag.id, text: tag.text, marker: tag.marker });
-			else if (tag.openPath) openFileInPanel(tag.openPath);
+			else if (tag.openPath && !callbacks.current.files?.open({ target: tag.openPath }))
+				toast(t("gui.errors.unavailable"));
 		};
 		const insertPaste = (view: EditorView, plain: string) => {
 			const pasteId = nextPasteIdRef.current++;

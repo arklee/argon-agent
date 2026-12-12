@@ -17,8 +17,10 @@ import {
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { insertIntoComposer } from "@/lib/composer-insert";
 import { mac } from "@/lib/shortcuts";
+import { terminalFileLinks } from "@/lib/terminal-links";
 import { getActiveScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -258,9 +260,6 @@ function readTheme() {
 	};
 }
 
-const FILE_LINK_RE =
-	/(?<![\w:/-])((?:\/|~\/|\.\.?\/)?(?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?)(?![\w/-])/g;
-
 /** One terminal's screen: an xterm.js view kept in step with the backend by `seq`. */
 function TerminalView({
 	cwd,
@@ -299,6 +298,9 @@ function TerminalView({
 	onOpenSearchRef.current = onOpenSearch;
 	const onTitleChangeRef = useRef(onTitleChange);
 	onTitleChangeRef.current = onTitleChange;
+	const files = useFileNavigation(cwd);
+	const filesRef = useRef(files);
+	filesRef.current = files;
 
 	// Create the xterm instance once per terminal.
 	useEffect(() => {
@@ -325,34 +327,13 @@ function TerminalView({
 
 		const linkProvider = instance.registerLinkProvider({
 			provideLinks(bufferLineNumber, callback) {
+				const navigation = filesRef.current;
 				const line = instance.buffer.active.getLine(bufferLineNumber - 1)?.translateToString(true);
-				if (!line) {
+				if (navigation?.cwd !== cwd || !line) {
 					callback(undefined);
 					return;
 				}
-				const links: {
-					range: { start: { x: number; y: number }; end: { x: number; y: number } };
-					text: string;
-					activate: () => void;
-				}[] = [];
-				FILE_LINK_RE.lastIndex = 0;
-				for (const match of line.matchAll(FILE_LINK_RE)) {
-					const text = match[1];
-					if (!text || match.index === undefined) continue;
-					const startX = match.index + 1;
-					const endX = startX + text.length - 1;
-					links.push({
-						range: {
-							start: { x: startX, y: bufferLineNumber },
-							end: { x: endX, y: bufferLineNumber },
-						},
-						text,
-						activate() {
-							useSidePanel.getState().openFile(cwd, { target: text, cwd });
-						},
-					});
-				}
-				callback(links.length ? links : undefined);
+				callback(terminalFileLinks(line, bufferLineNumber, navigation));
 			},
 		});
 

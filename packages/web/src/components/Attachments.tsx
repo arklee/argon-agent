@@ -4,9 +4,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FileIcon } from "@/components/FileIcon";
-import { openFileInPanel } from "@/components/FileLink";
 import { IMAGE_TYPES, readFileAsBase64, Thumbnail, toDataUrl } from "@/components/Images";
 import { Button } from "@/components/ui/button";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { type FileAttachment, hydrateFileAttachment, type PersistedFileAttachment } from "@/lib/file-attachments";
 import { type DraggedPath, isAttachableImage } from "@/lib/file-drag";
 import { formatBytes } from "@/lib/format";
@@ -188,6 +188,7 @@ export function FileTag({
 	isDir?: boolean;
 	className?: string;
 }) {
+	const files = useFileNavigation();
 	const icon = isDir ? (
 		<Folder className="size-3.5 shrink-0 text-muted-foreground" />
 	) : (
@@ -197,12 +198,12 @@ export function FileTag({
 		"inline-flex max-w-52 items-center gap-1.5 rounded-md border bg-muted/60 px-2 py-1 text-xs font-medium text-foreground",
 		className,
 	);
-	if (!isDir && openTarget) {
+	if (!isDir && openTarget && files) {
 		return (
 			<button
 				type="button"
 				title={title}
-				onClick={() => openFileInPanel(openTarget)}
+				onClick={() => files.open({ target: openTarget })}
 				className={cn(baseClass, "transition-colors hover:bg-muted")}
 			>
 				{icon}
@@ -230,6 +231,7 @@ export function AttachmentStrip({
 	onRemoveFile: (id: string) => void;
 }) {
 	const { t } = useTranslation();
+	const navigation = useFileNavigation();
 	if (images.length === 0 && files.length === 0) return null;
 	return (
 		<div className="flex flex-wrap items-center gap-2 px-3 pt-3">
@@ -280,10 +282,10 @@ export function AttachmentStrip({
 						key={file.id}
 						className="group relative flex h-12 max-w-56 items-center gap-2 rounded-lg border bg-muted/40 pr-3 pl-2.5 text-left"
 					>
-						{canOpen ? (
+						{canOpen && navigation ? (
 							<button
 								type="button"
-								onClick={() => openFileInPanel(file.openPath)}
+								onClick={() => navigation.open({ target: file.openPath })}
 								className="flex min-w-0 items-center gap-2 text-left"
 								title={file.ref || file.name}
 							>

@@ -1,6 +1,6 @@
 # GUI 插件协议与实现规范
 
-**2026-12-12 · D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5 节区分内部实现与待验证的设计；第 6–7 节是草案，不是公开 API 承诺。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
+**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–7 节区分 Web 内部实现与草案，不是公开 API 承诺。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
 
 “必须”表示合入条件，“可”表示实现选择。下文的 TypeScript 是同一份工作区契约的节选，非外部模块要导入的运行时代码。
 
@@ -189,9 +189,11 @@ const todo = {
 
 **恢复与隔离**：洞察用自己的有界缓存恢复选中项、筛选和列表位置。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)在同一页面内按 `environment.id` 切换侧栏目录状态和评论，短暂断线不切换。文件顺序、选中项和预览模式跟随工作区；[草稿](../packages/web/src/stores/editor-drafts.ts)按环境、cwd 和 backend 解析的文件路径隔离，移动视图不会重置光标、覆盖未保存编辑或消除冲突。刷新或关闭页面不恢复内存草稿。
 
-## 6. UI3：服务、命令和存储（草案）
+## 6. UI3：服务、命令和存储
 
-让[多个入口](gui-plugin-migration.md#ui3)请求同一操作，不直接修改其他功能的状态。
+**UI3a 仅供 Web 内部使用。** [文件定位](../packages/web/src/gui/adapters/file-navigation.ts)随内置 `files` 标签注册，按 `files.open`、主版本 1 匹配。调用者取得已绑定的 `open` 和撤销信号，提交不透明的文件目标或评论位置。`relativeTo` 只指定 backend 解析基准，不改变工作区。没有读写方法，也不改变外部插槽、SDK 或线协议。
+
+绑定随连接、环境、显示会话、工作会话、目录和标签注册变化而撤销。即使立刻切回，旧句柄也不能再次定位。[Quick Open](../packages/web/src/stores/quick-open.ts) 的按钮和快捷键使用同一命令；搜索额外要求 `fs.findFiles`，最近文件单独投影。撤销时关闭选择器，不把旧查询带到新目标。其他[跨功能协作](gui-plugin-migration.md#ui3)仍按以下原则设计：
 
 - 服务按 `(id, major)` 区分契约，不依赖对象引用相等。不兼容时更换主版本；缺失、版本不匹配或卸载后，不再调用旧实现。
 - 服务和命令只在绑定的目标上执行，不转移调用方的权限，不代理任意 RPC。请求定位文件不授予内容读写权，插入文字不等于发送消息。

@@ -1,12 +1,4 @@
-import {
-	AgentClientError,
-	type FileDiff,
-	type GitChangeKind,
-	type GitCommit,
-	type GitRepositoryRef,
-	type GitStatus,
-	type MethodResult,
-} from "@argon/shared";
+import type { FileDiff, GitChangeKind, GitCommit, GitRepositoryRef, GitStatus, MethodResult } from "@argon/shared";
 import {
 	ArrowDown,
 	ArrowLeft,
@@ -35,6 +27,7 @@ import {
 	ContextMenuSeparator,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { basename, relativeTime } from "@/lib/format";
 import {
 	commitFileInfo,
@@ -47,6 +40,7 @@ import {
 	type WorkTarget,
 	workTargets,
 } from "@/lib/git-display";
+import { openWorkspaceFile } from "@/lib/git-file";
 import { commitListing, GitRefreshPaused, gitQueue, logRefresh, watchGit } from "@/lib/git-refresh";
 import { joinPath } from "@/lib/review-format";
 import { unifiedToDisplay } from "@/lib/unified-diff";
@@ -72,33 +66,6 @@ function copyToClipboard(text: string, successMessage: string, failMessage: stri
 
 function commitMessage(commit: GitCommit): string {
 	return commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject;
-}
-
-async function openWorkspaceFile(
-	cwd: string,
-	repoRoot: string,
-	repoPath: string,
-	verifyExists: boolean,
-	openFile: ReturnType<typeof useSidePanel.getState>["openFile"],
-	t: (key: string, options?: Record<string, unknown>) => string,
-): Promise<void> {
-	if (!verifyExists) {
-		openFile(cwd, { target: repoPath, cwd: repoRoot });
-		return;
-	}
-	const { connection } = useApp.getState();
-	try {
-		await getClient().request("fs.readFile", { target: repoPath, cwd: repoRoot });
-		if (connection !== useApp.getState().connection) return;
-		openFile(cwd, { target: repoPath, cwd: repoRoot });
-	} catch (error) {
-		if (connection !== useApp.getState().connection) return;
-		if (error instanceof AgentClientError && error.code === "not_found") {
-			toast.error(t("git.fileNotInWorkspace"));
-		} else {
-			toast.error(t("files.error", { error: errorText(error) }));
-		}
-	}
 }
 
 function useDesktopActions() {
@@ -500,7 +467,7 @@ function RepoList({
 	const { t } = useTranslation();
 	const collapsed = useSidePanel((s) => cwdPanel(s, cwd).gitCollapsed);
 	const setCollapsed = useSidePanel((s) => s.setGitCollapsed);
-	const openFile = useSidePanel((s) => s.openFile);
+	const files = useFileNavigation(cwd);
 	const openFileHistory = useSidePanel((s) => s.openFileHistory);
 	const { isLocalDesktop, openLocalPath, revealLocalPath } = useDesktopActions();
 	const lightweight = useApp(
@@ -572,8 +539,8 @@ function RepoList({
 				menu={
 					<ContextMenuContent>
 						<ContextMenuItem onSelect={select}>{t("git.openDiff")}</ContextMenuItem>
-						{canOpen && (
-							<ContextMenuItem onSelect={() => void openWorkspaceFile(cwd, repoRoot, path, !work, openFile, t)}>
+						{canOpen && files && (
+							<ContextMenuItem onSelect={() => void openWorkspaceFile(files, repoRoot, path, !work)}>
 								{t(work ? "files.open" : "git.openCurrentFile")}
 							</ContextMenuItem>
 						)}
@@ -1100,7 +1067,7 @@ function DiffDetail({
 	onBack: () => void;
 }) {
 	const { t } = useTranslation();
-	const openFile = useSidePanel((s) => s.openFile);
+	const files = useFileNavigation(cwd);
 	const path = target.source === "work" ? target.file.path : target.path;
 	const [name, dir] = splitPath(path);
 	const [diff, setDiff] = useState<Load<{ diffs: FileDiff[]; truncated?: boolean }>>({ status: "loading" });
@@ -1153,17 +1120,15 @@ function DiffDetail({
 	const [opening, setOpening] = useState(false);
 	const canOpen = target.source === "commit" || (target.source === "work" && target.kind !== "deleted");
 	const openInFiles = async () => {
-		if (opening || !canOpen) return;
+		if (opening || !canOpen || !files || files.signal.aborted) return;
 		if (target.source === "work") {
-			const { connection } = useApp.getState();
 			const diffs = diff.status === "ready" ? diff.value.diffs : await loadWork();
-			if (connection !== useApp.getState().connection) return;
-			openFile(cwd, { target: target.file.path, cwd: target.repoRoot, diffs });
+			files.open({ target: target.file.path, relativeTo: target.repoRoot, diffs });
 			return;
 		}
 		setOpening(true);
 		try {
-			await openWorkspaceFile(cwd, target.repoRoot, target.path, true, openFile, t);
+			await openWorkspaceFile(files, target.repoRoot, target.path, true);
 		} finally {
 			setOpening(false);
 		}
@@ -1228,7 +1193,7 @@ function DiffDetail({
 						</Button>
 					</>
 				)}
-				{canOpen && (
+				{canOpen && files && (
 					<Button
 						variant="ghost"
 						size="icon-xs"

@@ -2,6 +2,7 @@ import { useApp } from "@/stores/app";
 import { moveDrafts, pruneDrafts } from "@/stores/editor-drafts";
 import { useReviewComments } from "@/stores/review-comments";
 import { type CwdPanelState, useSidePanel } from "@/stores/side-panel";
+import { watchFileNavigation } from "./file-navigation";
 
 interface Workspaces {
 	byCwd: Record<string, CwdPanelState>;
@@ -38,7 +39,9 @@ export function watchWorkspaces() {
 			pruneDrafts(cwd, new Set(files.flatMap((file) => (file.resolved ? [file.resolved] : []))));
 		}
 	});
+	const stopNavigation = watchFileNavigation();
 	return () => {
+		stopNavigation();
 		stopEnvironment();
 		stopFiles();
 	};

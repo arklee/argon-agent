@@ -163,8 +163,11 @@ function under(candidate: string, path: string): boolean {
 	return candidate === path || candidate.startsWith(`${path}/`) || candidate.startsWith(`${path}\\`);
 }
 
-function fileKey(file: Pick<OpenFile, "cwd" | "target">): string {
-	return `${file.cwd ?? ""}\0${file.target}`;
+function fileKey(file: Pick<OpenFile, "cwd" | "target" | "literal">): string {
+	// Reuse plain paths across tree and chat, but never conflate an exact name with a possible
+	// display anchor, percent escape or trimmed path. Only the backend resolves the target.
+	const distinct = file.literal && /:\d+$|#L\d|%[\da-f]{2}|\s$/i.test(file.target);
+	return `${distinct ? "literal" : "link"}\0${file.cwd ?? ""}\0${file.target}`;
 }
 
 export function cwdPanel(state: { byCwd: Record<string, CwdPanelState> }, cwd: string): CwdPanelState {
@@ -266,7 +269,8 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 				const previous = current.files[index];
 				const opened: OpenFile = {
 					resolved: previous?.resolved,
-					preview: previous?.preview,
+					// Explicit navigation reapplies the backend line target; plain tab switches preserve preview.
+					preview: previous?.preview === false ? false : undefined,
 					...file,
 					key,
 					nonce: ++nonce,
@@ -345,17 +349,20 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			const move = (p: string) => (under(p, from) ? to + p.slice(from.length) : p);
 			patchCwd(cwd, (current) => {
 				let active = current.active;
-				const files = current.files.map((file) => {
+				const files = new Map<string, OpenFile>();
+				for (const file of current.files) {
 					const path = file.resolved ?? file.target;
-					if (!under(path, from)) return file;
-					// The new absolute path replaces a relative / anchored target (the line anchor is dropped).
-					const moved = { ...file, target: move(path), resolved: move(path) };
-					const key = fileKey(moved);
-					if (active === file.key) active = key;
-					return { ...moved, key };
-				});
+					let next = file;
+					if (under(path, from)) {
+						const moved = { ...file, target: move(path), resolved: move(path), literal: true };
+						next = { ...moved, key: fileKey(moved) };
+					}
+					// Different line anchors collapse to the same exact path. Keep the active view.
+					if (current.active === file.key) active = next.key;
+					if (!files.has(next.key) || current.active === file.key) files.set(next.key, next);
+				}
 				return {
-					files,
+					files: [...files.values()],
 					active,
 					expanded: current.expanded.map(move),
 					fileHistory: current.fileHistory && {

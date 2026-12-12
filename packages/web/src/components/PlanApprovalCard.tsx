@@ -2,10 +2,10 @@ import type { Interaction, InteractionResponse } from "@argon/shared";
 import { Compass, FileText, Play, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openFileInPanel } from "@/components/FileLink";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 
 type PlanApproval = Extract<Interaction, { kind: "plan_approval" }>;
 
@@ -20,6 +20,7 @@ export function PlanApprovalCard({
 	onRespond: (response: InteractionResponse) => void;
 }) {
 	const { t } = useTranslation();
+	const files = useFileNavigation();
 	const [revising, setRevising] = useState(false);
 	const [feedback, setFeedback] = useState("");
 
@@ -40,7 +41,8 @@ export function PlanApprovalCard({
 					size="xs"
 					className="text-muted-foreground"
 					title={interaction.planPath}
-					onClick={() => openFileInPanel(interaction.planPath)}
+					disabled={!files}
+					onClick={() => files?.open({ target: interaction.planPath, relativeTo: cwd })}
 				>
 					<FileText className="mr-1 size-3.5" />
 					{t("planMode.openFile")}

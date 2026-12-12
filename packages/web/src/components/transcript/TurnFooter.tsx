@@ -4,10 +4,11 @@ import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat, diffsStats } from "@/components/DiffView";
-import { OpenFileButton, openFileInPanel } from "@/components/FileLink";
+import { OpenFileButton } from "@/components/FileLink";
 import { CopyButton, IconAction, RotateCcw } from "@/components/MessageActions";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { humanizeError } from "@/lib/errors";
 import { basename, formatElapsed, formatNumber } from "@/lib/format";
 import { turnChanges } from "@/lib/transcript/build";
@@ -87,10 +88,10 @@ function RequestFailure({
 /** Files changed in the turn. A file opens its diff in the side panel; with several, a list picks one first. */
 function ChangesButton({ changes }: { changes: FileDiff[] }) {
 	const { t } = useTranslation();
+	const files = useFileNavigation();
 	const [open, setOpen] = useState(false);
 	const showDiff = (change: FileDiff) => {
-		setOpen(false);
-		openFileInPanel(change.path, { diffs: [change], view: "changes" });
+		if (files?.open({ target: change.path, diffs: [change], view: "changes" })) setOpen(false);
 	};
 	const label = (
 		<>
@@ -102,7 +103,7 @@ function ChangesButton({ changes }: { changes: FileDiff[] }) {
 	const only = changes.length === 1 ? changes[0] : undefined;
 	if (only)
 		return (
-			<button type="button" className={triggerClass} title={only.path} onClick={() => showDiff(only)}>
+			<button type="button" disabled={!files} className={triggerClass} title={only.path} onClick={() => showDiff(only)}>
 				{label}
 			</button>
 		);
@@ -118,6 +119,7 @@ function ChangesButton({ changes }: { changes: FileDiff[] }) {
 						<li key={change.path} className="group/change flex items-center">
 							<button
 								type="button"
+								disabled={!files}
 								onClick={() => showDiff(change)}
 								className="flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
 								title={change.path}

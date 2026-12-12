@@ -68,7 +68,7 @@
 
 见 [D57](decisions/D57-gui-plugin-sdk.md)、[架构设计](gui-plugins.md)、[协议与实现规范](gui-plugin-protocol.md)。按功能切换，不改 pi 生态兼容路线。
 
-- [ ] [UI3](gui-plugin-migration.md#ui3) 服务与命令：迁移文件、终端、Git、Review 和轻量入口，收回侧栏 store 的业务字段
+- [ ] [UI3](gui-plugin-migration.md#ui3) 后续：分离侧栏 store 的文件、终端、Git 等业务状态；迁移终端、Git 历史、Review、语音、MCP 和诊断等入口与命令
 - [ ] [UI4](gui-plugin-migration.md#ui4) 工具与消息渲染器、可复用对话组件、受控数据源与卸载回退
 - [ ] [UI5](gui-plugin-migration.md#ui5) 移除聊天和侧栏里的子代理专用分支，用独立测试扩展验证可替换数据源；有实际需求时再适配 pi-subagents
 

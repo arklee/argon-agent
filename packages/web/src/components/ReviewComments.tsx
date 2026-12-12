@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { insertIntoComposer } from "@/lib/composer-insert";
 import { commentLines, linesText } from "@/lib/editor-comments";
 import { diffLineRange, formatReviewComments, pathForAgent } from "@/lib/review-format";
@@ -21,7 +22,7 @@ import {
 	updateComment,
 	useReviewComments,
 } from "@/stores/review-comments";
-import { cwdPanel, useSidePanel } from "@/stores/side-panel";
+import { useSidePanel } from "@/stores/side-panel";
 
 /**
  * One review comment, inline under the lines it is about (decisions D42 phase two): a text box while it is
@@ -178,24 +179,13 @@ function location(cwd: string, comment: ReviewComment): string {
 	return `${path}:${first === last ? first : `${first}-${last}`}`;
 }
 
-/** Show a file comment: its file's tab, scrolled to the comment. */
-function reveal(cwd: string, comment: FileComment) {
-	const panel = useSidePanel.getState();
-	const tab = cwdPanel(panel, cwd).files.find((f) => f.resolved === comment.path);
-	panel.openFile(cwd, {
-		...(tab ?? { target: comment.path, literal: true }),
-		view: "file",
-		preview: false,
-		commentId: comment.id,
-	});
-}
-
 /**
  * The comments of `cwd` waiting to be sent, at the bottom of the side panel: a count that lists them,
  * Clear, and Send to chat, which puts them all in the composer as one message draft.
  */
 export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
+	const files = useFileNavigation(cwd);
 	const all = useReviewComments((s) => s.comments);
 	const collapsed = useReviewComments((s) => s.collapsed);
 	const comments = useMemo(() => all.filter((c) => c.cwd === cwd && c.body.trim()), [all, cwd]);
@@ -278,12 +268,11 @@ export function ReviewCommentsTray({ cwd }: { cwd: string }) {
 							<li key={comment.id} className="group/item flex items-start gap-1 rounded-md hover:bg-muted">
 								<button
 									type="button"
-									disabled={comment.source !== "file"}
+									disabled={!files || comment.source !== "file"}
 									className="min-w-0 flex-1 px-2 py-1.5 text-left disabled:cursor-default"
 									onClick={() => {
 										if (comment.source !== "file") return;
-										setListOpen(false);
-										reveal(cwd, comment);
+										if (files?.open({ path: comment.path, commentId: comment.id })) setListOpen(false);
 									}}
 								>
 									<div className="truncate font-mono text-xs text-muted-foreground">

@@ -76,11 +76,15 @@ UI2–UI5 按真实功能做行为验收；内部实现边界与待定问题见[
 
 ## UI3
 
-### 草案：跨功能协作
+### UI3a：文件定位
 
 至少两个真实入口通过同一契约定位文件，不再直接修改侧栏状态。禁用、热重载、版本不匹配和请求迟到时，其他功能仍可用，操作不转到别的目标。
 
 - [文件链接](decisions/D22-file-links.md)和 [Quick Open](decisions/D43-quick-open.md) 能打开并定位文件。读写仍在 backend；按[编辑器行为](editor.md)回归保存冲突、移动、删除、草稿和切换环境。
+- [契约测试](../packages/web/src/gui/adapters/file-navigation.test.ts)覆盖版本、刷新、撤销、同目录切会话和迟到结果。Chrome 通过聊天链接和按钮、快捷键打开 Markdown 源码，检查行范围、最近文件、换查询和撤销时关闭弹窗。
+
+### 后续：跨功能协作（草案）
+
 - [终端](../packages/web/src/components/TerminalTab.tsx)按工作区恢复选择，点击路径能定位文件，选中文本只插入指定输入框。隐藏或关闭视图不结束 PTY，不把输出交给 agent；重连能恢复输出。
 - [Git](../packages/web/src/components/GitTab.tsx) 和 [Review](../packages/web/src/components/ReviewComments.tsx) 保留多仓库、文件历史、diff、批注、写操作确认和 worktree 行为。后台标签暂停刷新，切换连接后不显示旧结果，文件插件不可用时仍能看变更。
 - 语音只向发起录音的输入框插入；MCP 全局设置与会话启停分开；诊断等入口缺少对应能力时有明确退路。
