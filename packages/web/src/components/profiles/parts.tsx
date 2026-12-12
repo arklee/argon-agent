@@ -29,7 +29,7 @@ export function Segmented<T extends string>({
 	size = "sm",
 }: {
 	value: T;
-	options: { value: T; label: ReactNode; disabled?: boolean; tone?: "on" | "off" }[];
+	options: { value: T; label: ReactNode; title?: string; disabled?: boolean; tone?: "on" | "off" }[];
 	onChange: (value: T) => void;
 	ariaLabel?: string;
 	size?: "sm" | "md";
@@ -44,6 +44,7 @@ export function Segmented<T extends string>({
 					key={option.value}
 					type="button"
 					aria-pressed={value === option.value}
+					title={option.title}
 					disabled={option.disabled}
 					onClick={() => onChange(option.value)}
 					className={cn(
@@ -152,6 +153,7 @@ function ModeSelector({
 	const rows = [modes.filter((m) => PI_MODES.has(m.id)), modes.filter((m) => !PI_MODES.has(m.id))];
 	const option = (mode: AgentModeInfo) => ({
 		value: mode.id,
+		title: modeDescription(mode, t),
 		label: (
 			<span className="flex items-center justify-center gap-1">
 				{modeLabel(mode, t)}
@@ -164,14 +166,13 @@ function ModeSelector({
 		),
 	});
 	return (
-		<div className="flex flex-col gap-1.5">
+		<div role="group" aria-label={t("profiles.fields.mode")} className="flex flex-col gap-1.5">
 			{rows.map(
 				(row) =>
 					row.length > 0 && (
 						<Segmented
 							key={row[0]?.id}
 							size="md"
-							ariaLabel={t("profiles.fields.mode")}
 							value={value}
 							options={row.map(option)}
 							onChange={onChange}

@@ -70,7 +70,7 @@ export function PresetsSection() {
 				</div>
 
 				{enabled ? (
-					<div className="pt-2">
+					<div className="-mx-4">
 						<AgentConfigEditor config={config} />
 					</div>
 				) : (

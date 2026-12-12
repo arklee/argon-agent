@@ -84,9 +84,10 @@ export function AgentConfigEditor({ config }: { config: AgentConfigInfo }) {
 		}
 	};
 
+	// Drawn flush inside the settings card (no card of its own): the tab bar and save bar span its full width.
 	return (
-		<div className="rounded-lg border">
-			<div className="flex items-center justify-between gap-4 border-b px-4 pt-2">
+		<div>
+			<div className="flex items-center justify-between gap-4 border-b px-4 pt-3">
 				<div className="-mb-px flex gap-4 text-sm" role="tablist">
 					{TABS.map((key) => (
 						<button
@@ -140,7 +141,7 @@ export function AgentConfigEditor({ config }: { config: AgentConfigInfo }) {
 			</div>
 
 			{dirty && (
-				<div className="flex items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2.5">
+				<div className="flex items-center justify-between gap-3 rounded-b-lg border-t bg-muted/40 px-4 py-2.5">
 					{/* In the save bar, not above the fields: the warning must not push the control just clicked. */}
 					{workModeChanged ? (
 						<span className="flex min-w-0 items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300">
