@@ -1,6 +1,6 @@
 import type { SessionTreeNode, SessionTreeSnapshot, UsageInfo } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { cacheHitPercent, computePathStats, nodeContextTokens } from "./tree-stats";
+import { cacheHitPercent, computePathStats, nodeContextTokens, sessionPromptUsage } from "./tree-stats";
 
 function makeUsage(partial: Partial<UsageInfo> = {}): UsageInfo {
 	return {
@@ -67,10 +67,43 @@ describe("nodeContextTokens", () => {
 	});
 });
 
+describe("sessionPromptUsage", () => {
+	it("weights completed requests by input size across compaction, including cold prompts and summary calls", () => {
+		const reply = { kind: "assistant" as const, blocks: [], streaming: false, timestamp: 1 };
+		const total = sessionPromptUsage([
+			{ ...reply, id: "cold", usage: makeUsage({ input: 500, output: 900 }) },
+			{
+				kind: "notice",
+				id: "summary",
+				variant: "compaction",
+				title: "Compacted",
+				timestamp: 2,
+				usage: makeUsage({ cacheWrite: 100, cacheRead: 400 }),
+			},
+			{ ...reply, id: "hot", usage: makeUsage({ input: 10, cacheRead: 8990 }) },
+			{ ...reply, id: "pending", streaming: true, usage: makeUsage({ input: 9000 }) },
+		]);
+		expect(total).toEqual({ input: 510, cacheRead: 9390, cacheWrite: 100 });
+		expect(cacheHitPercent(total)).toBe(94);
+	});
+});
+
 describe("cacheHitPercent", () => {
 	it("computes rounded cache hit percentage when cacheRead > 0", () => {
 		expect(cacheHitPercent({ input: 200, cacheRead: 800, cacheWrite: 0 })).toBe(80);
 		expect(cacheHitPercent({ input: 100, cacheRead: 600, cacheWrite: 300 })).toBe(60);
+	});
+
+	it.each([
+		[51, 9949, 0, 99],
+		[50, 9950, 0, 99.5],
+		[262, 63104, 0, 99.6],
+		[0, 9995, 5, 99.95],
+		[1, 999999, 0, 99.9999],
+		[1, 199999998, 0, 99.999999],
+		[0, 10000, 0, 100],
+	])("distinguishes full hits for input=%i read=%i write=%i", (input, cacheRead, cacheWrite, expected) => {
+		expect(cacheHitPercent({ input, cacheRead, cacheWrite })).toBe(expected);
 	});
 
 	it("returns undefined when cacheRead is 0 or total input is 0", () => {

@@ -172,7 +172,7 @@ function TurnRequests({
 						: null,
 					toolMs !== undefined ? t("inspector.timingTools", { duration: formatDuration(toolMs) }) : null,
 					lowHit && hitRate !== undefined
-						? `${t("inspector.metaCache", { percent: hitRate })} · ${t("inspector.lowCacheHitHint")}`
+						? `${t("inspector.metaCache", { percent: String(hitRate) })} · ${t("inspector.lowCacheHitHint")}`
 						: null,
 				]
 					.filter(Boolean)
@@ -373,7 +373,7 @@ export function TrajectoryList({
 			contextTokens !== undefined
 				? `${t("inspector.metaContext", { tokens: formatTokens(contextTokens) })}${contextDelta ? ` ${formatDelta(contextDelta)}` : ""}`
 				: null,
-			hitRate !== undefined ? t("inspector.metaCache", { percent: hitRate }) : null,
+			hitRate !== undefined ? t("inspector.metaCache", { percent: String(hitRate) }) : null,
 			lowHit ? t("inspector.lowCacheHitHint") : null,
 		]
 			.filter(Boolean)

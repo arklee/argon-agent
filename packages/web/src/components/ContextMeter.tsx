@@ -11,7 +11,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatCurrency, formatPercent, formatTokens } from "@/lib/format";
-import { cacheHitPercent } from "@/lib/tree-stats";
+import { cacheHitPercent, sessionPromptUsage } from "@/lib/tree-stats";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -36,6 +36,33 @@ function Ring({ percent, className }: { percent: number; className?: string }) {
 	);
 }
 
+/** Only scan the transcript while the dropdown is mounted. */
+function CacheHitRows({ session }: { session: SessionState }) {
+	const { t } = useTranslation();
+	const total = sessionPromptUsage(session.items);
+	const hit = cacheHitPercent(total);
+	if (hit === undefined) return null;
+	const last = session.lastUsage;
+	return (
+		<>
+			<div className="flex justify-between gap-2">
+				<span>{t("context.sessionCacheHit")}</span>
+				<span className="tabular-nums text-emerald-600 dark:text-emerald-400">
+					{hit}% ({formatTokens(total.cacheRead)})
+				</span>
+			</div>
+			{last && last.input + last.cacheRead + last.cacheWrite > 0 && (
+				<div className="flex justify-between gap-2">
+					<span>{t("context.lastCacheHit")}</span>
+					<span className="tabular-nums">
+						{cacheHitPercent(last) ?? 0}% ({formatTokens(last.cacheRead)})
+					</span>
+				</div>
+			)}
+		</>
+	);
+}
+
 /** Composer-toolbar indicator of how full the context window is, with a manual compaction action. */
 export function ContextMeter({ session }: { session: SessionState }) {
 	const { t } = useTranslation();
@@ -53,7 +80,6 @@ export function ContextMeter({ session }: { session: SessionState }) {
 					: "text-muted-foreground";
 	const canCompact = !session.compacting && session.items.length > 0;
 	const last = session.lastUsage;
-	const lastCacheHit = last ? cacheHitPercent(last) : undefined;
 
 	return (
 		<DropdownMenu>
@@ -102,14 +128,7 @@ export function ContextMeter({ session }: { session: SessionState }) {
 							</span>
 						</div>
 					)}
-					{last && lastCacheHit !== undefined && (
-						<div className="flex justify-between">
-							<span>{t("inspector.cacheHit")}</span>
-							<span className="tabular-nums text-emerald-600 dark:text-emerald-400">
-								{lastCacheHit}% ({formatTokens(last.cacheRead)})
-							</span>
-						</div>
-					)}
+					<CacheHitRows session={session} />
 				</div>
 				{!session.readOnly && (
 					<>

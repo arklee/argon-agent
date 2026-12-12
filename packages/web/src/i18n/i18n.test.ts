@@ -44,12 +44,14 @@ it("applies a bundled language immediately and persists the UI preference", asyn
 	try {
 		const chinese = setLanguagePreference("zh-CN");
 		expect(t("diagnostics.problemCount", { count: 1 })).toBe("1 个问题");
+		expect(t("inspector.metaCache", { percent: "99.9999" })).toBe("缓存 99.9999%");
 		expect(documentElement.lang).toBe("zh-CN");
 		expect(setItem).toHaveBeenCalledWith("argon.language", "zh-CN");
 		await chinese;
 
 		await setLanguagePreference("en");
 		expect(t("diagnostics.problemCount", { count: 1 })).toBe("1 problem");
+		expect(t("inspector.metaCache", { percent: "99.9999" })).toBe("cache 99.9999%");
 		expect(t("diagnostics.problemCount", { count: 2 })).toBe("2 problems");
 		expect(documentElement.lang).toBe("en");
 	} finally {

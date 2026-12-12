@@ -1,4 +1,4 @@
-import type { SessionTreeNode, SessionTreeSnapshot, UsageInfo } from "@argon/shared";
+import type { SessionTreeNode, SessionTreeSnapshot, TranscriptItem, UsageInfo } from "@argon/shared";
 
 export interface TreePathStats {
 	nodeCount: number;
@@ -20,11 +20,31 @@ export function nodeContextTokens(node: SessionTreeNode): number | undefined {
 	return undefined;
 }
 
-/** Percentage of prompt tokens served from cache (0-100), or undefined when none. */
-export function cacheHitPercent(usage: Pick<UsageInfo, "input" | "cacheRead" | "cacheWrite">): number | undefined {
-	const totalInput = usage.input + usage.cacheRead + usage.cacheWrite;
-	if (totalInput <= 0 || usage.cacheRead <= 0) return undefined;
-	return Math.round((usage.cacheRead / totalInput) * 100);
+type PromptUsage = Pick<UsageInfo, "input" | "cacheRead" | "cacheWrite">;
+
+/** Sum completed prompts on the active branch, including history before compaction and summary calls. */
+export function sessionPromptUsage(items: readonly TranscriptItem[]): PromptUsage {
+	const total = { input: 0, cacheRead: 0, cacheWrite: 0 };
+	for (const item of items) {
+		if (item.kind === "user" || (item.kind === "assistant" && item.streaming) || !item.usage) continue;
+		total.input += item.usage.input;
+		total.cacheRead += item.usage.cacheRead;
+		total.cacheWrite += item.usage.cacheWrite;
+	}
+	return total;
+}
+
+/** Display percentage of prompt tokens served from cache, or undefined when none. */
+export function cacheHitPercent(usage: PromptUsage): number | undefined {
+	const missed = usage.input + usage.cacheWrite;
+	const totalInput = missed + usage.cacheRead;
+	if (!Number.isFinite(totalInput) || missed < 0 || usage.cacheRead <= 0) return undefined;
+	if (missed === 0) return 100;
+
+	// Round the gap from 100, not the full percentage: even a single miss must survive rounding.
+	let scale = 1;
+	while (Math.round((-missed * 100 * scale) / totalInput) === 0) scale *= 10;
+	return 100 + Math.round((-missed * 100 * scale) / totalInput) / scale;
 }
 
 /** Aggregate cumulative stats along the branch from the root down to `nodeId`. */

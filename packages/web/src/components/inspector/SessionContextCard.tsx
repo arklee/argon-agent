@@ -171,7 +171,8 @@ export function SessionContextCard({
 			tools: formatNumber(stats.toolCallCount),
 		}),
 	];
-	if (stats.cacheHitPercent !== undefined) summary.push(t("inspector.metaCache", { percent: stats.cacheHitPercent }));
+	if (stats.cacheHitPercent !== undefined)
+		summary.push(t("inspector.metaCache", { percent: String(stats.cacheHitPercent) }));
 	if (totals && totals.costTotal > 0) summary.push(formatCurrency(totals.costTotal));
 	if (stats.totalDurationMs > 0) summary.push(formatDuration(stats.totalDurationMs));
 

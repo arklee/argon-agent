@@ -273,6 +273,8 @@ export type TranscriptItem =
 			subagent?: SubagentNoticeInfo;
 			title: string;
 			text?: string;
+			/** Model usage reported for a compaction or branch summary. */
+			usage?: UsageInfo;
 			/** compaction only: the older history is an opaque server checkpoint, with no readable summary. */
 			remoteCheckpoint?: boolean;
 			/**

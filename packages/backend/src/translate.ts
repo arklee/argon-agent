@@ -359,6 +359,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 					id: entry.id,
 					variant: "compaction",
 					title: "Context compacted",
+					usage: toUsage(entry.usage),
 					...compactionContent(entry.details, entry.summary),
 					timestamp,
 				});
@@ -369,6 +370,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 					id: entry.id,
 					variant: "branchSummary",
 					title: "Branch summary",
+					usage: toUsage(entry.usage),
 					text: entry.summary,
 					timestamp,
 				});

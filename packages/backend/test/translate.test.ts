@@ -154,6 +154,14 @@ describe("projectHistory", () => {
 	it("keeps pre-compaction messages, emits branch notices, and separates tool results", () => {
 		const savedAt = "2025-01-01T00:00:00Z";
 		const timestamp = Date.parse(savedAt);
+		const summaryUsage = {
+			input: 10,
+			output: 3,
+			cacheRead: 80,
+			cacheWrite: 7,
+			totalTokens: 100,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
 		const history = projectHistory([
 			{
 				type: "message",
@@ -184,6 +192,7 @@ describe("projectHistory", () => {
 				parentId: "r1",
 				timestamp: savedAt,
 				summary: "Earlier work",
+				usage: summaryUsage,
 				firstKeptEntryId: "r1",
 				tokensBefore: 200,
 			},
@@ -194,6 +203,7 @@ describe("projectHistory", () => {
 				timestamp: savedAt,
 				fromId: "r1",
 				summary: "Previous branch",
+				usage: summaryUsage,
 			},
 			{
 				type: "custom_message",
@@ -225,6 +235,7 @@ describe("projectHistory", () => {
 					variant: "compaction",
 					title: "Context compacted",
 					text: "Earlier work",
+					usage: toUsage(summaryUsage),
 					timestamp,
 				},
 				{
@@ -233,6 +244,7 @@ describe("projectHistory", () => {
 					variant: "branchSummary",
 					title: "Branch summary",
 					text: "Previous branch",
+					usage: toUsage(summaryUsage),
 					timestamp,
 				},
 				{ kind: "notice", id: "n1", variant: "custom", title: "extension", text: "Visible", timestamp },
