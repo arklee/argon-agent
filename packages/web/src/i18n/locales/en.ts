@@ -429,6 +429,7 @@ export const en = {
 		revert: "Revert unsaved changes",
 		save: "Save",
 		saveFailed: "Couldn’t save: {{error}}",
+		saveOffline: "Disconnected. Your edits are still here. Save again after reconnecting.",
 		unsaved: "Unsaved changes",
 		cm: {
 			all: "All",

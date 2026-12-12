@@ -38,6 +38,8 @@ export interface OpenFile {
 	view?: "file" | "changes";
 	/** Keep Markdown source/preview choice when the workspace moves between panes. */
 	preview?: boolean;
+	/** Explicit review navigation targets a mapped comment instead of the original link's line. */
+	commentId?: string;
 	/** Bumped on every open, so opening the same file again scrolls back to its line. */
 	nonce: number;
 }

@@ -1,4 +1,4 @@
-import type { AgentClient, EnvironmentInfo } from "@argon/shared";
+import { type AgentClient, AgentClientError, type EnvironmentInfo } from "@argon/shared";
 import { EditorState } from "@codemirror/state";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as app from "@/stores/app";
@@ -89,6 +89,35 @@ it("isolates identical paths, comments and pending edits by environment, not con
 	expect(getEditorState(b)?.doc.toString()).toBe("second");
 });
 
+it.each(["connecting", "disconnected"] as const)(
+	"never queues a write while %s and keeps the dirty buffer",
+	async (status) => {
+		const key = edit("local draft");
+		app.useApp.setState({ connection: status === "connecting" ? { status, attempt: 1 } : { status, reason: "retry" } });
+		const client = vi.spyOn(app, "getClient");
+		for (const force of [false, true])
+			expect(await saveDraft(key, { force })).toEqual({ ok: false, reason: "offline" });
+		expect(client).not.toHaveBeenCalled();
+		connect("a");
+		expect(getDraft(key)).toMatchObject({ dirty: true, saving: false });
+		expect(getEditorState(key)?.doc.toString()).toBe("local draft");
+	},
+);
+
+it("reports an interrupted write as offline, leaving the draft available for a manual retry", async () => {
+	const key = edit("unsaved");
+	const request = vi.fn(async () => {
+		app.useApp.setState({ connection: { status: "disconnected", reason: "retry" } });
+		throw new AgentClientError({ code: "disconnected", message: "Connection lost" });
+	});
+	vi.spyOn(app, "getClient").mockReturnValue({ request } as unknown as AgentClient);
+	expect(await saveDraft(key)).toEqual({ ok: false, reason: "offline" });
+	connect("a");
+	expect(request).toHaveBeenCalledTimes(1);
+	expect(getDraft(key)).toMatchObject({ saving: false, dirty: true });
+	expect(getEditorState(key)?.doc.toString()).toBe("unsaved");
+});
+
 it("a late write cannot reset the replacement buffer when a rename frees its path", async () => {
 	const key = edit("pending");
 	const request = vi.fn(async () => ({ modifiedAt: 234, size: 7 }));
@@ -98,7 +127,7 @@ it("a late write cannot reset the replacement buffer when a rename frees its pat
 	moveWorkspacePath(cwd, path, "/repo/moved.md");
 	expect(getDraft(draftKey(cwd, "/repo/moved.md"))).toMatchObject({ saving: false, dirty: true });
 	expect(edit("replacement")).toBe(key);
-	await saving;
+	expect(await saving).toEqual({ ok: false, reason: "stale" });
 	expect(getDraft(key)?.baseDoc.toString()).toBe("original");
 	expect(getEditorState(key)?.doc.toString()).toBe("replacement");
 });

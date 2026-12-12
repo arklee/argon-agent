@@ -1,5 +1,6 @@
 import { AgentClientError, type FileContent } from "@argon/shared";
 import { Text } from "@codemirror/state";
+import type { TFunction } from "i18next";
 import {
 	ArrowLeft,
 	Copy,
@@ -51,6 +52,7 @@ import {
 	agentRunningIn,
 	type Baseline,
 	createDraft,
+	type Draft,
 	discardDraft,
 	draftKey,
 	draftPrefix,
@@ -58,12 +60,36 @@ import {
 	getEditorState,
 	patchDraft,
 	replaceDoc,
+	type SaveResult,
 	saveDraft,
 	useEditorDrafts,
 } from "@/stores/editor-drafts";
 import { cwdPanel, editorInMain, type OpenFile, useSidePanel } from "@/stores/side-panel";
 
 type Load = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; message: string };
+type Reload = { key: string; doc: Text; draft: Draft };
+
+function saveError(t: TFunction, result: Extract<SaveResult, { ok: false }>): string {
+	if (result.reason === "offline") return t("editor.saveOffline");
+	if (result.reason === "conflict") return t("editor.conflictNotSaved");
+	if (result.reason === "deleted") return t("editor.deletedTitle");
+	return t("editor.saveFailed", { error: result.message || t("chat.requestFailed") });
+}
+
+async function saveWithFeedback(t: TFunction, key: string, options: { force?: boolean; file?: string } = {}) {
+	const { connection, environment } = useApp.getState();
+	const result = await saveDraft(key, { force: options.force });
+	if (!result.ok && result.reason !== "stale" && getDraft(key)) {
+		// A dropped socket rejects pending writes *and* changes connection before this continuation runs.
+		const current = useApp.getState();
+		if (
+			environment?.id === current.environment?.id &&
+			(connection === current.connection || result.reason === "offline")
+		)
+			toast.error(saveError(t, result), { description: options.file });
+	}
+	return result;
+}
 
 /** Reopening the same path reuses the tab key but changes its nonce; a rename changes the key. */
 function stillOpen(cwd: string, key: string, nonce: number) {
@@ -92,6 +118,7 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 	const session = main?.session;
 	const expanded = !!main;
 	const { t } = useTranslation();
+	const connected = useApp((s) => s.connection?.status === "connected");
 	const files = useSidePanel((s) => cwdPanel(s, cwd).files);
 	const active = useSidePanel((s) => cwdPanel(s, cwd).active);
 	const setActiveFile = useSidePanel((s) => s.setActiveFile);
@@ -148,18 +175,11 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 		if (action === "save") {
 			setClosingBusy(true);
 			const { connection } = useApp.getState();
-			const result = await saveDraft(key);
+			const result = await saveWithFeedback(t, key);
 			setClosingBusy(false);
 			if (connection !== useApp.getState().connection || !stillOpen(cwd, closing.key, closing.nonce))
 				return cancelClosing();
 			if (!result.ok) {
-				toast.error(
-					result.reason === "conflict"
-						? t("editor.conflictNotSaved")
-						: result.reason === "deleted"
-							? t("editor.deletedTitle")
-							: t("editor.saveFailed", { error: result.message ?? "" }),
-				);
 				cancelClosing();
 				setActiveFile(cwd, closing.key);
 				return;
@@ -168,6 +188,14 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 		} else discardDraft(key);
 		closeFile(cwd, closing.key);
 		nextClosing();
+	};
+
+	const saveAll = () => {
+		for (const path of dirty) {
+			const key = prefix + path;
+			if (getDraft(key)?.saving) continue;
+			void saveWithFeedback(t, key, { file: basename(path) });
+		}
 	};
 
 	const hasApproval = (session?.pendingInteractions.length ?? 0) > 0;
@@ -327,9 +355,8 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 							variant="ghost"
 							size="xs"
 							className="h-6 gap-1 px-2 text-xs"
-							onClick={() => {
-								for (const path of dirty) void saveDraft(prefix + path);
-							}}
+							disabled={!connected}
+							onClick={saveAll}
 						>
 							<Save className="size-3.5" />
 							{t("files.saveAll")}
@@ -370,7 +397,7 @@ function FileWorkspace({ cwd, main }: { cwd: string; main?: MainPaneProps }) {
 						<Button variant="outline" onClick={() => void closeWith("discard")} disabled={closingBusy}>
 							{t("editor.dontSave")}
 						</Button>
-						<Button onClick={() => void closeWith("save")} disabled={closingBusy}>
+						<Button onClick={() => void closeWith("save")} disabled={closingBusy || !connected}>
 							{t("editor.save")}
 						</Button>
 					</DialogFooter>
@@ -438,7 +465,8 @@ function FilePanelContent({
 	const preview = file.preview ?? true;
 	const setTab = (view: "file" | "changes") => useSidePanel.getState().setFileView(sessionCwd, file.key, { view });
 	const setPreview = (preview: boolean) => useSidePanel.getState().setFileView(sessionCwd, file.key, { preview });
-	const [comparing, setComparing] = useState(false);
+	const [compareNonce, setCompareNonce] = useState<number>();
+	const comparing = compareNonce === file.nonce;
 	const wordWrap = useSidePanel((s) => s.wordWrap ?? true);
 	const toggleWordWrap = useSidePanel((s) => s.toggleWordWrap);
 	const setResolved = useSidePanel((s) => s.setResolved);
@@ -448,85 +476,100 @@ function FilePanelContent({
 	const request = useRef(0);
 	// Size and mtime of the content on screen: polling then costs a stat instead of a full read.
 	const known = useRef<{ size: number; modifiedAt: number }>(undefined);
-	// The next read replaces the buffer even with unsaved edits (the conflict banner's reload).
-	const reloading = useRef(false);
+	// A poll must not supersede a deliberate reload. Permission to discard edits stays local to that read.
+	const reloadRequest = useRef<{ id: number; refresh: boolean }>(undefined);
 	const resolvedRef = useRef(file.resolved);
 	resolvedRef.current = file.resolved;
 	const editor = useRef<CodeEditorHandle>(null);
 	const wrapRef = useRef(wordWrap);
 	wrapRef.current = wordWrap;
 
-	const fetchFile = useCallback(async () => {
-		if (connection?.status !== "connected" || connection !== useApp.getState().connection) return;
-		const id = ++request.current;
-		const currentRequest = () =>
-			id === request.current &&
-			connection === useApp.getState().connection &&
-			stillOpen(sessionCwd, file.key, file.nonce);
-		setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
-		try {
-			const content = await getClient().request("fs.readFile", {
-				target: file.target,
-				cwd: file.cwd,
-				...(file.literal ? { literal: true } : {}),
-				...(known.current ? { ifChanged: known.current } : {}),
-			});
-			if (!currentRequest()) return;
-			known.current = { size: content.size, modifiedAt: content.modifiedAt };
-			resolvedRef.current = content.path;
-			setResolved(sessionCwd, file.key, content.path);
-			if ("unchanged" in content) return;
-			if (content.kind === "text" && content.text !== undefined) {
-				const reload = reloading.current;
-				reloading.current = false;
-				syncDraft(draftKey(sessionCwd, content.path), content, {
-					writable: useApp.getState().hasCapability("fs.write"),
-					wrap: wrapRef.current,
-					reload,
-				});
+	const fetchFile = useCallback(
+		async function read(reload?: Reload): Promise<void> {
+			if (connection?.status !== "connected" || connection !== useApp.getState().connection) return;
+			if (reloadRequest.current?.id === request.current) {
+				if (!reload) reloadRequest.current.refresh = true;
+				return;
 			}
-			// Older backends always send the content: keep the state object when nothing changed.
-			setLoad((current) =>
-				current.status === "ready" &&
-				Object.entries(content).every(([key, value]) =>
-					key === "image"
-						? current.content.image?.data === content.image?.data &&
-							current.content.image?.mimeType === content.image?.mimeType
-						: current.content[key as keyof FileContent] === value,
-				) &&
-				Object.keys(current.content).length === Object.keys(content).length
-					? current
-					: { status: "ready", content },
-			);
-		} catch (error) {
-			if (!currentRequest()) return;
-			known.current = undefined;
-			const notFound = error instanceof AgentClientError && error.code === "not_found";
-			// Unsaved edits of a file deleted on disk stay on screen, with a banner offering to recreate it.
-			const resolvedPath = resolvedRef.current;
-			if (notFound && resolvedPath) {
-				const key = draftKey(sessionCwd, resolvedPath);
-				const existing = getDraft(key);
-				if (existing?.dirty) {
-					patchDraft(key, { deleted: true, conflict: undefined });
-					const content: FileContent = {
-						path: resolvedPath,
-						kind: "text",
-						text: getEditorState(key)?.doc.toString() ?? "",
-						...existing.base,
-					};
-					setLoad((current) => (current.status === "ready" ? current : { status: "ready", content }));
-					return;
+			const id = ++request.current;
+			if (reload) reloadRequest.current = { id, refresh: false };
+			const currentRequest = () =>
+				id === request.current &&
+				connection === useApp.getState().connection &&
+				// Typing changes the immutable document; a concurrent save changes the draft even without typing.
+				(!reload || (getEditorState(reload.key)?.doc === reload.doc && getDraft(reload.key) === reload.draft)) &&
+				stillOpen(sessionCwd, file.key, file.nonce);
+			setLoad((current) => (current.status === "ready" ? current : { status: "loading" }));
+			try {
+				const content = await getClient().request("fs.readFile", {
+					target: file.target,
+					cwd: file.cwd,
+					...(file.literal ? { literal: true } : {}),
+					...(!reload && known.current ? { ifChanged: known.current } : {}),
+				});
+				if (!currentRequest()) return;
+				if (reload && reload.key !== draftKey(sessionCwd, content.path)) return;
+				known.current = { size: content.size, modifiedAt: content.modifiedAt };
+				resolvedRef.current = content.path;
+				setResolved(sessionCwd, file.key, content.path);
+				if ("unchanged" in content) return;
+				if (content.kind === "text" && content.text !== undefined) {
+					syncDraft(draftKey(sessionCwd, content.path), content, {
+						writable: useApp.getState().hasCapability("fs.write"),
+						wrap: wrapRef.current,
+						reload: !!reload,
+					});
+				}
+				// Older backends always send the content: keep the state object when nothing changed.
+				setLoad((current) =>
+					current.status === "ready" &&
+					Object.entries(content).every(([key, value]) =>
+						key === "image"
+							? current.content.image?.data === content.image?.data &&
+								current.content.image?.mimeType === content.image?.mimeType
+							: current.content[key as keyof FileContent] === value,
+					) &&
+					Object.keys(current.content).length === Object.keys(content).length
+						? current
+						: { status: "ready", content },
+				);
+			} catch (error) {
+				if (!currentRequest()) return;
+				known.current = undefined;
+				const notFound = error instanceof AgentClientError && error.code === "not_found";
+				// Unsaved edits of a file deleted on disk stay on screen, with a banner offering to recreate it.
+				const resolvedPath = resolvedRef.current;
+				if (notFound && resolvedPath) {
+					const key = draftKey(sessionCwd, resolvedPath);
+					const existing = getDraft(key);
+					if (existing?.dirty) {
+						patchDraft(key, { deleted: true, conflict: undefined });
+						const content: FileContent = {
+							path: resolvedPath,
+							kind: "text",
+							text: getEditorState(key)?.doc.toString() ?? "",
+							...existing.base,
+						};
+						setLoad((current) => (current.status === "ready" ? current : { status: "ready", content }));
+						return;
+					}
+				}
+				setLoad({
+					status: "error",
+					message: notFound
+						? t("files.notFound")
+						: t("files.error", { error: error instanceof Error ? error.message : String(error) }),
+				});
+			} finally {
+				if (reloadRequest.current?.id === id) {
+					const { refresh } = reloadRequest.current;
+					reloadRequest.current = undefined;
+					if (refresh && request.current === id && stillOpen(sessionCwd, file.key, file.nonce)) void read();
 				}
 			}
-			setLoad({
-				status: "error",
-				message: notFound
-					? t("files.notFound")
-					: t("files.error", { error: error instanceof Error ? error.message : String(error) }),
-			});
-		}
-	}, [connection, file.target, file.cwd, file.literal, file.key, file.nonce, sessionCwd, setResolved, t]);
+		},
+		[connection, file.target, file.cwd, file.literal, file.key, file.nonce, sessionCwd, setResolved, t],
+	);
 
 	useEffect(() => {
 		if (!connected) return;
@@ -543,6 +586,7 @@ function FilePanelContent({
 			stop();
 			reader.reset();
 			request.current++;
+			reloadRequest.current = undefined;
 		};
 	}, [connected, sessionCwd, fetchFile]);
 
@@ -598,23 +642,21 @@ function FilePanelContent({
 		if (!current || current.readOnly || current.saving) return;
 		if (!force && !current.dirty && !current.deleted) return;
 		if (!force && agentRunningIn(sessionCwd)) toast.warning(t("editor.agentRunning"));
-		const result = await saveDraft(key, { force });
+		const result = await saveWithFeedback(t, key, { force });
 		if (connection !== useApp.getState().connection || !stillOpen(sessionCwd, file.key, file.nonce)) return;
 		if (result.ok) {
 			known.current = { size: result.base.size, modifiedAt: result.base.modifiedAt };
-			setComparing(false);
-		} else if (result.reason === "conflict") {
-			// The missingConflictText effect reads the disk copy for Compare.
-			toast.error(t("editor.conflictNotSaved"));
-		} else if (result.reason === "error") {
-			toast.error(t("editor.saveFailed", { error: result.message ?? "" }));
+			setCompareNonce(undefined);
 		}
 	};
 
 	const reloadFromDisk = () => {
-		setComparing(false);
-		reloading.current = true;
-		refetch();
+		if (!connected || !key) return;
+		const doc = getEditorState(key)?.doc;
+		const draft = getDraft(key);
+		if (!doc || !draft || draft.saving) return;
+		setCompareNonce(undefined);
+		void fetchFile({ key, doc, draft });
 	};
 
 	const revert = () => {
@@ -667,6 +709,7 @@ function FilePanelContent({
 						size="icon-xs"
 						aria-label={t("editor.revert")}
 						title={t("editor.revert")}
+						disabled={!!draft.conflict && (!connected || draft.saving)}
 						onClick={revert}
 					>
 						<Undo2 />
@@ -678,7 +721,7 @@ function FilePanelContent({
 						size="icon-xs"
 						aria-label={t("editor.save")}
 						title={`${t("editor.save")} (${navigator.platform.startsWith("Mac") ? "⌘S" : "Ctrl+S"})`}
-						disabled={!draft.dirty || draft.saving}
+						disabled={!connected || !draft.dirty || draft.saving}
 						className={cn(draft.dirty && "text-foreground")}
 						onClick={() => void save()}
 					>
@@ -734,6 +777,7 @@ function FilePanelContent({
 					size="icon-xs"
 					aria-label={t("files.refresh")}
 					title={t("files.refresh")}
+					disabled={!connected}
 					onClick={() => void fetchFile()}
 				>
 					<RotateCw />
@@ -784,15 +828,15 @@ function FilePanelContent({
 			)}
 			{hasText && draft?.conflict && !draft.readOnly && (
 				<Banner tone="warning" title={t("editor.conflictTitle")} description={t("editor.conflictDesc")}>
-					<Button size="xs" variant="outline" onClick={reloadFromDisk}>
+					<Button size="xs" variant="outline" onClick={reloadFromDisk} disabled={!connected || draft.saving}>
 						{t("editor.reload")}
 					</Button>
 					{draft.conflict.text !== undefined && (
-						<Button size="xs" variant="outline" onClick={() => setComparing((v) => !v)}>
+						<Button size="xs" variant="outline" onClick={() => setCompareNonce(comparing ? undefined : file.nonce)}>
 							{comparing ? t("editor.hideCompare") : t("editor.compare")}
 						</Button>
 					)}
-					<Button size="xs" variant="destructive" onClick={() => void save(true)} disabled={draft.saving}>
+					<Button size="xs" variant="destructive" onClick={() => void save(true)} disabled={!connected || draft.saving}>
 						{t("editor.overwrite")}
 					</Button>
 				</Banner>
@@ -802,7 +846,7 @@ function FilePanelContent({
 					<Button size="xs" variant="outline" onClick={discardDeleted}>
 						{t("editor.discard")}
 					</Button>
-					<Button size="xs" onClick={() => void save(true)} disabled={draft.saving}>
+					<Button size="xs" onClick={() => void save(true)} disabled={!connected || draft.saving}>
 						{t("editor.recreate")}
 					</Button>
 				</Banner>
@@ -890,9 +934,11 @@ function FilePanelContent({
 							wordWrap={wordWrap}
 							phrases={phrases}
 							target={
-								content.line !== undefined
-									? { first: content.line, last: content.endLine ?? content.line, nonce: file.nonce }
-									: undefined
+								file.commentId
+									? { commentId: file.commentId, nonce: file.nonce }
+									: content.line !== undefined
+										? { first: content.line, last: content.endLine ?? content.line, nonce: file.nonce }
+										: undefined
 							}
 							onSave={() => void save()}
 							commentsCwd={sessionCwd}

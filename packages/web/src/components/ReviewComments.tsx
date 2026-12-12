@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { Eye, EyeOff, MessageSquare, Pencil, Send, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +10,7 @@ import { commentLines, linesText } from "@/lib/editor-comments";
 import { diffLineRange, formatReviewComments, pathForAgent } from "@/lib/review-format";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
-import { getDraft, getEditorState, getView } from "@/stores/editor-drafts";
+import { getDraft, getEditorState } from "@/stores/editor-drafts";
 import {
 	clearComments,
 	type FileComment,
@@ -22,7 +21,7 @@ import {
 	updateComment,
 	useReviewComments,
 } from "@/stores/review-comments";
-import { cwdPanel, editorInMain, useSidePanel } from "@/stores/side-panel";
+import { cwdPanel, useSidePanel } from "@/stores/side-panel";
 
 /**
  * One review comment, inline under the lines it is about (decisions D42 phase two): a text box while it is
@@ -183,20 +182,12 @@ function location(cwd: string, comment: ReviewComment): string {
 function reveal(cwd: string, comment: FileComment) {
 	const panel = useSidePanel.getState();
 	const tab = cwdPanel(panel, cwd).files.find((f) => f.resolved === comment.path);
-	if (tab) {
-		panel.setActiveFile(cwd, tab.key);
-		if (!editorInMain(panel, cwd, useApp.getState().activeSessionId)) panel.show("files");
-	} else panel.openFile(cwd, { target: comment.path });
-	let tries = 20;
-	const scroll = () => {
-		const view = getView(comment.draftKey);
-		const lines = view && commentLines(view.state).find((l) => l.id === comment.id);
-		if (view && lines) {
-			const line = view.state.doc.line(Math.min(lines.endLine, view.state.doc.lines));
-			view.dispatch({ effects: EditorView.scrollIntoView(line.to, { y: "center" }) });
-		} else if (--tries > 0) requestAnimationFrame(scroll);
-	};
-	requestAnimationFrame(scroll);
+	panel.openFile(cwd, {
+		...(tab ?? { target: comment.path, literal: true }),
+		view: "file",
+		preview: false,
+		commentId: comment.id,
+	});
 }
 
 /**

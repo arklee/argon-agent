@@ -86,8 +86,8 @@ export const CodeEditor = forwardRef<
 		path: string;
 		readOnly: boolean;
 		wordWrap: boolean;
-		/** Lines of the link the file was opened from, and the open's nonce (a new nonce scrolls again). */
-		target?: { first: number; last: number; nonce: number };
+		/** Scroll once per open, after loading the file and mapping the current comment positions. */
+		target?: { first: number; last: number; nonce: number } | { commentId: string; nonce: number };
 		onSave?: () => void;
 		/** CodeMirror's UI strings (search panel, folding), translated. */
 		phrases: Record<string, string>;
@@ -159,10 +159,11 @@ export const CodeEditor = forwardRef<
 		recordComments(editor);
 		const unsubscribe = useReviewComments.subscribe(() => showComments(editor, draftKey));
 		const scrollTop = getScrollTop(draftKey);
-		if (scrollTop) requestAnimationFrame(() => editor.scrollDOM.scrollTo({ top: scrollTop }));
+		const restore = scrollTop ? requestAnimationFrame(() => editor.scrollDOM.scrollTo({ top: scrollTop })) : undefined;
 		const onScroll = () => setScrollTop(draftKey, editor.scrollDOM.scrollTop);
 		editor.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
 		return () => {
+			if (restore !== undefined) cancelAnimationFrame(restore);
 			unsubscribe();
 			editor.scrollDOM.removeEventListener("scroll", onScroll);
 			attachView(draftKey, undefined);
@@ -195,15 +196,24 @@ export const CodeEditor = forwardRef<
 		});
 	}, [phrases]);
 
-	const first = target?.first;
-	const last = target?.last;
+	const first = target && "first" in target ? target.first : undefined;
+	const last = target && "last" in target ? target.last : undefined;
+	const commentId = target && "commentId" in target ? target.commentId : undefined;
 	const nonce = target?.nonce;
 	useEffect(() => {
 		const editor = view.current;
 		if (!editor) return;
 		if (first === undefined || last === undefined) {
 			editor.dispatch({ effects: setTargetLines.of(undefined) });
-			return;
+			if (!commentId || nonce === undefined || getDraft(draftKey)?.targetNonce === nonce) return;
+			const frame = requestAnimationFrame(() => {
+				const lines = commentLines(editor.state).find((l) => l.id === commentId);
+				if (!lines) return;
+				const line = editor.state.doc.line(Math.min(lines.endLine, editor.state.doc.lines));
+				editor.dispatch({ effects: EditorView.scrollIntoView(line.to, { y: "center" }) });
+				patchDraft(draftKey, { targetNonce: nonce });
+			});
+			return () => cancelAnimationFrame(frame);
 		}
 		const draft = getDraft(draftKey);
 		if (nonce === undefined || draft?.targetNonce === nonce) {
@@ -217,7 +227,7 @@ export const CodeEditor = forwardRef<
 			effects: [setTargetLines.of({ first, last }), EditorView.scrollIntoView(line.from, { y: "center" })],
 			selection: EditorSelection.cursor(line.from),
 		});
-	}, [draftKey, first, last, nonce]);
+	}, [draftKey, first, last, nonce, commentId]);
 
 	return <div ref={host} className="min-h-0 flex-1 overflow-hidden select-text [&_.cm-editor]:h-full" />;
 });

@@ -421,6 +421,7 @@ export const zhCN = {
 		revert: "撤销未保存的修改",
 		save: "保存",
 		saveFailed: "保存失败：{{error}}",
+		saveOffline: "连接已断开，未保存的编辑仍保留在当前页面。请在重连后再次保存。",
 		unsaved: "有未保存的修改",
 		cm: {
 			all: "全部",

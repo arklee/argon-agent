@@ -115,7 +115,9 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	const vlistRef = useRef<VListHandle>(null);
 	const modalInputRef = useRef<HTMLInputElement>(null);
 	const connection = useApp((s) => s.connection);
-	const stale = () => connection !== useApp.getState().connection;
+	const connected = connection?.status === "connected";
+	// Check before issuing a mutation as well as after awaiting it: the client queues offline requests.
+	const stale = () => !connected || connection !== useApp.getState().connection;
 	const panelOpen = useSidePanel((s) => s.open);
 	const scheduler = useRef<ReturnType<typeof scheduleFileTree> | undefined>(undefined);
 	const refresh = () => scheduler.current?.refresh();
@@ -209,6 +211,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	};
 
 	const moveEntry = async (fromPath: string, toDir: string) => {
+		if (stale()) return;
 		const name = basename(fromPath);
 		const to = joinPath(toDir, name);
 		if (fromPath === to || parentDir(fromPath) === toDir || under(toDir, fromPath)) return;
@@ -303,7 +306,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	};
 
 	const handlePaste = async (targetDir: string) => {
-		if (!clipboard) return;
+		if (!clipboard || stale()) return;
 		try {
 			for (const item of clipboard.items) {
 				if (clipboard.mode === "cut") {
@@ -362,6 +365,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 	};
 
 	const openTerminalAt = async (dir: string) => {
+		if (stale()) return;
 		try {
 			const info = await getClient().request("terminal.create", { cwd, cols: 80, rows: 24, startDir: dir });
 			if (stale()) return;
@@ -386,7 +390,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 		modal && modal.kind !== "delete" && trimmedModalName && !isValidModalPath ? t("files.invalidName") : undefined;
 
 	const submitModal = async () => {
-		if (!modal || busy || nameError) return;
+		if (!modal || busy || nameError || stale()) return;
 		setBusy(true);
 		try {
 			if (modal.kind === "newFile" || modal.kind === "newFolder") {
@@ -507,6 +511,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					variant="ghost"
 					size="icon-xs"
 					aria-label={t("files.newFile")}
+					disabled={!connected}
 					title={t("files.newFile")}
 					onClick={() => openCreateModal("newFile", cwd)}
 				>
@@ -516,6 +521,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					variant="ghost"
 					size="icon-xs"
 					aria-label={t("files.newFolder")}
+					disabled={!connected}
 					title={t("files.newFolder")}
 					onClick={() => openCreateModal("newFolder", cwd)}
 				>
@@ -872,9 +878,17 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent>
-					<ContextMenuItem onSelect={() => openCreateModal("newFile", cwd)}>{t("files.newFile")}</ContextMenuItem>
-					<ContextMenuItem onSelect={() => openCreateModal("newFolder", cwd)}>{t("files.newFolder")}</ContextMenuItem>
-					{clipboard && <ContextMenuItem onSelect={() => void handlePaste(cwd)}>{t("files.paste")}</ContextMenuItem>}
+					<ContextMenuItem disabled={!connected} onSelect={() => openCreateModal("newFile", cwd)}>
+						{t("files.newFile")}
+					</ContextMenuItem>
+					<ContextMenuItem disabled={!connected} onSelect={() => openCreateModal("newFolder", cwd)}>
+						{t("files.newFolder")}
+					</ContextMenuItem>
+					{clipboard && (
+						<ContextMenuItem disabled={!connected} onSelect={() => void handlePaste(cwd)}>
+							{t("files.paste")}
+						</ContextMenuItem>
+					)}
 					{terminalStartDir && (
 						<ContextMenuItem onSelect={() => void openTerminalAt(cwd)}>{t("files.openInTerminal")}</ContextMenuItem>
 					)}
@@ -944,7 +958,7 @@ export function FileTree({ cwd, visible = true }: { cwd: string; visible?: boole
 						<Button
 							variant={modal?.kind === "delete" ? "destructive" : "default"}
 							onClick={() => void submitModal()}
-							disabled={busy || (modal?.kind !== "delete" && (!modalName.trim() || !!nameError))}
+							disabled={!connected || busy || (modal?.kind !== "delete" && (!modalName.trim() || !!nameError))}
 						>
 							{modal?.kind === "delete"
 								? t(useTrash ? "files.confirmTrash" : "files.confirmDelete")

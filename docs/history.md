@@ -355,6 +355,7 @@
 - [x] UI2a：洞察接入 [Web 主区导航](../packages/web/src/gui/adapters/main-pane.tsx)，删除 ChatView 和侧栏 store 的洞察专用分支。浏览器测返回、缩回、焦点、标签草稿、聊天定位、返回编辑器及窄屏；[导航](../packages/web/src/gui/runtime/navigation.test.ts)、[侧栏](../packages/web/src/stores/side-panel.test.ts)和[洞察](../packages/web/src/stores/tree-view.test.ts)测历史隔离、撤销和迟到结果。未新增公开 API。
 - [x] UI2a 收尾：[侧栏组件](../packages/web/src/components/SidePanel.tsx)挂载时提供当前会话和实际布局，侧栏 store 不再反向导入 app 或按 CSS 类名查找面板。测试覆盖重挂后的迟到清理和卸载后的导航。
 - [x] UI2b：[文件编辑器](editor.md#主区放大模式)接入[工作区导航](gui-plugin-protocol.md#5-ui2视图与导航)，移除 ChatView 的编辑器分支。同环境同目录共享选择；[双后端 Chrome 冒烟](../scripts/gui-smoke.mjs)覆盖相同路径隔离、切会话、从洞察返回、光标、草稿、评论、冲突、窄屏、迟到读取和保存快捷键。未新增公开 API。
+- [x] UI2b 收尾：冲突重载只作用于点击时的草稿，断线不排队保存或文件树写操作，保存失败给出提示，文件评论等源码挂载后定位。补充离线、重连、慢读取期间编辑及跨标签评论定位回归。
 
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement

@@ -113,6 +113,30 @@ async function backend(page, home, run) {
 	}
 }
 
+// Hold one real full read; ignore background stat checks. Release after the consumer changes state.
+async function holdRead(page, trigger) {
+	await page.evaluate(() => {
+		const client = window.gui.getClient();
+		const request = client.request.bind(client);
+		client.request = async (...args) => {
+			if (args[0] !== "fs.readFile" || args[1].ifChanged) return request(...args);
+			client.request = request;
+			const content = await request(...args);
+			await new Promise((resolve) => {
+				window.releaseRead = resolve;
+			});
+			return content;
+		};
+	});
+	await trigger();
+	await page.waitForFunction(() => !!window.releaseRead);
+	return () =>
+		page.evaluate(() => {
+			window.releaseRead();
+			delete window.releaseRead;
+		});
+}
+
 async function smoke(page, temp) {
 	assert.equal(scopedCounter({ version: 1 }), undefined); // No GUI SDK on the old host.
 	const requests = [];
@@ -388,9 +412,62 @@ async function smoke(page, temp) {
 		await click(page, "Back");
 		await text(page, "This file changed on disk");
 		await text(editor, "An edit sentence");
+		await files.click();
+		const releaseInterrupted = await holdRead(page, () => click(page, "Reload"));
+		await click(panel, "New file");
+		const name = page.getByPlaceholder("Enter name...");
+		await name.fill("offline.txt");
+		// Pause the real client's retry timer while exercising both click and keyboard paths.
+		await page.evaluate(async () => {
+			const client = window.gui.getClient();
+			await new Promise((done) => {
+				const stop = client.onConnectionChange((state) => {
+					if (state.status !== "disconnected") return;
+					stop();
+					done();
+				});
+				client.socket.close();
+			});
+			clearTimeout(client.reconnectTimer);
+		});
+		const disabled = (name) => page.getByRole("button", { name, exact: true }).and(page.locator(":disabled")).waitFor();
+		await disabled("Create");
+		await name.press("Enter");
+		await click(page.getByRole("dialog"), "Cancel");
+		for (const name of ["Save", "Reload", "Overwrite", "Revert unsaved changes", "New file"]) await disabled(name);
+		await editor.press("ControlOrMeta+s");
+		await text(page, "Disconnected. Your edits are still here. Save again after reconnecting.");
+		assert.equal(await page.evaluate(() => window.gui.getClient().queuedWhileConnecting.length), 0);
+		await writeFile(join(cwd, "sample.txt"), "Disk changed again while offline");
+		await page.evaluate(() => window.gui.app().reconnectNow());
+		await page.waitForFunction(() => window.gui.app().connection.status === "connected");
+		// The new connection must read the new disk version even before the interrupted read completes.
+		await click(page, "Compare");
+		await page
+			.locator(".cm-mergeView")
+			.filter({ hasText: "Disk changed again while offline" })
+			.waitFor({ timeout: 3500 });
+		await click(page, "Hide comparison");
+		await releaseInterrupted();
+		await text(editor, "An edit sentence");
+		await text(page, "This file changed on disk");
+		assert.equal(
+			requests.some((r) => r.method === "fs.createFile" || r.method === "fs.writeFile"),
+			false,
+		);
+		await click(panel, "New file");
+		await name.fill("offline.txt");
+		await click(page.getByRole("dialog"), "Create");
+		await click(page, "Close offline.txt");
+		assert.equal(requests.filter((r) => r.method === "fs.createFile").length, 1);
+		await text(editor, "An edit sentence");
+		const releaseReload = await holdRead(page, () => click(page, "Reload"));
 		await editor.press("e");
 		await page.keyboard.press("d");
+		await releaseReload();
 		await text(editor, "An edited sentence");
+		await text(page, "This file changed on disk");
+		console.log("PASS offline file actions, reconnect and edits made during conflict reload");
 		await click(page, "Comment on selected lines");
 		const comment = page.getByPlaceholder("Comment for the agent…");
 		await comment.fill("Unsent review");
@@ -413,29 +490,15 @@ async function smoke(page, temp) {
 		await click(page, "Don’t save");
 
 		// Hold one real response until after closing and reopening the very same path.
-		await page.evaluate(() => {
-			const client = window.gui.getClient();
-			const request = client.request.bind(client);
-			client.request = async (...args) => {
-				if (args[0] !== "fs.readFile") return request(...args);
-				client.request = request;
-				const content = await request(...args);
-				await new Promise((resolve) => {
-					window.releaseRead = resolve;
-				});
-				return content;
-			};
-		});
 		const sample = page.getByRole("treeitem", { name: /sample.txt/ });
-		await sample.click();
-		await page.waitForFunction(() => !!window.releaseRead);
+		const releaseStale = await holdRead(page, () => sample.click());
 		await click(panel, "Close sample.txt");
 		await writeFile(join(cwd, "sample.txt"), "A disk copy");
 		await sample.click();
 		await text(panel, "A disk copy");
 		const reopened = panel.locator('.cm-content[contenteditable="true"]');
 		await reopened.press("ArrowRight");
-		await page.evaluate(() => window.releaseRead());
+		await releaseStale();
 		await page.keyboard.insertText(" new");
 		await text(panel, "A new disk copy");
 		const revert = panel.getByRole("button", { name: "Revert unsaved changes" });
@@ -443,6 +506,14 @@ async function smoke(page, temp) {
 		await reopened.press("ControlOrMeta+s");
 		await revert.waitFor({ state: "hidden" });
 		assert.equal(await readFile(join(cwd, "sample.txt"), "utf8"), "A new disk copy");
+		await page.keyboard.insertText("local");
+		await revert.waitFor();
+		await writeFile(join(cwd, "sample.txt"), "Fresh from disk");
+		await click(panel, "Refresh");
+		await text(panel, "This file changed on disk");
+		await click(panel, "Reload");
+		await text(panel, "Fresh from disk");
+		await revert.waitFor({ state: "hidden" });
 		console.log("PASS closing while loading, stale reads and editor save shortcut");
 		await page.getByRole("tab", { name: "Insights" }).click();
 		await expand.click();
@@ -451,6 +522,39 @@ async function smoke(page, temp) {
 		console.log("PASS Insights navigation, session restoration, chat location and narrow layout");
 
 		await page.setViewportSize({ width: 1280, height: 800 });
+		await writeFile(join(cwd, "review.md"), `${"above\n".repeat(100)}# Title\n${"below\n".repeat(100)}`);
+		await page.evaluate(async () => {
+			const { openFileInPanel } = await import("/src/components/FileLink.tsx");
+			openFileInPanel("review.md:101", { diffs: [{ path: "review.md", diff: "-1 old\n+1 new" }] });
+		});
+		await click(panel, "Source");
+		await reopened.waitFor();
+		await click(panel, "Comment on selected lines");
+		await comment.fill("Review this title");
+		await click(panel, "Comment");
+		await text(panel, "Review this title");
+		await reopened.press("ControlOrMeta+End");
+		await panel.locator(".cm-scroller").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+		await page.waitForFunction(() => document.querySelector('[role="tabpanel"] .cm-scroller')?.scrollTop > 3000);
+		await click(panel, "Preview");
+		await panel.getByRole("button", { name: /^Changes/ }).click();
+		await panel.getByRole("tab", { name: "sample.txt" }).click();
+		await text(panel, "Fresh from disk");
+		await click(page, "1 comment");
+		const releaseComment = await holdRead(page, () => page.getByRole("button", { name: /Review this title/ }).click());
+		await page.evaluate(async () => {
+			for (let i = 0; i < 24; ++i) await new Promise(requestAnimationFrame);
+		});
+		await page.locator("#argon-composer").focus();
+		await releaseComment();
+		await text(panel, "Review this title");
+		await reopened.waitFor();
+		await page.waitForFunction(() => {
+			const top = document.querySelector('[role="tabpanel"] .cm-scroller')?.scrollTop;
+			return top > 1000 && top < 2600;
+		});
+		assert.equal(await page.evaluate(() => document.activeElement?.id), "argon-composer");
+		console.log("PASS comment jump from a different tab restores Markdown source after a slow read");
 		await page.evaluate(() => window.gui.disablePlugins());
 		await panel.waitFor({ state: "detached" });
 		await page.locator("#argon-composer").waitFor();

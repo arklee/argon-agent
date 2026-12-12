@@ -79,11 +79,6 @@ export function getEditorState(key: string): EditorState | undefined {
 	return views.get(key)?.state ?? states.get(key);
 }
 
-/** The view showing `key`, while one is mounted. */
-export function getView(key: string): EditorView | undefined {
-	return views.get(key);
-}
-
 export function patchDraft(key: string, patch: Partial<Draft>): void {
 	useEditorDrafts.setState((s) => {
 		const current = s.drafts[key];
@@ -169,7 +164,7 @@ export function agentRunningIn(cwd: string): boolean {
 
 export type SaveResult =
 	| { ok: true; base: Baseline }
-	| { ok: false; reason: "conflict" | "deleted" | "error"; message?: string };
+	| { ok: false; reason: "offline" | "conflict" | "deleted" | "stale" | "error"; message?: string };
 
 /**
  * Write the buffer back (fs.writeFile with the baseline as `expected`). `force` overwrites a conflict or
@@ -177,11 +172,9 @@ export type SaveResult =
  */
 export async function saveDraft(key: string, options: { force?: boolean } = {}): Promise<SaveResult> {
 	const { connection } = useApp.getState();
-	if (
-		connection?.status !== "connected" ||
-		!connection.capabilities.includes("fs.write") ||
-		!key.startsWith(environmentPrefix(connection.environment.id))
-	)
+	// The client queues requests during reconnect. A file write must never be queued for another handshake.
+	if (connection?.status !== "connected") return { ok: false, reason: "offline" };
+	if (!connection.capabilities.includes("fs.write") || !key.startsWith(environmentPrefix(connection.environment.id)))
 		return { ok: false, reason: "error" };
 	const draft = getDraft(key);
 	const state = getEditorState(key);
@@ -196,7 +189,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 			...(draft.deleted ? {} : { expected: draft.base }),
 			...(options.force ? { force: true } : {}),
 		});
-		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "error" };
+		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "stale" };
 		const base: Baseline = { size: result.size, modifiedAt: result.modifiedAt, hash: result.hash };
 		// Typing may have gone on while the request was out: dirty compares against what was written.
 		const current = getEditorState(key)?.doc ?? doc;
@@ -210,7 +203,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 		});
 		return { ok: true, base };
 	} catch (error) {
-		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "error" };
+		if (pendingWrites.get(key) !== draft) return { ok: false, reason: "stale" };
 		if (error instanceof AgentClientError && error.code === "conflict") {
 			patchDraft(key, { saving: false, conflict: getDraft(key)?.conflict ?? {} });
 			return { ok: false, reason: "conflict" };
@@ -220,6 +213,7 @@ export async function saveDraft(key: string, options: { force?: boolean } = {}):
 			return { ok: false, reason: "deleted" };
 		}
 		patchDraft(key, { saving: false });
+		if (error instanceof AgentClientError && error.code === "disconnected") return { ok: false, reason: "offline" };
 		return { ok: false, reason: "error", message: error instanceof Error ? error.message : String(error) };
 	} finally {
 		if (pendingWrites.get(key) === draft) pendingWrites.delete(key);
