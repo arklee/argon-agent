@@ -20,6 +20,7 @@ type Tab = "installed" | "discover" | "builtin";
 
 export function ExtensionsSection() {
 	const { t } = useTranslation();
+	const descriptions: Record<string, string> = t("settings.extensions.builtinDescriptions", { returnObjects: true });
 	const connection = useApp((s) => s.connection);
 	const [tab, setTab] = useState<Tab>("installed");
 	const [sourceOpen, setSourceOpen] = useState(false);
@@ -92,8 +93,8 @@ export function ExtensionsSection() {
 			<div className="flex items-center gap-3">
 				<div className="min-w-0 flex-1">
 					<div className="text-sm">{item.name}</div>
-					{item.id === "builtin:apply-patch" && (
-						<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.extensions.applyPatchDescription")}</div>
+					{item.builtin && Object.hasOwn(descriptions, item.name) && (
+						<div className="mt-0.5 text-xs text-muted-foreground">{descriptions[item.name]}</div>
 					)}
 					{item.builtin && item.enabled && yieldedBuiltins?.includes(item.id) && (
 						<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.extensions.yielded")}</div>

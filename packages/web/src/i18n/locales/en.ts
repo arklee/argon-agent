@@ -2167,8 +2167,39 @@ export const en = {
 			uiTrust: "Run extension UI in the app",
 			uiTrustDescription:
 				"On: extensions on this connection draw their UI with the app's own components. Off: their UI runs in an isolated frame. Turn off for a remote machine you do not fully trust.",
-			applyPatchDescription:
-				"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
+			builtinDescriptions: {
+				ask: "Let the assistant ask you to choose an option or enter an answer when it needs a decision.",
+				todo: "Let the assistant outline a task and update its progress as it works.",
+				goal: "Use /goal to give the assistant a goal to work toward and track.",
+				browser: "Let the assistant open pages, click buttons and fill out forms in a browser.",
+				"web-search": "Search and read web pages using the current model, another model or a search service.",
+				subagent: "Let the assistant delegate work to subagents and combine their results.",
+				"extension-authoring": "Give the assistant a guide to building Argon extensions and custom interfaces.",
+				"subagent-authoring":
+					"Guide the assistant in creating and editing subagent presets. Existing subagents work without it.",
+				"extension-adapting": "Give the assistant a guide to adapting existing pi extensions to the Argon interface.",
+				"apply-patch":
+					"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
+				"bash-interceptor":
+					"Block common Bash commands for reading, writing or searching files and suggest dedicated tools instead.",
+				"edit-fuzzy":
+					"When edit fails only because of whitespace differences, try to match the text and adjust indentation.",
+				"edit-guard": "Prevent edit from changing files the assistant has not read or written in this conversation.",
+				"read-enhance": "Show line numbers to the assistant when it reads text, without changing the file.",
+				"read-supersede":
+					"Save context space by dropping older copies when the assistant rereads the same part of a file.",
+				"turn-recovery":
+					"Prompt the assistant to change approach when tool calls repeatedly fail or get stuck in a loop.",
+				"codex-compact":
+					"Use server-side compression for long conversations instead of pi summaries when the provider supports it.",
+				"codex-web-run": "Use your ChatGPT sign-in to search and read web pages through Codex.",
+				"codex-imagegen": "Generate images with your ChatGPT sign-in or OpenAI API key, regardless of the chat model.",
+				"llama.cpp": "Connect to models served by llama.cpp and enable the /llama command.",
+				codemode: "Let the assistant combine multiple tool calls in a single script.",
+				"vm-codemode": "Run scripts in VM modes so the assistant can call tools and keep variables between runs.",
+				"tool-search": "Let the assistant look up tools as needed instead of loading every tool description up front.",
+				mcp: "Connect to MCP servers so the assistant can use their tools.",
+			},
 			yielded: "Yielded to another extension in the active conversation.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
