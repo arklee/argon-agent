@@ -475,10 +475,14 @@ class Run {
 				}
 			}
 		};
+		const raw: { t: number; event: unknown }[] = [];
 		createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
 			if (!line.startsWith("{")) return;
 			try {
-				onEvent(JSON.parse(line));
+				const event = JSON.parse(line);
+				if (process.env.AB_TRACE && !/delta/i.test(event.type))
+					raw.push({ t: Date.now() - this.started, event });
+				onEvent(event);
 			} catch (err) {
 				this.fail(err);
 			}
@@ -487,17 +491,30 @@ class Run {
 		assert(state.model?.provider === model.provider && state.model.id === model.id, "Pi model mismatch");
 		this.started = Date.now();
 		await rpc("prompt", prompts[this.name]);
-		await this.wait(
-			() => cells.size === 0,
-			async () => {
-				if ([...sessions].some((id) => !completed.has(id))) {
-					for (const msg of (await rpc("get_messages")).messages ?? []) if (msg.role === "custom") notice(msg);
-					if ([...sessions].some((id) => !completed.has(id))) return false;
-				}
-				const s = await rpc("get_state");
-				return !s.isStreaming && !s.isCompacting && !s.pendingMessageCount;
-			},
-		);
+		const dump = async () => {
+			if (!process.env.AB_TRACE) return;
+			const dir = join(process.cwd(), "scripts", ".ab-results", "traces");
+			await mkdir(dir, { recursive: true });
+			await writeFile(
+				join(dir, `${this.name}-pi-${Date.now()}.json`),
+				JSON.stringify({ sessions: [...sessions], completed: [...completed], cells: [...cells], events: raw }, null, 1),
+			);
+		};
+		try {
+			await this.wait(
+				() => cells.size === 0,
+				async () => {
+					if ([...sessions].some((id) => !completed.has(id))) {
+						for (const msg of (await rpc("get_messages")).messages ?? []) if (msg.role === "custom") notice(msg);
+						if ([...sessions].some((id) => !completed.has(id))) return false;
+					}
+					const s = await rpc("get_state");
+					return !s.isStreaming && !s.isCompacting && !s.pendingMessageCount;
+				},
+			);
+		} finally {
+			await dump();
+		}
 	}
 	async close() {
 		this.client?.close();
