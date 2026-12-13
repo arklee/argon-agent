@@ -1,5 +1,6 @@
 import type { PermissionMode } from "@argon/shared";
 import { CODEMODE_WRAPPER_TOOLS } from "../codemode-registry.ts";
+import { shellCommand } from "../permissions.ts";
 
 export interface SubagentPolicy {
 	deny: readonly string[];
@@ -47,8 +48,8 @@ export function matchesDenyPattern(pattern: string, toolName: string, targetText
 function extractTargetText(toolName: string, input: unknown): string | null {
 	if (!input || typeof input !== "object") return null;
 	const obj = input as Record<string, unknown>;
-	if (toolName === "bash" || toolName === "powershell") {
-		return typeof obj.command === "string" ? obj.command : null;
+	if (toolName === "bash" || toolName === "powershell" || toolName === "exec_command") {
+		return shellCommand(toolName, input) ?? null;
 	}
 	if (typeof obj.path === "string") return obj.path;
 	if (toolName === "apply_patch" && typeof obj.input === "string") return obj.input;
@@ -79,7 +80,17 @@ export function subagentBoundaryViolation(
 		return `tool "${toolName}" is not in allowed tools`;
 	}
 	const text = extractTargetText(toolName, input);
-	const denied = policy.deny.find((pattern) => matchesDenyPattern(pattern, toolName, text));
+	// Carry forward restrictions, never grants: a bash allowlist entry does not enable Unified Exec.
+	const denied = policy.deny.find((pattern) => {
+		if (matchesDenyPattern(pattern, toolName, text)) return true;
+		if (toolName !== "exec_command") return false;
+		const trimmed = text?.trim() ?? null;
+		return (
+			matchesDenyPattern(pattern, "bash", text) ||
+			matchesDenyPattern(pattern, "bash", trimmed) ||
+			matchesDenyPattern(pattern, toolName, trimmed)
+		);
+	});
 	if (denied) return `deny rule: ${denied}`;
 
 	return undefined;

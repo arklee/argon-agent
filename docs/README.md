@@ -36,6 +36,7 @@
 | [subagents.md](subagents.md)                               | 后台子代理：协议、状态、持久化、发件箱与 UI                        | D47      |
 | [onboarding-profiles.md](onboarding-profiles.md)           | 首次启动引导与 Profile（多 Profile 已被 D44 取消）                 | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md)       | 工具模式对比计划                                                   | D13、D17 |
+| [codex-tools.md](codex-tools.md)                           | Codex 预设：GPT 工具协议、进程续接、沙箱与验收                     | D34、D48 |
 | [prompt-rules.md](prompt-rules.md)                         | 系统提示词 rules 的现状与可编辑设计（草案）                        | D46      |
 | [oh-my-pi-comparison.md](oh-my-pi-comparison.md)           | Oh My Pi 模型智能性与防呆机制调研                                  |          |
 | [plan-mode.md](plan-mode.md)                               | Plan Mode：可用性、权限层只读、计划文件与审批                      | D50      |

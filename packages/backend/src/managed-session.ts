@@ -97,9 +97,12 @@ const log = createLogger("session");
 import { RESPONSES_COMPACTION_APIS } from "../vendor/codex-compact/src/model-api.ts";
 import { CODEMODE_WRAPPER_TOOLS } from "./codemode-registry.ts";
 import { imagegenAvailable } from "./codex-imagegen.ts";
+import { CODEX_TOOLS_SUPPORTED, supportsCodexTools } from "./codex-support.ts";
+import { createCodexToolsExtension } from "./codex-tools.ts";
+import { ExecSessionManager } from "./exec-session-manager.ts";
 import { createGoalExtension } from "./goal.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
-import { activeToolNames } from "./model-family.ts";
+import { activeToolNames, presetBaseline } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
 import { encodeNestedReads, NESTED_READS_ENTRY } from "./nested-reads.ts";
@@ -110,7 +113,7 @@ import { createPresetExtension, ModeRegistry } from "./preset-extension.ts";
 import { defaultAgentConfig } from "./presets.ts";
 import type { ResolvedProjectTrust } from "./project-trust.ts";
 import { RequestError } from "./request-error.ts";
-import { createSandboxExtension, sandboxFor } from "./sandbox.ts";
+import { createSandboxExtension, type ShellHost, sandboxFor } from "./sandbox.ts";
 import { effectiveMode } from "./sandbox-policy.ts";
 import { SessionSkills } from "./session-skills.ts";
 import { projectSessionTree } from "./session-tree.ts";
@@ -246,21 +249,13 @@ export interface ExtensionSessionHost {
 	/** An extension called ctx.shutdown() (deferred until the session is idle). */
 	shutdown?(session: ManagedSession): boolean;
 	/** Spawn and register an isolated read-only subagent child session. */
-	spawnSubagent?(
-		options: SpawnChildSessionOptions & {
-			parentBroker: InteractionBroker;
-			parentAllowedDomains: Set<string>;
-			getParentPermissionMode?: () => PermissionMode;
-			getParentPromptPermissionMode?: () => PermissionMode;
-			getParentPlanMode?: () => { active: boolean; planPath: string } | undefined;
-			parentPlanAvailable?: boolean;
-		},
-	): Promise<ChildSessionHandle>;
+	spawnSubagent?(options: SubagentRuntimeOptions): Promise<ChildSessionHandle>;
 	/** Release a finished subagent child session (unloaded once no client is viewing it). */
 	releaseSubagent?(sessionId: string): void;
 }
 
 export type SubagentRuntimeOptions = SpawnChildSessionOptions & {
+	onParentPolicyChange?: (stop: () => void) => () => void;
 	parentBroker: InteractionBroker;
 	parentAllowedDomains: Set<string>;
 	getParentPermissionMode?: () => PermissionMode;
@@ -320,6 +315,7 @@ export class ManagedSession {
 	private featureState: Record<string, boolean> = {};
 	private readonly editFallbackWarnings = new Set<string>();
 	private resolvedEditTools: string[] = [];
+	private presetsEnabled?: boolean;
 	private readonly presetAddedTools = new Set<string>();
 	private readonly presetRemovedTools = new Set<string>();
 	private readonly modeRegistry: ModeRegistry;
@@ -378,6 +374,14 @@ export class ManagedSession {
 	private activeRunFirstUserTimestamp?: number;
 	private turnDiffTracker?: TurnDiffTracker;
 	private abortVmActive?: (reason?: string) => void;
+	private readonly execSessions = new ExecSessionManager(() => this.notifyIdleStateChanged());
+	private readonly childPolicyListeners = new Set<() => void>();
+	private detachParentPolicy?: () => void;
+
+	private revokeExecSessions(): void {
+		this.execSessions.stopAll();
+		for (const stop of this.childPolicyListeners) stop();
+	}
 
 	private constructor(
 		private readonly runtime: AgentSessionRuntime,
@@ -659,6 +663,11 @@ export class ManagedSession {
 								...opts,
 								parentBroker: subagentConfig?.parentBroker ?? self.broker,
 								parentAllowedDomains: subagentConfig?.parentAllowedDomains ?? self.networkAllowedDomains,
+								onParentPolicyChange: (stop) => {
+									const listeners = self!.childPolicyListeners;
+									listeners.add(stop);
+									return () => listeners.delete(stop);
+								},
 								getParentPermissionMode: () => self?.effectivePermissionMode() ?? deps.settings.permissionModeFor(cwd),
 								getParentPromptPermissionMode: () =>
 									self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
@@ -758,6 +767,29 @@ export class ManagedSession {
 						})
 					: undefined;
 
+			const shellHost: ShellHost = {
+				cwd,
+				usesCodexTools: () => self?.session.getActiveToolNames().includes("exec_command") ?? false,
+				inPlanMode: () => Boolean(self?.currentPlanMode()?.active),
+				settings: deps.settings,
+				shellPath: settingsManager.getShellPath(),
+				commandPrefix: settingsManager.getShellCommandPrefix(),
+				mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
+				promptMode: () => self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
+				session: () => {
+					if (!self) throw new Error("Session not ready");
+					return {
+						id: self.state.sessionId,
+						cwd: self.state.cwd,
+						broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
+						allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
+						extraWritableRoots: [
+							...(subagentConfig?.extraWritableRoots ?? []),
+							...(self ? self.sessionWritableRoots : []),
+						],
+					};
+				},
+			};
 			const services = await createAgentSessionServices({
 				cwd,
 				agentDir,
@@ -851,27 +883,15 @@ export class ManagedSession {
 								]
 							: []),
 						...(parentSubagentExtension ? [parentSubagentExtension] : []),
-						createSandboxExtension({
-							cwd,
-							settings: deps.settings,
-							shellPath: settingsManager.getShellPath(),
-							commandPrefix: settingsManager.getShellCommandPrefix(),
-							mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
-							promptMode: () => self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
-							session: () => {
-								if (!self) throw new Error("Session not ready");
-								return {
-									id: self.state.sessionId,
-									cwd: self.state.cwd,
-									broker: subagentConfig ? subagentConfig.parentBroker : self.broker,
-									allowedDomains: subagentConfig ? subagentConfig.parentAllowedDomains : self.networkAllowedDomains,
-									extraWritableRoots: [
-										...(subagentConfig?.extraWritableRoots ?? []),
-										...(self ? self.sessionWritableRoots : []),
-									],
-								};
-							},
-						}),
+						createSandboxExtension(shellHost),
+						...(CODEX_TOOLS_SUPPORTED && supportsCodexTools(deps.settings.support)
+							? [
+									createCodexToolsExtension(shellHost, () => {
+										if (!self || self.disposed) throw new Error("Session unavailable");
+										return self.execSessions;
+									}),
+								]
+							: []),
 						writeDiffExtension,
 						nestedDiffExtension,
 						createTurnDiffExtension(turnDiffTracker),
@@ -1083,6 +1103,7 @@ export class ManagedSession {
 				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
 			};
 		self = managed;
+		managed.detachParentPolicy = subagentConfig?.onParentPolicyChange?.(() => managed.revokeExecSessions());
 		if (!isReadOnlyTarget) managed.skills = skills;
 		managed.turnDiffTracker = turnDiffTracker;
 		installTurnDiffHook(
@@ -1224,7 +1245,8 @@ export class ManagedSession {
 						.getAllTools()
 						.map((tool) => tool.name)
 						.filter((name) => {
-							const controlled = toolFeature(name) || name === "bash" || name === "powershell";
+							const controlled =
+								toolFeature(name) || ["bash", "powershell", "exec_command", "write_stdin", "view_image"].includes(name);
 							// An allowlist may narrow tools, but cannot reactivate a reconciled feature, editor, or shell.
 							return allowed.has(name) && (!controlled || reconciled.has(name));
 						}),
@@ -1289,6 +1311,7 @@ export class ManagedSession {
 		return (
 			!this.readOnly &&
 			!this.hasClients &&
+			!this.execSessions.hasActive &&
 			this.isIdleForChanges() &&
 			!this.trustRefresh &&
 			!this.shutdownRequested &&
@@ -1419,6 +1442,7 @@ export class ManagedSession {
 			if (handled) throw new Error("Subagent input was handled by an extension before a run started");
 			if (!settled) await settledPromise;
 		} finally {
+			this.execSessions.stopAll();
 			unsubscribe();
 		}
 
@@ -2132,6 +2156,7 @@ export class ManagedSession {
 		this.goalStartup?.abort();
 		this.broker.cancelParent();
 		this.abortVmActive?.("Session aborted");
+		this.execSessions.stopAll();
 		await this.session.abort();
 	}
 
@@ -2164,29 +2189,32 @@ export class ManagedSession {
 		const nextMode = this.modeRegistry.get(config.mode ?? "classic");
 		const settings = this.settings?.get();
 		const enabled = settings?.presetsEnabled !== false;
+		const modeChanged = previousMode?.id !== nextMode?.id;
+		const deactivate = this.presetsEnabled && (!enabled || modeChanged);
+		// Initial activation is awaited separately after binding.
+		const activate = enabled && (this.presetsEnabled === false || modeChanged);
+		this.presetsEnabled = enabled;
 
 		this.appliedConfig = config;
 		this.pendingConfig = undefined;
 		this.toolSetPending = false;
 
-		if (previousMode && nextMode && previousMode.id !== nextMode.id && (previousMode.deactivate || nextMode.activate)) {
+		if (deactivate && previousMode?.deactivate) {
 			const ctx = this.session.extensionRunner?.createCommandContext?.();
-			if (ctx) {
-				if (previousMode.deactivate) {
-					void Promise.resolve(previousMode.deactivate(ctx)).catch((error: unknown) => {
-						log.warn(`mode "${previousMode.id}" deactivate failed: ${error}`);
-					});
-				}
-				if (nextMode.activate) {
-					void Promise.resolve(nextMode.activate(ctx)).catch((error: unknown) => {
-						log.warn(`mode "${nextMode.id}" activate failed: ${error}`);
-					});
-				}
-			}
+			if (ctx)
+				void Promise.resolve(previousMode.deactivate(ctx)).catch((error: unknown) => {
+					log.warn(`mode "${previousMode.id}" deactivate failed: ${error}`);
+				});
 		}
 
 		const active = this.session.getActiveToolNames();
-		const registered = this.session.getAllTools().map(({ name }) => name);
+		const allTools = this.session.getAllTools();
+		const registered = allTools.map(({ name }) => name);
+		const hasCodexTool = (name: string) =>
+			allTools.some(
+				(tool) =>
+					tool.name === name && tool.sourceInfo?.source === "builtin" && tool.sourceInfo.path === "builtin:codex-tools",
+			);
 		const owned = nextMode?.ownsTools ?? false;
 		const availability = this.settings
 			? webSearchAvailability(
@@ -2210,8 +2238,20 @@ export class ManagedSession {
 		});
 		this.featureState = features.state;
 		const managed = enabled && !owned;
-		const include = config.tools?.include ?? [];
-		const exclude = config.tools?.exclude ?? [];
+		// A non-forked role can require the original bash contract (e.g. Explore).
+		// Do not translate that allowlist into a grant for a different tool.
+		const roleTools = !this.subagentConfig?.fork && this.subagentConfig?.agent.tools;
+		const unified =
+			config.shellTool === "exec_command" &&
+			(!roleTools || (roleTools.includes("exec_command") && roleTools.includes("write_stdin"))) &&
+			["exec_command", "write_stdin"].every(hasCodexTool);
+		const wantsImage = config.tools?.include?.includes("view_image") && this.session.model?.input?.includes("image");
+		const missingReadReplacement =
+			config.shellTool === "exec_command" && (!unified || (wantsImage && !hasCodexTool("view_image")));
+		const include = (config.tools?.include ?? []).filter(
+			(name) => name !== "view_image" || (wantsImage && hasCodexTool(name)),
+		);
+		const exclude = (config.tools?.exclude ?? []).filter((name) => name !== "read" || !missingReadReplacement);
 		const editTool = config.editTool && config.editTool !== "auto" ? config.editTool : "edit";
 		if (managed && editTool !== "none") {
 			const chosenAvailable =
@@ -2232,28 +2272,32 @@ export class ManagedSession {
 			}
 		}
 
-		if (managed && config.shellTool !== undefined && !["bash", "none"].includes(config.shellTool))
+		if (managed && config.shellTool !== undefined && !["bash", "none", "exec_command"].includes(config.shellTool))
 			log.warn(`Unknown shell tool "${config.shellTool}"; using bash`);
 
-		const baselineActive = new Set(active);
-		for (const name of this.presetRemovedTools) if (registered.includes(name)) baselineActive.add(name);
-		for (const name of this.presetAddedTools) baselineActive.delete(name);
+		const baselineActive = presetBaseline(active, registered, this.presetAddedTools, this.presetRemovedTools);
 
 		const next = managed
-			? activeToolNames(active, {
+			? activeToolNames(baselineActive, {
 					codemode: config.codemodeMode !== undefined,
 					editTool,
-					shellTool: config.shellTool,
+					shellTool: config.shellTool === "exec_command" && !unified ? "bash" : config.shellTool,
 					registered,
 					requiredTools: nextMode?.requiredTools,
 					include,
 					exclude,
-					previousAdded: [...this.presetAddedTools],
-					previousRemoved: [...this.presetRemovedTools],
 				})
-			: [...active];
+			: [...baselineActive];
 		this.resolvedEditTools = next.filter((name) => EDIT_TOOLS.some((tool) => tool === name));
 		const nextSet = new Set(next);
+		// Track the actual preset delta (including mode wrappers, shell and editing tools).
+		// Undo it once on handoff, before the new owner activates. Features reconcile independently.
+		this.presetAddedTools.clear();
+		this.presetRemovedTools.clear();
+		if (managed) {
+			for (const name of nextSet) if (!baselineActive.has(name)) this.presetAddedTools.add(name);
+			for (const name of baselineActive) if (!nextSet.has(name)) this.presetRemovedTools.add(name);
+		}
 		for (const feature of MODEL_FEATURES)
 			for (const name of feature.tools) {
 				if (
@@ -2267,17 +2311,20 @@ export class ManagedSession {
 				else nextSet.delete(name);
 			}
 		next.splice(0, next.length, ...nextSet);
-		if (managed) {
-			this.presetAddedTools.clear();
-			this.presetRemovedTools.clear();
-			for (const name of include)
-				if (registered.includes(name) && !baselineActive.has(name)) this.presetAddedTools.add(name);
-			for (const name of exclude) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
-			if (config.shellTool === "none")
-				for (const name of ["bash", "powershell"]) if (baselineActive.has(name)) this.presetRemovedTools.add(name);
-		}
+		if (
+			(!managed && deactivate) ||
+			!["exec_command", "write_stdin"].every((name) => nextSet.has(name) && hasCodexTool(name))
+		)
+			this.execSessions.stopAll();
 		if (next.length !== active.length || next.some((name, index) => name !== active[index]))
 			this.session.setActiveToolsByName(next);
+		if (activate && nextMode?.activate) {
+			const ctx = this.session.extensionRunner?.createCommandContext?.();
+			if (ctx)
+				void Promise.resolve(nextMode.activate(ctx)).catch((error: unknown) => {
+					log.warn(`mode "${nextMode.id}" activate failed: ${error}`);
+				});
+		}
 	}
 
 	refreshToolSet(): void {
@@ -2531,6 +2578,8 @@ export class ManagedSession {
 		this.goalStartup?.abort();
 		this.commandImages.disable();
 		this.idleStateListeners.clear();
+		this.detachParentPolicy?.();
+		await this.execSessions.dispose();
 		this.liveHttp.clear();
 		this.turnDiffTracker?.close();
 		await this.subagentManager?.dispose();
@@ -3102,6 +3151,11 @@ export class ManagedSession {
 	}
 
 	private emit(event: SessionEvent): void {
+		if (
+			(event.type === "plan_mode_changed" && event.planMode.active) ||
+			(event.type === "permission_mode_changed" && event.mode !== this.state.permissionMode)
+		)
+			this.revokeExecSessions();
 		if ((event.type === "item_added" && event.item.kind !== "assistant") || event.type === "run_settled")
 			this.turnDiffTracker?.close();
 		if (event.type === "notification" && this.clientCount === 0) {
@@ -3230,9 +3284,11 @@ export class ManagedSession {
 			this.subagentConfig && !this.subagentConfig.identity
 				? `[${this.subagentConfig.agent.name}${this.subagentConfig.batchIndex ? ` #${this.subagentConfig.batchIndex}` : ""}] `
 				: "";
+		const onceOnly = ["exec_command", "write_stdin", "view_image"].includes(check.toolName);
 		const response = await approvalBroker.request(
 			{
 				kind: "tool_approval",
+				onceOnly: onceOnly || undefined,
 				toolCallId: check.toolCallId,
 				toolName: `${subagentTag}${check.toolName}`,
 				args: check.input,
@@ -3251,7 +3307,7 @@ export class ManagedSession {
 		if (!currentPlan?.active && this.currentPlanMode()?.active && decision !== "deny") {
 			return this.decideToolCall(check, diff);
 		}
-		if (decision === "allow_session" && !this.currentPlanMode()?.active && !currentPlan?.active) {
+		if (!onceOnly && decision === "allow_session" && !this.currentPlanMode()?.active && !currentPlan?.active) {
 			const grant = result.sessionGrant;
 			if (grant?.kind === "writable_dir") {
 				this.sessionWritableRoots.add(grant.dir);
@@ -3266,6 +3322,7 @@ export class ManagedSession {
 			}
 		}
 		if (
+			!onceOnly &&
 			decision === "allow_always" &&
 			!this.currentPlanMode()?.active &&
 			!currentPlan?.active &&

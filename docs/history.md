@@ -219,6 +219,9 @@
 
 ## 工具预设与工具显示（设计见 decisions D13）
 
+- [x] [Codex 预设 v7](codex-tools.md)（2026-12-13）：支持的 backend 提供管道式 `exec_command` / `write_stdin`、`view_image`、单次提权和跨 cell 进程续接；Codex VM 支持原始 JS、`@exec`、字符串 patch、返回类型与分段输出预算。
+- [x] Codex v7 审查修复：切换 Minimal 或关闭预设时还原工具并清理进程，终止和销毁限时等待；Linux 如实报告部分隔离，保留 bash 代理审批，暂不开放后台命令；限制 VM 预算并补齐进程树、图片和模型切换测试。
+
 - [x] Codemode、Codemode Only、Codex VM 和 PTC 的嵌套 read 文本随会话恢复，可在过程行和会话树详情展开；Codex VM 让出后新发起的工具调用排队到下一次 wait，由该次 wait 分配子调用 ID 并记录结果。
 - [x] read 内容、Shell 命令、工具参数、会话树详情和 diff 使用当前明暗主题做语法高亮；diff 按变更块分别处理，超限或未知语言显示纯文本。
 - [x] Codex VM 和 PTC 按工具声明确定 MCP 命名空间，仍以 `ctx.tools` 限制可调用范围；用真实 stdio 服务覆盖服务器名、工具名含 `__` 时的折叠、调用和等待。

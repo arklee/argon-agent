@@ -7,3 +7,5 @@
 3. **终端 tab 堆积**：每条命令留一个终端在面板里，一个会话能攒几十个。
 
 Terminal 面板（用户自己开的 PTY）不受影响。以后若重新提供 Codex 风格 shell，作为预设里与 `editTool` 对称的可选项（默认 `bash`），等预设系统重做时一起设计；届时必须先解决上面三点。`TerminalInfo` 上随之加的 `owner` / `sessionId` / `busy` / `sandboxed` 未发布过，直接删除，不升 `PROTOCOL_VERSION`。
+
+**2026-12-13 修订**：[Codex 预设 v7](../codex-tools.md) 恢复同名工具，但不恢复旧 PTY 实现。仅在可用且提供网络隔离的 macOS Seatbelt 上用管道（Linux bwrap 暂时只有代理环境变量），进程由会话独立管理，不进入 Terminal 面板。命令提权仅单次审批，旧 bash 拒绝规则覆盖新工具，允许规则不自动继承。交互输入仍未开放。

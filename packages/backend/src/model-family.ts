@@ -1,6 +1,19 @@
+/** Undo the previous preset once, without overwriting unrelated extension changes. */
+export function presetBaseline(
+	current: readonly string[],
+	registered: readonly string[],
+	added: Iterable<string>,
+	removed: Iterable<string>,
+): Set<string> {
+	const baseline = new Set(current);
+	for (const name of removed) if (registered.includes(name)) baseline.add(name);
+	for (const name of added) baseline.delete(name);
+	return baseline;
+}
+
 /** Reconcile tools owned by the active preset and mode policy. */
 export function activeToolNames(
-	current: string[],
+	current: Iterable<string>,
 	options: {
 		codemode: boolean;
 		editTool?: "edit" | "apply_patch" | "none";
@@ -10,8 +23,6 @@ export function activeToolNames(
 		modeManagedTools?: readonly string[];
 		include?: readonly string[];
 		exclude?: readonly string[];
-		previousAdded?: readonly string[];
-		previousRemoved?: readonly string[];
 	},
 ): string[] {
 	const registered = new Set(options.registered);
@@ -22,10 +33,6 @@ export function activeToolNames(
 	if (options.codemode) required.add("codemode");
 
 	const active = new Set(current);
-
-	// Restore tools removed by a previous preset and drop tools added solely by a previous preset.
-	for (const name of options.previousRemoved ?? []) if (registered.has(name)) active.add(name);
-	for (const name of options.previousAdded ?? []) active.delete(name);
 
 	for (const name of modeManaged) if (!required.has(name)) active.delete(name);
 	if (options.codemode) active.add("codemode");
@@ -48,7 +55,16 @@ export function activeToolNames(
 		}
 	}
 
-	if (options.shellTool === "none") {
+	const unified =
+		options.shellTool === "exec_command" && registered.has("exec_command") && registered.has("write_stdin");
+	if (unified) {
+		active.add("exec_command");
+		active.add("write_stdin");
+	} else if (options.shellTool === "none" || options.shellTool === "bash") {
+		active.delete("exec_command");
+		active.delete("write_stdin");
+	}
+	if (options.shellTool === "none" || unified) {
 		active.delete("bash");
 		active.delete("powershell");
 	}

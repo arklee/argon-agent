@@ -138,7 +138,8 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(adaptiveWaitMs(10_000, 0)).toBe(20_000);
 		expect(adaptiveWaitMs(10_000, 1)).toBe(40_000);
 		expect(adaptiveWaitMs(1_000_000, 3)).toBe(1_800_000);
-		expect(adaptiveWaitMs(2_000_000, 0)).toBe(2_000_000);
+		expect(adaptiveWaitMs(2_000_000, 0)).toBe(1_800_000);
+		expect(adaptiveWaitMs(0, 1024)).toBe(1_800_000);
 	});
 
 	it("declares sequential executionMode on exec, wait, and run_code, and pauses timers for codex_vm exec", async () => {
@@ -164,7 +165,10 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(runCodeTool?.executionMode).toBe("sequential");
 
 		await execTool.execute("c1", { code: "return 1;" }, undefined, undefined, { tools: [] });
-		expect(run).toHaveBeenCalledWith(expect.objectContaining({ pauseTimersOnToolCalls: true }));
+		expect(run).toHaveBeenCalledWith(
+			expect.objectContaining({ pauseTimersOnToolCalls: true, yieldTimeMs: 10_000, maxOutputChars: 40_000 }),
+		);
+		await expect(waitTool.execute("w", { cell_id: "42137" })).rejects.toThrow("tools.write_stdin");
 		await engine.dispose();
 	});
 
@@ -227,7 +231,7 @@ describe("dialects SDK & loadout descriptions", () => {
 				durationMs: 1,
 			});
 
-		await waitTool.execute("w1", { cell_id: "cell_1", yield_time_ms: 100 });
+		await waitTool.execute("w1", { cell_id: "cell_1", yield_time_ms: 100, max_tokens: 3 });
 		await waitTool.execute("w2", { cell_id: "cell_1", yield_time_ms: 100 });
 		await waitTool.execute("w3", { cell_id: "cell_1", yield_time_ms: 100 });
 		// After completion, attempt counter resets back to 0
@@ -237,7 +241,8 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(waitSpy.mock.calls[0]?.[1]?.yieldTimeMs).toBe(5_000);
 		expect(waitSpy.mock.calls[1]?.[1]?.yieldTimeMs).toBe(10_000);
 		expect(waitSpy.mock.calls[2]?.[1]?.yieldTimeMs).toBe(20_000);
-		expect(waitSpy.mock.calls[3]?.[1]?.yieldTimeMs).toBeUndefined();
+		expect(waitSpy.mock.calls[0]?.[1]?.maxOutputChars).toBe(12);
+		expect(waitSpy.mock.calls[3]?.[1]).toMatchObject({ yieldTimeMs: 10_000, maxOutputChars: 40_000 });
 		expect(waitSpy.mock.calls[4]?.[1]?.terminate).toBe(true);
 		await engine.dispose();
 	});

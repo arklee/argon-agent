@@ -87,6 +87,7 @@ export const en = {
 		unsandboxedQuestion: "Run {{tool}} outside the sandbox?",
 		escalatedQuestion: "Run {{tool}} with {{mode}} permissions?",
 		justification: "Reason: {{reason}}",
+		workdir: "Working directory: {{path}}",
 	},
 	attachments: {
 		remove: "Remove {{file}}",
@@ -140,7 +141,8 @@ export const en = {
 		workspaceWriteDescription: "Edit workspace files and run sandboxed commands; ask before leaving the workspace.",
 		fullAccess: "Full access",
 		fullAccessDescription: "Disable the sandbox and approvals. Use only in trusted projects.",
-		sandboxPartial: "Commands run in a write-restricted sandbox (reads and network are not isolated on Windows).",
+		sandboxPartial:
+			"The sandbox restricts writes but does not isolate network access. On Windows, reads are also unrestricted.",
 		sandboxUnavailableFallback: "No OS sandbox on this system; shell commands will ask before running.",
 		sandboxFailed: "The sandbox could not start: {{reason}}",
 		sandboxUnavailable: "Needs the sandbox, which is not available on this system yet",
@@ -841,6 +843,8 @@ export const en = {
 			none: "None",
 			shell: "Shell",
 			shellDescription: "How the model runs commands.",
+			execDescription:
+				"exec_command includes write_stdin to collect more output or stop a running command. Interactive input is not supported.",
 			vmStateMode: "VM state",
 			vmStateModeDescription: "Variables persist across calls by default.",
 			vmStatePersistent: "Persistent",

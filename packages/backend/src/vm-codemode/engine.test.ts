@@ -85,6 +85,46 @@ describe("VmEngine", () => {
 			});
 		});
 
+		it.each([
+			[3, "abc", undefined, true],
+			[6, "abcd", "ef", true],
+			[8, "abcd", "efgh", false],
+		] as const)("applies a %i-char wait budget to already settled output", async (limit, text, value, truncated) => {
+			const engine = createEngine();
+			const gate = Promise.withResolvers<void>();
+			const started = Promise.withResolvers<void>();
+			engine.setTimersPaused(true);
+			const running = engine.run({
+				...options,
+				stateMode: "scoped-repl",
+				code: 'const ready = 1; text("old"); await tools.gate({}); text("abcd"); return "efgh";',
+				maxOutputChars: 2,
+				pendingOutputChars: 64,
+				yieldTimeMs: 10,
+				tools: [{ name: "gate", exposed: "gate" }],
+				callTool: async () => {
+					started.resolve();
+					await gate.promise;
+					return { value: null };
+				},
+			});
+			await started.promise;
+			engine.setTimersPaused(false);
+			const first = await running;
+			if (first.status !== "yielded") throw new Error("Expected yield");
+			const again = await engine.wait(first.cellId, { yieldTimeMs: 10, maxOutputChars: 1 });
+			expect(again).toMatchObject({ status: "yielded", output: [], outputTruncated: false });
+			gate.resolve();
+			await expect.poll(() => engine.bindings).toContain("ready");
+			expect(await engine.wait(first.cellId, { maxOutputChars: limit })).toMatchObject({
+				status: "completed",
+				output: [{ type: "text", text }],
+				value,
+				outputTruncated: truncated,
+			});
+			expect(await engine.wait(first.cellId)).toMatchObject({ status: "failed", output: [] });
+		});
+
 		it("resets the budget and truncation flag after a yield", async () => {
 			const engine = createEngine();
 			engine.setTimersPaused(true);

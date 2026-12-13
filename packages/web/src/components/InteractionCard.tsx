@@ -1,4 +1,4 @@
-import type { AssistantBlock, Interaction, InteractionResponse, PermissionRule } from "@argon/shared";
+import type { AssistantBlock, Interaction, InteractionResponse } from "@argon/shared";
 import { ExternalLink, ShieldQuestion } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -66,13 +66,19 @@ export function InteractionCard({
 		</div>
 	);
 
-	const approvalActions = (toolName: string, rule: PermissionRule | undefined, sessionGrantLabel?: string) => (
+	const approvalActions = ({
+		toolName,
+		suggestedRule: rule,
+		sessionGrantLabel,
+		onceOnly,
+		unsandboxed,
+	}: Extract<Interaction, { kind: "tool_approval" }>) => (
 		<>
 			<Button variant="ghost" size="sm" onClick={() => onRespond({ decision: "deny" })}>
 				{t("approval.deny")}
 			</Button>
 			<div className="flex-1" />
-			{rule && (
+			{!onceOnly && !unsandboxed && rule && (
 				<Button
 					variant="ghost"
 					size="sm"
@@ -89,9 +95,11 @@ export function InteractionCard({
 					/>
 				</Button>
 			)}
-			<Button variant="outline" size="sm" onClick={() => onRespond({ decision: "allow_session" })}>
-				{sessionGrantLabel ?? t("approval.allowSession", { tool: toolName })}
-			</Button>
+			{!onceOnly && (
+				<Button variant="outline" size="sm" onClick={() => onRespond({ decision: "allow_session" })}>
+					{sessionGrantLabel ?? t("approval.allowSession", { tool: toolName })}
+				</Button>
+			)}
 			<Button size="sm" onClick={() => onRespond({ decision: "allow" })} autoFocus>
 				{t("approval.allow")}
 			</Button>
@@ -126,11 +134,15 @@ export function InteractionCard({
 						? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
 						: t("approval.question", { tool: interaction.toolName });
 			const Preview = renderer.Preview;
+			const workdir = (interaction.args as { workdir?: unknown } | null)?.workdir;
 			return frame(
 				title,
 				<>
 					{interaction.unsandboxed && (
 						<p className="mb-2 text-sm text-muted-foreground">{t("approval.unsandboxedDescription")}</p>
+					)}
+					{typeof workdir === "string" && workdir && (
+						<p className="mb-2 text-sm break-all">{t("approval.workdir", { path: workdir })}</p>
 					)}
 					{interaction.justification && (
 						<p className="mb-2 text-sm text-muted-foreground">
@@ -147,12 +159,7 @@ export function InteractionCard({
 						)}
 					</div>
 				</>,
-				// A saved rule never covers running unsandboxed, so do not offer one.
-				approvalActions(
-					interaction.toolName,
-					interaction.unsandboxed ? undefined : interaction.suggestedRule,
-					interaction.sessionGrantLabel,
-				),
+				approvalActions(interaction),
 			);
 		}
 		case "network_access": {

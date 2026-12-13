@@ -3,8 +3,9 @@ import type { PermissionMode, PermissionRule } from "@argon/shared";
 import { patchedPaths } from "./apply-patch.ts";
 import { isReadOnlyBrowserCall } from "./browser/index.ts";
 import { BUILTIN_CODEMODE_AUTO_ALLOW } from "./codemode-registry.ts";
-import { READ_ONLY_TOOLS, type ToolCallCheck } from "./permissions.ts";
-import { canonicalPath, SandboxPolicy, within } from "./sandbox-policy.ts";
+import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
+import { isEscalatedBash, READ_ONLY_TOOLS, shellCommand, type ToolCallCheck } from "./permissions.ts";
+import { canonicalPath, resolveExecWorkdir, SandboxPolicy, within } from "./sandbox-policy.ts";
 import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
 import { type SubagentPolicy, subagentBoundaryViolation } from "./subagent/policy.ts";
 
@@ -100,6 +101,52 @@ export interface EvaluateToolCallParams {
 	isVerifiedBuiltin?: (toolName: string, expectedPath: string) => boolean;
 }
 
+// Run before both Plan Mode and full-access: neither may bypass platform checks or one-shot approvals.
+function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision | undefined {
+	const { check, cwd, argonHome, sandboxSupported, planMode, isVerifiedBuiltin } = params;
+	const { toolName, input } = check;
+	if (toolName !== "exec_command" && toolName !== "write_stdin" && toolName !== "view_image") return undefined;
+	if (!isVerifiedBuiltin?.(toolName, "builtin:codex-tools")) return { kind: "ask" };
+	const args = input as Record<string, unknown> | undefined;
+	if (toolName === "view_image") {
+		if (typeof args?.path !== "string" || !args.path) return { kind: "deny", reason: "Missing image path." };
+		return new SandboxPolicy(cwd, argonHome).canRead(args.path) ? { kind: "allow" } : { kind: "ask" };
+	}
+
+	if (!sandboxSupported || !CODEX_TOOLS_SUPPORTED)
+		return { kind: "deny", reason: "Unified Exec requires a macOS Seatbelt sandbox with network isolation." };
+	if (toolName === "write_stdin") {
+		// The executing session's registry must resolve the handle and recheck process ownership.
+		if (!Number.isSafeInteger(args?.session_id) || (args?.chars !== undefined && args.chars !== ""))
+			return { kind: "deny", reason: "Only polling or terminating a session process is supported." };
+		return { kind: "allow" };
+	}
+
+	if (
+		!shellCommand(toolName, input)?.trim() ||
+		args?.shell !== undefined ||
+		args?.login !== undefined ||
+		args?.tty !== undefined
+	)
+		return { kind: "deny", reason: "Expected a command using the fixed session shell." };
+	if (args?.workdir !== undefined) {
+		// Preflight only. The launcher must revalidate and keep the sandbox rooted at cwd.
+		try {
+			resolveExecWorkdir(args.workdir, cwd, argonHome);
+		} catch {
+			return { kind: "deny", reason: "workdir must be an accessible directory inside the workspace." };
+		}
+	}
+	if (args?.sandbox_permissions === undefined || args.sandbox_permissions === "use_default") return { kind: "allow" }; // The sandbox enforces the effective mode (read-only during Plan Mode).
+	if (!isEscalatedBash(check)) return { kind: "deny", reason: "Unsupported sandbox_permissions." };
+	if (planMode) return { kind: "deny", reason: "Plan Mode: exec_command escalation is not allowed." };
+	return {
+		kind: "ask",
+		requestedMode: "full-access",
+		justification: typeof args.justification === "string" ? args.justification.trim() || undefined : undefined,
+	};
+}
+
 export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDecision {
 	const {
 		check,
@@ -127,6 +174,9 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 			};
 		}
 	}
+
+	const codexDecision = evaluateCodexTool(params);
+	if (codexDecision) return codexDecision;
 
 	if (planMode) {
 		const name = check.toolName;

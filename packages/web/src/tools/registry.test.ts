@@ -1,6 +1,19 @@
 import type { ToolCallState } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { childToolsOf } from "./registry";
+import { childToolsOf, displayFor } from "./registry";
+
+it("previews streaming exec_command and view_image arguments", () => {
+	expect(displayFor("exec_command", undefined, undefined, '{"cmd":"pwd')).toMatchObject({
+		kind: "shell",
+		command: "pwd",
+		summary: "pwd",
+	});
+	expect(displayFor("exec_command", { cmd: "pwd\nls" }, undefined)).toMatchObject({ summary: "pwd" });
+	expect(displayFor("view_image", { path: "pic.png" }, undefined)).toMatchObject({
+		kind: "file_read",
+		path: "pic.png",
+	});
+});
 
 describe("childToolsOf", () => {
 	const child = (id: string, parent = "root"): ToolCallState => ({

@@ -1,5 +1,19 @@
 import { expect, it } from "vitest";
-import { draftFields, draftFromConfig, draftFromDefaults, draftToConfig } from "./meta";
+import { draftFields, draftFromConfig, draftFromDefaults, draftToConfig, shellOptions } from "./meta";
+
+it("offers paired execution only when supported and preserves unavailable choices", () => {
+	expect(shellOptions("bash", false, "None").map((o) => o.value)).toEqual(["bash", "none"]);
+	expect(shellOptions("bash", true, "None")).toContainEqual({ value: "exec_command", label: "exec_command" });
+	for (const shellTool of ["exec_command", "future_shell"]) {
+		const draft = draftFromConfig({ mode: "classic", owner: "argon", shellTool, tools: { include: ["view_image"] } });
+		expect(shellOptions(draft.shellTool, false, "None")).toContainEqual({
+			value: shellTool,
+			label: shellTool,
+			disabled: true,
+		});
+		expect(draftToConfig(draft, undefined)).toMatchObject({ shellTool, tools: { include: ["view_image"] } });
+	}
+});
 
 it("defaults VM state to persistent for legacy configs and presets", () => {
 	for (const mode of ["codex_vm", "ptc"]) {

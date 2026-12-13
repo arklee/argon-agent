@@ -27,6 +27,7 @@ export interface SandboxSession {
 }
 
 interface Invocation {
+	codex?: boolean;
 	session: SandboxSession;
 	toolCallId: string;
 	signal?: AbortSignal;
@@ -107,7 +108,8 @@ export class ArgonSandbox {
 	}
 
 	private async initializeOnce(): Promise<void> {
-		if (this.settings.support.networkIsolation) {
+		// bwrap still provides approval for proxy-aware clients, not network isolation.
+		if (this.settings.support.networkIsolation || this.settings.support.mechanism === "bwrap") {
 			const proxy = new SandboxProxy((request) => this.askNetwork(request.host, request.port, request.token));
 			await proxy.start();
 			this.proxy = proxy;
@@ -157,8 +159,9 @@ export class ArgonSandbox {
 
 				const shellConfig = getShellConfig(shellPath);
 				const commandArgv = [shellConfig.shell, ...shellConfig.args, command];
+				// A command's workdir must not grant a new writable root.
 				const policy = new SandboxPolicy(
-					cwd,
+					call.session.cwd,
 					this.settings.argonHome,
 					undefined,
 					undefined,
@@ -211,6 +214,7 @@ export class ArgonSandbox {
 					}
 
 					const result = await spawnSandboxedArgv(wrapped.argv, cwd, {
+						cleanupGroup: call.codex,
 						onData: options.onData,
 						signal: options.signal,
 						timeout: options.timeout,
@@ -227,7 +231,7 @@ export class ArgonSandbox {
 						throw new Error(`Sandbox runner failed: ${outcome.runnerFailure}`);
 					}
 					if (outcome.denied) {
-						options.onData(Buffer.from(denialHint(mode)));
+						options.onData(Buffer.from(denialHint(mode, call.codex)));
 					}
 					return { exitCode: result.exitCode };
 				} finally {
@@ -276,12 +280,15 @@ export function sandboxFor(settings: ArgonSettingsStore): ArgonSandbox {
 	return sandbox;
 }
 
-function denialHint(mode: SandboxMode): string {
+function denialHint(mode: SandboxMode, codex = false): string {
+	if (codex) return `\n[Sandboxed command failed under ${mode} mode. Check the sandbox policy before retrying.]\n`;
 	const nextMode = mode === "read-only" ? "workspace-write" : "full-access";
 	return `\n[Sandboxed command failed under ${mode} mode. If this was caused by sandbox restrictions and wider access is necessary, retry with sandboxPermissions: "${nextMode}" and a brief justification to request approval.]\n`;
 }
 
-export function createSandboxExtension(host: {
+export interface ShellHost {
+	usesCodexTools?(): boolean;
+	inPlanMode?(): boolean;
 	mode(): PermissionMode;
 	promptMode?(): PermissionMode;
 	session(): SandboxSession;
@@ -289,7 +296,9 @@ export function createSandboxExtension(host: {
 	cwd: string;
 	shellPath?: string;
 	commandPrefix?: string;
-}): InlineExtension {
+}
+
+export function createSandboxExtension(host: ShellHost): InlineExtension {
 	return {
 		name: "argon-sandbox",
 		hidden: true,
@@ -318,9 +327,10 @@ export function createSandboxExtension(host: {
 					delete sections.sandbox;
 					return undefined;
 				}
-				const note =
-					mode === "read-only"
-						? "Sandbox mode: read-only (writes and network are blocked; if a command truly needs wider access after failing, retry with sandboxPermissions: 'workspace-write' or 'full-access' and justification)."
+				const note = host.usesCodexTools?.()
+					? `Sandbox mode: ${mode}. ${mode === "read-only" ? "Writes are blocked." : "Writes are limited to approved roots."} Only after a sandbox denial, request approval via sandbox_permissions: 'require_escalated' with justification if necessary. Never request escalation in Plan Mode.`
+					: mode === "read-only"
+						? "Sandbox mode: read-only (writes are blocked; if a command truly needs wider access after failing, retry with sandboxPermissions: 'workspace-write' or 'full-access' and justification)."
 						: "Sandbox mode: workspace-write (writes are limited to the workspace and temp directories; if a command truly needs access outside the sandbox after failing, retry with sandboxPermissions: 'full-access' and justification).";
 				// A prompt another extension forced ignores sections, so append to it instead.
 				const forced = event.systemPromptOptions.forceSystemPrompt;

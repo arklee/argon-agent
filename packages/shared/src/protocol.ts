@@ -84,6 +84,7 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   specific leaf (`sessions.clone { leafId }`).
  * - "sessions.contextBreakdown": heuristic context composition and autocompact headroom
  *   (`sessions.getContextBreakdown`).
+ * - "codex.exec": paired exec_command / write_stdin shell tools in agent presets
  * - "sessions.liveHttp": provider request payloads captured in the backend's memory
  *   (`sessions.getLiveHttpExchange`, `SessionTreeStep.hasLiveHttp`).
  * - "sessions.skills": per-session skill choices (`SessionState.skills`, `skills_changed`, `sessions.setSkillEnabled`).
@@ -148,6 +149,7 @@ export type Capability =
 	| "sessions.treeSummary"
 	| "sessions.contextBreakdown"
 	| "sessions.liveHttp"
+	| "codex.exec"
 	| "sessions.skills"
 	| "sessions.reloadResources"
 	| "resources.manage"
@@ -406,6 +408,8 @@ export type Interaction =
 			diffs?: FileDiff[];
 			/** The rule "Always allow" would save, e.g. { tool: "bash", command: "npm test" }. */
 			suggestedRule?: PermissionRule;
+			/** Only allow or deny this call; neither session nor persistent grants are available. */
+			onceOnly?: boolean;
 			/** The model asked to run this shell command outside the sandbox. */
 			unsandboxed?: boolean;
 			/** Escalated sandbox mode requested for this call. */
@@ -1708,11 +1712,8 @@ export interface AgentPresetTools {
  */
 export type PresetEditTool = "auto" | "edit" | "apply_patch" | "none";
 
-/**
- * Shell tool choice (D35 / D44). Only "bash" today; open string so a later backend can offer
- * more (D34). "none" removes the shell tool.
- */
-export type PresetShellTool = "bash" | "none" | (string & {});
+/** Open for later backends (D34). "exec_command" requires codex.exec; "none" removes all shell tools. */
+export type PresetShellTool = "bash" | "exec_command" | "none" | (string & {});
 
 /**
  * Built-in model-specific feature ids (D29 revision, item 3). Open string: newer backends may add more.

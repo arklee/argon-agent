@@ -26,6 +26,7 @@ import {
 import { type WebSocket, WebSocketServer } from "ws";
 import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
+import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
 import type { BackendConfig } from "./config.ts";
 import { FileFinder } from "./find-files.ts";
 import {
@@ -1007,6 +1008,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"sessions.reloadResources",
 						"resources.manage",
 						...optionalCapabilities,
+						...(CODEX_TOOLS_SUPPORTED ? ["codex.exec"] : []),
 						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),
 					],
 				});

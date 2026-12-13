@@ -39,6 +39,7 @@ import { AccountPoolPicker } from "./account-pool.ts";
 import { AccountRegistry, baseProviderOf } from "./accounts.ts";
 import { AuthFlows } from "./auth-flows.ts";
 import { AutoCheckin } from "./auto-checkin.ts";
+import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
 import { ExtensionConfigStore } from "./extension-config.ts";
 import { FolderlessDirs } from "./folderless.ts";
 import { GitWatcher } from "./git.ts";
@@ -104,6 +105,13 @@ import { listSessionFiles, UploadsGc } from "./uploads-gc.ts";
 
 /** Fallback tool list used when editing presets before any session is open (D29). */
 const FALLBACK_TOOLS: readonly AvailableToolInfo[] = [
+	...(CODEX_TOOLS_SUPPORTED
+		? [
+				{ name: "exec_command", description: "Run a shell command" },
+				{ name: "write_stdin", description: "Poll or stop a running command" },
+				{ name: "view_image", description: "View a local image" },
+			].map((tool): AvailableToolInfo => ({ ...tool, source: "builtin", exposure: "direct", defaultActive: false }))
+		: []),
 	{ name: "read", description: "Read file contents", source: "builtin", exposure: "direct", defaultActive: true },
 	{
 		name: "edit",

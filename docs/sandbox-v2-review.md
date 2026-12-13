@@ -7,8 +7,8 @@
 ## 必须修（前三条是安全边界）
 
 - [ ] **1. Linux 没有网络隔离**（`sandbox-linux.ts:119`）
-      `buildBwrapArgs` 只有 `offline` 时才加 `--unshare-net`，调用方从不传；代理只靠 `HTTP(S)_PROXY` 环境变量，`curl --noproxy '*'` 或直接开 socket 即可绕过，没有 network_access 询问也不受域名白名单约束。但 `sandboxSupport()` 报告 `networkIsolation: true`。
-      修法：`--unshare-net` 后经 unix socket 桥接到代理（类似 srt 的做法）；做不到之前先报 `networkIsolation: false`。
+      `buildBwrapArgs` 只有 `offline` 时才加 `--unshare-net`，调用方从不传；代理只靠 `HTTP(S)_PROXY` 环境变量，`curl --noproxy '*'` 或直接开 socket 即可绕过，没有 network_access 询问也不受域名白名单约束。现已改报 `enforcement: "partial"`、`networkIsolation: false`，保留代理审批，暂不开放 Codex 后台命令。
+      修法：`--unshare-net` 后经 unix socket 桥接到代理（类似 srt 的做法）。
 
 - [ ] **2. "本会话允许写入某目录"会绕过 readDeny 和受保护路径**（`tool-policy.ts:199`，`managed-session.ts` 的 `extraWritableRoots` 合并处）
       授权的是目标文件的 `dirname`，存入 `sessionWritableRoots` 后作为 `extraWritableRoots` 传给沙箱。Seatbelt / bwrap 把 extra roots 作为最后一条 `allow file-read* file-write*` / `--bind` 放在 deny 之后；`SandboxPolicy.canRead` / `canWrite` 对 extra roots 也直接返回 true。

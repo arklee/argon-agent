@@ -34,6 +34,7 @@ import { isKnownThinkingLevel, normalizePermissionMode } from "@argon/shared";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { configVersion } from "./models-config.ts";
+import { shellCommand } from "./permissions.ts";
 import { canonicalProjectPath } from "./project-trust.ts";
 import { DEFAULT_PROXY_SETTING, parseProxySetting } from "./proxy-setting.ts";
 import { RequestError } from "./request-error.ts";
@@ -803,12 +804,14 @@ export class ArgonSettingsStore {
 	}
 
 	allows(toolName: string, input: unknown, cwd?: string): boolean {
-		const command = toolName === "bash" ? commandOf(input) : undefined;
+		if (toolName === "write_stdin") return false;
+		const shell = SHELL_TOOLS.has(toolName);
+		const command = shell ? ruleCommand(toolName, input) : undefined;
 		// "npm test && rm -rf ~" starts with "npm test ": never let a prefix rule cover a compound command.
 		if (command !== undefined && SHELL_META.test(command)) return false;
 		const matches = (rule: PermissionRule) => {
 			if (rule.tool !== toolName) return false;
-			if (rule.command === undefined) return toolName !== "bash";
+			if (rule.command === undefined) return !shell;
 			return command !== undefined && (command === rule.command || command.startsWith(`${rule.command} `));
 		};
 		return (
@@ -821,21 +824,32 @@ export class ArgonSettingsStore {
 /** Chaining, pipes, redirection, substitution, subshells, newlines. */
 const SHELL_META = /[;&|`$<>()\n]/;
 
-function commandOf(input: unknown): string | undefined {
-	const command = (input as { command?: unknown } | undefined)?.command;
-	return typeof command === "string" ? command.trim() : undefined;
+const SHELL_TOOLS = new Set(["bash", "powershell", "exec_command"]);
+
+function ruleCommand(toolName: string, input: unknown): string | undefined {
+	if (toolName === "exec_command") {
+		const args = input as { workdir?: unknown; sandbox_permissions?: unknown } | undefined;
+		// Prefixes never authorize elevation or a caller-selected execution directory.
+		if (
+			args?.workdir !== undefined ||
+			(args?.sandbox_permissions !== undefined && args.sandbox_permissions !== "use_default")
+		)
+			return undefined;
+	}
+	return shellCommand(toolName, input)?.trim();
 }
 
 /**
- * The rule "Always allow" proposes. bash: program plus subcommand ("npm test", "git status") unless
+ * The rule "Always allow" proposes. Shell tools: program plus subcommand ("npm test", "git status") unless
  * the command chains or substitutes (then nothing is suggested: too easy to over-allow). Others: the tool.
  */
 export function suggestRule(toolName: string, input: unknown): PermissionRule | undefined {
-	if (toolName !== "bash") return { tool: toolName };
-	const command = commandOf(input);
+	if (toolName === "write_stdin") return undefined;
+	if (!SHELL_TOOLS.has(toolName)) return { tool: toolName };
+	const command = ruleCommand(toolName, input);
 	if (!command || SHELL_META.test(command)) return undefined;
 	const [program, sub] = command.split(/\s+/);
 	if (!program) return undefined;
 	const withSub = sub && /^[a-z][\w:-]*$/i.test(sub) ? `${program} ${sub}` : program;
-	return { tool: "bash", command: withSub };
+	return { tool: toolName, command: withSub };
 }

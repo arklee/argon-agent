@@ -3,8 +3,17 @@ import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent"
 import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import type { VmEngine } from "../engine.ts";
+import {
+	checkBudget,
+	EXEC_GRAMMAR,
+	MAX_EXEC_YIELD_MS,
+	MAX_OUTPUT_TOKENS,
+	MAX_WAIT_YIELD_MS,
+	parseExecInput,
+} from "../exec-input.ts";
 import { connecting, hasNamespaceTools, namespaceResolver, pendingServers, toolMetadata } from "../pending.ts";
 import {
+	codexSignature,
 	collectToolContracts,
 	formatCodexToolSummary,
 	mcpNamespace,
@@ -14,20 +23,25 @@ import {
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmStateMode, VmToolBinding } from "../types.ts";
 
+const DEFAULT_YIELD_MS = 10_000;
+const outputChars = (tokens = 10_000) => tokens * 4;
+const processHint = "For an exec_command session_id, call tools.write_stdin({ session_id }) inside exec instead.";
+
 const codexInstructions = (stateMode: VmStateMode) =>
 	[
 		stateMode === "scoped-repl"
 			? "Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`). Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared."
 			: "Execute JavaScript or erasable TypeScript in a fresh session-local VM for each exec call. Variables, globals, and store/load state do not persist across exec calls. wait resumes the same running cell without resetting its state. Completed external tool effects remain.",
 		"",
+		'For raw input send JavaScript directly, optionally starting with // @exec: {"yield_time_ms":10000,"max_output_tokens":2000}. For JSON input use code and optional yield_time_ms, max_output_tokens fields.',
 		"Globals:",
 		"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
-		"- `tools.<name>(args)` — call an available tool asynchronously (`await tools.read({ path: 'README.md' })`).",
+		"- `tools.<name>(args)` — call an available tool asynchronously.",
 		"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
 		"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
 		"- `store(key, value)` / `load(key)` — store/load small JSON state in the current VM environment.",
 		"- `exit()` — finish the cell early.",
-		"- `yield_time_ms` — optionally yield control after N ms. Resume the returned `cell_id` with `wait`; new tool calls queue until then.",
+		`Integer budgets (both default to 10000): yield_time_ms 0–${MAX_EXEC_YIELD_MS} (paused during tool calls), max_output_tokens 0–${MAX_OUTPUT_TOKENS} (~4 chars/token). Resume a yielded JS cell_id with wait; new tool calls queue until then.`,
 	].join("\n");
 
 interface McpServerGroup {
@@ -86,20 +100,47 @@ export function buildCodexBindings(
 	return { bindings, mcpServers, directTools };
 }
 
-export function buildCodexExecDescription(loadout: ToolLoadout, stateMode: VmStateMode = "scoped-repl"): string {
+// Check pi's current registration, not just the name: inline extensions are replaceable.
+// pi's wrappers retain the original schema reference. Fail closed for a stale binding.
+function verifiedPatch(tools: readonly AgentTool[], metadata?: ReturnType<typeof toolMetadata>) {
+	const info = metadata?.get("apply_patch");
+	if (info?.sourceInfo?.source !== "builtin" || info.sourceInfo.path !== "builtin:apply-patch") return;
+	return tools.find((tool) => tool.name === info.name && tool.parameters === info.parameters);
+}
+
+export function buildCodexExecDescription(
+	loadout: ToolLoadout,
+	stateMode: VmStateMode = "scoped-repl",
+	metadata?: ReturnType<typeof toolMetadata>,
+): string {
 	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
-	const summary = formatCodexToolSummary(collectToolContracts(loadout, callable), (name) => loadout.getNamespace(name));
-	return `${codexInstructions(stateMode)}\n\n${summary}`;
+	const { directTools } = buildCodexBindings(callable, (name) => loadout.getNamespace(name));
+	const patch = verifiedPatch([...directTools.values()], metadata);
+	const summary = formatCodexToolSummary(
+		collectToolContracts(loadout, callable),
+		(name) => loadout.getNamespace(name),
+		patch,
+	);
+	const examples: string[] = [];
+	if (directTools.has("exec_command"))
+		examples.push(
+			processHint,
+			'text(await Promise.all(["pwd", "git status --short"].map(cmd => tools.exec_command({ cmd }))));',
+		);
+	else if (directTools.has("bash")) examples.push('text(await tools.bash({ command: "pwd" }));');
+	else if (directTools.has("read")) examples.push('text(await tools.read({ path: "README.md" }));');
+	if (patch) examples.push("text(await tools.apply_patch(patch)); // patch is a multiline string");
+	if (directTools.has("view_image")) examples.push('image(await tools.view_image({ path: "screenshot.png" }));');
+	return [codexInstructions(stateMode), ...examples, "", summary].join("\n");
 }
 
 const MIN_ADAPTIVE_WAIT_MS = 5_000;
-const MAX_ADAPTIVE_WAIT_MS = 1_800_000;
+const budget = (maximum: number, description: string) =>
+	Type.Optional(Type.Integer({ minimum: 0, maximum, description }));
 
 export function adaptiveWaitMs(requestedMs: number, previousIncompleteWaits: number): number {
-	const multiplier = 2 ** previousIncompleteWaits;
-	const grown = requestedMs * multiplier * 2;
-	const adaptive = Math.min(MAX_ADAPTIVE_WAIT_MS, Math.max(MIN_ADAPTIVE_WAIT_MS * multiplier, grown));
-	return Math.max(requestedMs, adaptive);
+	const initial = Math.max(MIN_ADAPTIVE_WAIT_MS, requestedMs * 2);
+	return Math.min(MAX_WAIT_YIELD_MS, initial * 2 ** previousIncompleteWaits);
 }
 
 export function registerCodexVmDialect(
@@ -118,14 +159,11 @@ export function registerCodexVmDialect(
 		defaultActive: false,
 		executionMode: "sequential",
 		reachesTools: () => [],
+		constrainedSampling: { type: "grammar", variants: { openai_lark: EXEC_GRAMMAR } },
 		parameters: Type.Object({
 			code: Type.String({ description: "JavaScript or erasable TypeScript code to execute in the session VM." }),
-			yield_time_ms: Type.Optional(
-				Type.Number({ description: "Optional milliseconds to wait before yielding a running cell_id." }),
-			),
-			max_output_tokens: Type.Optional(
-				Type.Number({ description: "Optional output budget in approximate tokens (4 chars/token)." }),
-			),
+			yield_time_ms: budget(MAX_EXEC_YIELD_MS, "Milliseconds before yielding a running cell_id (default 10000)."),
+			max_output_tokens: budget(MAX_OUTPUT_TOKENS, "Output budget (default 10000 tokens, ~4 chars/token)."),
 		}),
 		prepareLoadout(loadout) {
 			const hiddenDeclarations = loadout.declared
@@ -134,11 +172,12 @@ export function registerCodexVmDialect(
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					exec: buildCodexExecDescription(loadout, getStateMode()) + connecting(pi),
+					exec: buildCodexExecDescription(loadout, getStateMode(), toolMetadata(pi)) + connecting(pi),
 				},
 			};
 		},
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(_toolCallId, input, signal, onUpdate, ctx) {
+			const params = parseExecInput(input);
 			const pending = pendingServers(pi);
 			const metadata = toolMetadata(pi);
 			const { bindings, mcpServers, directTools } = buildCodexBindings(
@@ -154,10 +193,13 @@ export function registerCodexVmDialect(
 						description: "MCP server connecting. Call () to list tools.",
 					});
 			}
-			for (const binding of bindings)
+			const patch = verifiedPatch(ctx.tools, metadata);
+			for (const binding of bindings) {
 				binding.guidelines = normalizeGuidelines(metadata.get(binding.name)?.promptGuidelines);
-			const maxOutputChars =
-				params.max_output_tokens !== undefined ? Math.max(1000, Math.floor(params.max_output_tokens * 4)) : 64_000;
+				const tool = directTools.get(binding.name);
+				if (tool) binding.description = `${binding.description}\n${codexSignature(tool, tool === patch)}`;
+			}
+			const maxOutputChars = outputChars(params.max_output_tokens);
 
 			const outcome = await engine.run({
 				code: params.code,
@@ -167,8 +209,9 @@ export function registerCodexVmDialect(
 				discardReturn: false,
 				errorClass: "Error",
 				timeoutMs: 120_000,
-				yieldTimeMs: params.yield_time_ms,
+				yieldTimeMs: params.yield_time_ms ?? DEFAULT_YIELD_MS,
 				maxOutputChars,
+				pendingOutputChars: Math.max(maxOutputChars, 64_000),
 				pauseTimersOnToolCalls: true,
 				toolContext: ctx,
 				tools: bindings,
@@ -224,6 +267,12 @@ export function registerCodexVmDialect(
 					}
 
 					if (!directTools.has(name)) throw new Error(`Unknown tool "${name}"`);
+					if (name === "apply_patch" && typeof args === "string" && patch) {
+						const current = verifiedPatch(parent.tools, toolMetadata(pi));
+						if (current?.parameters !== patch.parameters)
+							throw new Error("Built-in apply_patch is no longer available");
+						args = { input: args };
+					}
 					const res = await parent.executeTool(name, args ?? {}, { signal: callSignal });
 					const extracted = extractToolResult(res);
 					if (!extracted.ok) throw new Error(extracted.error);
@@ -238,33 +287,31 @@ export function registerCodexVmDialect(
 	pi.registerTool({
 		name: "wait",
 		label: "wait",
-		description: "Wait for a yielded `exec` cell_id to produce more output or complete, or terminate it.",
+		description: `Resume a yielded exec cell_id for new output only, or terminate it. Integer budgets (both default to 10000): yield_time_ms 0–${MAX_WAIT_YIELD_MS} (explicit waits back off up to ${MAX_WAIT_YIELD_MS} ms), max_tokens 0–${MAX_OUTPUT_TOKENS}.`,
 		exposure: "model-only",
 		defaultActive: false,
 		executionMode: "sequential",
 		parameters: Type.Object({
-			cell_id: Type.String({ description: "The cell_id returned by a yielded exec call." }),
-			yield_time_ms: Type.Optional(
-				Type.Number({ description: "Optional milliseconds to wait before yielding again." }),
-			),
+			cell_id: Type.String({ description: "The JS cell_id returned by exec, not a process ID." }),
+			yield_time_ms: budget(MAX_WAIT_YIELD_MS, "Defaults to 10000 ms. Explicit waits adaptively increase on retries."),
+			max_tokens: budget(MAX_OUTPUT_TOKENS, "New output budget (default 10000 tokens, ~4 chars/token)."),
 			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			if (params.terminate) {
-				waitAttempts.delete(params.cell_id);
-				const outcome = await engine.wait(params.cell_id, {
-					terminate: true,
-					signal,
-				});
-				return formatOutcomeToAgentToolResult(outcome, { includeBindings: true });
-			}
+			if (/^\d+$/.test(params.cell_id)) throw new Error(`wait requires an exec cell_id. ${processHint}`);
+
+			if (params.yield_time_ms !== undefined)
+				checkBudget("wait: yield_time_ms", params.yield_time_ms, MAX_WAIT_YIELD_MS);
+			if (params.max_tokens !== undefined) checkBudget("wait: max_tokens", params.max_tokens, MAX_OUTPUT_TOKENS);
 
 			const attempt = waitAttempts.get(params.cell_id) ?? 0;
 			const yieldTimeMs =
-				params.yield_time_ms !== undefined ? adaptiveWaitMs(Math.max(0, params.yield_time_ms), attempt) : undefined;
+				params.yield_time_ms !== undefined ? adaptiveWaitMs(params.yield_time_ms, attempt) : DEFAULT_YIELD_MS;
 			try {
 				const outcome = await engine.wait(params.cell_id, {
 					yieldTimeMs,
+					maxOutputChars: outputChars(params.max_tokens),
+					terminate: params.terminate,
 					toolContext: ctx,
 					onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 					signal,

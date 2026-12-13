@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutoCheckin } from "../src/auto-checkin.ts";
+import type { ExecSessionManager } from "../src/exec-session-manager.ts";
 import type { InteractionBroker } from "../src/interactions.ts";
 import { getLogLevel, setLogLevel } from "../src/log.ts";
 import { ManagedSession } from "../src/managed-session.ts";
@@ -304,6 +305,34 @@ describe("idle session unloading", () => {
 		expect(registry.get(session.sessionId)).toBe(session);
 		session.clearQueue();
 		await vi.advanceTimersByTimeAsync(idleMs);
+		expect(registry.get(session.sessionId)).toBeUndefined();
+	});
+
+	it("keeps a disconnected command across idle deadlines and starts a fresh grace period on exit", async () => {
+		const grace = 300_000;
+		const { registry, session } = await setup(grace);
+		const detach = session.subscribeClient(vi.fn());
+		const manager = (session as unknown as { execSessions: ExecSessionManager }).execSessions;
+		const done = Promise.withResolvers<{ exitCode: number }>();
+		const first = manager.start(
+			(signal, onData) => {
+				onData(Buffer.from("start"));
+				signal.addEventListener("abort", () => done.resolve({ exitCode: 143 }));
+				return done.promise;
+			},
+			{ yield_time_ms: 250 },
+		);
+		await vi.advanceTimersByTimeAsync(250);
+		const { session_id } = await first;
+		detach();
+		await vi.advanceTimersByTimeAsync(grace + 1);
+		expect(registry.get(session.sessionId)).toBe(session);
+		expect(session.canIdleUnload).toBe(false);
+		done.resolve({ exitCode: 7 });
+		expect(await manager.poll({ session_id: session_id! })).toMatchObject({ exit_code: 7 });
+		await vi.advanceTimersByTimeAsync(grace - 1);
+		expect(registry.get(session.sessionId)).toBe(session);
+		await vi.advanceTimersByTimeAsync(1);
 		expect(registry.get(session.sessionId)).toBeUndefined();
 	});
 

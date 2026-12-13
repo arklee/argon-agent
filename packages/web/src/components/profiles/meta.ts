@@ -121,6 +121,17 @@ export interface AgentConfigDraft {
 	presetVersion?: number;
 }
 
+export function shellOptions(current: PresetShellTool, supportsExec: boolean, noneLabel: string) {
+	const options: { value: string; label: string; disabled?: boolean }[] = [{ value: "bash", label: "bash" }];
+	if (supportsExec) options.push({ value: "exec_command", label: "exec_command" });
+	options.push({ value: "none", label: noneLabel });
+	// Show a saved choice even on older or unsupported backends, without offering it for new selections.
+	if (!options.some((option) => option.value === current)) {
+		options.push({ value: current, label: current, disabled: true });
+	}
+	return options;
+}
+
 export function draftFromDefaults(
 	defaults: Omit<AgentConfig, "presetId" | "presetVersion">,
 	extra: Partial<AgentConfigDraft> = {},
@@ -143,7 +154,7 @@ export function draftFromConfig(config: AgentConfigInfo): AgentConfigDraft {
 		{
 			mode: config.mode ?? "classic",
 			vmStateMode: config.vmStateMode,
-			...(config.shellTool ? { shellTool: config.shellTool } : {}),
+			shellTool: config.shellTool,
 			...(config.editTool ? { editTool: config.editTool } : {}),
 			...(config.features ? { features: config.features } : {}),
 			...(config.tools ? { tools: config.tools } : {}),

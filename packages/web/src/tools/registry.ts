@@ -170,11 +170,13 @@ export function displayFor(
 function inferStreamingDisplay(name: string, args: unknown, argsText?: string): ToolDisplay | undefined {
 	switch (name) {
 		case "bash":
-		case "powershell": {
-			const command = argField(args, argsText, ["command"], true) ?? "";
+		case "powershell":
+		case "exec_command": {
+			const command = argField(args, argsText, [name === "exec_command" ? "cmd" : "command"], true) ?? "";
 			const firstLine = command.split(/\r\n?|\n/, 1)[0] ?? "";
 			return { kind: "shell", title: name, command, summary: firstLine };
 		}
+		case "view_image":
 		case "read": {
 			const path = argField(args, argsText, ["path", "file_path"]) ?? "";
 			return { kind: "file_read", title: name, path, summary: path };
@@ -302,7 +304,7 @@ function streamingPatchFiles(
 }
 
 /** Keys whose value describes a call best, in order of preference. */
-const SUMMARY_KEYS = ["command", "path", "file_path", "pattern", "query", "url", "code"];
+const SUMMARY_KEYS = ["command", "cmd", "path", "file_path", "pattern", "query", "url", "code"];
 
 /**
  * The most telling string value in incomplete JSON arguments (`{"command":"ls -l`), or "" until one

@@ -11,9 +11,11 @@ describe("describeToolCall", () => {
 			summary: "Trace request flow",
 		});
 	});
-	it.each(["bash", "powershell"])("describes %s with the first command line", (name) => {
+	it.each(["bash", "powershell", "exec_command"])("describes %s with the first command line", (name) => {
 		const command = "pwd\r\nls";
-		expect(describeToolCall(name, { command, timeout: 10, cwd: "/ignored" })).toStrictEqual({
+		expect(
+			describeToolCall(name, { [name === "exec_command" ? "cmd" : "command"]: command, timeout: 10, cwd: "/ignored" }),
+		).toStrictEqual({
 			kind: "shell",
 			title: name,
 			command,

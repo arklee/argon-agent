@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { activeToolNames } from "../src/model-family.ts";
+import { activeToolNames, presetBaseline } from "../src/model-family.ts";
 import { buildRulesSection, createPresetExtension, ModeRegistry } from "../src/preset-extension.ts";
 import { DEEPSEEK_PREAMBLE_TEXT } from "../src/presets.ts";
 import { AgentConfigStore, sanitizeAgentConfig } from "../src/tool-presets.ts";
@@ -167,12 +167,8 @@ describe("activeToolNames with custom presets", () => {
 		});
 		expect(first).toEqual(["read", "bash", "browser", "apply_patch"]);
 
-		const second = activeToolNames(first, {
-			codemode: false,
-			registered,
-			previousAdded: ["apply_patch"],
-			previousRemoved: ["edit", "write"],
-		});
+		const baseline = presetBaseline(first, registered, ["apply_patch"], ["edit", "write"]);
+		const second = activeToolNames(baseline, { codemode: false, registered });
 		expect(second).toEqual(["read", "bash", "browser", "edit", "write"]);
 	});
 
@@ -185,11 +181,8 @@ describe("activeToolNames with custom presets", () => {
 		});
 		expect(first).toEqual(["read", "edit", "write", "bash", "grep", "find"]);
 
-		const second = activeToolNames(first, {
-			codemode: false,
-			registered: withSearch,
-			previousAdded: ["grep", "find"],
-		});
+		const baseline = presetBaseline(first, withSearch, ["grep", "find"], []);
+		const second = activeToolNames(baseline, { codemode: false, registered: withSearch });
 		expect(second).toEqual(["read", "edit", "write", "bash"]);
 	});
 

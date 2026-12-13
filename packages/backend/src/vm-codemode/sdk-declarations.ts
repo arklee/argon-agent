@@ -147,6 +147,12 @@ export function formatToolSdkDeclarations(
 	return lines.join("\n");
 }
 
+export function codexSignature(tool: AgentTool, patch: boolean): string {
+	const params = jsonSchemaToTs(tool.parameters, 1);
+	const result = tool.outputSchema ? jsonSchemaToTs(tool.outputSchema, 1) : patch ? "string" : "unknown";
+	return `${sanitizeJsIdentifier(tool.name)}(args: ${patch ? "string | " : ""}${params}): Promise<${result}>;`;
+}
+
 /**
  * Compact Codex-style tool summary where built-in/regular tools show concise signatures
  * and each `mcp__<server>` namespace is collapsed into a single `tools.mcp__<server>(req?)` binding.
@@ -154,6 +160,7 @@ export function formatToolSdkDeclarations(
 export function formatCodexToolSummary(
 	tools: readonly ToolContract[],
 	getNamespace: (name: string) => ToolNamespace | undefined,
+	builtinPatch?: AgentTool,
 ): string {
 	const regular: ToolContract[] = [];
 	const mcpServers = new Map<string, { description?: string; count: number }>();
@@ -172,10 +179,9 @@ export function formatCodexToolSummary(
 
 	const lines: string[] = ["```ts", "declare const tools: {"];
 	for (const tool of regular) {
-		const ident = sanitizeJsIdentifier(tool.name);
 		const desc = oneLine(tool.description, 100);
 		if (desc) lines.push(`  /** ${desc} */`);
-		lines.push(`  ${ident}(args: ${jsonSchemaToTs(tool.tool.parameters, 1)}): Promise<unknown>;`);
+		lines.push(`  ${codexSignature(tool.tool, tool.tool === builtinPatch)}`);
 	}
 	for (const [server, info] of mcpServers) {
 		const ident = sanitizeJsIdentifier(server);

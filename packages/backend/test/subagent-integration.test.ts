@@ -72,6 +72,8 @@ it("exposes role bash tools in codemode-only and prevents nested delegation", as
 		expect(explorerSession.getActiveToolNames()).toEqual(
 			expect.arrayContaining(["read", "bash", "grep", "find", "ls", "codemode"]),
 		);
+		expect(explorerSession.getActiveToolNames()).not.toContain("exec_command");
+		expect(explorerSession.getActiveToolNames()).not.toContain("write_stdin");
 		expect(explorerSession.getActiveToolNames()).not.toContain("write");
 		expect(explorerSession.getActiveToolNames()).not.toContain("edit");
 

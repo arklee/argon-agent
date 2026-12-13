@@ -29,8 +29,8 @@ const linuxSettings = () =>
 	new ArgonSettingsStore("/argon", undefined, {
 		supported: true,
 		mechanism: "bwrap",
-		enforcement: "full",
-		networkIsolation: true,
+		enforcement: "partial",
+		networkIsolation: false,
 	});
 
 it("fails closed on initialization failure, publishing the reason without spawning", async () => {
@@ -82,7 +82,7 @@ it("distinguishes bwrap runner failures from sandboxed command denials", async (
 	const sandbox = new ArgonSandbox(linuxSettings());
 	vi.spyOn(SandboxProxy.prototype, "start").mockResolvedValue(45679);
 	vi.spyOn(SandboxProxy.prototype, "port", "get").mockReturnValue(45679);
-	vi.spyOn(driver, "spawnSandboxedArgv").mockResolvedValue({
+	const spawnSpy = vi.spyOn(driver, "spawnSandboxedArgv").mockResolvedValue({
 		exitCode: 1,
 		outputTail: "bwrap: setting up uid map: Permission denied",
 	});
@@ -90,4 +90,5 @@ it("distinguishes bwrap runner failures from sandboxed command denials", async (
 	await expect(
 		sandbox.operations({ session: owner, toolCallId: "bwrap-fail" }).exec("echo hi", process.cwd(), { onData() {} }),
 	).rejects.toThrow("Sandbox runner failed: bwrap: setting up uid map: Permission denied");
+	expect(spawnSpy.mock.calls[0]?.[2]?.env?.HTTPS_PROXY).toMatch(/^http:\/\/argon:[^@]+@127\.0\.0\.1:45679$/);
 });

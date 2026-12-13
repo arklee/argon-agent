@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
-import { createPermissionExtension } from "../src/permissions.ts";
+import { createPermissionExtension, isEscalatedBash } from "../src/permissions.ts";
 
 it("routes both direct and nested tool calls through checkToolCall without bypass", async () => {
 	const host = {
@@ -17,6 +17,21 @@ it("routes both direct and nested tool calls through checkToolCall without bypas
 	const extension = createPermissionExtension(host);
 	await (typeof extension === "function" ? extension : extension.factory)(pi);
 	const ctx = {} as ExtensionContext;
+
+	for (const parentToolCallId of [undefined, "vm"]) {
+		const call = {
+			type: "tool_call",
+			toolName: "exec_command",
+			toolCallId: "exec",
+			parentToolCallId,
+			input: { cmd: "git push", sandbox_permissions: "require_escalated" },
+		} as ToolCallEvent;
+		expect(isEscalatedBash(call)).toBe(true);
+		expect(await handler(call, ctx)).toEqual({ block: true, reason: "denied" });
+		expect(host.checkToolCall).toHaveBeenLastCalledWith(
+			expect.objectContaining({ toolName: "exec_command", input: call.input }),
+		);
+	}
 
 	const nestedRead = {
 		type: "tool_call",

@@ -29,9 +29,11 @@ it("requests wrap-up at the limit and aborts after three more turns", async () =
 			listener({ type: "agent_settled" });
 		},
 	};
+	const stopAll = vi.fn();
 	const managed = Object.create(ManagedSession.prototype) as ManagedSession;
 	Object.assign(managed, {
 		runtime: { session },
+		execSessions: { stopAll },
 		state: { sessionId: "child" },
 		broker: { cancelAll: vi.fn(), cancelParent: vi.fn() },
 	});
@@ -43,5 +45,6 @@ it("requests wrap-up at the limit and aborts after three more turns", async () =
 		"You have reached the turn limit. Stop starting new work, wrap up and give your final report now.",
 	);
 	expect(abort).toHaveBeenCalledOnce();
+	expect(stopAll).toHaveBeenCalled();
 	expect(result.turnLimitReached).toBe(true);
 });

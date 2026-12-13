@@ -48,6 +48,8 @@ export interface VmRunOptions extends VmProgress {
 	timeoutMs?: number;
 	yieldTimeMs?: number;
 	maxOutputChars?: number;
+	/** Buffer limit between yielding and receiving the next wait's budget. */
+	pendingOutputChars?: number;
 	maxToolCalls?: number;
 	maxParallelCalls?: number;
 	enforceWriteBarrier?: boolean;
@@ -65,6 +67,7 @@ export interface VmProgress {
 
 export interface VmWaitOptions extends VmProgress {
 	yieldTimeMs?: number;
+	maxOutputChars?: number;
 	terminate?: boolean;
 	signal?: AbortSignal;
 }

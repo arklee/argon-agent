@@ -27,6 +27,7 @@ import { createBashInterceptorExtension } from "./bash-interceptor.ts";
 import { createBrowserExtension } from "./browser/index.ts";
 import { createCompactExtension } from "./codex-compact.ts";
 import { createImagegenExtension } from "./codex-imagegen.ts";
+import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
 import { createWebSearchExtension } from "./codex-web-run.ts";
 import { createEditFuzzyExtension } from "./edit-fuzzy.ts";
 import { createEditGuardExtension } from "./edit-guard.ts";
@@ -68,6 +69,7 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"subagent-authoring",
 	"extension-adapting",
 	"apply-patch",
+	...(CODEX_TOOLS_SUPPORTED ? ["codex-tools"] : []),
 	"bash-interceptor",
 	"edit-fuzzy",
 	"edit-guard",

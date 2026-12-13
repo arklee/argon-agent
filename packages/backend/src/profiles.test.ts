@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ExecSessionManager } from "./exec-session-manager.ts";
 import type { InteractionBroker } from "./interactions.ts";
 import type { ManagedSession, SessionTarget } from "./managed-session.ts";
 import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
@@ -64,7 +65,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 		shellTool: "none",
 		editTool: "none",
 		presetId: "codex",
-		presetVersion: 6,
+		presetVersion: 7,
 		prompt: { slots: { preamble: "Custom" } },
 	});
 	await expect(store.applyPreset({ presetId: "codex", overrides: { mode: "classic" } })).rejects.toMatchObject({
@@ -81,7 +82,7 @@ it("applies the built-in presets, validates modes, and preserves preset provenan
 	expect(reloaded.get()).toMatchObject({
 		mode: "classic",
 		presetId: "codex",
-		presetVersion: 6,
+		presetVersion: 7,
 	});
 	expect(reloaded.get().shellTool).toBeUndefined();
 	await reloaded.save({ mode: "classic", shellTool: "bash", editTool: "auto" });
@@ -216,6 +217,62 @@ it("applies preset and config controls to a real session and reloads on change",
 	for (const name of ["Agent", "update_plan", "ask", "browser"])
 		expect(session.getActiveToolNames()).not.toContain(name);
 	expect(managed.getAvailableTools().find((tool) => tool.name === "Agent")?.feature).toBe("subagents");
+});
+
+it.each(["minimal", "disabled"])("hands Codex tools back once and stops processes on %s", async (target) => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	await registry.applyPreset({ presetId: "codex" });
+	const managed = await registry.create(path);
+	const { session, execSessions } = managed as unknown as { session: AgentSession; execSessions: ExecSessionManager };
+	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["exec", "wait", "apply_patch"]));
+	managed.refreshToolSet();
+	const started = await execSessions.start(
+		(signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve({ exitCode: null }))),
+		{ yield_time_ms: 250 },
+	);
+	expect(started.session_id).toBeDefined();
+	if (target === "minimal") await registry.applyPreset({ presetId: "minimal" });
+	else await registry.updateSettings({ argon: { presetsEnabled: false } });
+	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
+	await expect(execSessions.poll({ session_id: started.session_id! })).rejects.toThrow("Unknown or expired");
+	const active = session.getActiveToolNames();
+	expect(active).toEqual(expect.arrayContaining(["bash", "read", "edit", "write"]));
+	for (const name of ["exec", "wait", "apply_patch", "exec_command", "write_stdin", "view_image"])
+		expect(active).not.toContain(name);
+	session.setActiveToolsByName(active.filter((name) => name !== "read"));
+	managed.refreshToolSet();
+	expect(session.getActiveToolNames()).not.toContain("read");
+	if (target === "minimal") await registry.applyPreset({ presetId: "codex" });
+	else await registry.updateSettings({ argon: { presetsEnabled: true } });
+	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["exec", "wait", "apply_patch"]));
+});
+
+it("keeps bash and read for a saved Unified Exec config on a proxy-only sandbox", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path, undefined, {
+		supported: true,
+		mechanism: "bwrap",
+		enforcement: "partial",
+		networkIsolation: false,
+	});
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	await registry.saveAgentConfig({
+		mode: "codex_vm",
+		shellTool: "exec_command",
+		tools: { exclude: ["read"], include: ["view_image"] },
+	});
+	const managed = await registry.create(path);
+	const { session } = managed as unknown as { session: AgentSession };
+	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "bash", "exec", "wait"]));
+	for (const name of ["exec_command", "write_stdin", "view_image"])
+		expect(session.getAllTools().map((tool) => tool.name)).not.toContain(name);
+	expect(registry.getPresets().config.shellTool).toBe("exec_command");
 });
 
 it("persists first-run progress, deduplicates concurrent updates, finishes and resets without remigrating", async () => {

@@ -38,7 +38,16 @@ export function createPermissionExtension(host: PermissionHost): InlineExtension
 	return { name: "argon-permissions", factory, hidden: true };
 }
 
+/** Argument decoding only. Never use the tool name alone to establish provenance. */
+export function shellCommand(toolName: string, input: unknown): string | undefined {
+	const args = input as { cmd?: unknown; command?: unknown } | undefined;
+	const command = toolName === "exec_command" ? args?.cmd : args?.command;
+	return typeof command === "string" ? command : undefined;
+}
+
 export function isEscalatedBash(check: Pick<ToolCallCheck, "toolName" | "input">): boolean {
+	if (check.toolName === "exec_command")
+		return (check.input as { sandbox_permissions?: unknown } | undefined)?.sandbox_permissions === "require_escalated";
 	if (check.toolName !== "bash") return false;
 	const input = check.input as { sandboxPermissions?: unknown; dangerouslyDisableSandbox?: unknown } | undefined;
 	return (

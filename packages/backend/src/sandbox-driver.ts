@@ -56,6 +56,8 @@ export function classifySandboxOutcome(
 }
 
 export interface SpawnSandboxedOptions {
+	/** Managed commands own the whole process group, including children left after the shell exits. */
+	cleanupGroup?: boolean;
 	onData: (data: Buffer) => void;
 	signal?: AbortSignal;
 	timeout?: number;
@@ -122,22 +124,52 @@ export function spawnSandboxedArgv(
 		child.stderr?.on("data", onChunk);
 
 		let timer: NodeJS.Timeout | undefined;
+		let groupKilled = false;
+		let exited = false;
+		const stop = () => {
+			if (!options.cleanupGroup || process.platform === "win32") return killProcessTree(child.pid);
+			if (!child.pid || groupKilled) return;
+			try {
+				process.kill(-child.pid, "SIGKILL");
+				groupKilled = true;
+			} catch {
+				// Only fall back while the leader is still ours.
+				if (!exited) {
+					try {
+						process.kill(child.pid, "SIGKILL");
+					} catch {
+						// Still wait for exit; failing to signal is not completion.
+					}
+				}
+			}
+		};
 		if (options.timeout !== undefined && options.timeout > 0) {
 			timer = setTimeout(() => {
 				timedOut = true;
-				killProcessTree(child.pid);
+				stop();
 			}, options.timeout * 1000);
 		}
 
-		const onAbort = () => {
-			killProcessTree(child.pid);
-		};
-		options.signal?.addEventListener("abort", onAbort, { once: true });
+		options.signal?.addEventListener("abort", stop, { once: true });
 
 		const cleanup = () => {
 			if (timer) clearTimeout(timer);
-			options.signal?.removeEventListener("abort", onAbort);
+			options.signal?.removeEventListener("abort", stop);
 		};
+
+		if (options.cleanupGroup) {
+			child.once("exit", () => {
+				// Never target this PID again from a delayed timeout/abort. A descendant
+				// outside the group can keep inherited pipes open indefinitely.
+				exited = true;
+				cleanup();
+				if (process.platform !== "win32") stop();
+				timer = setTimeout(() => {
+					child.stdout.destroy();
+					child.stderr.destroy();
+				}, 500);
+			});
+		}
 
 		child.on("error", (error) => {
 			if (settled) return;

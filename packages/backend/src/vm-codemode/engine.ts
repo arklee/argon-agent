@@ -118,6 +118,38 @@ interface ActiveRun {
 	cleanupCallerSignal?: () => void;
 }
 
+function appendOutput(active: ActiveRun, item: VmOutputItem) {
+	if (active.outputTruncated) return;
+	const remaining = active.maxOutputChars - active.outputChars;
+	const length = item.type === "image" ? 512 : item.text.length;
+	if (length > remaining) {
+		active.outputTruncated = true;
+		if (item.type !== "image") {
+			const text = textPrefix(item.text, remaining);
+			if (text) active.output.push({ ...item, text });
+			active.outputChars += text.length;
+		}
+		return;
+	}
+	active.outputChars += length;
+	active.output.push(item);
+}
+
+function fitReturn(active: ActiveRun, value: unknown) {
+	const remaining = active.maxOutputChars - active.outputChars;
+	if (active.outputTruncated || remaining <= 0) {
+		active.outputTruncated = true;
+		return;
+	}
+	const rendered = renderReturnValue(value);
+	if (rendered === undefined) return value;
+	const kept = textPrefix(rendered, remaining);
+	active.outputChars += kept.length;
+	if (kept.length === rendered.length) return value;
+	active.outputTruncated = true;
+	return kept;
+}
+
 /**
  * Single-session Node VM execution engine backed by `worker_threads` Workers.
  * Supports `scoped-repl` persistent state, `stateless` runs, yield/resume (`exec`/`wait`),
@@ -345,18 +377,25 @@ export class VmEngine {
 			};
 		}
 
-		if (active.settled && active.settledOutcome) {
-			const drained = active.output.splice(0, active.output.length);
-			const outcome = { ...active.settledOutcome, output: drained };
-			this.active = undefined;
-			return outcome;
+		// The worker may have emitted items or even finished before this wait arrived.
+		const limit = options.maxOutputChars ?? active.options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
+		active.maxOutputChars = limit;
+		if (active.outputChars > limit) {
+			const pending = active.output;
+			active.output = [];
+			active.outputChars = 0;
+			active.outputTruncated = false;
+			for (const item of pending) appendOutput(active, item);
+			const settled = active.settledOutcome;
+			if (settled?.status === "completed" && settled.value !== undefined) {
+				settled.value = fitReturn(active, settled.value);
+			}
 		}
-
-		if (options.terminate) {
-			this.abortAndTerminate(active, "abort", "Cell terminated by wait(terminate: true)");
-			const outcome = active.settledOutcome!;
+		if (options.terminate) this.abortAndTerminate(active, "abort", "Cell terminated by wait(terminate: true)");
+		const outcome = active.settledOutcome;
+		if (outcome) {
 			this.active = undefined;
-			return outcome;
+			return { ...outcome, output: active.output, outputTruncated: active.outputTruncated };
 		}
 
 		return this.awaitRunOrYield(active, options);
@@ -464,6 +503,7 @@ export class VmEngine {
 						const truncated = active.outputTruncated;
 						active.outputTruncated = false;
 						active.outputChars = 0;
+						active.maxOutputChars = active.options.pendingOutputChars ?? active.maxOutputChars;
 						finishWaiter({
 							status: "yielded",
 							cellId: active.cellId,
@@ -503,7 +543,7 @@ export class VmEngine {
 			status: "failed",
 			kind,
 			error,
-			output: active.output.splice(0, active.output.length),
+			output: active.output,
 			outputTruncated: active.outputTruncated,
 			bindings: [],
 			stateReset: true,
@@ -549,50 +589,22 @@ export class VmEngine {
 		if (!active || active.runId !== msg.runId || active.settled) return;
 
 		switch (msg.kind) {
-			case "output": {
-				if (active.outputTruncated) return;
-				const item = msg.item;
-				const remaining = active.maxOutputChars - active.outputChars;
-				const length = item.type === "image" ? 512 : item.text.length;
-				if (length > remaining) {
-					active.outputTruncated = true;
-					if (item.type !== "image") {
-						const text = textPrefix(item.text, remaining);
-						if (text) active.output.push({ ...item, text });
-						active.outputChars += text.length;
-					}
-					return;
-				}
-				active.outputChars += length;
-				active.output.push(item);
+			case "output":
+				appendOutput(active, msg.item);
 				break;
-			}
 			case "tool_call": {
 				this.dispatchToolCall(active, msg.callId, msg.name, msg.json);
 				break;
 			}
 			case "done": {
 				let value: unknown;
-				if (!active.options.discardReturn && msg.valueJson !== undefined) {
-					const remaining = active.maxOutputChars - active.outputChars;
-					if (active.outputTruncated || remaining <= 0) {
-						active.outputTruncated = true;
-					} else {
-						try {
-							value = JSON.parse(msg.valueJson);
-						} catch {
-							value = msg.valueJson;
-						}
-						const rendered = renderReturnValue(value);
-						if (rendered !== undefined) {
-							const kept = textPrefix(rendered, remaining);
-							if (kept.length < rendered.length) {
-								value = kept;
-								active.outputTruncated = true;
-							}
-							active.outputChars += kept.length;
-						}
+				if (!active.options.discardReturn && !active.outputTruncated && msg.valueJson !== undefined) {
+					try {
+						value = JSON.parse(msg.valueJson);
+					} catch {
+						value = msg.valueJson;
 					}
+					value = fitReturn(active, value);
 				}
 				this.finishRun(active, {
 					status: "completed",

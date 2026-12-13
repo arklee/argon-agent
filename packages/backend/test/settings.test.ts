@@ -82,6 +82,28 @@ describe("ArgonSettingsStore", () => {
 		}
 	});
 
+	it("keeps command prefixes separate and never persists a suggestion for input or elevation", async () => {
+		const s = await store();
+		await s.addRule({ tool: "bash", command: "npm test" });
+		await s.addRule({ tool: "exec_command" });
+		await s.addRule({ tool: "write_stdin" });
+		const args = { cmd: "npm test --watch" };
+		expect(s.allows("exec_command", args)).toBe(false);
+		expect(s.allows("write_stdin", {})).toBe(false);
+		expect(suggestRule("write_stdin", {})).toBeUndefined();
+		expect(suggestRule("exec_command", args)).toEqual({ tool: "exec_command", command: "npm test" });
+		await s.addRule({ tool: "exec_command", command: "npm test" });
+		expect(s.allows("exec_command", args)).toBe(true);
+		for (const input of [
+			{ cmd: "npm test && echo x" },
+			{ ...args, workdir: "sub" },
+			{ ...args, sandbox_permissions: "require_escalated" },
+		]) {
+			expect(s.allows("exec_command", input)).toBe(false);
+			expect(suggestRule("exec_command", input)).toBeUndefined();
+		}
+	});
+
 	it("persists rules and matches bash commands by prefix at word boundaries", async () => {
 		const s = await store();
 		await s.addRule({ tool: "bash", command: "npm test" });

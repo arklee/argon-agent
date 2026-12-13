@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChunkedUploads } from "../src/chunked-upload.ts";
+import { supportsCodexTools } from "../src/codex-support.ts";
 import { InteractionBroker } from "../src/interactions.ts";
 import { ArgonSandbox, domainMatches, NetworkAttribution, validateAllowedDomains } from "../src/sandbox.ts";
 import { isPrivateOrLoopbackIp } from "../src/sandbox-domain.ts";
@@ -92,6 +93,14 @@ it("protects metadata, gitdir targets, shell configuration and secret paths", ()
 	expect(bwrapArgs).toContain(f.argon);
 });
 
+it("only enables Unified Exec with network-isolated Seatbelt", () => {
+	const seatbelt = sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) });
+	expect(supportsCodexTools(seatbelt, "darwin")).toBe(true);
+	expect(supportsCodexTools({ ...seatbelt, networkIsolation: false }, "darwin")).toBe(false);
+	expect(supportsCodexTools(sandboxSupport("linux", { bwrap: () => ({ ok: true }) }), "linux")).toBe(false);
+	expect(supportsCodexTools(sandboxSupport("win32"), "win32")).toBe(false);
+});
+
 it("reports platform support accurately and keeps unavailability distinct from initialization failure", () => {
 	expect(sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) })).toEqual({
 		supported: true,
@@ -102,8 +111,8 @@ it("reports platform support accurately and keeps unavailability distinct from i
 	expect(sandboxSupport("linux", { bwrap: () => ({ ok: true }) })).toEqual({
 		supported: true,
 		mechanism: "bwrap",
-		enforcement: "full",
-		networkIsolation: true,
+		enforcement: "partial",
+		networkIsolation: false,
 	});
 	expect(sandboxSupport("linux", { bwrap: () => ({ ok: false, reason: "bwrap missing" }) })).toEqual({
 		supported: false,

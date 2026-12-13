@@ -37,6 +37,14 @@ describe("subagent policy", () => {
 		expect(subagentBoundaryViolation(policy, "mcp__github__create_issue", {})).toContain("not in allowed tools");
 	});
 
+	it("inherits bash denials but never bash or read grants for exec_command", () => {
+		const exec = (deny: string[], allowedTools?: string[]) =>
+			subagentBoundaryViolation({ deny, allowedTools }, "exec_command", { cmd: " git push", command: "ls" });
+		for (const rule of ["bash", "bash: git *", "exec_command: git *"]) expect(exec([rule])).toContain("deny");
+		for (const name of ["read", "bash"]) expect(exec([], [name])).toContain("not in allowed tools");
+		expect(exec(["bash: ls"], ["exec_command"])).toBeUndefined();
+	});
+
 	it("retains the parent permission mode cap", () => {
 		expect(subagentPermissionMode("read-only", "full-access")).toBe("read-only");
 		expect(subagentPermissionMode("workspace-write", "full-access")).toBe("workspace-write");

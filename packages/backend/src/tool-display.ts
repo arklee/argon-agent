@@ -1,6 +1,7 @@
 import type { SubagentRunItem, SubagentRunStatus, ToolDisplay } from "@argon/shared";
 
 import { patchedPaths } from "./apply-patch.ts";
+import { shellCommand } from "./permissions.ts";
 import { DEFAULT_AGENT } from "./subagent/agents.ts";
 
 function stringArg(value: unknown): string | undefined {
@@ -30,9 +31,9 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			return { kind: "agent", title, agent, description, summary: description };
 		}
 		case "bash":
-		case "powershell": {
-			// Both tools take the working directory from the SDK context.
-			const command = stringArg(args.command);
+		case "powershell":
+		case "exec_command": {
+			const command = shellCommand(title, args);
 			if (command) return { kind: "shell", title, command, summary: command.split(/\r\n?|\n/, 1)[0] };
 			break;
 		}
@@ -121,6 +122,7 @@ function describeKnownTool(title: string, args: Record<string, unknown>): ToolDi
 			else if (action === "evaluate" && expression) parts.push((expression.split(/\r\n?|\n/, 1)[0] ?? "").slice(0, 80));
 			return { kind: "generic", title, summary: parts.join(" ").slice(0, 160) };
 		}
+		case "view_image":
 		case "read": {
 			const path = stringArg(args.path);
 			if (!path) break;

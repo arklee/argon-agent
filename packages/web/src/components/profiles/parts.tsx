@@ -14,11 +14,13 @@ import {
 	presetBestFor,
 	presetDescription,
 	presetLabel,
+	shellOptions,
 	withFeatureState,
 } from "@/components/profiles/meta";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useSlots } from "@/slots/registry";
+import { useApp } from "@/stores/app";
 
 /** Small segmented control used by profile choices and three-state overrides. */
 export function Segmented<T extends string>({
@@ -196,6 +198,7 @@ export function WorkModeFields({
 	const choices = allowedModes ? modes.filter((m) => allowedModes.includes(m.id)) : modes;
 	const mode = modes.find((m) => m.id === draft.mode);
 	const owns = Boolean(mode?.ownsTools);
+	const supportsExec = useApp((s) => s.connection?.status === "connected" && s.hasCapability("codex.exec"));
 	const hasPatch = tools.some((tool) => tool.name === "apply_patch");
 	return (
 		<div className="divide-y">
@@ -226,15 +229,15 @@ export function WorkModeFields({
 			)}
 			{!owns && (
 				<>
-					<FieldRow label={t("profiles.fields.shell")} description={t("profiles.fields.shellDescription")}>
+					<FieldRow
+						label={t("profiles.fields.shell")}
+						description={supportsExec ? t("profiles.fields.execDescription") : t("profiles.fields.shellDescription")}
+					>
 						<Segmented
 							size="md"
 							ariaLabel={t("profiles.fields.shell")}
-							value={draft.shellTool === "none" ? "none" : "bash"}
-							options={[
-								{ value: "bash", label: "bash" },
-								{ value: "none", label: t("profiles.fields.none") },
-							]}
+							value={draft.shellTool}
+							options={shellOptions(draft.shellTool, supportsExec, t("profiles.fields.none"))}
 							onChange={(value) => onChange({ shellTool: value })}
 						/>
 					</FieldRow>

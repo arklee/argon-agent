@@ -24,7 +24,7 @@ import { useApp } from "@/stores/app";
 const TABS = ["workMode", "features", "tools", "prompt"] as const;
 export type Tab = (typeof TABS)[number];
 
-const SHELL_TOOLS = new Set(["bash", "powershell"]);
+const SHELL_TOOLS = new Set(["bash", "powershell", "exec_command", "write_stdin"]);
 
 /** Which draft fields each tab owns, for the "changed from preset" dots and per-tab reset. */
 const TAB_FIELDS: Record<Tab, (keyof AgentConfigDraft)[]> = {
@@ -358,7 +358,7 @@ export function ToolsTab({
 									? undefined
 									: tool.feature === "edit"
 										? { label: t("profiles.fields.editTool"), tab: "workMode" }
-										: SHELL_TOOLS.has(tool.name)
+										: source === "builtin" && SHELL_TOOLS.has(tool.name)
 											? { label: t("profiles.fields.shell"), tab: "workMode" }
 											: ownerFeature
 												? { label: featureLabel(ownerFeature, t), tab: "features" }

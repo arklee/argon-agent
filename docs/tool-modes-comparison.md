@@ -1,6 +1,6 @@
 # 工具模式对比计划
 
-**状态**：计划（2026-11-28），尚未开始对比。结论出来后更新 decisions D13，并决定 Argon 的工具预设。
+**状态**：已完成 Codex 预设核心编码路径的源码对照，见 [Codex 预设工具对齐方案](codex-tools.md)（首版已接入）。其他模式的完整对比和真实模型实验尚未完成。
 
 **目的**：Argon 定位为通用 agent，同时对 GPT 单独优化。在实现新预设之前，先系统对比 pi 现有模式和 一个第三方 Codex 风格扩展（下称 CX）的模式，弄清各自的提示词设计、工具框架、引擎实现，以及对模型行为的影响。不照搬实现，只借鉴做法。
 
@@ -63,7 +63,7 @@ Codex 的 `wait` 继续等待同一个 cell，不创建新环境。PTC 仍使用
 
 ### E. 接入 Argon 的成本
 
-- 审批：嵌套调用随父调用审批（D13 第 7 条）
+- 审批：按 [D48](decisions/D48-codemode-sandbox-permissions.md) 对每次嵌套调用独立执行权限检查，不能随入口工具一并放行
 - 沙箱覆盖：CX 的 `exec_command` / `apply_patch` 是独立 Rust 程序，不经过 `argon-sandbox`（只替换了 pi 的 bash），需要单独处理（D15）
 - 显示：`script` 卡片与子调用、多文件 diff、shell 退出码
 - 协议与 reducer 是否要改；远程 backend 下是否可用（D4）

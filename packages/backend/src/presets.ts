@@ -1,4 +1,5 @@
 import type { AgentConfig, PresetInfo } from "@argon/shared";
+import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
 
 export const DEFAULT_PREAMBLE_TEXT =
 	"You are Argon, a coding agent working with the user in their project. Inspect relevant code before making changes, follow project instructions, and carry the requested work through verification. Use the available tools carefully, preserve unrelated changes, and explain results and remaining limitations clearly and concisely.";
@@ -83,7 +84,7 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 	},
 	{
 		id: "codex",
-		version: 6,
+		version: 7,
 		label: "Codex style",
 		description: "apply_patch, remote compaction and Codex VM mode by default.",
 		modeChoices: ["codemode", "codemode_only", "codex_vm"],
@@ -91,7 +92,8 @@ export const BUILTIN_PRESETS: readonly PresetInfo[] = [
 			mode: "codex_vm",
 			vmStateMode: "per-call",
 			editTool: "apply_patch",
-			shellTool: "bash",
+			shellTool: CODEX_TOOLS_SUPPORTED ? "exec_command" : "bash",
+			...(CODEX_TOOLS_SUPPORTED ? { tools: { exclude: ["read"], include: ["view_image"] } } : {}),
 			features: {
 				"web-search": true,
 				"codex-compact": true,

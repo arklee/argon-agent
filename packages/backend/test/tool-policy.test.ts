@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CODEX_TOOLS_SUPPORTED } from "../src/codex-support.ts";
 import { buildBwrapArgs } from "../src/sandbox-linux.ts";
 import { buildSeatbeltProfile } from "../src/sandbox-macos.ts";
 import { canonicalPath, SandboxPolicy } from "../src/sandbox-policy.ts";
@@ -25,6 +26,70 @@ afterEach(() => {
 function check(toolName: string, input: unknown) {
 	return { toolCallId: "tc-1", toolName, input, signal: undefined };
 }
+
+describe("Codex tool policy", () => {
+	function base() {
+		return {
+			...makeEnv(),
+			permissionMode: "full-access" as const,
+			sandboxSupported: true,
+			isVerifiedBuiltin: (_name: string, path: string) => path === "builtin:codex-tools",
+			sessionWritableRoots: new Set<string>(),
+			sessionEscalationMode: "full-access" as const,
+			sessionAllowedTools: new Set(["bash", "exec_command", "write_stdin", "view_image"]),
+			settings: { allows: () => true } as never,
+		};
+	}
+
+	it.each(["exec_command", "write_stdin", "view_image"])("does not trust extensions named %s", (name) => {
+		const input = { cmd: "pwd", session_id: 1, path: "ok.png" };
+		expect(evaluateToolCall({ ...base(), check: check(name, input), isVerifiedBuiltin: () => false })).toEqual({
+			kind: "ask",
+		});
+	});
+
+	it("checks image paths even in full-access and Plan Mode", () => {
+		const env = base();
+		for (const planMode of [undefined, { planPath: "plan.md" }]) {
+			const view = (path: string) => evaluateToolCall({ ...env, planMode, check: check("view_image", { path }) });
+			expect(view("ok.png").kind).toBe("allow");
+			expect(view(join(env.argonHome, "secret.png"))).toEqual({ kind: "ask" });
+		}
+	});
+
+	it("never falls back to native execution", () => {
+		const env = base();
+		for (const call of [check("exec_command", { cmd: "pwd" }), check("write_stdin", { session_id: 1 })]) {
+			expect(evaluateToolCall({ ...env, sandboxSupported: false, check: call }).kind).toBe("deny");
+			if (!CODEX_TOOLS_SUPPORTED) expect(evaluateToolCall({ ...env, check: call }).kind).toBe("deny");
+		}
+	});
+
+	it.runIf(CODEX_TOOLS_SUPPORTED)("requires a fresh escalation and blocks it in Plan Mode", () => {
+		const env = base();
+		const run = (args: object, planMode?: { planPath: string }) =>
+			evaluateToolCall({ ...env, planMode, check: check("exec_command", { cmd: "git status", ...args }) });
+		const elevated = { sandbox_permissions: "require_escalated", justification: "  network  " };
+		const plan = { planPath: "plan.md" };
+		expect(run(elevated)).toEqual({ kind: "ask", requestedMode: "full-access", justification: "network" });
+		expect(run(elevated, plan).kind).toBe("deny");
+		expect(run({ sandbox_permissions: "use_default" }, plan).kind).toBe("allow");
+		expect(run({ sandbox_permissions: "full-access" }).kind).toBe("deny");
+		mkdirSync(join(env.cwd, "sub"));
+		expect(run({ workdir: "sub" }).kind).toBe("allow");
+		expect(run({ workdir: env.outside }).kind).toBe("deny");
+	});
+
+	it.runIf(CODEX_TOOLS_SUPPORTED)("allows only polling or termination", () => {
+		const env = base();
+		const stdin = (args: object) =>
+			evaluateToolCall({ ...env, check: check("write_stdin", { session_id: 42, ...args }) }).kind;
+		expect(stdin({ chars: "" })).toBe("allow");
+		expect(stdin({ terminate: true })).toBe("allow");
+		expect(stdin({ chars: "\n" })).toBe("deny");
+		expect(stdin({ terminate: true, chars: "x" })).toBe("deny");
+	});
+});
 
 describe("evaluateToolCall", () => {
 	it("applies the Plan overlay before existing permissions and grants", () => {

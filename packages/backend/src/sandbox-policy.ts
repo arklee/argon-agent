@@ -21,7 +21,7 @@ export function sandboxSupport(platform: string = process.platform, probes?: San
 	if (platform === "linux") {
 		const res = probes?.bwrap ? probes.bwrap() : platform === process.platform ? probeBwrap() : { ok: true };
 		return res.ok
-			? { supported: true, mechanism: "bwrap", enforcement: "full", networkIsolation: true }
+			? { supported: true, mechanism: "bwrap", enforcement: "partial", networkIsolation: false }
 			: { supported: false, reason: res.reason ?? "Bubblewrap (bwrap) is not available" };
 	}
 	if (platform === "win32") {
@@ -66,6 +66,15 @@ export function resolveToolPath(path: string, cwd: string, home = homedir()): st
 	normalized = normalized.replace(/^~(?=$|\/)/, home);
 	if (normalized.startsWith("file://")) normalized = fileURLToPath(normalized);
 	return resolve(cwd, normalized);
+}
+
+/** Resolve using the same rules at preflight and launch. Never use this as a writable root. */
+export function resolveExecWorkdir(workdir: unknown, cwd: string, argonHome: string): string {
+	if (typeof workdir !== "string" || !workdir) throw new Error("Invalid workdir");
+	const directory = realpathSync(resolve(cwd, workdir));
+	if (!within(directory, realpathSync(cwd)) || !new SandboxPolicy(cwd, argonHome).canRead(directory))
+		throw new Error("Inaccessible workdir");
+	return directory;
 }
 
 export class SandboxPolicy {

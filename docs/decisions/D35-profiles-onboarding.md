@@ -12,3 +12,5 @@
 6. **设置页的预设页面改为 Profile 管理**：列表 + 与引导共用组件的新建向导 + 深度编辑器（逐个工具开关）。
 
 **协议**：全部新增（方法、可选字段、能力 `profiles.templates` / `onboarding`、枚举新值只在新能力下使用），不升 `PROTOCOL_VERSION`。
+
+**2026-12-13 修订**：支持 `codex.exec` 的 backend 按 [D34 修订](D34-no-pty-tools.md) 增加 `shellTool: "exec_command"`，与 VM 模式、编辑工具独立。内置预设更新不覆盖已有配置。
