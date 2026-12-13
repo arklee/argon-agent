@@ -33,7 +33,7 @@ export function ProjectPicker({ session }: { session: SessionState }) {
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
 	);
 	const groups = useMemo(
-		() => visibleProjects(groupByProject(sessions, projects, ""), false).filter((g) => g.cwd !== FOLDERLESS),
+		() => visibleProjects(groupByProject(sessions, projects, "")).filter((g) => g.cwd !== FOLDERLESS),
 		[sessions, projects],
 	);
 	const target = targetOf(session);

@@ -107,6 +107,7 @@ export function sessionPage(sessions: SessionSummary[], limit: number, activeSes
 	return { shown, more, nextLimit: limit + more + Number(crossesActive) };
 }
 
-export function visibleProjects(groups: ProjectGroup[], showHidden: boolean) {
-	return groups.filter((group) => showHidden || !group.hidden);
+/** Projects removed from the sidebar keep their sessions; adding the folder again brings them back. */
+export function visibleProjects(groups: ProjectGroup[]) {
+	return groups.filter((group) => !group.hidden);
 }

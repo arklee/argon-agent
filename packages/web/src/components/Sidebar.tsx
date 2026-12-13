@@ -28,6 +28,14 @@ import {
 	ContextMenuSeparator,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { FOLDERLESS, targetOf } from "@/lib/folderless";
@@ -332,6 +340,57 @@ const SessionRow = memo(function SessionRow({
 	);
 });
 
+/** Confirms deleting every saved session of a project; the folder and its files are never touched. */
+function DeleteProjectSessionsDialog({ cwd: requested, close }: { cwd: string | undefined; close: () => void }) {
+	const { t } = useTranslation();
+	// Keep the last project while the dialog animates closed, so its text does not blank out.
+	const [cwd, setCwd] = useState(requested);
+	useEffect(() => {
+		if (requested !== undefined) setCwd(requested);
+	}, [requested]);
+	const sessions = useApp((s) => s.sessions);
+	const projects = useApp((s) => s.projects);
+	const targets = useMemo(
+		() => (cwd ? sessions.filter((s) => targetOf(s) === cwd && s.sessionPath) : []),
+		[sessions, cwd],
+	);
+	const running = targets.filter((s) => s.running).length;
+	const name = cwd ? projects.find((p) => p.cwd === cwd)?.name?.trim() || projectTitle(cwd) : "";
+	return (
+		<Dialog open={requested !== undefined} onOpenChange={(open) => !open && close()}>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>{t("sidebar.deleteSessionsTitle", { name })}</DialogTitle>
+					<DialogDescription>{t("sidebar.deleteSessionsDescription", { count: targets.length })}</DialogDescription>
+				</DialogHeader>
+				{cwd && (
+					<p className="truncate text-xs text-muted-foreground" title={cwd}>
+						{cwd}
+					</p>
+				)}
+				{running > 0 && (
+					<p className="text-sm text-destructive">{t("sidebar.deleteSessionsRunning", { count: running })}</p>
+				)}
+				<DialogFooter>
+					<Button variant="outline" onClick={close}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						variant="destructive"
+						disabled={targets.length === 0}
+						onClick={() => {
+							if (cwd) void useApp.getState().deleteProjectSessions(cwd);
+							close();
+						}}
+					>
+						{t("sidebar.deleteSessionsConfirm", { count: targets.length })}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
 export function Sidebar() {
 	const { t } = useTranslation();
 	const sessions = useApp((s) => s.sessions);
@@ -340,8 +399,8 @@ export function Sidebar() {
 	const newSession = useApp((s) => s.newSession);
 	const projects = useApp((s) => s.projects);
 	const search = useApp((s) => s.search);
-	const showHidden = useApp((s) => s.showHidden);
 	const updateProject = useApp((s) => s.updateProject);
+	const removeProject = useApp((s) => s.removeProject);
 	const canFolderless = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.folderless"),
 	);
@@ -352,8 +411,7 @@ export function Sidebar() {
 	);
 	// Archived sessions are not listed here; they live in Settings → Archived sessions.
 	const all = useMemo(() => groupByProject(sessions, effectiveProjects, search), [sessions, effectiveProjects, search]);
-	const groups = visibleProjects(all, showHidden);
-	const hidden = all.filter((g) => g.hidden).length;
+	const groups = visibleProjects(all);
 	const pinned = useMemo(
 		() => pinnedSessions(sessions, search, effectiveProjects),
 		[sessions, search, effectiveProjects],
@@ -375,6 +433,8 @@ export function Sidebar() {
 	);
 	const [renamingCwd, setRenamingCwd] = useState<string>();
 	const pendingRename = useRef<string | undefined>(undefined);
+	const [deletingCwd, setDeletingCwd] = useState<string>();
+	const pendingDelete = useRef<string | undefined>(undefined);
 
 	const collapsed = useSidebar((s) => s.collapsed);
 	const width = useSidebar((s) => s.width);
@@ -534,6 +594,12 @@ export function Sidebar() {
 											</ContextMenuTrigger>
 											<ContextMenuContent
 												onCloseAutoFocus={(e) => {
+													if (pendingDelete.current === group.cwd) {
+														e.preventDefault();
+														pendingDelete.current = undefined;
+														setDeletingCwd(group.cwd);
+														return;
+													}
 													if (pendingRename.current !== group.cwd) return;
 													e.preventDefault();
 													pendingRename.current = undefined;
@@ -562,16 +628,19 @@ export function Sidebar() {
 														>
 															{group.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
 														</ContextMenuItem>
-														<ContextMenuItem
-															onSelect={() => void updateProject({ cwd: group.cwd, hidden: !group.hidden })}
-														>
-															{group.hidden ? t("sidebar.unhide") : t("sidebar.hide")}
+														<ContextMenuSeparator />
+														<ContextMenuItem onSelect={() => void removeProject(group.cwd)}>
+															{t("sidebar.removeProject")}
 														</ContextMenuItem>
-														{group.addedAt !== undefined && group.sessions.length === 0 && !search && (
-															<ContextMenuItem onSelect={() => void updateProject({ cwd: group.cwd, addedAt: 0 })}>
-																{t("sidebar.remove")}
-															</ContextMenuItem>
-														)}
+														<ContextMenuItem
+															variant="destructive"
+															disabled={!sessions.some((s) => targetOf(s) === group.cwd && s.sessionPath)}
+															onSelect={() => {
+																pendingDelete.current = group.cwd;
+															}}
+														>
+															{t("sidebar.deleteSessions")}
+														</ContextMenuItem>
 													</>
 												)}
 											</ContextMenuContent>
@@ -584,17 +653,8 @@ export function Sidebar() {
 								</section>
 							);
 						})}
-						{hidden > 0 && (
-							<Button
-								variant="ghost"
-								size="sm"
-								aria-expanded={showHidden}
-								onClick={() => useApp.setState({ showHidden: !showHidden })}
-							>
-								{t(showHidden ? "sidebar.hideHidden" : "sidebar.showHidden", { count: hidden })}
-							</Button>
-						)}
 					</nav>
+					<DeleteProjectSessionsDialog cwd={deletingCwd} close={() => setDeletingCwd(undefined)} />
 
 					<DesktopUpdateBanner />
 					<div className="flex items-center gap-2 border-t border-sidebar-border/60 px-3 py-2.5 text-xs text-muted-foreground">

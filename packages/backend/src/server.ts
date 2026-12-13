@@ -818,7 +818,8 @@ export function createHandlers(
 			if (!params.cwd) throw new RequestError("bad_request", "cwd is required");
 			if (params.name !== undefined && typeof params.name !== "string")
 				throw new RequestError("bad_request", "name must be a string");
-			if (params.addedAt !== undefined) {
+			// Only adding needs the folder; removing must work after the folder is gone (addedAt 0).
+			if (params.addedAt) {
 				const info = await stat(params.cwd).catch(() => undefined);
 				if (!info?.isDirectory()) throw new RequestError("bad_request", `Not a directory: ${params.cwd}`);
 			}

@@ -76,7 +76,6 @@ interface AppState {
 	activeSessionId: string | undefined;
 	projects: ProjectPrefs[];
 	search: string;
-	showHidden: boolean;
 	unloadedSessions: Record<string, true>;
 	/** Sessions catching up after a reconnect; writes wait until they are current (SessionMirror.isSyncing). */
 	syncingSessions: Record<string, true>;
@@ -96,6 +95,10 @@ interface AppState {
 	updateProject(prefs: ProjectPrefs): Promise<void>;
 	duplicateSession(summary: SessionSummary): Promise<void>;
 	deleteSession(summary: SessionSummary): Promise<void>;
+	/** Take a project off the sidebar; its sessions stay, and adding the folder again brings it back. */
+	removeProject(cwd: string): Promise<void>;
+	/** Delete every saved session of a project (archived and pinned ones too), then take it off the sidebar. */
+	deleteProjectSessions(cwd: string): Promise<void>;
 	forkMessage(sessionId: string, itemId: string): Promise<void>;
 	switchBranch(sessionId: string, itemId: string, direction: -1 | 1): Promise<void>;
 	getSessionTree(sessionId: string): Promise<SessionTreeSnapshot | undefined>;
@@ -250,6 +253,20 @@ function clearSending(sending: AppState["sendingPrompt"]): void {
 	if (sending && useApp.getState().sendingPrompt === sending) useApp.setState({ sendingPrompt: undefined });
 }
 
+/** Delete one saved session and forget local state about it; throws when the backend refuses. */
+async function deleteSessionFile(summary: SessionSummary) {
+	const env = useApp.getState().environment;
+	const current = mirror;
+	await getClient().request("sessions.delete", { sessionPath: summary.sessionPath });
+	if (current !== mirror) return;
+	clearTranscriptCache(summary.sessionId);
+	void current?.detach(summary.sessionId, summary.sessionPath);
+	useApp.setState((s) => ({ unseenSessions: clearUnseenSession(s.unseenSessions, summary.sessionId) }));
+	if (useApp.getState().activeSessionId === summary.sessionId) useApp.getState().clearActiveSession();
+	if (env && localStorage.getItem(LAST_SESSION_KEY(env.id)) === summary.sessionPath)
+		localStorage.removeItem(LAST_SESSION_KEY(env.id));
+}
+
 export const useApp = create<AppState>((set, get) => ({
 	sendingPrompt: undefined,
 	addProjectOpen: false,
@@ -315,7 +332,6 @@ export const useApp = create<AppState>((set, get) => ({
 	sessions: [],
 	projects: [],
 	search: "",
-	showHidden: false,
 	unloadedSessions: {},
 	syncingSessions: {},
 	unseenSessions: {},
@@ -568,7 +584,6 @@ export const useApp = create<AppState>((set, get) => ({
 			sessions: [],
 			projects: [],
 			search: "",
-			showHidden: false,
 			unloadedSessions: {},
 			syncingSessions: {},
 			unseenSessions: {},
@@ -749,6 +764,11 @@ export const useApp = create<AppState>((set, get) => ({
 		if (!mirror) return;
 		set({ openingSession: true });
 		try {
+			// A new session in a project removed from the sidebar brings the project back, or it would vanish.
+			if (target !== FOLDERLESS && get().projects.some((p) => p.cwd === target && p.hidden)) {
+				await getClient().request("projects.update", { cwd: target, hidden: false });
+				void get().refreshProjects();
+			}
 			const state = await mirror.create(target === FOLDERLESS ? { folderless: true } : { cwd: target });
 			set({ activeSessionId: state.sessionId });
 			const envId = get().environment?.id;
@@ -859,20 +879,30 @@ export const useApp = create<AppState>((set, get) => ({
 		}
 	},
 	async deleteSession(summary) {
-		const env = get().environment;
-		const current = mirror;
 		try {
-			await getClient().request("sessions.delete", { sessionPath: summary.sessionPath });
-			if (current !== mirror) return;
-			clearTranscriptCache(summary.sessionId);
-			void current?.detach(summary.sessionId, summary.sessionPath);
-			set((s) => ({ unseenSessions: clearUnseenSession(s.unseenSessions, summary.sessionId) }));
-			if (get().activeSessionId === summary.sessionId) get().clearActiveSession();
-			if (env && localStorage.getItem(LAST_SESSION_KEY(env.id)) === summary.sessionPath)
-				localStorage.removeItem(LAST_SESSION_KEY(env.id));
+			await deleteSessionFile(summary);
 		} catch (e) {
 			toast.error(errorMessage(e));
 		}
+	},
+	async removeProject(cwd) {
+		await get().updateProject({ cwd, hidden: true, addedAt: 0 });
+	},
+	async deleteProjectSessions(cwd) {
+		const targets = get().sessions.filter((s) => targetOf(s) === cwd && s.sessionPath);
+		let failed = 0;
+		for (const summary of targets) {
+			try {
+				await deleteSessionFile(summary);
+			} catch {
+				failed++;
+			}
+		}
+		if (failed > 0) {
+			toast.error(t("sidebar.deleteSessionsFailed", { count: failed }));
+			return;
+		}
+		await get().updateProject({ cwd, addedAt: 0 });
 	},
 	async forkMessage(sessionId, itemId) {
 		try {
@@ -1151,7 +1181,7 @@ function currentProject(): string | undefined {
 	const s = useApp.getState();
 	const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
 	if (active?.cwd) return usableTarget(targetOf(active));
-	return usableTarget(visibleProjects(groupByProject(s.sessions, s.projects, ""), false)[0]?.cwd);
+	return usableTarget(visibleProjects(groupByProject(s.sessions, s.projects, ""))[0]?.cwd);
 }
 
 /** FOLDERLESS only works with backends that offer folderless sessions (e.g. not an older remote one). */
