@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -59,8 +59,13 @@ describe("Codex tool policy", () => {
 
 	it("never falls back to native execution", () => {
 		const env = base();
+		const bwrapSettings = {
+			allows: () => true,
+			support: { supported: true, mechanism: "bwrap", enforcement: "partial", networkIsolation: false },
+		} as never;
 		for (const call of [check("exec_command", { cmd: "pwd" }), check("write_stdin", { session_id: 1 })]) {
 			expect(evaluateToolCall({ ...env, sandboxSupported: false, check: call }).kind).toBe("deny");
+			expect(evaluateToolCall({ ...env, settings: bwrapSettings, check: call }).kind).toBe("deny");
 			if (!CODEX_TOOLS_SUPPORTED) expect(evaluateToolCall({ ...env, check: call }).kind).toBe("deny");
 		}
 	});
@@ -76,7 +81,9 @@ describe("Codex tool policy", () => {
 		expect(run({ sandbox_permissions: "use_default" }, plan).kind).toBe("allow");
 		expect(run({ sandbox_permissions: "full-access" }).kind).toBe("deny");
 		mkdirSync(join(env.cwd, "sub"));
+		writeFileSync(join(env.cwd, "file.txt"), "hi");
 		expect(run({ workdir: "sub" }).kind).toBe("allow");
+		expect(run({ workdir: "file.txt" }).kind).toBe("deny");
 		expect(run({ workdir: env.outside }).kind).toBe("deny");
 	});
 

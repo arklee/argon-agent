@@ -2275,13 +2275,16 @@ export class ManagedSession {
 		if (managed && config.shellTool !== undefined && !["bash", "none", "exec_command"].includes(config.shellTool))
 			log.warn(`Unknown shell tool "${config.shellTool}"; using bash`);
 
+		const resolvedShellTool =
+			config.shellTool === "none" ? "none" : config.shellTool === "exec_command" && unified ? "exec_command" : "bash";
+
 		const baselineActive = presetBaseline(active, registered, this.presetAddedTools, this.presetRemovedTools);
 
 		const next = managed
 			? activeToolNames(baselineActive, {
 					codemode: config.codemodeMode !== undefined,
 					editTool,
-					shellTool: config.shellTool === "exec_command" && !unified ? "bash" : config.shellTool,
+					shellTool: config.shellTool === undefined ? undefined : resolvedShellTool,
 					registered,
 					requiredTools: nextMode?.requiredTools,
 					include,

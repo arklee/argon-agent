@@ -169,6 +169,12 @@ describe("dialects SDK & loadout descriptions", () => {
 			expect.objectContaining({ pauseTimersOnToolCalls: true, yieldTimeMs: 10_000, maxOutputChars: 40_000 }),
 		);
 		await expect(waitTool.execute("w", { cell_id: "42137" })).rejects.toThrow("tools.write_stdin");
+		await expect(
+			waitTool.execute("w", { cell_id: "42137" }, undefined, undefined, { tools: [{ name: "write_stdin" }] }),
+		).rejects.toThrow("tools.write_stdin");
+		await expect(
+			waitTool.execute("w", { cell_id: "42137" }, undefined, undefined, { tools: [{ name: "bash" }] }),
+		).rejects.toThrow(/^wait requires an exec cell_id\.$/);
 		await engine.dispose();
 	});
 

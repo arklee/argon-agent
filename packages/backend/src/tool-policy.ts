@@ -3,7 +3,7 @@ import type { PermissionMode, PermissionRule } from "@argon/shared";
 import { patchedPaths } from "./apply-patch.ts";
 import { isReadOnlyBrowserCall } from "./browser/index.ts";
 import { BUILTIN_CODEMODE_AUTO_ALLOW } from "./codemode-registry.ts";
-import { CODEX_TOOLS_SUPPORTED } from "./codex-support.ts";
+import { CODEX_TOOLS_SUPPORTED, supportsCodexTools } from "./codex-support.ts";
 import { isEscalatedBash, READ_ONLY_TOOLS, shellCommand, type ToolCallCheck } from "./permissions.ts";
 import { canonicalPath, resolveExecWorkdir, SandboxPolicy, within } from "./sandbox-policy.ts";
 import { type ArgonSettingsStore, suggestRule } from "./settings.ts";
@@ -113,7 +113,8 @@ function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision |
 		return new SandboxPolicy(cwd, argonHome).canRead(args.path) ? { kind: "allow" } : { kind: "ask" };
 	}
 
-	if (!sandboxSupported || !CODEX_TOOLS_SUPPORTED)
+	const codexSupported = params.settings?.support ? supportsCodexTools(params.settings.support) : CODEX_TOOLS_SUPPORTED;
+	if (!sandboxSupported || !codexSupported)
 		return { kind: "deny", reason: "Unified Exec requires a macOS Seatbelt sandbox with network isolation." };
 	if (toolName === "write_stdin") {
 		// The executing session's registry must resolve the handle and recheck process ownership.

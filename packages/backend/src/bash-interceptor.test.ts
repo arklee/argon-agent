@@ -1,5 +1,6 @@
+import type { ExtensionAPI, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { checkBashInterception, extractNonPipedSegments } from "./bash-interceptor.ts";
+import { checkBashInterception, createBashInterceptorExtension, extractNonPipedSegments } from "./bash-interceptor.ts";
 
 const ALL_TOOLS = ["read", "grep", "find", "edit", "write", "bash"];
 
@@ -90,4 +91,41 @@ it("allows processing pipelines, heredocs, advanced searches and explicit escape
 	expect(checkBashInterception("cat x '# argon:allow-bash'", ALL_TOOLS).block).toBe(true);
 	expect(checkBashInterception("cat <<'EOF' > out\na\nEOF", ALL_TOOLS).suggestedTool).toBe("write");
 	expect(checkBashInterception("cat x", ALL_TOOLS).message).toContain("# argon:allow-bash");
+});
+
+describe("createBashInterceptorExtension", () => {
+	function setup(activeTools: string[], sourceInfo = { source: "builtin", path: "builtin:codex-tools" }) {
+		let handler!: (event: ToolCallEvent) => unknown;
+		const pi = {
+			on: (_event: string, fn: typeof handler) => {
+				handler = fn;
+			},
+			getAllTools: () => [{ name: "exec_command", sourceInfo }],
+			getActiveTools: () => activeTools,
+		} as unknown as ExtensionAPI;
+		createBashInterceptorExtension()(pi);
+		return (toolName: string, input: unknown) =>
+			handler({ type: "tool_call", toolName, toolCallId: "tc-1", input } as ToolCallEvent);
+	}
+
+	it("intercepts verified built-in exec_command only when target tools are active", () => {
+		const codex = setup(["exec_command", "write_stdin", "apply_patch", "view_image"]);
+		expect(codex("exec_command", { cmd: "cat README.md" })).toBeUndefined();
+		expect(codex("exec_command", { cmd: "rg foo src" })).toBeUndefined();
+		expect(codex("exec_command", { cmd: "sed -i 's/a/b/' file.ts" })).toEqual({
+			block: true,
+			reason: expect.stringContaining("apply_patch"),
+		});
+
+		const classic = setup(["read", "edit", "write", "exec_command", "write_stdin"]);
+		expect(classic("exec_command", { cmd: "cat README.md" })).toEqual({
+			block: true,
+			reason: expect.stringContaining("read"),
+		});
+	});
+
+	it("does not intercept unverified third-party tools named exec_command", () => {
+		const ext = setup(["read", "edit", "write", "exec_command"], { source: "extension", path: "ext.ts" });
+		expect(ext("exec_command", { cmd: "cat README.md" })).toBeUndefined();
+	});
 });

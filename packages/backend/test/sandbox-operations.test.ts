@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { ExecSessionManager } from "../src/exec-session-manager.ts";
 import { InteractionBroker } from "../src/interactions.ts";
 import { ArgonSandbox } from "../src/sandbox.ts";
 import * as driver from "../src/sandbox-driver.ts";
@@ -91,4 +92,58 @@ it("distinguishes bwrap runner failures from sandboxed command denials", async (
 		sandbox.operations({ session: owner, toolCallId: "bwrap-fail" }).exec("echo hi", process.cwd(), { onData() {} }),
 	).rejects.toThrow("Sandbox runner failed: bwrap: setting up uid map: Permission denied");
 	expect(spawnSpy.mock.calls[0]?.[2]?.env?.HTTPS_PROXY).toMatch(/^http:\/\/argon:[^@]+@127\.0\.0\.1:45679$/);
+});
+
+it("keeps background exec_command network attribution after cell abort and cancels on stopAll", async () => {
+	const sandbox = new ArgonSandbox(darwinSettings());
+	vi.spyOn(SandboxProxy.prototype, "start").mockResolvedValue(45680);
+	vi.spyOn(SandboxProxy.prototype, "port", "get").mockReturnValue(45680);
+
+	let resolveSpawn!: (value: { exitCode: number | null; outputTail: string }) => void;
+	const spawnSpy = vi.spyOn(driver, "spawnSandboxedArgv").mockImplementation(
+		(_argv, _cwd, options) =>
+			new Promise((resolve) => {
+				resolveSpawn = resolve;
+				options.signal?.addEventListener("abort", () => resolve({ exitCode: null, outputTail: "" }), { once: true });
+			}),
+	);
+
+	const requested: string[] = [];
+	const broker = new InteractionBroker({
+		onRequested: (interaction) => requested.push(interaction.id),
+		onResolved() {},
+	});
+	const session = { id: "bg-owner", cwd: process.cwd(), allowedDomains: new Set<string>(), broker };
+	const manager = new ExecSessionManager(() => {});
+	const cellController = new AbortController();
+
+	try {
+		const startPromise = manager.start(
+			(processSignal, onData) =>
+				sandbox
+					.operations({ session, toolCallId: "exec-bg", codex: true })
+					.exec("curl https://example.com", process.cwd(), { onData, signal: processSignal }),
+			{ yield_time_ms: 250 },
+			cellController.signal,
+		);
+		await vi.waitFor(() => expect(spawnSpy).toHaveBeenCalledOnce());
+		const started = await startPromise;
+		expect(started.session_id).toBeDefined();
+
+		// VM cell finishes and aborts its initial signal; background process attribution must stay active.
+		cellController.abort();
+		const proxyUrl = spawnSpy.mock.calls[0]?.[2]?.env?.HTTPS_PROXY ?? "";
+		const token = /^http:\/\/argon:([^@]+)@/.exec(proxyUrl)?.[1];
+		expect(token).toBeTruthy();
+
+		const askPromise = sandbox.askNetwork("example.com", 443, token);
+		await vi.waitFor(() => expect(requested).toHaveLength(1));
+
+		// Stopping the session aborts the process signal, which cancels the pending network approval.
+		manager.stopAll();
+		expect(await askPromise).toBe(false);
+		resolveSpawn({ exitCode: null, outputTail: "" });
+	} finally {
+		await manager.dispose();
+	}
 });

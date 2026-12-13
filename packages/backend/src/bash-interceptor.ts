@@ -1,4 +1,5 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { shellCommand } from "./permissions.ts";
 
 export interface BashInterceptionResult {
 	block: boolean;
@@ -238,9 +239,20 @@ export function checkBashInterception(command: string, availableTools: readonly 
 export function createBashInterceptorExtension(): ExtensionFactory {
 	return (pi) => {
 		pi.on("tool_call", (event) => {
-			if (event.toolName !== "bash") return;
-			const input = event.input as { command?: unknown } | undefined;
-			const command = typeof input?.command === "string" ? input.command : "";
+			if (event.toolName !== "bash" && event.toolName !== "exec_command") return;
+			if (
+				event.toolName === "exec_command" &&
+				!pi
+					.getAllTools()
+					.some(
+						(tool) =>
+							tool.name === "exec_command" &&
+							tool.sourceInfo?.source === "builtin" &&
+							tool.sourceInfo.path === "builtin:codex-tools",
+					)
+			)
+				return;
+			const command = shellCommand(event.toolName, event.input) ?? "";
 			if (!command) return;
 			const result = checkBashInterception(command, pi.getActiveTools());
 			if (result.block) {

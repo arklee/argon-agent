@@ -38,3 +38,17 @@ it("none removes editing and shells even when explicitly included or required", 
 		}),
 	).toEqual(["read"]);
 });
+
+it("drops exec_command and write_stdin when shellTool is omitted or unknown", () => {
+	const registered = ["read", "edit", "write", "bash", "exec_command", "write_stdin"];
+	for (const shellTool of [undefined, "unknown_shell"]) {
+		expect(
+			activeToolNames(["read", "bash", "exec_command", "write_stdin"], {
+				codemode: false,
+				shellTool,
+				registered,
+				include: ["exec_command"],
+			}),
+		).toEqual(["read", "bash"]);
+	}
+});

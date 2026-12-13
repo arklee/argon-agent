@@ -60,7 +60,7 @@ export function activeToolNames(
 	if (unified) {
 		active.add("exec_command");
 		active.add("write_stdin");
-	} else if (options.shellTool === "none" || options.shellTool === "bash") {
+	} else {
 		active.delete("exec_command");
 		active.delete("write_stdin");
 	}

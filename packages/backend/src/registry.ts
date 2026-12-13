@@ -19,6 +19,7 @@ import type {
 	PiSettings,
 	ProjectPiSettings,
 	ProjectPrefs,
+	SandboxSupport,
 	SessionSummary,
 	SettingsConfigTarget,
 	SubagentInfo,
@@ -453,6 +454,10 @@ export class SessionRegistry {
 		} finally {
 			this.resourceUsers--;
 		}
+	}
+
+	get sandboxSupport(): SandboxSupport {
+		return this.options.settings.support;
 	}
 
 	readSettings(cwd: string | undefined): MethodResult<"settings.get"> {

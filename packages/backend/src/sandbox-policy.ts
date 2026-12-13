@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,7 +72,11 @@ export function resolveToolPath(path: string, cwd: string, home = homedir()): st
 export function resolveExecWorkdir(workdir: unknown, cwd: string, argonHome: string): string {
 	if (typeof workdir !== "string" || !workdir) throw new Error("Invalid workdir");
 	const directory = realpathSync(resolve(cwd, workdir));
-	if (!within(directory, realpathSync(cwd)) || !new SandboxPolicy(cwd, argonHome).canRead(directory))
+	if (
+		!within(directory, realpathSync(cwd)) ||
+		!statSync(directory).isDirectory() ||
+		!new SandboxPolicy(cwd, argonHome).canRead(directory)
+	)
 		throw new Error("Inaccessible workdir");
 	return directory;
 }

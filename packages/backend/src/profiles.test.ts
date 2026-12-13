@@ -481,3 +481,63 @@ it("enforces the parent's live Plan Mode in a subagent", async () => {
 	parent.setPlanMode(false);
 	expect(internal.effectivePermissionMode()).toBe("full-access");
 });
+
+it("revokes child subagent exec sessions when parent Plan Mode or permission mode changes", async () => {
+	const path = await home();
+	const settings = new ArgonSettingsStore(path);
+	await settings.load();
+	const registry = await SessionRegistry.create({ argonHome: path, agentDir: join(path, "agent"), settings });
+	registries.push(registry);
+	const parent = await registry.create(path);
+	parent.setPermissionMode("workspace-write");
+	const parentInternal = parent as unknown as {
+		broker: InteractionBroker;
+		childPolicyListeners: Set<() => void>;
+		effectivePermissionMode(): "workspace-write" | "full-access" | "read-only";
+	};
+	const host = registry as unknown as { load(target: SessionTarget): Promise<ManagedSession> };
+	const child = await host.load({
+		kind: "subagent",
+		config: {
+			cwd: path,
+			sessionDir: join(path, "agent", "sessions-subagents"),
+			parentSessionId: parent.sessionId,
+			agent: BUILTIN_AGENTS[0]!,
+			task: "Run",
+			projectTrusted: false,
+			permissionMode: "workspace-write",
+			policy: { deny: [] },
+			systemPromptAppendices: [],
+			enableExtensions: true,
+			enableMcp: false,
+			enableSkills: false,
+			parentBroker: parentInternal.broker,
+			parentAllowedDomains: new Set(),
+			onParentPolicyChange: (stop) => {
+				parentInternal.childPolicyListeners.add(stop);
+				return () => parentInternal.childPolicyListeners.delete(stop);
+			},
+			getParentPermissionMode: () => parentInternal.effectivePermissionMode(),
+			getParentPlanMode: () => parent.snapshot().state.planMode,
+		},
+	});
+	const { execSessions } = child as unknown as { execSessions: ExecSessionManager };
+	const startLong = () =>
+		execSessions.start(
+			(signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve({ exitCode: null }))),
+			{ yield_time_ms: 250 },
+		);
+
+	const first = await startLong();
+	expect(first.session_id).toBeDefined();
+	parent.setPlanMode(true);
+	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
+	await expect(execSessions.poll({ session_id: first.session_id! })).rejects.toThrow("Unknown or expired");
+
+	parent.setPlanMode(false);
+	const second = await startLong();
+	expect(second.session_id).toBeDefined();
+	parent.setPermissionMode("read-only");
+	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
+	await expect(execSessions.poll({ session_id: second.session_id! })).rejects.toThrow("Unknown or expired");
+});

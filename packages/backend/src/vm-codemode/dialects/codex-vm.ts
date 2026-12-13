@@ -298,7 +298,10 @@ export function registerCodexVmDialect(
 			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			if (/^\d+$/.test(params.cell_id)) throw new Error(`wait requires an exec cell_id. ${processHint}`);
+			if (/^\d+$/.test(params.cell_id)) {
+				const hint = !ctx?.tools || ctx.tools.some((tool) => tool.name === "write_stdin") ? ` ${processHint}` : "";
+				throw new Error(`wait requires an exec cell_id.${hint}`);
+			}
 
 			if (params.yield_time_ms !== undefined)
 				checkBudget("wait: yield_time_ms", params.yield_time_ms, MAX_WAIT_YIELD_MS);
