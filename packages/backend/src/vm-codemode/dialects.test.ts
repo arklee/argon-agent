@@ -23,6 +23,33 @@ function fakeTool(name: string, description: string): AgentTool {
 	};
 }
 
+it("lists large non-Codex tools by name and keeps their full signature in ALL_TOOLS", () => {
+	const big = (name: string): AgentTool => ({
+		...fakeTool(name, `${name} does many things`),
+		parameters: Type.Object({
+			action: Type.Union(Array.from({ length: 40 }, (_, i) => Type.Literal(`action_number_${i}`))),
+		}),
+	});
+	const tools = [fakeTool("read", "Read a file"), big("browser"), big("exec_command")];
+	const loadout: ToolLoadout = {
+		declared: tools,
+		callable: tools,
+		registered: tools,
+		getExposure: () => "direct",
+		getNamespace: () => undefined,
+		getPromptGuidelines: () => [],
+	};
+	const desc = buildCodexExecDescription(loadout);
+	expect(desc).not.toContain("browser(args:");
+	expect(desc).toContain("Deferred tools, called as tools.NAME(args)");
+	// Listed by the exact ALL_TOOLS name, so ALL_TOOLS.find(t => t.name === "browser") works.
+	expect(desc).toContain("\n- browser: browser does many things");
+	expect(desc).toContain("exec_command(args:");
+	expect(desc).toContain("read(args:");
+	const { bindings } = buildCodexBindings(tools, () => undefined);
+	expect(bindings.find((b) => b.name === "browser")?.signature).toContain("action_number_39");
+});
+
 describe("dialects SDK & loadout descriptions", () => {
 	const tools = [
 		fakeTool("read", "Read a file"),

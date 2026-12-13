@@ -154,6 +154,18 @@ export function codexSignature(tool: AgentTool, patch: boolean, exposed = saniti
 }
 
 /** Keep MCP discovery entirely in the runtime catalog so connections cannot invalidate the prompt. */
+/** Codex's own tools stay fully declared; other large declarations (for example a browser) are listed by name only. */
+const FULL_SIGNATURE_TOOLS = new Set([
+	"exec_command",
+	"write_stdin",
+	"apply_patch",
+	"view_image",
+	"update_plan",
+	"read",
+	"bash",
+]);
+const MAX_INLINE_SIGNATURE_CHARS = 400;
+
 export function formatCodexToolSummary(
 	tools: readonly ToolContract[],
 	getNamespace: (name: string) => ToolNamespace | undefined,
@@ -167,12 +179,24 @@ export function formatCodexToolSummary(
 		"declare function notify(value: string | number | boolean | undefined | null): void;",
 		"declare const tools: {",
 	];
+	const deferred: string[] = [];
 	for (const tool of regular) {
+		const signature = codexSignature(tool.tool, tool.tool === builtinPatch);
 		const desc = oneLine(tool.description, 100);
+		if (!FULL_SIGNATURE_TOOLS.has(tool.name) && signature.length > MAX_INLINE_SIGNATURE_CHARS) {
+			deferred.push(`- ${tool.ident}${desc ? `: ${desc}` : ""}`);
+			continue;
+		}
 		if (desc) lines.push(`  /** ${desc} */`);
-		lines.push(`  ${codexSignature(tool.tool, tool.tool === builtinPatch)}`);
+		lines.push(`  ${signature}`);
 	}
 	lines.push("};", "```");
+	if (deferred.length)
+		lines.push(
+			"",
+			'Deferred tools, called as tools.NAME(args). Before the first call print the signature, e.g. text(ALL_TOOLS.find(t => t.name === "NAME").signature); never guess arguments:',
+			...deferred,
+		);
 	const guidelines = regular.flatMap((tool) =>
 		tool.guidelines.map((guideline) => `- tools.${tool.ident}: ${guideline.replace(/\s*\n\s*/g, " ")}`),
 	);

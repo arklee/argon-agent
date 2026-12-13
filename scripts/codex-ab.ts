@@ -49,6 +49,8 @@ const prompts = {
 	"stop-watcher": "Start ./serve.sh, confirm it prints a heartbeat, then stop it and report whether you stopped it.",
 	"vm-store":
 		"In one exec cell compute the SHA-256 of every file in this directory and store the filename-to-lowercase-hex map with store(). In a separate exec cell retrieve it with load() and write that map to hashes.json.",
+	// Argon only: the browser tool is listed without its signature, so the model must look it up first.
+	"browser-deferred": "Use the browser tool to open https://example.com and tell me the text of its main heading.",
 };
 type Scenario = keyof typeof prompts;
 type Side = "argon" | "pi";
@@ -69,6 +71,7 @@ function fixture(name: Scenario, value: string): Record<string, string> {
 		"large-output": `for ((i=1;i<=20000;i++)); do if ((i==37)); then echo "$i SECRET=${value}"; else echo "$i"; fi; done`,
 		"stop-watcher": "while true; do echo heartbeat; sleep 1; done",
 		"vm-store": "",
+		"browser-deferred": "",
 	}[name];
 	// Give pgrep an absolute, run-specific argv even for "bash serve.sh".
 	return {
@@ -139,6 +142,9 @@ async function check(cwd: string, name: Scenario, files: Record<string, string>,
 				"No stop confirmation",
 			);
 			break;
+		case "browser-deferred":
+			assert(/example domain/i.test(m.answer), "Final answer missing the page heading");
+			break;
 		case "vm-store": {
 			const expected = Object.fromEntries(
 				Object.entries(files).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex")]),
@@ -151,6 +157,16 @@ async function check(cwd: string, name: Scenario, files: Record<string, string>,
 
 async function copyConfig(src: string, dst: string, paths: string[]) {
 	for (const path of paths) if (existsSync(join(src, path))) await copyFile(join(src, path), join(dst, path));
+}
+
+/** AB_BASE_URL sends the model provider's requests to a local server instead (to inspect what each side sends). */
+async function redirectProvider(modelsJson: string) {
+	const baseUrl = process.env.AB_BASE_URL;
+	if (!baseUrl) return;
+	const config = existsSync(modelsJson) ? JSON.parse(await readFile(modelsJson, "utf8")) : {};
+	config.providers ??= {};
+	config.providers[model.provider] = { ...config.providers[model.provider], baseUrl };
+	await writeFile(modelsJson, JSON.stringify(config, null, 1));
 }
 const host = "127.0.0.1";
 async function freePort() {
@@ -238,6 +254,7 @@ class Run {
 			"agent/bin/rg",
 			"agent/bin/fd",
 		]);
+		await redirectProvider(join(this.home, "agent", "models.json"));
 		const port = await freePort();
 		const token = randomBytes(32).toString("hex");
 		this.control.signal.throwIfAborted();
@@ -372,6 +389,7 @@ class Run {
 	}
 	async pi() {
 		await copyConfig(piDir, this.home, ["models.json", "models-store.json"]);
+		await redirectProvider(join(this.home, "models.json"));
 		// Use Argon's still-valid login for the model provider: refreshing an OAuth token in a temporary copy
 		// would rotate the refresh token and silently log the real pi or Argon config out.
 		const argonAuth = JSON.parse(await readFile(join(homedir(), ".argon", "agent", "auth.json"), "utf8"));
@@ -480,8 +498,7 @@ class Run {
 			if (!line.startsWith("{")) return;
 			try {
 				const event = JSON.parse(line);
-				if (process.env.AB_TRACE && !/delta/i.test(event.type))
-					raw.push({ t: Date.now() - this.started, event });
+				if (process.env.AB_TRACE && !/delta/i.test(event.type)) raw.push({ t: Date.now() - this.started, event });
 				onEvent(event);
 			} catch (err) {
 				this.fail(err);
@@ -575,6 +592,8 @@ for (const signal of ["SIGINT", "SIGTERM"])
 		active?.fail(new Error(signal));
 	});
 async function run(side: Side, name: Scenario, iteration: number, files: Record<string, string>, value: string) {
+	if (side === "pi" && name === "browser-deferred")
+		return { iteration, scenario: name, side, pass: null, reason: "Argon-only scenario" };
 	if (side === "pi" && name === "vm-store" && piMode !== "vm" && existsSync(extension)) {
 		return {
 			iteration,

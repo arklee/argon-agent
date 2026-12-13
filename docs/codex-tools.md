@@ -22,6 +22,7 @@
 - 登录 shell 的环境由桌面版启动 backend 时统一抓取（`desktopShellEnvironment`），命令继承该环境。
 - 命令退出后，Argon 会清理它的进程组；如果组里还有用 `&` / `nohup` 留下的进程，输出末尾会注明它们已被停止，并提示直接用 `exec_command` 运行长命令（否则模型只看到正常退出，会反复尝试）。Linux 上这类进程随沙箱的 PID 命名空间一起结束，没有这条提示。
 - Codex VM 里写错 MCP 名字时：服务器名错了会列出已连接的服务器并指向 `tool_search`；工具名错了会提示列出该服务器的工具；cell 开始后才连上的工具按名字转给对应服务器。
+- Codex VM 的 `exec` 描述只为 Codex 自带的工具（`exec_command`、`write_stdin`、`apply_patch`、`view_image`、`update_plan`、`read` / `bash`）写完整签名；其他工具的签名超过 400 字符（目前是浏览器和图片生成）只列名字和一句描述，模型先从 `ALL_TOOLS` 或 `tool_search` 取签名再调用，其使用准则照常列出。首个请求从约 14,100 字符降到约 11,600（约少 620 token）；对跑里浏览器任务 4/4 都先取签名再正确调用。
 - `exec_command` 在 PATH 末尾追加 Argon 下载的 rg / fd 所在目录 `$ARGON_HOME/agent/bin`（用户自己的优先）。沙箱禁止读取整个 Argon 主目录，唯独这个目录可读不可写（`SandboxPolicy.readAllow`；Seatbelt 在读取禁止规则之后放行，bwrap 在遮蔽目录里只读挂载），`auth.json` 等仍读不到。
 - 真实模型对跑：`scripts/codex-ab.ts` 用同一模型、同一组任务分别跑 Argon 和 pi + 对应扩展（结果见下文“对跑”）。
 - 待做：Windows、Linux 实机与跨版本验收、Seatbelt 下 PTY 的实机验收。
@@ -189,4 +190,6 @@ declare function write_stdin(
 
 `npx tsx scripts/codex-ab.ts [--only 场景] [--side argon|pi|both] [--repeat N]`，模型默认 `openai-codex/gpt-6-luna`（`AB_MODEL` 可改）。`AB_TRACE=1` 时把 Argon 一侧的事件和工具调用写到 `scripts/.ab-results/traces/`。pi 一侧用临时 agent 目录，凭据取自 Argon（避免在临时副本里刷新 OAuth，令原登录失效）。
 
-首轮（各 2 次）：交互输入、大输出取值、VM 存取两边都通过，耗时相近；停止常驻进程 Argon 通过，pi 一侧两次都超时：对应扩展给非 PTY 命令的最长等待是 30 分钟，等待按“5 秒内没有新输出”结束，每秒打印心跳的命令一直不静默，`exec_command` 便不返回，VM 的 cell 又要等嵌套调用返回，模型拿不到会话 ID，无从停止（已脱离模型单独复现）。Argon 按 Codex 的固定让出时间返回，不受影响。等待后台命令 Argon 明显更慢（96–152 秒，pi 约 40 秒）：模型有时用 `&` 自行放到后台，进程随即被进程组清理杀掉，而输出只显示正常退出，模型于是换着法子重试。加了上面的停止提示后，同样的情况约 57 秒恢复；不用 `&` 时约 42 秒，与 pi 相当。另有一次多余调用来自模型先用 `rg`，而沙箱里找不到；已在沙箱里放开 Argon 的 rg / fd 目录。
+首轮（各 2 次）：交互输入、大输出取值、VM 存取两边都通过，耗时相近；停止常驻进程 Argon 通过，pi 一侧两次都超时：对应扩展给非 PTY 命令的最长等待是 30 分钟，等待按“5 秒内没有新输出”结束，每秒打印心跳的命令一直不静默，`exec_command` 便不返回，VM 的 cell 又要等嵌套调用返回，模型拿不到会话 ID，无从停止（已脱离模型单独复现）。Argon 按 Codex 的固定让出时间返回，不受影响。
+
+输入 token：Argon 每个请求比 pi 多约 1,450 token，来自 `exec` 描述里所有工具的完整 TypeScript 签名（系统提示词本身反而比 pi 短），其中仅浏览器工具就约 550 token；改为延迟列出后约少 620 token。`AB_BASE_URL=http://127.0.0.1:端口` 可把两边的模型请求发到本地服务器，直接比较请求内容。各次运行之间未缓存输入的大幅波动主要取决于缓存是否命中，不是两边的差异。等待后台命令 Argon 明显更慢（96–152 秒，pi 约 40 秒）：模型有时用 `&` 自行放到后台，进程随即被进程组清理杀掉，而输出只显示正常退出，模型于是换着法子重试。加了上面的停止提示后，同样的情况约 57 秒恢复；不用 `&` 时约 42 秒，与 pi 相当。另有一次多余调用来自模型先用 `rg`，而沙箱里找不到；已在沙箱里放开 Argon 的 rg / fd 目录。
