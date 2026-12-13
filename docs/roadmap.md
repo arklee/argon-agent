@@ -64,6 +64,10 @@
 - [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
 - [ ] 内置浏览器 Chrome 扩展模式串联（D37）：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态、经扩展桥接的 CDP 握手实机验证
 
+## 后台任务与自动化
+
+- [ ] [独立后台 Agent（草案）](background-jobs.md)：先支持后端扩展发起无父会话的任务，再考虑持久化调度、自动化管理和收件箱
+
 ## 右侧面板与 Git
 
 设计见 D26、D54，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)。

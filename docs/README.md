@@ -34,6 +34,7 @@
 | [session-tree.md](session-tree.md)                         | 会话树导图（已由 session-inspector.md 取代）                       |          |
 | [session-inspector.md](session-inspector.md)               | 会话洞察与轨迹视图（含 Phase 2 计划）                              |          |
 | [subagents.md](subagents.md)                               | 后台子代理：协议、状态、持久化、发件箱与 UI                        | D47      |
+| [background-jobs.md](background-jobs.md)                   | 独立后台 Agent：定时任务、插件触发与记忆整理（草案）               |          |
 | [onboarding-profiles.md](onboarding-profiles.md)           | 首次启动引导与 Profile（多 Profile 已被 D44 取消）                 | D35、D44 |
 | [tool-modes-comparison.md](tool-modes-comparison.md)       | 工具模式对比计划                                                   | D13、D17 |
 | [codex-tools.md](codex-tools.md)                           | Codex 预设：GPT 工具协议、进程续接、沙箱与验收                     | D34、D48 |
