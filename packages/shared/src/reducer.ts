@@ -160,6 +160,21 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 				},
 			};
 		}
+		case "exec_process": {
+			const prev = state.tools[event.toolCallId];
+			let next = state;
+			if (prev?.name === "exec_command")
+				next = { ...next, tools: { ...next.tools, [event.toolCallId]: { ...prev, process: event.process } } };
+			const { id, startedAt, status } = event.process;
+			const listed = state.processes?.some((p) => p.id === id);
+			if (status === "running" && event.command !== undefined && !listed) {
+				const entry = { id, toolCallId: event.toolCallId, command: event.command, startedAt };
+				next = { ...next, processes: [...(state.processes ?? []), entry] };
+			} else if (status !== "running" && listed) {
+				next = { ...next, processes: state.processes?.filter((p) => p.id !== id) };
+			}
+			return next;
+		}
 		case "tool_updated": {
 			const prev = state.tools[event.toolCallId];
 			if (!prev || (event.waitingNamespaces !== undefined && prev.status !== "running")) return state;

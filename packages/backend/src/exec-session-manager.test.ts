@@ -44,6 +44,169 @@ async function background(cmd = command()) {
 	return { session_id };
 }
 
+async function tracked(cmd = command(), id = "exec/1", max_output_tokens?: number) {
+	const start = manager.start(cmd.run, { yield_time_ms: 1 }, undefined, {
+		toolCallId: id,
+		cmd: "watch",
+		max_output_tokens,
+	});
+	await Promise.resolve();
+	cmd.send(Buffer.from("initial"));
+	await vi.advanceTimersByTimeAsync(250);
+	return { session_id: (await start).session_id! };
+}
+
+it("batches detached exits, publishing accumulated text but only notifying with unread tails", async () => {
+	const publish = vi.fn();
+	manager = new ExecSessionManager(vi.fn(), publish);
+	const first = command();
+	const second = command();
+	const id = await tracked(first);
+	expect(publish).toHaveBeenCalledWith(
+		"exec/1",
+		expect.objectContaining({ status: "running", id: id.session_id }),
+		"watch",
+	);
+	await tracked(second, "exec/2");
+	first.send(Buffer.from("more"));
+	const poll = manager.poll({ ...id, yield_time_ms: 5 });
+	await vi.advanceTimersByTimeAsync(5000);
+	expect((await poll).output).toBe("more");
+	first.send(Buffer.from("tail"));
+	first.finish(2);
+	second.finish();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(publish).toHaveBeenCalledWith(
+		"exec/1",
+		expect.objectContaining({ status: "failed", output: "initialmoretail", exitCode: 2 }),
+		"watch",
+	);
+	expect(manager.takeCompletions()).toMatchObject([
+		{ ...id, command: "watch", output: "tail", exit_code: 2 },
+		{ exit_code: 0 },
+	]);
+	expect(manager.takeCompletions()).toEqual([]);
+	expect(() => manager.stop(id.session_id)).not.toThrow();
+	await expect(manager.poll(id)).rejects.toThrow(
+		`Process ${id.session_id} already exited; its result was delivered in a background shell completion`,
+	);
+});
+
+async function notifiedTail() {
+	const cmd = command();
+	const id = await tracked(cmd, "exec/1", 1);
+	cmd.send(Buffer.from("before-tail"));
+	cmd.finish(2);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(manager.takeCompletions()).toMatchObject([
+		{
+			...id,
+			truncated: true,
+			original_token_count: 3,
+			output: "[output truncated; showing tail]\ntail",
+			more: `write_stdin({ session_id: ${id.session_id}, max_output_tokens: 3 }) returns the full unread output`,
+		},
+	]);
+	return id;
+}
+
+it("keeps truncated notices readable once without repeating the preview or briefing", async () => {
+	const publish = vi.fn();
+	manager = new ExecSessionManager(vi.fn(), publish);
+	const id = await notifiedTail();
+	expect(manager.hasCompletions).toBe(false);
+	expect(manager.takeBriefing()).toBeUndefined();
+	expect(manager.takeCompletions()).toEqual([]);
+	await vi.advanceTimersByTimeAsync(30_000);
+	await expect(manager.poll({ ...id, max_output_tokens: 3 })).resolves.toMatchObject({
+		output: "before-tail",
+		wall_time_seconds: 0.25,
+		exit_code: 2,
+	});
+	expect(publish).toHaveBeenCalledTimes(2);
+	await expect(manager.poll(id)).rejects.toThrow(/delivered/);
+});
+
+it("keeps a split UTF-8 character through the notice and applies the polling budget", async () => {
+	manager = new ExecSessionManager(vi.fn(), vi.fn());
+	const cmd = command();
+	const id = await tracked(cmd, "exec/1", 1);
+	const bytes = Buffer.from("🙂tail");
+	cmd.send(bytes.subarray(0, 2));
+	const poll = manager.poll(id);
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect((await poll).output).toBe("");
+	cmd.send(bytes.subarray(2));
+	cmd.finish();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(manager.takeCompletions()).toMatchObject([{ truncated: true }]);
+	await expect(manager.poll({ ...id, max_output_tokens: 2 })).resolves.toMatchObject({
+		output: "🙂tail",
+		exit_code: 0,
+	});
+});
+
+it("expires notified tails after ten minutes", async () => {
+	manager = new ExecSessionManager(vi.fn(), vi.fn());
+	const id = await notifiedTail();
+	await vi.advanceTimersByTimeAsync(600_000);
+	await expect(manager.poll(id)).rejects.toThrow(/expired/);
+});
+
+it("evicts an older notified tail before newer pending notices", async () => {
+	manager = new ExecSessionManager(vi.fn(), vi.fn());
+	const id = await notifiedTail();
+	for (let i = 0; i < 64; i++) {
+		const cmd = command();
+		await tracked(cmd);
+		cmd.finish();
+		await vi.advanceTimersByTimeAsync(0);
+	}
+	await expect(manager.poll(id)).rejects.toThrow(/expired/);
+	expect(manager.takeCompletions()).toHaveLength(64);
+});
+
+it.each([true, false])("does not wake on a claimed exit (poll first: %s)", async (pollFirst) => {
+	manager = new ExecSessionManager(vi.fn(), vi.fn());
+	const cmd = command();
+	const id = await tracked(cmd);
+	const poll = pollFirst ? manager.poll(id) : undefined;
+	cmd.finish();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(manager.hasCompletions).toBe(!pollFirst);
+	expect(await (poll ?? manager.poll(id))).toMatchObject({ exit_code: 0 });
+	expect(manager.takeCompletions()).toEqual([]);
+});
+
+it("stops only the selected process without waking the model and remembers why each process stopped", async () => {
+	const publish = vi.fn();
+	manager = new ExecSessionManager(vi.fn(), publish);
+	const cmd = command();
+	const other = command();
+	const id = await tracked(cmd);
+	const otherId = await tracked(other, "exec/2");
+	manager.stop(id.session_id);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(cmd.signal.aborted).toBe(true);
+	expect(other.signal.aborted).toBe(false);
+	expect(() => manager.stop(id.session_id)).not.toThrow();
+	await expect(manager.poll(id)).rejects.toThrow(`Process ${id.session_id} was stopped by the user`);
+	expect(() => manager.stop(-1)).toThrow("Unknown process -1");
+	expect(publish).toHaveBeenLastCalledWith("exec/1", expect.objectContaining({ status: "stopped" }), "watch");
+	expect(manager.hasCompletions).toBe(false);
+	other.finish();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(manager.hasCompletions).toBe(true);
+	manager.stop(otherId.session_id);
+	expect(manager.hasCompletions).toBe(true);
+	manager.stopAll();
+	expect(() => manager.stop(otherId.session_id)).not.toThrow();
+	await expect(manager.poll(otherId)).rejects.toThrow(
+		`Process ${otherId.session_id} was stopped when shell tools were turned off`,
+	);
+	expect(manager.takeCompletions()).toEqual([]);
+});
+
 it("returns nonzero exits but rejects launch failures", async () => {
 	const result = await manager.start(async (_, send) => {
 		send(Buffer.from("test"));
@@ -117,7 +280,7 @@ it("aborts before delivery and tracks pending cleanup even after stopAll", async
 	manager.stopAll();
 	expect(other.signal.aborted).toBe(true);
 	await expect(poll).rejects.toThrow(/stopped/);
-	await expect(manager.poll(input)).rejects.toThrow(/Unknown/);
+	await expect(manager.poll(input)).rejects.toThrow(/turned off/);
 	const done = vi.fn();
 	const disposal = manager.dispose().then(done);
 	await vi.advanceTimersByTimeAsync(0);
@@ -196,14 +359,14 @@ it("bounds memory and truncates to a UTF8-aligned tail", async () => {
 	expect(result.original_token_count).toBe((2 ** 21 + 12) / 4);
 });
 
-it("limits active commands, cancels on deadline and expires tails", async () => {
+it("runs active commands without a lifetime deadline and expires manual tails", async () => {
 	const cmd = command();
 	const input = await background(cmd);
-	for (let i = 1; i < 16; i++) await background();
-	await expect(manager.start(command().run, {})).rejects.toThrow(/limit/);
+	for (let i = 1; i < 64; i++) await background();
 	await vi.advanceTimersByTimeAsync(3600_000);
-	expect(cmd.signal.aborted).toBe(true);
-	expect(await manager.poll(input)).toMatchObject({ exit_code: 124 });
+	expect(cmd.signal.aborted).toBe(false);
+	cmd.finish();
+	expect(await manager.poll(input)).toMatchObject({ exit_code: 0 });
 	const tail = command();
 	const id = await background(tail);
 	tail.finish();
@@ -214,7 +377,7 @@ it("limits active commands, cancels on deadline and expires tails", async () => 
 it("evicts oldest completed records without disturbing live commands", async () => {
 	const live = await background();
 	const ids = [];
-	for (let i = 0; i < 33; i++) {
+	for (let i = 0; i < 64; i++) {
 		const cmd = command();
 		ids.push(await background(cmd));
 		cmd.finish();
@@ -223,4 +386,93 @@ it("evicts oldest completed records without disturbing live commands", async () 
 	await expect(manager.poll(ids[0]!)).rejects.toThrow(/expired/);
 	expect(await manager.poll(ids[1]!)).toMatchObject({ exit_code: 0 });
 	expect(await manager.poll({ ...live, terminate: true })).toMatchObject({ exit_code: 143 });
+});
+
+it("warns when pruning a pending result but not a manual tail", async () => {
+	const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+	manager = new ExecSessionManager(vi.fn(), vi.fn());
+	try {
+		const ids = [];
+		for (let i = 0; i < 66; i++) {
+			const cmd = command();
+			ids.push(i === 0 ? await background(cmd) : await tracked(cmd));
+			cmd.finish();
+			await vi.advanceTimersByTimeAsync(0);
+			if (i === 64) {
+				await expect(manager.poll(ids[0]!)).rejects.toThrow(/expired/);
+				expect(warn).not.toHaveBeenCalled();
+			}
+		}
+		expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("pending"), { id: ids[1]!.session_id });
+		expect(manager.takeCompletions().map((r) => r.session_id)).toEqual(ids.slice(2).map((r) => r.session_id));
+	} finally {
+		warn.mockRestore();
+	}
+});
+
+it("retains only the last 256 tombstones", async () => {
+	const ids = [];
+	for (let i = 0; i < 257; i++) {
+		ids.push(await background());
+		manager.stopAll();
+	}
+	await expect(manager.poll(ids[0]!)).rejects.toThrow(/Unknown/);
+	await expect(manager.poll(ids[1]!)).rejects.toThrow(/turned off/);
+});
+
+it("writes to a tty, normalizes preview and output, and clamps write and poll waits", async () => {
+	const write = vi.fn();
+	const publish = vi.fn();
+	manager = new ExecSessionManager(vi.fn(), publish);
+	const cmd = command();
+	const start = manager.start(
+		(signal, emit, setInput) => {
+			setInput(write);
+			return cmd.run(signal, emit);
+		},
+		{ yield_time_ms: 1 },
+		undefined,
+		{ toolCallId: "pty", cmd: "read" },
+		{ tty: true, mode: "read-only", escalated: false },
+	);
+	await Promise.resolve();
+	cmd.send(Buffer.from("\x1b[31mold\rprompt> "));
+	await vi.advanceTimersByTimeAsync(250);
+	const first = await start;
+	expect(first.output).toBe("prompt> ");
+	expect(publish.mock.calls[0]?.[1].output).toBe(first.output);
+	for (const [chars, yield_time_ms, ms] of [
+		["hi\n", undefined, 250],
+		["\x03", 1, 250],
+		["x", 999999, 30000],
+		["", 999999, 300000],
+	] as const) {
+		const pending = manager.poll({ session_id: first.session_id!, chars, yield_time_ms });
+		if (chars) expect(write).toHaveBeenLastCalledWith(chars);
+		await vi.advanceTimersByTimeAsync(ms);
+		expect((await pending).wall_time_seconds).toBe(ms / 1000);
+	}
+	expect(write).toHaveBeenCalledTimes(3);
+});
+
+it("protects eight recent entries including a polled process, then stops the LRU live command", async () => {
+	const publish = vi.fn();
+	manager = new ExecSessionManager(vi.fn(), publish);
+	const recent = command();
+	const id = await tracked(recent);
+	const oldest = command();
+	const victim = await tracked(oldest, "victim");
+	for (let i = 0; i < 55; i++) await background();
+	const poll = manager.poll({ ...id, yield_time_ms: 1 });
+	await vi.advanceTimersByTimeAsync(5000);
+	await poll;
+	recent.finish();
+	for (let i = 0; i < 7; i++) await background();
+	await background();
+	expect(oldest.signal.aborted).toBe(true);
+	expect(publish).toHaveBeenCalledWith("victim", expect.objectContaining({ status: "stopped" }), "watch");
+	await expect(manager.poll(victim)).rejects.toThrow(
+		`Process ${victim.session_id} was stopped to make room for new commands`,
+	);
+	expect(await manager.poll(id)).toMatchObject({ exit_code: 0 });
 });

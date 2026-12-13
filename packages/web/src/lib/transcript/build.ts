@@ -125,7 +125,13 @@ export function projectSegments(
 		const bounds: Boundary[] = [];
 		return { items, tools, options, bounds, segments: scan(items, tools, options, 0, undefined, bounds) };
 	};
-	if (!previous || previous.options.isPinned !== options.isPinned || items.length < previous.items.length)
+	if (
+		!previous ||
+		previous.options.isPinned !== options.isPinned ||
+		items.length < previous.items.length ||
+		// Polls in other turns fold into a command once it reports a process.
+		(previous.tools !== tools && !sameIds(processIdsOf(previous.tools), processIdsOf(tools)))
+	)
 		return full();
 	const old = previous.items;
 	let prefix = 0;
@@ -204,6 +210,32 @@ function stretchesOf(parts: TurnPart[], startedAt: number, running: boolean): St
 	});
 }
 
+const processIds = new WeakMap<Tools, Set<number>>();
+
+/** Background process ids known to the session; a poll's visibility depends on them, not only on its own tool. */
+function processIdsOf(tools: Tools) {
+	let ids = processIds.get(tools);
+	if (!ids) {
+		ids = new Set(Object.values(tools).flatMap((t) => (t.process ? [t.process.id] : [])));
+		processIds.set(tools, ids);
+	}
+	return ids;
+}
+
+function sameIds(a: Set<number>, b: Set<number>) {
+	return a.size === b.size && [...a].every((id) => b.has(id));
+}
+
+function processPoll(call: CallRef, tools: Tools) {
+	if (call.name !== "write_stdin") return;
+	const args = call.args as { session_id?: number; chars?: string; terminate?: boolean } | undefined;
+	const tool = tools[call.toolCallId];
+	if (!args?.session_id || args.chars || !tool || (tool.status !== "done" && tool.status !== "running")) return;
+	if (processIdsOf(tools).has(args.session_id)) return "linked";
+	// Old VM transcripts only saved the arguments of successful nested polls.
+	if (tool.parentToolCallId && tool.status === "done" && !tool.output && !args.terminate) return args.session_id;
+}
+
 function buildTurn(
 	parts: TurnPart[],
 	user: UserItem | undefined,
@@ -244,7 +276,14 @@ function buildTurn(
 	};
 	/** Call steps and pinned entries made so far: a script line counts the ones its calls produced. */
 	let produced = 0;
+	const emptyPolls = new Set<number>();
 	const appendCall = (call: CallRef) => {
+		const poll = processPoll(call, tools);
+		if (poll === "linked") return;
+		if (poll !== undefined) {
+			if (emptyPolls.has(poll)) return;
+			emptyPolls.add(poll);
+		}
 		// A resumed VM cell dispatches through wait, whose display is generic (no script source).
 		const children = call.display.kind === "script" || call.name === "wait" ? childToolsOf(tools, call.toolCallId) : [];
 		if (children.length) {
@@ -259,6 +298,12 @@ function buildTurn(
 				});
 			const count = produced - before;
 			const script = tools[call.toolCallId];
+			if (!count && !script?.waitingNamespaces?.length) {
+				if (script?.status !== "error" && script?.status !== "blocked") return;
+				push({ type: "call", key: `call:${call.toolCallId}`, call });
+				produced++;
+				return;
+			}
 			// The server being awaited has no nested tool row until it connects.
 			if (
 				call.name === "wait" ||
@@ -372,7 +417,10 @@ function summarizeGroup(steps: readonly Step[], tools: Tools, live: boolean): Gr
 	const calls = steps
 		.filter((step): step is Extract<Step, { type: "call" }> => step.type === "call")
 		.map((step) => step.call);
-	const failed = calls.filter((call) => ["error", "blocked"].includes(tools[call.toolCallId]?.status ?? "")).length;
+	const failed = calls.filter((call) => {
+		const tool = tools[call.toolCallId];
+		return tool?.process?.status === "failed" || ["error", "blocked"].includes(tool?.status ?? "");
+	}).length;
 	const running = calls.filter((call) => tools[call.toolCallId]?.status === "running").at(-1);
 	const pending = calls
 		.filter((call) => !tools[call.toolCallId] || tools[call.toolCallId]?.status === "pending")

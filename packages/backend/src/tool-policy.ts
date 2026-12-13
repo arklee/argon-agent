@@ -86,6 +86,7 @@ function targetDirForPath(policy: SandboxPolicy, path: string): string | undefin
 }
 
 export interface EvaluateToolCallParams {
+	lookupExecLaunch?: (id: number) => import("./exec-session-manager.ts").ExecLaunch | undefined;
 	check: ToolCallCheck;
 	permissionMode: PermissionMode;
 	cwd: string;
@@ -117,18 +118,26 @@ function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision |
 	if (!sandboxSupported || !codexSupported)
 		return { kind: "deny", reason: "Unified Exec requires a macOS Seatbelt sandbox with network isolation." };
 	if (toolName === "write_stdin") {
-		// The executing session's registry must resolve the handle and recheck process ownership.
-		if (!Number.isSafeInteger(args?.session_id) || (args?.chars !== undefined && args.chars !== ""))
-			return { kind: "deny", reason: "Only polling or terminating a session process is supported." };
+		if (
+			typeof args?.session_id !== "number" ||
+			!Number.isSafeInteger(args.session_id) ||
+			(args.chars !== undefined && typeof args.chars !== "string") ||
+			(args.terminate && args.chars)
+		)
+			return { kind: "deny", reason: "Invalid write_stdin arguments." };
+		if (!args.chars) return { kind: "allow" };
+		if (planMode) return { kind: "deny", reason: "Plan Mode does not allow stdin" };
+		const launch = params.lookupExecLaunch?.(args.session_id);
+		if (!launch) return { kind: "deny", reason: "Unknown or expired exec session" };
+		if (!launch.tty) return { kind: "deny", reason: "Pipe commands do not support stdin" };
+		// Input reaches a process already confined by its launch sandbox, which runs sandboxed commands without
+		// asking in every mode. Ask only when that sandbox was widened or the mode changed since launch.
+		// Never match input against shell rules.
+		if (launch.escalated || launch.mode !== params.permissionMode) return { kind: "ask" };
 		return { kind: "allow" };
 	}
 
-	if (
-		!shellCommand(toolName, input)?.trim() ||
-		args?.shell !== undefined ||
-		args?.login !== undefined ||
-		args?.tty !== undefined
-	)
+	if (!shellCommand(toolName, input)?.trim() || args?.shell !== undefined || args?.login !== undefined)
 		return { kind: "deny", reason: "Expected a command using the fixed session shell." };
 	if (args?.workdir !== undefined) {
 		// Preflight only. The launcher must revalidate and keep the sandbox rooted at cwd.

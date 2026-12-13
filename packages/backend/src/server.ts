@@ -28,6 +28,7 @@ import { legacyAskFrame } from "./ask-compat.ts";
 import { ChunkedUploads } from "./chunked-upload.ts";
 import { supportsCodexTools } from "./codex-support.ts";
 import type { BackendConfig } from "./config.ts";
+import { UnknownProcessError } from "./exec-session-manager.ts";
 import { FileFinder } from "./find-files.ts";
 import {
 	copyEntry,
@@ -142,6 +143,7 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"sessions.continue": "exclusive",
 	"sessions.clearQueue": "exclusive",
 	"sessions.abort": "free",
+	"sessions.stopProcess": "free",
 	"sessions.setModel": "exclusive",
 	"sessions.setThinkingLevel": "exclusive",
 	"sessions.setPermissionMode": "exclusive",
@@ -553,6 +555,15 @@ export function createHandlers(
 			const session = registry.require(params.sessionId);
 			if (session.isReadOnly) throw new RequestError("bad_request", "Session is read-only (subagent transcript)");
 			return { disposition: await session.prompt(params) };
+		},
+		"sessions.stopProcess": async ({ sessionId, processId }) => {
+			try {
+				requireWritable(sessionId).stopProcess(processId);
+			} catch (error) {
+				if (error instanceof UnknownProcessError) throw new RequestError("not_found", error.message);
+				throw error;
+			}
+			return empty;
 		},
 		"sessions.abort": async (params) => {
 			await registry.require(params.sessionId).abort();
@@ -1008,7 +1019,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"sessions.reloadResources",
 						"resources.manage",
 						...optionalCapabilities,
-						...(supportsCodexTools(registry.sandboxSupport) ? ["codex.exec"] : []),
+						...(supportsCodexTools(registry.sandboxSupport) ? ["codex.exec", "codex.process"] : []),
 						...(terminals.available ? ["terminal", "terminal.startDir", "terminal.rename"] : []),
 					],
 				});

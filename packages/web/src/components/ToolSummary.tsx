@@ -33,9 +33,15 @@ export function usePhrase(): (counts: readonly CategoryCount[]) => string {
 			const clauses = counts
 				.slice(0, 3)
 				.map(({ category, title, count }) =>
-					category === "other"
-						? t("tools.phrase.other", { title: title ?? "" })
-						: t(`tools.phrase.${category}`, { count }),
+					title === "write_stdin"
+						? t("tools.inspectProcess")
+						: title === "send_input"
+							? t("tools.sendInput")
+							: title === "terminate_process"
+								? t("tools.stopProcess")
+								: category === "other"
+									? t("tools.phrase.other", { title: title ?? "" })
+									: t(`tools.phrase.${category}`, { count }),
 				);
 			const text = clauses.join(t("tools.phrase.separator"));
 			return text.charAt(0).toUpperCase() + text.slice(1);
@@ -96,6 +102,14 @@ export function useToolVerb(): (display: ToolDisplay, name: string, active?: boo
 	const { t } = useTranslation();
 	return useCallback(
 		(display, name, active = false, source) => {
+			if (name === "write_stdin")
+				return t(
+					display.title === "terminate_process"
+						? "tools.stopProcess"
+						: display.title === "send_input"
+							? "tools.sendInput"
+							: "tools.inspectProcess",
+				);
 			const key = verbKeyOf(display, name, source);
 			if (!key) return display.title || name;
 			return active ? t(`tools.activeVerb.${key}`) : t(`tools.verb.${key}`);

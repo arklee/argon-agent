@@ -48,6 +48,22 @@ describe("incremental projection", () => {
 		}
 		return { choices, frame };
 	}
+	it("refolds polls in later turns once their command reports a process", () => {
+		const { frame } = scenario();
+		const items = [
+			user("u1"),
+			assistant("a1", [call("cmd", "exec_command", { cmd: "watch" })], { stopReason: "stop" }),
+			user("u2"),
+			assistant("a2", [call("poll", "write_stdin", { session_id: 42 })], { stopReason: "stop" }),
+		];
+		const tools: Tools = {
+			cmd: { toolCallId: "cmd", name: "exec_command", args: { cmd: "watch" }, status: "done" },
+			poll: { toolCallId: "poll", name: "write_stdin", args: { session_id: 42 }, status: "done" },
+		};
+		frame(items, false, tools);
+		const process = { id: 42, startedAt: 1, status: "running" as const, output: "" };
+		frame(items, false, { ...tools, cmd: { ...tools.cmd!, process } });
+	});
 	it.each(["aborted", "error", "stop"] as const)(
 		"reuses history through streaming, D55, %s, folding and branch replacement",
 		(stopReason) => {
@@ -148,6 +164,39 @@ const turnFrom = (items: AssistantItem[], tools: Tools = {}, running = false): T
 	build(items, tools, running).find((s) => s.type === "turn")!.turn;
 
 describe("buildSegments", () => {
+	it("folds process reads into the originating command, retaining errors and compact legacy polls", () => {
+		const items = [assistant("a", [call("cmd", "exec_command"), call("root", "exec")])];
+		const poll = {
+			parentToolCallId: "root",
+			name: "write_stdin",
+			args: { session_id: 42, chars: "" },
+			status: "done" as const,
+		};
+		const tools: Tools = {
+			cmd: {
+				toolCallId: "cmd",
+				name: "exec_command",
+				args: { cmd: "watch" },
+				status: "done",
+				process: { id: 42, startedAt: 1, status: "running", output: "" },
+			},
+			root: {
+				toolCallId: "root",
+				name: "exec",
+				args: {},
+				status: "done",
+				display: { kind: "script", title: "exec", source: "", language: "js" },
+			},
+			p1: { ...poll, toolCallId: "p1" },
+			p2: { ...poll, toolCallId: "p2" },
+		};
+		const shown = (tools: Tools) =>
+			turnFrom(items, tools).entries.flatMap((e) => (e.type === "group" ? e.group.steps.map((s) => s.key) : []));
+		expect(shown(tools)).toEqual(["call:cmd"]);
+		expect(shown({ ...tools, cmd: { ...tools.cmd!, process: undefined } })).toEqual(["call:cmd", "call:p1"]);
+		expect(shown({ ...tools, p2: { ...tools.p2!, status: "error" } })).toEqual(["call:cmd", "call:p2"]);
+		expect(shown({ ...tools, root: { ...tools.root!, status: "error" } })).toEqual(["call:cmd", "call:root"]);
+	});
 	it.each([
 		{ name: "text separates groups", blocks: [thought("reason"), text("first"), call("a"), text("last")], groups: 2 },
 		{

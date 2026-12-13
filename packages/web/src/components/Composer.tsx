@@ -10,6 +10,7 @@ import { ContextMeter } from "@/components/ContextMeter";
 import { DictationButton } from "@/components/DictationButton";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
 import { openMcpPanel } from "@/components/McpPanel";
+import { ProcessBar } from "@/components/ProcessBar";
 import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
@@ -266,6 +267,7 @@ export function Composer({ session }: { session: SessionState }) {
 				className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-background to-transparent"
 			/>
 			<div className="mx-auto w-full max-w-3xl px-6 pb-5">
+				{session.processes && <ProcessBar sessionId={session.sessionId} processes={session.processes} />}
 				{queued.length > 0 && (
 					<div className="mb-2 flex items-start gap-2 rounded-xl border bg-muted/40 px-3 py-2">
 						<div className="min-w-0 flex-1 space-y-0.5">

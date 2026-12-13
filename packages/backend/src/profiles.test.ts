@@ -238,7 +238,9 @@ it.each(["minimal", "disabled"])("hands Codex tools back once and stops processe
 	if (target === "minimal") await registry.applyPreset({ presetId: "minimal" });
 	else await registry.updateSettings({ argon: { presetsEnabled: false } });
 	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
-	await expect(execSessions.poll({ session_id: started.session_id! })).rejects.toThrow("Unknown or expired");
+	await expect(execSessions.poll({ session_id: started.session_id! })).rejects.toThrow(
+		"stopped when shell tools were turned off",
+	);
 	const active = session.getActiveToolNames();
 	expect(active).toEqual(expect.arrayContaining(["bash", "read", "edit", "write"]));
 	for (const name of ["exec", "wait", "apply_patch", "exec_command", "write_stdin", "view_image"])
@@ -532,12 +534,16 @@ it("revokes child subagent exec sessions when parent Plan Mode or permission mod
 	expect(first.session_id).toBeDefined();
 	parent.setPlanMode(true);
 	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
-	await expect(execSessions.poll({ session_id: first.session_id! })).rejects.toThrow("Unknown or expired");
+	await expect(execSessions.poll({ session_id: first.session_id! })).rejects.toThrow(
+		"stopped when shell tools were turned off",
+	);
 
 	parent.setPlanMode(false);
 	const second = await startLong();
 	expect(second.session_id).toBeDefined();
 	parent.setPermissionMode("read-only");
 	await vi.waitFor(() => expect(execSessions.hasActive).toBe(false));
-	await expect(execSessions.poll({ session_id: second.session_id! })).rejects.toThrow("Unknown or expired");
+	await expect(execSessions.poll({ session_id: second.session_id! })).rejects.toThrow(
+		"stopped when shell tools were turned off",
+	);
 });

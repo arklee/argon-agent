@@ -8,6 +8,7 @@
  */
 
 import type {
+	BackgroundProcess,
 	ExtensionToolView,
 	FileDiff,
 	SubagentRecord,
@@ -85,6 +86,7 @@ export const MIN_PROTOCOL_VERSION = 4;
  * - "sessions.contextBreakdown": heuristic context composition and autocompact headroom
  *   (`sessions.getContextBreakdown`).
  * - "codex.exec": paired exec_command / write_stdin shell tools in agent presets
+ * - "codex.process": background command state and sessions.stopProcess
  * - "sessions.liveHttp": provider request payloads captured in the backend's memory
  *   (`sessions.getLiveHttpExchange`, `SessionTreeStep.hasLiveHttp`).
  * - "sessions.skills": per-session skill choices (`SessionState.skills`, `skills_changed`, `sessions.setSkillEnabled`).
@@ -150,6 +152,7 @@ export type Capability =
 	| "sessions.contextBreakdown"
 	| "sessions.liveHttp"
 	| "codex.exec"
+	| "codex.process"
 	| "sessions.skills"
 	| "sessions.reloadResources"
 	| "resources.manage"
@@ -1937,6 +1940,8 @@ export interface SessionState {
 	};
 	/** Subagents owned by this session on its current branch, in creation order ("subagents.async"). */
 	subagents?: SubagentRecord[];
+	/** Running background commands of this session on every branch, oldest first ("codex.process"). */
+	processes?: BackgroundProcess[];
 	/** Absent when Plan Mode is not available in this session (feature off at creation, subagent, older backend). */
 	planMode?: PlanModeState;
 }
@@ -2005,6 +2010,13 @@ export type SessionEvent =
 			diffs?: FileDiff[];
 			/** Updated structured display derived from the final tool result (e.g. subagent runs). */
 			display?: ToolDisplay;
+	  }
+	| {
+			type: "exec_process";
+			toolCallId: string;
+			process: NonNullable<ToolCallState["process"]>;
+			/** The command line; lists the process in `SessionState.processes` while it runs. */
+			command?: string;
 	  }
 	| { type: "tool_diff"; toolCallId: string; diffs: FileDiff[] }
 	/** A turn's net file changes so far; replaces the TurnDiff with the same id. */
@@ -2765,6 +2777,7 @@ export interface Methods {
 	/** Remove every queued steering/follow-up message (pi has no per-message removal) and return them. */
 	"sessions.clearQueue": { params: { sessionId: string }; result: { steering: string[]; followUp: string[] } };
 	"sessions.abort": { params: { sessionId: string }; result: Record<string, never> };
+	"sessions.stopProcess": { params: { sessionId: string; processId: number }; result: Record<string, never> };
 	/**
 	 * The client's current composer draft, with folded pastes expanded (capability "editor.text"). Clients send
 	 * it debounced while the user types and right after applying an `editor_text` event; the backend keeps the

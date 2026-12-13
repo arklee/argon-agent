@@ -199,7 +199,26 @@ export type AssistantBlock =
 
 export type ToolStatus = "pending" | "running" | "done" | "error" | "blocked";
 
+/** The pipe can outlive the tool invocation and even the agent run. */
+export interface ExecProcess {
+	id: number;
+	startedAt: number;
+	output: string;
+	status: "running" | "stopped" | "exited" | "failed";
+	exitCode?: number;
+	durationMs?: number;
+}
+
+/** A running background command, listed even when its tool row is on another branch ("codex.process"). */
+export interface BackgroundProcess {
+	id: number;
+	toolCallId: string;
+	command: string;
+	startedAt: number;
+}
+
 export interface ToolCallState {
+	process?: ExecProcess;
 	toolCallId: string;
 	name: string;
 	args: unknown;

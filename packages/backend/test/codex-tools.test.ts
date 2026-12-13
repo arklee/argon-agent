@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,12 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import { CODEX_TOOLS_SUPPORTED } from "../src/codex-support.ts";
+import { createCodexToolsExtension } from "../src/codex-tools.ts";
+import { ExecSessionManager } from "../src/exec-session-manager.ts";
+import { InteractionBroker } from "../src/interactions.ts";
 import { SessionRegistry } from "../src/registry.ts";
+import { sandboxFor } from "../src/sandbox.ts";
+import { loadExecPty, spawnSandboxedArgv } from "../src/sandbox-driver.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 
 vi.mock("../src/magpie-host.ts", () => ({
@@ -14,6 +20,53 @@ vi.mock("../src/magpie-host.ts", () => ({
 		async dispose() {}
 	},
 }));
+
+it("briefs automatic runs only when background shell state changes", async () => {
+	const manager = new ExecSessionManager(vi.fn(), vi.fn());
+	let available = false;
+	const extension = (automatic: boolean) =>
+		createCodexToolsExtension(
+			{ cwd: process.cwd() } as Parameters<typeof createCodexToolsExtension>[0],
+			() => (available ? manager : undefined),
+			automatic,
+		);
+	const on = vi.fn();
+	const pi = { on, registerTool: vi.fn() } as unknown as Parameters<ReturnType<typeof extension>["factory"]>[0];
+	await extension(false).factory(pi);
+	expect(on).not.toHaveBeenCalled();
+	await extension(true).factory(pi);
+	expect(on).toHaveBeenCalledWith("before_agent_start", expect.any(Function));
+	const brief = on.mock.calls[0]![1];
+	expect(brief()).toBeUndefined();
+	available = true;
+	expect(brief()).toBeUndefined();
+	const pending = Promise.withResolvers<{ exitCode: number }>();
+	vi.useFakeTimers();
+	try {
+		const cmd = "x".repeat(513);
+		const start = manager.start(() => pending.promise, { yield_time_ms: 1 }, undefined, { toolCallId: "shell", cmd });
+		await vi.advanceTimersByTimeAsync(250);
+		const { session_id: id } = await start;
+		const message = brief().message;
+		expect(message).toMatchObject({ customType: "argon.exec_briefing", display: false });
+		expect(message.content.split("\n")).toEqual([
+			"Background shells in this session:",
+			`- ${id}: running "${cmd.slice(0, 509)}..."`,
+			expect.stringContaining("reported automatically"),
+		]);
+		expect(brief()).toBeUndefined();
+		pending.resolve({ exitCode: 7 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(brief().message.content).toContain(`- ${id}: exit 7, result pending "`);
+		expect(brief()).toBeUndefined();
+		manager.takeCompletions();
+		expect(brief()).toBeUndefined();
+	} finally {
+		pending.resolve({ exitCode: 0 });
+		await manager.dispose();
+		vi.useRealTimers();
+	}
+});
 
 it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 	"runs Codex shell and image tools through pi, including model changes and one-shot approvals",
@@ -73,6 +126,28 @@ it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 					`const r = await tools.write_stdin({ session_id:${handle}, chars:'' }); text(r.exit_code + ':' + r.output)`,
 				),
 			).toContain("7:last");
+			const background = await exec(
+				`text((await tools.exec_command({cmd:'printf start; sleep 1; printf tail; exit 3',yield_time_ms:250})).session_id)`,
+			);
+			const process = () =>
+				Object.values(managed.snapshot().state.tools).find(
+					(t) => t.process && background.includes(String(t.process.id)),
+				)?.process;
+			expect(process()).toMatchObject({ status: "running", output: "start" });
+			faux.setResponses([fauxAssistantMessage("resumed")]);
+			await vi.waitFor(
+				() => {
+					expect(process()).toMatchObject({ status: "failed", exitCode: 3, output: "starttail" });
+					expect(
+						session.messages.filter((m) => m.role === "custom" && m.customType === "argon.exec_completion"),
+					).toHaveLength(1);
+					expect(session.isIdle).toBe(true);
+				},
+				{ timeout: 5000 },
+			);
+			expect(
+				managed.snapshot().state.items.some((item) => item.kind === "notice" && item.title === "argon.exec_completion"),
+			).toBe(false);
 			expect(
 				await exec(`text(await tools.apply_patch('*** Begin Patch\\n*** Add File: hello.txt\\n+ok\\n*** End Patch'))`),
 			).toContain("Success");
@@ -126,7 +201,7 @@ it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 			expect(pending).toMatch(/id:\d+/);
 			managed.setPlanMode(true);
 			expect(await exec(`text(await tools.write_stdin({ session_id:${/id:(\d+)/.exec(pending)![1]} }))`)).toContain(
-				"Unknown or expired",
+				"stopped when shell tools were turned off",
 			);
 			expect(await exec(`text((await tools.exec_command({cmd:'echo nope > forbidden'})).exit_code)`)).toMatch(
 				/\n[1-9]\d*$/,
@@ -144,3 +219,65 @@ it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 	},
 	20_000,
 );
+
+const ptyAvailable = CODEX_TOOLS_SUPPORTED && Boolean(await loadExecPty().catch(() => undefined));
+for (const mode of ["full-access", "workspace-write"] as const) {
+	it.skipIf(
+		!ptyAvailable ||
+			(mode === "workspace-write" &&
+				spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status !== 0),
+	)(`reads PTY stdin through Codex tools in ${mode}`, async () => {
+		const root = await mkdtemp(join(tmpdir(), "argon-pty-"));
+		const cwd = join(root, "project");
+		const home = join(root, "home");
+		const settings = new ArgonSettingsStore(home);
+		const manager = new ExecSessionManager(vi.fn());
+		try {
+			await mkdir(cwd);
+			await mkdir(home);
+			const broker = new InteractionBroker({ onRequested: vi.fn(), onResolved: vi.fn() });
+			const extension = createCodexToolsExtension(
+				{ cwd, settings, mode: () => mode, session: () => ({ id: "pty", cwd, broker, allowedDomains: new Set() }) },
+				() => manager,
+			);
+			const registerTool = vi.fn();
+			await extension.factory({ registerTool, on: vi.fn() } as unknown as Parameters<typeof extension.factory>[0]);
+			const execute = (name: string, input: object) =>
+				registerTool.mock.calls.find(([tool]) => tool.name === name)![0].execute(name, input);
+			// The temporary directory is writable, but Argon home outside cwd is explicitly protected.
+			const probe = mode === "workspace-write" ? "if touch ../home/forbidden; then exit 42; fi; " : "";
+			const cmd = `${probe}read x; echo got:$x`;
+			const start = await execute("exec_command", { cmd, tty: true, yield_time_ms: 500 });
+			expect(start.details.session_id).toEqual(expect.any(Number));
+			const result = await execute("write_stdin", {
+				session_id: start.details.session_id,
+				chars: "hi\n",
+				yield_time_ms: 3000,
+			});
+			expect(result.details.exit_code).toBe(0);
+			expect(result.details.output).toContain("got:hi\n");
+			if (mode === "workspace-write")
+				await expect(readFile(join(home, "forbidden"))).rejects.toMatchObject({ code: "ENOENT" });
+		} finally {
+			await manager.dispose();
+			await sandboxFor(settings).dispose();
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+}
+
+it.skipIf(!ptyAvailable)("kills PTY groups on timeout and abort", async () => {
+	for (const abort of [true, false]) {
+		const controller = new AbortController();
+		const result = spawnSandboxedArgv(["/bin/sh", "-c", "read x"], process.cwd(), {
+			signal: controller.signal,
+			timeout: abort ? 3 : 0.1,
+			cleanupGroup: true,
+			onData: vi.fn(),
+			ptyInput: () => {
+				if (abort) controller.abort();
+			},
+		});
+		await expect(result).rejects.toThrow(abort ? "aborted" : "timeout:0.1");
+	}
+});

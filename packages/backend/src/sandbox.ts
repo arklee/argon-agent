@@ -27,6 +27,7 @@ export interface SandboxSession {
 }
 
 interface Invocation {
+	ptyInput?: import("./sandbox-driver.ts").SpawnSandboxedOptions["ptyInput"];
 	codex?: boolean;
 	session: SandboxSession;
 	toolCallId: string;
@@ -215,6 +216,7 @@ export class ArgonSandbox {
 
 					const result = await spawnSandboxedArgv(wrapped.argv, cwd, {
 						cleanupGroup: call.codex,
+						ptyInput: call.ptyInput,
 						onData: options.onData,
 						signal: options.signal,
 						timeout: options.timeout,

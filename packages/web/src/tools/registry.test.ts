@@ -1,6 +1,32 @@
 import type { ToolCallState } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { childToolsOf, displayFor } from "./registry";
+import { childToolsOf, displayFor, viewFor } from "./registry";
+
+it("uses accumulated process output and duration without overwriting the actual tool result", () => {
+	const tool: ToolCallState = {
+		toolCallId: "cmd",
+		name: "exec_command",
+		status: "done",
+		args: { cmd: "watch" },
+		durationMs: 250,
+		output: "first",
+		process: { id: 42, startedAt: 1, status: "exited", output: "firstlast", durationMs: 1500, exitCode: 0 },
+	};
+	expect(viewFor(tool, tool).tool).toMatchObject({ durationMs: 1500, output: "firstlast" });
+	expect(tool.output).toBe("first");
+	expect(
+		displayFor(
+			"write_stdin",
+			{ session_id: 42, chars: "" },
+			{ kind: "generic", title: "write_stdin", summary: '{"session_id":42}' },
+		).summary,
+	).toBe("#42");
+	expect(displayFor("write_stdin", { session_id: 42, chars: "y\n\u0003" }, undefined)).toEqual({
+		kind: "generic",
+		title: "send_input",
+		summary: '#42 "y\\n\\u0003"',
+	});
+});
 
 it("previews streaming exec_command and view_image arguments", () => {
 	expect(displayFor("exec_command", undefined, undefined, '{"cmd":"pwd')).toMatchObject({

@@ -9,6 +9,7 @@ import {
 	registerCodexVmDialect,
 } from "./dialects/codex-vm.ts";
 import { buildPtcDescription, registerPtcDialect } from "./dialects/ptc.ts";
+import { searchTools } from "./dialects/tool-search.ts";
 import { VmEngine } from "./engine.ts";
 import type { VmStateMode } from "./types.ts";
 
@@ -39,18 +40,29 @@ describe("dialects SDK & loadout descriptions", () => {
 		getPromptGuidelines: () => [],
 	};
 
-	it("codex_vm folds MCP server tools into a single binding", () => {
+	it("codex_vm keeps the description stable when MCP tools arrive", () => {
 		const desc = buildCodexExecDescription(loadout);
+		expect(desc).toContain("declare function notify(value: string | number | boolean | undefined | null): void");
+		expect(buildPtcDescription(loadout)).not.toContain("notify(");
 		expect(desc).toContain("read(args:");
-		expect(desc).toContain("mcp__github(req?:");
+		expect(desc).toContain("tools.mcp__<server>(req?)");
+		expect(desc).toContain("tools.tool_search");
+		// The same server while still connecting: listed identically, without its tools.
+		const github = { name: "mcp__github", description: "GitHub MCP server" };
+		expect(desc).toBe(
+			buildCodexExecDescription({ ...loadout, callable: tools.slice(0, 1) }, undefined, undefined, [github]),
+		);
+		expect(desc).toContain("- mcp__github: GitHub MCP server");
 		expect(desc).not.toContain("mcp__github__list_issues(");
+		expect(buildCodexExecDescription({ ...loadout, callable: tools.slice(0, 1) })).not.toContain("MCP servers");
 	});
 
 	it.each([buildCodexExecDescription, buildPtcDescription])(
-		"describes per-call state without persistent claims",
+		"describes per-call environments with session storage",
 		(describe) => {
 			const description = describe(loadout, "stateless");
 			expect(description).toContain("fresh session-local");
+			expect(description).toContain("store/load");
 			expect(description).toContain("do not persist across");
 			expect(description).toContain("Completed external tool effects remain");
 			expect(description).not.toContain("persistent `scoped-repl`");
@@ -119,7 +131,7 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(codex).toContain("- tools.long_tool: First rule\n- tools.long_tool: Second rule");
 		expect(codex).not.toContain("- tools.plain:");
 		expect(codex).not.toContain("MCP rule");
-		expect(codex).toContain("mcp__github(req?:");
+		expect(codex).toContain("tools.mcp__<server>(req?)");
 		expect(codex).not.toContain("mcp__github__list_issues(");
 		const ptc = buildPtcDescription(withRules);
 		expect(ptc).toContain(longDescription.replace("\n", "\n   * "));
@@ -176,6 +188,27 @@ describe("dialects SDK & loadout descriptions", () => {
 			waitTool.execute("w", { cell_id: "42137" }, undefined, undefined, { tools: [{ name: "bash" }] }),
 		).rejects.toThrow(/^wait requires an exec cell_id\.$/);
 		await engine.dispose();
+	});
+
+	it("streams notify via Codex updates and leaves it undefined in PTC", async () => {
+		const registerTool = vi.fn();
+		const pi = { registerTool, getPendingNamespaces: () => [], getAllTools: () => [] } as unknown as ExtensionAPI;
+		const engine = new VmEngine();
+		try {
+			registerCodexVmDialect(pi, engine);
+			registerPtcDialect(pi, engine);
+			const [exec, , runCode] = registerTool.mock.calls.map(([tool]) => tool);
+			const update = vi.fn();
+			const result = await exec.execute("call", { code: 'text("out"); notify(true)' }, undefined, update, {
+				tools: [],
+			});
+			expect(update).toHaveBeenCalledWith({ content: [{ type: "text", text: "true" }], details: {} });
+			expect(result.content[0].text).toContain("Notifications:\n- true\nout");
+			const ptc = await runCode.execute("call", { code: "notify(true)" }, undefined, update, { tools: [] });
+			expect(ptc.content[0].text).toContain("ReferenceError");
+		} finally {
+			await engine.dispose();
+		}
 	});
 
 	it("budgets Codex returns and keeps PTC returns discarded", async () => {
@@ -252,4 +285,20 @@ describe("dialects SDK & loadout descriptions", () => {
 		expect(waitSpy.mock.calls[4]?.[1]?.terminate).toBe(true);
 		await engine.dispose();
 	});
+});
+
+it("ranks server and description terms with BM25 and limits search results", () => {
+	const tools = Array.from({ length: 10 }, (_, i) =>
+		fakeTool(`mcp__docs__lookup_${i}`, i === 9 ? "Find invoices" : "Find records"),
+	);
+	const { bindings } = buildCodexBindings(tools, () => undefined);
+	expect(searchTools(bindings, { query: "lookup" }).tools).toHaveLength(8);
+	expect(searchTools(bindings, { query: "docs invoices", limit: 1 }).tools).toEqual([
+		{
+			name: "mcp__docs__lookup_9",
+			description: "Find invoices",
+			signature: expect.stringContaining("mcp__docs__lookup_9(args:"),
+		},
+	]);
+	expect(searchTools(bindings, { query: "unrelated" }).tools).toEqual([]);
 });

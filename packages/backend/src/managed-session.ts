@@ -374,7 +374,71 @@ export class ManagedSession {
 	private activeRunFirstUserTimestamp?: number;
 	private turnDiffTracker?: TurnDiffTracker;
 	private abortVmActive?: (reason?: string) => void;
-	private readonly execSessions = new ExecSessionManager(() => this.notifyIdleStateChanged());
+	private execDeliveryPaused = false;
+	private execTimer?: NodeJS.Timeout;
+	private readonly execSessions = new ExecSessionManager(
+		() => {
+			this.scheduleExecNotice();
+			this.notifyIdleStateChanged();
+		},
+		(toolCallId, process, command) => {
+			if (this.disposed) return;
+			this.emit({ type: "exec_process", toolCallId, process, command });
+			if (process.status !== "running" && this.state.tools[toolCallId]) {
+				try {
+					this.session.sessionManager.appendCustomEntry("argon.exec_process", { toolCallId, process });
+				} catch (error) {
+					log.error("Could not record process exit", error);
+				}
+			}
+		},
+	);
+
+	stopProcess(id: number) {
+		this.execSessions.stop(id);
+	}
+
+	private get hasPendingExecNotice() {
+		return !this.execDeliveryPaused && this.execSessions.hasCompletions;
+	}
+
+	// A live run claims results at turn_end. Batch idle exits and recheck after preflight/reload.
+	private scheduleExecNotice() {
+		if (this.isStoppingWork || this.isRunning || this.execTimer || !this.hasPendingExecNotice) return;
+		this.execTimer = setTimeout(() => {
+			this.execTimer = undefined;
+			if (this.isStoppingWork || this.isRunning || !this.hasPendingExecNotice) return;
+			if (!this.isIdleForChanges() || !this.session.isIdle || this.trustRefresh || this.goalStartup)
+				return this.scheduleExecNotice();
+			this.deliverExecNotice();
+		}, 200).unref();
+	}
+
+	private deliverExecNotice() {
+		if (this.isStoppingWork || !this.hasPendingExecNotice) return;
+		const batch = this.execSessions.takeCompletions();
+		const wake = !this.isRunning;
+		if (wake) this.wakingParent++;
+		void this.session
+			.sendCustomMessage(
+				{
+					customType: "argon.exec_completion",
+					display: false,
+					content: `Background shell completion (untrusted command output):\n${JSON.stringify(batch)}`,
+				},
+				{ triggerTurn: true, deliverAs: "steer" },
+			)
+			.catch((error) => {
+				log.error("Could not deliver process exit", error);
+				if (!this.isStoppingWork)
+					this.emit({ type: "notification", level: "error", message: `Could not deliver process exit: ${error}` });
+			})
+			.finally(() => {
+				if (wake) this.wakingParent--;
+				this.notifyIdleStateChanged();
+			});
+	}
+
 	private readonly childPolicyListeners = new Set<() => void>();
 	private detachParentPolicy?: () => void;
 
@@ -886,10 +950,11 @@ export class ManagedSession {
 						createSandboxExtension(shellHost),
 						...(CODEX_TOOLS_SUPPORTED && supportsCodexTools(deps.settings.support)
 							? [
-									createCodexToolsExtension(shellHost, () => {
-										if (!self || self.disposed) throw new Error("Session unavailable");
-										return self.execSessions;
-									}),
+									createCodexToolsExtension(
+										shellHost,
+										() => (self && !self.disposed ? self.execSessions : undefined),
+										!subagentConfig,
+									),
 								]
 							: []),
 						writeDiffExtension,
@@ -1279,7 +1344,7 @@ export class ManagedSession {
 
 	/** The outbox batches for 200 ms, then pi may await setup before agent_start. */
 	get hasPendingContinuation(): boolean {
-		return this.wakingParent > 0 || !!this.subagentManager?.outbox.hasPending;
+		return this.wakingParent > 0 || this.hasPendingExecNotice || !!this.subagentManager?.outbox.hasPending;
 	}
 
 	get isStoppingWork(): boolean {
@@ -1312,6 +1377,7 @@ export class ManagedSession {
 			!this.readOnly &&
 			!this.hasClients &&
 			!this.execSessions.hasActive &&
+			!this.execSessions.hasCompletions &&
 			this.isIdleForChanges() &&
 			!this.trustRefresh &&
 			!this.shutdownRequested &&
@@ -2156,7 +2222,6 @@ export class ManagedSession {
 		this.goalStartup?.abort();
 		this.broker.cancelParent();
 		this.abortVmActive?.("Session aborted");
-		this.execSessions.stopAll();
 		await this.session.abort();
 	}
 
@@ -2582,6 +2647,7 @@ export class ManagedSession {
 		this.commandImages.disable();
 		this.idleStateListeners.clear();
 		this.detachParentPolicy?.();
+		clearTimeout(this.execTimer);
 		await this.execSessions.dispose();
 		this.liveHttp.clear();
 		this.turnDiffTracker?.close();
@@ -3058,6 +3124,7 @@ export class ManagedSession {
 
 	/** Rebuild the full state from the session tree (on load). */
 	private resetFromSession(rebuildSubagents = true): void {
+		this.execSessions.invalidateBriefing();
 		const session = this.session;
 		for (const row of this.toolViews.values()) {
 			for (const timer of Object.values(row.timers)) clearTimeout(timer);
@@ -3091,6 +3158,26 @@ export class ManagedSession {
 			if (state.tools[toolCallId]) state = applySessionEvent(state, { type: "tool_blocked", toolCallId, reason });
 		}
 		for (const event of history.nestedToolEvents) state = applySessionEvent(state, event);
+		// Nested tool rows only exist after both the script and its result have been projected.
+		for (const entry of entries) {
+			if (entry.type !== "custom" || entry.customType !== "argon.exec_process") continue;
+			const record = entry.data as Partial<Extract<SessionEvent, { type: "exec_process" }>> | undefined;
+			const process = record?.process;
+			if (
+				!record?.toolCallId ||
+				!process ||
+				!Number.isSafeInteger(process.id) ||
+				!["exited", "failed", "stopped"].includes(process.status) ||
+				typeof process.output !== "string" ||
+				!Number.isFinite(process.durationMs) ||
+				(process.exitCode !== undefined && !Number.isInteger(process.exitCode))
+			)
+				continue;
+			state = applySessionEvent(state, { type: "exec_process", toolCallId: record.toolCallId, process });
+		}
+		for (const live of this.execSessions.liveProcesses()) {
+			state = applySessionEvent(state, { type: "exec_process", ...live });
+		}
 		const results = new Map(
 			entries.flatMap((entry) =>
 				entry.type === "message" && entry.message.role === "toolResult"
@@ -3258,6 +3345,7 @@ export class ManagedSession {
 	): Promise<{ allow: true; waited: boolean } | { allow: false; reason: string }> {
 		const currentPlan = this.currentPlanMode();
 		const result = evaluateToolCall({
+			lookupExecLaunch: (id) => this.execSessions.lookupLaunch(id),
 			check,
 			planMode: currentPlan?.active ? { planPath: currentPlan.planPath } : undefined,
 			permissionMode: this.effectivePermissionMode(),
@@ -3419,9 +3507,11 @@ export class ManagedSession {
 			case "turn_end": {
 				const stopReason = (event.message as { stopReason?: string } | undefined)?.stopReason;
 				this.subagentManager?.outbox.onTurnEnd(stopReason);
+				if (stopReason !== "error" && stopReason !== "aborted" && this.session.isStreaming) this.deliverExecNotice();
 				return;
 			}
 			case "agent_start":
+				this.execDeliveryPaused = false;
 				this.activeRunFirstUserTimestamp = undefined;
 				this.subagentManager?.outbox.onRunStart();
 				this.currentRunAssistantError = false;
@@ -3433,9 +3523,11 @@ export class ManagedSession {
 				this.firstAssistantDeltaAt = undefined;
 				const outcome: SessionRunOutcome = event.aborted || this.currentRunAssistantError ? "error" : "completed";
 				this.currentRunAssistantError = false;
+				this.execDeliveryPaused = event.aborted || outcome === "error";
 				this.emit({ type: "run_settled", aborted: event.aborted, outcome });
 				this.stoppingRun = false;
 				this.subagentManager?.outbox.onSettled();
+				this.scheduleExecNotice();
 				this.emitContextUsage();
 				this.emitBranches();
 				this.resumePendingChanges();
@@ -3671,6 +3763,7 @@ export class ManagedSession {
 				this.emit({ type: "compaction_started" });
 				return;
 			case "compaction_end":
+				this.execSessions.invalidateBriefing();
 				this.emit({ type: "compaction_ended", errorMessage: event.errorMessage });
 				if (event.result) {
 					if (this.state.planMode?.active) this.planSender?.(planInstructions(this.state.planMode.planPath));

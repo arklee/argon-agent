@@ -20,7 +20,7 @@ const ptcInstructions = (stateMode: VmStateMode) =>
 		"",
 		stateMode === "scoped-repl"
 			? "`run_code` executes erasable TypeScript in a persistent `scoped-repl` Node VM (top-level `const`, `let`, `var`, `function`, and `class` bindings persist across calls and may be re-declared; top-level `return` is not allowed)."
-			: "`run_code` executes erasable TypeScript in a fresh session-local Node VM for each call. Variables, globals, and stored VM state do not persist across calls. Top-level await is supported; top-level return is not allowed. Completed external tool effects remain.",
+			: "`run_code` executes erasable TypeScript in a fresh session-local Node VM for each call. Variables and globals do not persist across calls. store/load keeps small JSON values for the session. Top-level await is supported; top-level return is not allowed. Completed external tool effects remain.",
 		"The declarations below are SDK bindings for this program. Only `run_code` may be called directly.",
 		"",
 		"Inside the program:",

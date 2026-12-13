@@ -53,7 +53,9 @@ it.each(["codex_vm", "ptc", "codemode"])(
 					expect(text).not.toMatch(/\bapi\s*\(/);
 					const declarations = system.flatMap((m) => m.toolsAdded ?? []);
 					expect(declarations.map((tool) => tool.name).sort()).toEqual([...entries].sort());
-					expect(declarations.find((tool) => tool.name === entries[0])?.description).toContain("sentinel");
+					const description = declarations.find((tool) => tool.name === entries[0])?.description;
+					if (mode === "codex_vm") expect(description).toContain("tools.mcp__<server>__<tool>");
+					expect(description).toContain("sentinel");
 				}
 			}
 		}),

@@ -147,49 +147,30 @@ export function formatToolSdkDeclarations(
 	return lines.join("\n");
 }
 
-export function codexSignature(tool: AgentTool, patch: boolean): string {
+export function codexSignature(tool: AgentTool, patch: boolean, exposed = sanitizeJsIdentifier(tool.name)): string {
 	const params = jsonSchemaToTs(tool.parameters, 1);
 	const result = tool.outputSchema ? jsonSchemaToTs(tool.outputSchema, 1) : patch ? "string" : "unknown";
-	return `${sanitizeJsIdentifier(tool.name)}(args: ${patch ? "string | " : ""}${params}): Promise<${result}>;`;
+	return `${exposed}(args: ${patch ? "string | " : ""}${params}): Promise<${result}>;`;
 }
 
-/**
- * Compact Codex-style tool summary where built-in/regular tools show concise signatures
- * and each `mcp__<server>` namespace is collapsed into a single `tools.mcp__<server>(req?)` binding.
- */
+/** Keep MCP discovery entirely in the runtime catalog so connections cannot invalidate the prompt. */
 export function formatCodexToolSummary(
 	tools: readonly ToolContract[],
 	getNamespace: (name: string) => ToolNamespace | undefined,
 	builtinPatch?: AgentTool,
 ): string {
-	const regular: ToolContract[] = [];
-	const mcpServers = new Map<string, { description?: string; count: number }>();
-
-	for (const tool of [...tools].sort((a, b) => a.name.localeCompare(b.name))) {
-		const ns = getNamespace(tool.name);
-		const mcpName = mcpNamespace(tool.name, ns);
-		if (mcpName) {
-			const entry = mcpServers.get(mcpName) ?? { description: ns?.description, count: 0 };
-			entry.count += 1;
-			mcpServers.set(mcpName, entry);
-		} else {
-			regular.push(tool);
-		}
-	}
-
-	const lines: string[] = ["```ts", "declare const tools: {"];
+	const regular = tools
+		.filter((t) => !mcpNamespace(t.name, getNamespace(t.name)))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	const lines: string[] = [
+		"```ts",
+		"declare function notify(value: string | number | boolean | undefined | null): void;",
+		"declare const tools: {",
+	];
 	for (const tool of regular) {
 		const desc = oneLine(tool.description, 100);
 		if (desc) lines.push(`  /** ${desc} */`);
 		lines.push(`  ${codexSignature(tool.tool, tool.tool === builtinPatch)}`);
-	}
-	for (const [server, info] of mcpServers) {
-		const ident = sanitizeJsIdentifier(server);
-		const desc = oneLine(info.description, 80);
-		lines.push(
-			`  /** MCP server (${info.count} tools${desc ? ` — ${desc}` : ""}). Call () to list, ({ tool }) for schema, ({ tool, args }) to invoke. */`,
-		);
-		lines.push(`  ${ident}(req?: { tool?: string; args?: Record<string, unknown> }): Promise<unknown>;`);
 	}
 	lines.push("};", "```");
 	const guidelines = regular.flatMap((tool) =>

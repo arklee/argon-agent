@@ -59,7 +59,22 @@ function setup(register = registerCodexVmDialect) {
 	const update = ({ details }: { details: { waitingNamespaces: string[] } }) => updates.push(details.waitingNamespaces);
 	const run = async (code: string, options = {}, signal?: AbortSignal) =>
 		JSON.stringify(await tool.execute("call", { code, ...options }, signal, update, { tools, executeTool }));
-	return { run, tools, updates, executeTool, connect, wait: registerTool.mock.calls[1]?.[0] };
+	return {
+		run,
+		tools,
+		registered,
+		prepare: () =>
+			tool.prepareLoadout({
+				declared: tools,
+				callable: tools,
+				getNamespace: () => undefined,
+				getPromptGuidelines: () => [],
+			}).descriptions.exec,
+		updates,
+		executeTool,
+		connect,
+		wait: registerTool.mock.calls[1]?.[0],
+	};
 }
 
 it("folded pending namespace refreshes list, schema and call", async () => {
@@ -240,4 +255,34 @@ it("joins callable tools to registered namespace metadata without granting acces
 	expect(hasNamespaceTools(pi, [{ name }], "mcp__docs__v2")).toBe(true);
 	expect(hasNamespaceTools(pi, [{ name }], "mcp__docs")).toBe(false);
 	expect(hasNamespaceTools(pi, [{ name: "mcp__docs__legacy" }], "mcp__docs")).toBe(true);
+});
+
+it("keeps the exec prompt fixed while refreshing the cell catalog", async () => {
+	const { run, connect, prepare, executeTool } = setup();
+	const slow = connect("mcp__slow");
+	const before = prepare();
+	expect(await run("text(typeof tools.mcp__slow__ping)")).toContain("undefined");
+	slow.resolve();
+	await Promise.resolve();
+	expect(prepare()).toBe(before);
+	expect(
+		await run(
+			'if(!ALL_TOOLS.every(t=>t.signature.startsWith(t.name+"("))) throw Error("missing signature"); text(ALL_TOOLS.find(t=>t.name==="mcp__slow__ping").signature)',
+		),
+	).toContain("mcp__slow__ping(args:");
+	expect(executeTool).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("reserves folded names before allocating normalized aliases (reverse=%s)", async (reverse) => {
+	const { run, tools, registered, executeTool } = setup();
+	registered.set("mcp__a__get_item__more", "mcp__a__get_item");
+	const names = ["mcp__a__get-item", "mcp__a__get_item", "mcp__a__get_item__more"];
+	const entries = names.map((name) => ({ name, description: name }));
+	tools.push(...(reverse ? entries.reverse() : entries));
+	expect(
+		await run(
+			"await tools.mcp__a__get_item_2({}); await tools.mcp__a__get_item_3({}); text(ALL_TOOLS.map(t=>t.signature))",
+		),
+	).toContain("mcp__a__get_item_3(args:");
+	expect(executeTool.mock.calls.map(([name]) => name)).toEqual(names.slice(0, 2));
 });

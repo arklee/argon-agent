@@ -117,6 +117,7 @@ export type ToolCallRef = Pick<ToolCallState, "toolCallId" | "name" | "args" | "
 
 /** Calls a script made are listed as steps of their own, never nested here (D45). */
 export function viewFor(call: ToolCallRef, tool?: ToolCallState): ToolView {
+	if (tool?.process) tool = { ...tool, output: tool.process.output, durationMs: tool.process.durationMs };
 	const args = tool?.args ?? call.args;
 	const source = call.source ?? tool?.source ?? tool?.recordedSource;
 	const mismatch =
@@ -159,6 +160,17 @@ export function displayFor(
 	display: ToolDisplay | undefined,
 	argsText?: string,
 ): ToolDisplay {
+	if (name === "write_stdin") {
+		const input = args as { session_id?: number; terminate?: boolean; chars?: unknown } | undefined;
+		const id = Number.isSafeInteger(input?.session_id) ? `#${input?.session_id}` : "";
+		// JSON escaping keeps newlines and control keys such as Ctrl-C (\u0003) visible.
+		const chars = typeof input?.chars === "string" && input.chars ? JSON.stringify(input.chars) : "";
+		return {
+			kind: "generic",
+			title: input?.terminate ? "terminate_process" : chars ? "send_input" : name,
+			summary: chars ? `${id} ${chars.length > 200 ? `${chars.slice(0, 199)}…` : chars}`.trim() : id,
+		};
+	}
 	if (display) return display;
 	const inferred = inferStreamingDisplay(name, args, argsText);
 	if (inferred) return inferred;

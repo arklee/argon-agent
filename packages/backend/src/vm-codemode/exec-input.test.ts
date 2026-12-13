@@ -133,7 +133,7 @@ it("adapts string patches before pi dispatch only for the current built-in", asy
 	try {
 		expect(description()).toContain("apply_patch(args: string |");
 		const result = await run(
-			`// @exec: {"max_output_tokens":300,"yield_time_ms":10000}\nconst p=${JSON.stringify(input)}; await Promise.all([tools.apply_patch(p),tools.apply_patch({input:p})]); text(ALL_TOOLS[0].description); text('x'.repeat(2000))`,
+			`// @exec: {"max_output_tokens":300,"yield_time_ms":10000}\nconst p=${JSON.stringify(input)}; await Promise.all([tools.apply_patch(p),tools.apply_patch({input:p})]); text(ALL_TOOLS[0].signature); text('x'.repeat(2000))`,
 		);
 		expect(result.content[0].text).toContain("apply_patch(args: string |");
 		expect(result.details.outputTruncated).toBe(true);

@@ -1,6 +1,8 @@
-import type { ToolCallState, ToolDisplay } from "@argon/shared";
+import type { ExecProcess, ToolCallState, ToolDisplay } from "@argon/shared";
 import { ChevronRight } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Collapse } from "@/components/Collapse";
 import { DiffStat } from "@/components/DiffView";
 import { OpenFileButton } from "@/components/FileLink";
@@ -10,8 +12,10 @@ import { PROCESS_DETAIL, PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/tra
 import { ToolPresentation } from "@/gui/adapters/renderers";
 import { basename, formatDuration } from "@/lib/format";
 import { useItemOpen } from "@/lib/transcript/disclosure";
+import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import type { CallRef } from "@/lib/transcript/types";
 import { cn } from "@/lib/utils";
+import { getClient, useApp } from "@/stores/app";
 import { rendererFor, type ToolRenderer, type ToolView } from "@/tools";
 import { kindRendererFor, mediaKind, useMediaRenderer, viewFor } from "@/tools/registry";
 
@@ -32,7 +36,49 @@ export function isPinnedCall(call: CallRef): boolean {
 }
 
 export function callState(tool: ToolCallState | undefined, awaitingApproval?: boolean): CallState {
+	if (tool?.process?.status === "running") return "running";
+	if (tool?.process?.status === "failed") return "error";
 	return awaitingApproval ? "approval" : (tool?.status ?? "pending");
+}
+
+/** Elapsed time and a stop button for a running background command; also used by the composer's process bar. */
+export function ProcessControl({
+	process,
+	sessionId: explicitSessionId,
+}: {
+	process: Pick<ExecProcess, "id" | "startedAt">;
+	sessionId?: string;
+}) {
+	const { t } = useTranslation();
+	const transcriptSessionId = useTranscriptSessionId();
+	const sessionId = explicitSessionId ?? transcriptSessionId;
+	const enabled = useApp((s) => s.connection?.status === "connected" && s.hasCapability("codex.process"));
+	const [stopping, setStopping] = useState(false);
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	async function stop() {
+		if (!sessionId || !enabled || stopping) return;
+		setStopping(true);
+		try {
+			await getClient().request("sessions.stopProcess", { sessionId, processId: process.id });
+		} catch (error) {
+			setStopping(false);
+			toast.error(String(error));
+		}
+	}
+	return (
+		<div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+			<span className="tabular-nums">{formatDuration(Math.max(0, now - process.startedAt))}</span>
+			{enabled && sessionId && (
+				<button type="button" className="hover:text-destructive disabled:opacity-50" disabled={stopping} onClick={stop}>
+					{t(stopping ? "tools.stoppingProcess" : "tools.stopProcess")}
+				</button>
+			)}
+		</div>
+	);
 }
 
 export function ToolWaitLabel({ names }: { names: string[] }) {
@@ -154,7 +200,8 @@ export function ToolCallCard(props: ToolCallProps) {
 
 function ToolCard(props: ToolCallProps & { view: ToolView; renderer: ToolRenderer }) {
 	const { t } = useTranslation();
-	const { tool, awaitingApproval, pinned = false } = props;
+	const { awaitingApproval, pinned = false } = props;
+	const tool = props.view.tool;
 	// Every call starts as one line; only the user opens it, so nothing grows by itself when a result
 	// arrives (docs/transcript-redesign.md). Kept outside the component: the virtual list remounts rows.
 	const [open, setOpen] = useItemOpen(`call:${props.call.toolCallId}`);
@@ -183,7 +230,11 @@ function ToolCard(props: ToolCallProps & { view: ToolView; renderer: ToolRendere
 			)}
 			{diffs && <DiffStat diffs={diffs} />}
 			{renderer.Trailing && <renderer.Trailing view={view} />}
-			{status === "error" && <span className="shrink-0 text-destructive">{t("tools.commandFailed")}</span>}
+			{tool?.process?.status === "stopped" ? (
+				<span className="shrink-0">{t("tools.processStopped")}</span>
+			) : (
+				state === "error" && <span className="shrink-0 text-destructive">{t("tools.commandFailed")}</span>
+			)}
 			{awaitingApproval && (
 				<span className="shrink-0 text-amber-600 dark:text-amber-400">{t("tools.waitingApproval")}</span>
 			)}
@@ -198,18 +249,24 @@ function ToolCard(props: ToolCallProps & { view: ToolView; renderer: ToolRendere
 		</button>
 	);
 	// The file button sits beside the toggle (a button cannot nest in a button).
-	const header = fileTarget ? (
-		<div className="group/file flex min-w-0 items-center">
-			{toggle}
-			<OpenFileButton
-				target={fileTarget}
-				diffs={diffs}
-				className="ml-1 opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-			/>
-		</div>
-	) : (
-		toggle
-	);
+	const header =
+		tool?.process?.status === "running" ? (
+			<div className="flex min-w-0 items-center gap-2">
+				{toggle}
+				<ProcessControl process={tool.process} />
+			</div>
+		) : fileTarget ? (
+			<div className="group/file flex min-w-0 items-center">
+				{toggle}
+				<OpenFileButton
+					target={fileTarget}
+					diffs={diffs}
+					className="ml-1 opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+				/>
+			</div>
+		) : (
+			toggle
+		);
 	const body = (
 		<Collapse open={open && hasDetails}>
 			<div className={PROCESS_DETAIL}>
@@ -220,6 +277,9 @@ function ToolCard(props: ToolCallProps & { view: ToolView; renderer: ToolRendere
 				)}
 				{tool?.durationMs !== undefined && status !== "running" && (
 					<div className="text-[0.85em] tabular-nums text-muted-foreground/70">
+						{tool.process?.exitCode !== undefined && (
+							<>{t("tools.processExit", { code: String(tool.process.exitCode) })} · </>
+						)}
 						{t("tools.took", { duration: formatDuration(tool.durationMs) })}
 					</div>
 				)}

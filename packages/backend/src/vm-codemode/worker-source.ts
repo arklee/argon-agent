@@ -26,7 +26,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
   const state = Object.create(null);
   const kinds = new Map();
   const inspectMeta = new WeakMap();
-  const stored = new Map();
+  let stored = new Map();
   const pending = new Map();
   let nextCallId = 0;
   let tools = Object.freeze(Object.create(null));
@@ -191,6 +191,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
       if (size > 1048576) throw new Error("Store is full; delete keys with store(key, undefined)");
       if (json === undefined) stored.delete(key);
       else stored.set(key, json);
+      bridge("store", stringify({ key, json }));
     },
     load: (key) => {
       if (typeof key !== "string") throw new TypeError("load key must be a string");
@@ -212,7 +213,17 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
   define(globalThis, "ALL_TOOLS", { get: () => metadata, configurable: false });
 
   return Object.freeze({
-    configure(toolsJson, errorClass, prefixesJson) {
+    configure(toolsJson, errorClass, prefixesJson, storedJson, enableNotify) {
+      stored = new Map(parse(storedJson));
+      if (enableNotify) {
+        define(globalThis, "notify", { configurable: true, value: value => {
+          const meta = getUnchangedInspectMeta(value);
+          const message = meta ? meta.text ?? "" : formatPlain(value);
+          bridge("notify", message.slice(0, 16385));
+        } });
+      } else {
+        delete globalThis.notify;
+      }
       activeErrorClass = errorClass === "ToolCallError" ? "ToolCallError" : "Error";
       const defs = parse(toolsJson);
       const table = Object.create(null);
@@ -247,7 +258,7 @@ const GUEST_PRELUDE = ${JSON.stringify(String.raw`(hostBridge => {
       }) : table;
       metadata = Object.freeze(
         defs
-          .map((d) => Object.freeze({ name: d.exposed, description: d.description ?? "", guidelines: Object.freeze(d.guidelines ?? []) }))
+          .map((d) => Object.freeze({ name: d.exposed, ...(d.signature ? { signature: d.signature } : {}), description: d.description ?? "", guidelines: Object.freeze(d.guidelines ?? []) }))
       );
     },
     settle(id, valueJson, inspectText, inspectBlocksJson, errorMsg, toolName) {
@@ -315,6 +326,14 @@ function send(msg) {
 function bridge(kind, payload) {
   if (activeRunId === undefined) throw new Error("Operation requires an active cell");
   switch (kind) {
+    case "store": {
+      const { key, json } = JSON.parse(payload);
+      send({ runId: activeRunId, kind: "store", key, json });
+      break;
+    }
+    case "notify":
+      send({ runId: activeRunId, kind: "notify", text: payload });
+      break;
     case "text":
       send({ runId: activeRunId, kind: "output", item: { type: "text", text: payload } });
       break;
@@ -352,7 +371,7 @@ parentPort?.on("message", async (msg) => {
       activeRunId = msg.runId;
       activeStateMode = msg.stateMode;
       try {
-        control.configure(msg.toolsJson, msg.errorClass, msg.dynamicPrefixesJson);
+        control.configure(msg.toolsJson, msg.errorClass, msg.dynamicPrefixesJson, msg.storedJson, msg.enableNotify);
         const fn = runInContext(msg.code, context, { filename: "vm-codemode-cell.js" });
         const result = msg.stateMode === "scoped-repl"
           ? await fn(control.getState(), control.getPublish())

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
+import { log } from "../log.ts";
 import { renderReturnValue, textPrefix } from "./output.ts";
 import { transformCell } from "./transform.ts";
 import type {
@@ -21,6 +22,8 @@ const WORKER_HEAP_MB = 256;
 const DEFAULT_RESET_TIMEOUT_MS = 3_000;
 
 type WorkerOutbound =
+	| { runId: number; kind: "store"; key: string; json?: string }
+	| { runId: number; kind: "notify"; text: string }
 	| { runId: number; kind: "output"; item: VmOutputItem }
 	| { runId: number; kind: "tool_call"; callId: number; name: string; json: string }
 	| { runId: number; kind: "done"; valueJson?: string; bindings: VmBindingSummary[] }
@@ -96,6 +99,7 @@ interface ActiveRun {
 	startedAt: number;
 	abortController: AbortController;
 	output: VmOutputItem[];
+	notifications: string[];
 	outputChars: number;
 	outputTruncated: boolean;
 	maxOutputChars: number;
@@ -111,11 +115,21 @@ interface ActiveRun {
 	waiter?: {
 		toolContext?: VmWaitOptions["toolContext"];
 		onWaiting?: (names: string[]) => void;
+		onNotify?: VmWaitOptions["onNotify"];
 		resolve: (outcome: VmRunOutcome) => void;
 		timer?: PausableTimer;
 	};
 	timeoutTimer?: PausableTimer;
 	cleanupCallerSignal?: () => void;
+}
+
+// Drain only at delivery, after applying the exec/wait budget to normal output.
+function drainOutput(active: ActiveRun) {
+	const output = active.output.splice(0);
+	if (active.notifications.length) {
+		output.unshift({ type: "text", text: `Notifications:\n- ${active.notifications.splice(0).join("\n- ")}` });
+	}
+	return output;
 }
 
 function appendOutput(active: ActiveRun, item: VmOutputItem) {
@@ -159,6 +173,7 @@ export class VmEngine {
 	private worker: Worker | undefined;
 	private workerStateMode: VmRunOptions["stateMode"] | undefined;
 	private nextRunId = 0;
+	private readonly stored = new Map<string, string>();
 	private active: ActiveRun | undefined;
 	private knownBindings: string[] = [];
 	private pendingResetWaiter: (() => void) | undefined;
@@ -299,6 +314,7 @@ export class VmEngine {
 			startedAt,
 			abortController,
 			output: [],
+			notifications: [],
 			outputChars: 0,
 			outputTruncated: false,
 			maxOutputChars: options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS,
@@ -344,12 +360,15 @@ export class VmEngine {
 				name: t.name,
 				exposed: t.exposed,
 				description: t.description,
+				signature: t.signature,
 				guidelines: t.guidelines,
 			})),
 		);
 
 		worker.postMessage({
 			kind: "run",
+			storedJson: JSON.stringify([...this.stored]),
+			enableNotify: options.enableNotify,
 			runId,
 			code: transformed.code,
 			stateMode: options.stateMode,
@@ -395,7 +414,7 @@ export class VmEngine {
 		const outcome = active.settledOutcome;
 		if (outcome) {
 			this.active = undefined;
-			return { ...outcome, output: active.output, outputTruncated: active.outputTruncated };
+			return { ...outcome, output: drainOutput(active), outputTruncated: active.outputTruncated };
 		}
 
 		return this.awaitRunOrYield(active, options);
@@ -403,6 +422,7 @@ export class VmEngine {
 
 	async reset(): Promise<void> {
 		if (this.resetPromise) return this.resetPromise;
+		this.stored.clear();
 		if (this.active && !this.active.settled) {
 			this.abortAndTerminate(this.active, "abort", "VM reset");
 			return;
@@ -465,6 +485,7 @@ export class VmEngine {
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
+		this.stored.clear();
 		if (this.active && !this.active.settled) {
 			this.abortAndTerminate(this.active, "abort", "VM disposed");
 		}
@@ -474,7 +495,7 @@ export class VmEngine {
 
 	private awaitRunOrYield(
 		active: ActiveRun,
-		{ yieldTimeMs, signal: waitSignal, onWaiting, toolContext }: VmWaitOptions,
+		{ yieldTimeMs, signal: waitSignal, onWaiting, onNotify, toolContext }: VmWaitOptions,
 	): Promise<VmRunOutcome> {
 		return new Promise<VmRunOutcome>((resolve) => {
 			let timer: PausableTimer | undefined;
@@ -499,7 +520,7 @@ export class VmEngine {
 					yieldTimeMs,
 					() => {
 						if (active.settled) return;
-						const drained = active.output.splice(0, active.output.length);
+						const drained = drainOutput(active);
 						const truncated = active.outputTruncated;
 						active.outputTruncated = false;
 						active.outputChars = 0;
@@ -516,7 +537,7 @@ export class VmEngine {
 				);
 			}
 
-			active.waiter = { resolve: finishWaiter, timer, onWaiting, toolContext };
+			active.waiter = { resolve: finishWaiter, timer, onWaiting, onNotify, toolContext };
 			if (active.waiting.size) this.publishWaiting(active);
 			if (waitSignal && waitSignal !== active.options.signal) {
 				const onWaitAbort = () => {
@@ -572,10 +593,26 @@ export class VmEngine {
 		if (active.waiter) {
 			const waiter = active.waiter;
 			active.waiter = undefined;
-			const drained = active.output.splice(0, active.output.length);
+			const drained = drainOutput(active);
 			this.active = undefined;
 			waiter.resolve({ ...outcome, output: drained });
 		}
+	}
+
+	private updateStore(key: string, json?: string) {
+		if (typeof key === "string" && json === undefined) {
+			this.stored.delete(key);
+			return;
+		}
+		if (typeof key === "string" && typeof json === "string" && json.length <= 262144) {
+			let size = key.length + json.length;
+			for (const [k, value] of this.stored) if (k !== key) size += k.length + value.length;
+			if (size <= 1048576) {
+				this.stored.set(key, json);
+				return;
+			}
+		}
+		log.warn("Rejected invalid or oversized VM store mutation");
 	}
 
 	private handleWorkerMessage(msg: WorkerOutbound): void {
@@ -589,6 +626,17 @@ export class VmEngine {
 		if (!active || active.runId !== msg.runId || active.settled) return;
 
 		switch (msg.kind) {
+			case "store":
+				this.updateStore(msg.key, msg.json);
+				break;
+			case "notify": {
+				if (!active.options.enableNotify) break;
+				const message = textPrefix(msg.text, 16384);
+				active.notifications.push(message);
+				if (active.notifications.length > 100) active.notifications.shift();
+				(active.waiter?.onNotify ?? active.options.onNotify)?.(message);
+				break;
+			}
 			case "output":
 				appendOutput(active, msg.item);
 				break;

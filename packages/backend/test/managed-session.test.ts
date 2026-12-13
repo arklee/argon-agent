@@ -1,4 +1,5 @@
 import type { ProjectTrustStatus, SessionEvent, SessionEventEnvelope } from "@argon/shared";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -12,6 +13,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ExecSessionManager } from "../src/exec-session-manager.ts";
 import { InteractionBroker } from "../src/interactions.ts";
 import { type ExtensionSessionHost, ManagedSession, type SubagentRuntimeOptions } from "../src/managed-session.ts";
 import { ModeRegistry } from "../src/preset-extension.ts";
@@ -513,6 +515,167 @@ describe("ManagedSession continueTurn", () => {
 });
 
 describe("ManagedSession event translation", () => {
+	it.each(["idle", "busy", "abort", "error"] as const)(
+		"delivers a background shell exit once at the right boundary: %s",
+		async (mode) => {
+			const { managed, session, emit, sessionManager, events } = await loadSession();
+			const sendCustomMessage = vi.fn(async () => {});
+			Object.assign(session, { isIdle: true, isStreaming: false, sendCustomMessage, abort: vi.fn() });
+			vi.useFakeTimers();
+			try {
+				emit({ type: "agent_start" });
+				const tool = { toolName: "exec_command", toolCallId: "script/1", parentToolCallId: "script" };
+				emit({ type: "tool_execution_start", ...tool, args: { cmd: "watch" } });
+				const pending = Promise.withResolvers<{ exitCode: number }>();
+				const { execSessions } = managed as unknown as { execSessions: ExecSessionManager };
+				const run = vi.fn((_signal: AbortSignal) => pending.promise);
+				const start = execSessions.start(run, { yield_time_ms: 1 }, undefined, {
+					toolCallId: tool.toolCallId,
+					cmd: "watch",
+				});
+				await vi.advanceTimersByTimeAsync(250);
+				const result = await start;
+				emit({
+					type: "tool_execution_end",
+					...tool,
+					isError: false,
+					durationMs: 250,
+					result: { content: [], details: result },
+				});
+				if (mode === "busy") session.isStreaming = true;
+				else {
+					if (mode === "abort") await managed.abort();
+					if (mode === "error") {
+						const message = fauxAssistantMessage([], { stopReason: "error", errorMessage: "failed" });
+						emit({ type: "message_start", message });
+						emit({ type: "message_end", message });
+					}
+					emit({ type: "agent_settled", aborted: mode === "abort" });
+				}
+				expect(run.mock.calls[0]![0].aborted).toBe(false);
+				expect(events.some(({ event }) => event.type === "exec_process" && event.process.status === "stopped")).toBe(
+					false,
+				);
+				expect(managed.snapshot().state.tools["script/1"]?.process?.status).toBe("running");
+				expect(managed.isListedRunning).toBe(mode === "busy");
+				pending.resolve({ exitCode: 3 });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(managed.snapshot().state.tools["script/1"]?.process).toMatchObject({ status: "failed", exitCode: 3 });
+				expect(sessionManager.getBranch().at(-1)).toMatchObject({ type: "custom", customType: "argon.exec_process" });
+				expect(sendCustomMessage).not.toHaveBeenCalled();
+				const paused = mode === "abort" || mode === "error";
+				expect(managed.hasPendingContinuation).toBe(!paused);
+				if (mode !== "idle") {
+					await vi.advanceTimersByTimeAsync(500);
+					expect(sendCustomMessage).not.toHaveBeenCalled();
+					if (paused) {
+						session.isStreaming = true;
+						emit({ type: "agent_start" });
+					}
+					emit({ type: "turn_end", message: { role: "user", content: "test", timestamp: 1 }, toolResults: [] });
+				}
+				await vi.advanceTimersByTimeAsync(500);
+				expect(sendCustomMessage).toHaveBeenCalledOnce();
+				expect(sendCustomMessage).toHaveBeenCalledWith(
+					expect.objectContaining({ display: false, content: expect.stringContaining('"exit_code":3') }),
+					{ triggerTurn: true, deliverAs: "steer" },
+				);
+				expect(managed.hasPendingContinuation).toBe(false);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it("restores persisted process exits and hides shell briefings on load", async () => {
+		const process = { id: 2, startedAt: 1, status: "exited", output: "done", durationMs: 20, exitCode: 0 };
+		const { managed } = await loadSession({
+			setup(sm) {
+				sm.appendCustomMessageEntry("argon.exec_briefing", "Background shells in this session:", false);
+				sm.appendMessage(fauxAssistantMessage(fauxToolCall("exec_command", { cmd: "watch" }, { id: "shell" })));
+				sm.appendCustomEntry("argon.exec_process", { toolCallId: "shell", process });
+			},
+		});
+		expect(managed.snapshot().state.tools.shell?.process).toEqual(process);
+		expect(managed.snapshot().state.items.map((item) => item.kind)).toEqual(["assistant"]);
+	});
+
+	it.each([false, true])(
+		"tracks running shells across branches without recording exits there (user stop: %s)",
+		async (stop) => {
+			const { managed, session, emit, sessionManager, events } = await loadSession();
+			const sendCustomMessage = vi.fn(async () => {});
+			Object.assign(session, { isIdle: true, isStreaming: false, sendCustomMessage });
+			const internal = managed as unknown as {
+				execSessions: ExecSessionManager;
+				rebuildState(): void;
+				resetFromSession(rebuildSubagents: boolean): void;
+			};
+			const manager = internal.execSessions;
+			const root = sessionManager.appendMessage({ role: "user", content: "start", timestamp: 1 });
+			sessionManager.appendMessage(
+				fauxAssistantMessage(fauxToolCall("exec_command", { cmd: "watch" }, { id: "shell" })),
+			);
+			const pending = Promise.withResolvers<{ exitCode: number }>();
+			vi.useFakeTimers();
+			try {
+				const start = manager.start(
+					(_signal, send) => {
+						send(Buffer.from("ready"));
+						return pending.promise;
+					},
+					{ yield_time_ms: 1 },
+					undefined,
+					{ toolCallId: "shell", cmd: "watch" },
+				);
+				await vi.advanceTimersByTimeAsync(250);
+				const { session_id: id } = await start;
+				const running = [{ id, cmd: "watch", exitCode: undefined }];
+				expect(manager.takeBriefing()).toEqual(running);
+				expect(manager.takeBriefing()).toBeUndefined();
+				for (const reset of [() => internal.resetFromSession(false), () => internal.rebuildState()]) {
+					reset();
+					expect(managed.snapshot().state.tools.shell?.process).toMatchObject({
+						status: "running",
+						id,
+						output: "ready",
+					});
+					expect(manager.takeBriefing()).toEqual(running);
+				}
+				emit({ type: "compaction_end", reason: "manual", aborted: false, willRetry: false } as AgentSessionEvent);
+				expect(manager.takeBriefing()).toEqual(running);
+				sessionManager.branch(root);
+				internal.rebuildState();
+				expect(managed.snapshot().state.tools.shell).toBeUndefined();
+				expect(managed.snapshot().state.processes).toEqual([
+					{ id, command: "watch", toolCallId: "shell", startedAt: expect.any(Number) },
+				]);
+				expect(manager.takeBriefing()).toEqual(running);
+				if (stop) managed.stopProcess(id!);
+				pending.resolve({ exitCode: 0 });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(managed.snapshot().state.processes).toEqual([]);
+				expect(manager.takeBriefing()).toEqual(stop ? undefined : [{ id, cmd: "watch", exitCode: 0 }]);
+				expect(events.at(-1)?.event).toMatchObject({
+					type: "exec_process",
+					toolCallId: "shell",
+					command: "watch",
+					process: { status: stop ? "stopped" : "exited" },
+				});
+				expect(
+					sessionManager
+						.getBranch()
+						.some((entry) => entry.type === "custom" && entry.customType === "argon.exec_process"),
+				).toBe(false);
+				await vi.advanceTimersByTimeAsync(250);
+				expect(sendCustomMessage).toHaveBeenCalledTimes(stop ? 0 : 1);
+				expect(manager.takeBriefing()).toBeUndefined();
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it("subscribes before binding and keeps the run active until agent_settled", async () => {
 		const { managed, emit, events } = await loadSession();
 		const initial = managed.snapshot();

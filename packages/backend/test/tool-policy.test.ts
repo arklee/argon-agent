@@ -87,7 +87,37 @@ describe("Codex tool policy", () => {
 		expect(run({ workdir: env.outside }).kind).toBe("deny");
 	});
 
-	it.runIf(CODEX_TOOLS_SUPPORTED)("allows only polling or termination", () => {
+	it.runIf(CODEX_TOOLS_SUPPORTED)("checks stdin against the owning launch and never grants persistent access", () => {
+		const env = base();
+		type Mode = "workspace-write" | "read-only" | "full-access";
+		const write = (permissionMode: Mode, mode: Mode = permissionMode, escalated = false, tty = true, plan = false) =>
+			evaluateToolCall({
+				...env,
+				permissionMode,
+				lookupExecLaunch: (id) => (id === 42 ? { mode, escalated, tty } : undefined),
+				planMode: plan ? { planPath: "plan.md" } : undefined,
+				check: check("write_stdin", { session_id: 42, chars: "git push\n" }),
+			});
+		expect(write("workspace-write")).toEqual({ kind: "allow" });
+		expect(write("full-access")).toEqual({ kind: "allow" });
+		expect(write("read-only")).toEqual({ kind: "allow" });
+		expect(write("full-access", "full-access", true)).toEqual({ kind: "ask" });
+		expect(write("read-only", "full-access")).toEqual({ kind: "ask" });
+		expect(write("full-access", "read-only")).toEqual({ kind: "ask" });
+		expect(write("read-only", "read-only", false, true, true).kind).toBe("deny");
+		expect(write("full-access", "full-access", false, false)).toEqual({
+			kind: "deny",
+			reason: "Pipe commands do not support stdin",
+		});
+		for (const [args, kind] of [
+			[{ tty: true }, "allow"],
+			[{ login: false }, "deny"],
+			[{ shell: "sh" }, "deny"],
+		] as const)
+			expect(evaluateToolCall({ ...env, check: check("exec_command", { cmd: "pwd", ...args }) }).kind).toBe(kind);
+	});
+
+	it.runIf(CODEX_TOOLS_SUPPORTED)("allows polling or termination without launch metadata", () => {
 		const env = base();
 		const stdin = (args: object) =>
 			evaluateToolCall({ ...env, check: check("write_stdin", { session_id: 42, ...args }) }).kind;

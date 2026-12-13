@@ -16,6 +16,32 @@ function run(events: SessionEvent[], state?: SessionState): SessionState {
 }
 
 describe("applySessionEvent", () => {
+	it("lists running background processes across branches and drops them when they end", () => {
+		const process = { id: 7, startedAt: 1, status: "running", output: "" } as const;
+		const started = Object.freeze(
+			run([
+				{ type: "tool_started", toolCallId: "cmd", name: "exec_command", args: { cmd: "watch" } },
+				{ type: "exec_process", toolCallId: "cmd", process, command: "watch" },
+				{ type: "exec_process", toolCallId: "elsewhere", process: { ...process, id: 8 }, command: "serve" },
+				{ type: "exec_process", toolCallId: "cmd", process: { ...process, output: "more" }, command: "watch" },
+			]),
+		);
+		expect(started.tools.cmd?.process?.output).toBe("more");
+		expect(started.processes).toEqual([
+			{ id: 7, toolCallId: "cmd", command: "watch", startedAt: 1 },
+			{ id: 8, toolCallId: "elsewhere", command: "serve", startedAt: 1 },
+		]);
+		const ended = applySessionEvent(started, {
+			type: "exec_process",
+			toolCallId: "elsewhere",
+			process: { ...process, id: 8, status: "stopped", durationMs: 5 },
+		});
+		expect(ended.processes?.map((p) => p.id)).toEqual([7]);
+		expect(ended.tools).toBe(started.tools);
+		// Old backends send no command and never populate the list.
+		expect(run([{ type: "exec_process", toolCallId: "x", process }]).processes).toBeUndefined();
+	});
+
 	it.each(["set", "insert"] as const)("ignores transient editor text %s events", (op) => {
 		const state = Object.freeze(run([]));
 		expect(applySessionEvent(state, { type: "editor_text", op, text: "你好\ntext" })).toBe(state);

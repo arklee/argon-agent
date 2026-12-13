@@ -220,6 +220,9 @@
 ## 工具预设与工具显示（设计见 decisions D13）
 
 - [x] [Codex 预设 v7](codex-tools.md)（2026-12-13）：支持的 backend 提供管道式 `exec_command` / `write_stdin`、`view_image`、单次提权和跨 cell 进程续接；Codex VM 支持原始 JS、`@exec`、字符串 patch、返回类型与分段输出预算。
+- [x] [Codex 后台命令](codex-tools.md)（2026-12-14）：主会话在命令退出时自动收到结果并可从空闲恢复；命令行显示进程状态、耗时与停止按钮，合并关联的 `write_stdin` 轮询；进程生命周期按 PCC 对齐：中止、切换分支不停止进程，中止后暂停唤醒，每轮注入后台进程清单，取消 1 小时上限。
+- [x] [Codex VM 运行时补齐](codex-tools.md)（2026-12-14）：输入框上方的进程栏列出全部后台命令（含其他分支）；`store` / `load` 跨新环境保留；新增 `notify()`；截断的退出通知可用 `write_stdin` 取回完整输出。
+- [x] [Codex 执行层与 MCP 对齐](codex-tools.md)（2026-12-14）：`exec_command` 可选 PTY 与 `write_stdin` 写入（审批规则见 D34 修订）；进程上限 64，满了按最近使用淘汰；空轮询最长 300 秒；Codex VM 支持 MCP 扁平名、带签名的 `ALL_TOOLS` 和 `tool_search`。
 - [x] Codex v7 审查修复：切换 Minimal 或关闭预设时还原工具并清理进程，终止和销毁限时等待；Linux 如实报告部分隔离，保留 bash 代理审批，暂不开放后台命令；限制 VM 预算并补齐进程树、图片和模型切换测试。
 
 - [x] Codemode、Codemode Only、Codex VM 和 PTC 的嵌套 read 文本随会话恢复，可在过程行和会话树详情展开；Codex VM 让出后新发起的工具调用排队到下一次 wait，由该次 wait 分配子调用 ID 并记录结果。

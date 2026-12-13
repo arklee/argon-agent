@@ -130,9 +130,11 @@ export function InteractionCard({
 				? t("approval.unsandboxedQuestion", { tool: interaction.toolName })
 				: interaction.requestedMode
 					? t("approval.escalatedQuestion", { tool: interaction.toolName, mode: interaction.requestedMode })
-					: view.display.kind === "file_change" && summary
-						? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
-						: t("approval.question", { tool: interaction.toolName });
+					: view.display.title === "send_input"
+						? t("approval.stdinQuestion")
+						: view.display.kind === "file_change" && summary
+							? t("approval.questionWithSummary", { tool: interaction.toolName, summary })
+							: t("approval.question", { tool: interaction.toolName });
 			const Preview = renderer.Preview;
 			const workdir = (interaction.args as { workdir?: unknown } | null)?.workdir;
 			return frame(

@@ -47,7 +47,9 @@ for (const mode of ["codex_vm", "ptc"] as const) {
 				async ({ script, requests, server, waits, nested, checkToolCall }) => {
 					expect((await script(`${print}(41 + 1)`))?.text).toContain("42");
 					const system = JSON.stringify(requests[0]?.messages.filter((m) => m.role === "system"));
-					expect(system).toMatch(/mcp__slow.{0,80}connecting/i);
+					// Listed like a connected server, so finishing the connection leaves the prompt unchanged.
+					if (codex) expect(system).toMatch(/- mcp__slow(?!.{0,80}connecting)/i);
+					else expect(system).toMatch(/mcp__slow.{0,80}connecting/i);
 					expect(system).not.toMatch(/<codemode>|<mcp_servers>/);
 					expect(waits).toEqual([]);
 					const result = script(`${print}(await Promise.all([${ping("slow")},${ping("fast")}]))`);
@@ -62,6 +64,16 @@ for (const mode of ["codex_vm", "ptc"] as const) {
 					expect(await server("slow").calls()).toEqual(["ping"]);
 					expect(nested).toEqual(["fast", "slow"].map((name) => ({ name: `mcp__${name}__ping`, parent: "entry-2" })));
 					expect(checkToolCall.mock.calls.filter(([check]) => check.toolName.startsWith("mcp__"))).toHaveLength(2);
+					if (codex) {
+						const flat = await script(
+							`const hit=(await tools.tool_search({query:"slow ping",limit:1})).tools[0]; text(hit.signature); text(await tools[hit.name]({}))`,
+						);
+						expect(flat?.text).toContain("mcp__slow__ping(args:");
+						expect(flat?.text).toContain("pong");
+						expect(nested.at(-1)).toEqual({ name: "mcp__slow__ping", parent: "entry-3" });
+						expect(nested).toHaveLength(3);
+						expect(checkToolCall.mock.calls.filter(([check]) => check.toolName.startsWith("mcp__"))).toHaveLength(3);
+					}
 				},
 				["fast", "slow", "unrelated"],
 			),

@@ -21,10 +21,13 @@ const outputSchema = Type.Object({
 	original_token_count: Type.Optional(Type.Integer()),
 });
 
-function commandResult(result: ExecResult) {
+const completionHint =
+	"Exits are reported automatically. If the user interrupts, results arrive on their next message. Do not poll for exit.";
+
+function commandResult(result: ExecResult, automatic: boolean) {
 	const status =
 		result.session_id !== undefined
-			? `Process running with session ID ${result.session_id}`
+			? `Process running with session ID ${result.session_id}. ${automatic ? completionHint : "Use write_stdin for more output."}`
 			: `Process exited with code ${result.exit_code}`;
 	return {
 		content: [
@@ -38,26 +41,57 @@ function commandResult(result: ExecResult) {
 	};
 }
 
-export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSessionManager): InlineExtension {
+export function createCodexToolsExtension(
+	host: ShellHost,
+	getManager: () => ExecSessionManager | undefined,
+	automatic = true,
+) {
 	return {
 		name: "codex-tools",
 		builtin: true,
 		replaceable: true,
 		factory(pi) {
+			function manager() {
+				const current = getManager();
+				if (!current) throw new Error("Session unavailable");
+				return current;
+			}
+			if (automatic) {
+				pi.on("before_agent_start", () => {
+					const shells = getManager()?.takeBriefing();
+					if (!shells) return;
+					const lines = shells.map(({ id, cmd, exitCode }) => {
+						const status = exitCode === undefined ? "running" : `exit ${exitCode}, result pending`;
+						const command = cmd.length > 512 ? `${cmd.slice(0, 509)}...` : cmd;
+						return `- ${id}: ${status} ${JSON.stringify(command)}`;
+					});
+					const content = ["Background shells in this session:", ...lines, completionHint].join("\n");
+					return { message: { customType: "argon.exec_briefing", content, display: false } };
+				});
+			}
 			pi.registerTool({
 				name: "exec_command",
 				label: "exec_command",
 				defaultActive: false,
-				description:
-					"Run a shell command using pipes. Returns output and an exit_code or a running process session_id.",
+				// Codex VM includes only the first 100 characters in the tool summary.
+				description: automatic
+					? "Run a shell command. Exits are reported automatically. Do not poll. Continue work or end the turn."
+					: "Run a shell command. Poll a running session_id with write_stdin before ending your turn.",
 				promptSnippet: "Run commands, search and read files",
 				promptGuidelines: [
 					"Use exec_command with rg, rg --files or cat for search and text files. Limit large output at the source.",
-					"Check exit_code even if the tool succeeded. Poll session_id with write_stdin, not wait. No interactive input.",
+					"Check exit_code even if the tool succeeded. For interactive input, set tty: true and send chars with write_stdin.",
+					...(automatic ? [completionHint] : []),
 				],
 				parameters: Type.Object(
 					{
 						cmd: Type.String({ minLength: 1 }),
+						tty: Type.Optional(
+							Type.Boolean({
+								description:
+									"Allocate a pseudo-terminal for programs that need one (REPLs, prompts). Default false: pipes.",
+							}),
+						),
 						workdir: Type.Optional(
 							Type.String({ description: "Directory within the workspace. Defaults to the session cwd." }),
 						),
@@ -86,6 +120,11 @@ export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSe
 					const command = host.commandPrefix ? `${host.commandPrefix}\n${input.cmd}` : input.cmd;
 					const env = {
 						...process.env,
+						TERM: "dumb",
+						COLORTERM: "",
+						LANG: "C.UTF-8",
+						LC_CTYPE: "C.UTF-8",
+						LC_ALL: "C.UTF-8",
 						NO_COLOR: "1",
 						PAGER: "cat",
 						GIT_PAGER: "cat",
@@ -93,15 +132,16 @@ export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSe
 						GIT_TERMINAL_PROMPT: "0",
 					};
 					const result = await manager().start(
-						(processSignal, onData) => {
-							const options = { onData, signal: processSignal, env, cleanupGroup: true };
+						(processSignal, onData, setInput) => {
+							const ptyInput = input.tty ? setInput : undefined;
+							const options = { ptyInput, onData, signal: processSignal, env, cleanupGroup: true };
 							if (mode === "full-access") {
 								const shell = getShellConfig(host.shellPath);
 								return spawnSandboxedArgv([shell.shell, ...shell.args, command], cwd, options);
 							}
 							return sandboxFor(host.settings)
 								.operations(
-									{ session, toolCallId: id, codex: true },
+									{ session, toolCallId: id, codex: true, ptyInput },
 									host.shellPath,
 									escalated ? "full-write-keep-read-deny" : mode,
 								)
@@ -109,20 +149,23 @@ export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSe
 						},
 						input,
 						signal,
+						automatic ? { toolCallId: id, cmd: input.cmd, max_output_tokens: input.max_output_tokens } : undefined,
+						{ tty: input.tty ?? false, mode, escalated },
 					);
-					return commandResult(result);
+					return commandResult(result, automatic);
 				},
 			});
 			pi.registerTool({
 				name: "write_stdin",
 				label: "write_stdin",
 				defaultActive: false,
-				description:
-					"Read new output from an exec_command process. Pass only session_id and terminate: true to stop it.",
+				description: "Send chars to a tty or poll for output. Pass only session_id and terminate: true to stop it.",
 				parameters: Type.Object(
 					{
 						session_id: Type.Integer(),
-						chars: Type.Optional(Type.Literal("", { description: "Only empty polls are supported." })),
+						chars: Type.Optional(
+							Type.String({ description: "Input for tty processes. Omit or pass an empty string to poll." }),
+						),
 						...waitOptions,
 						terminate: Type.Optional(Type.Boolean()),
 					},
@@ -130,9 +173,10 @@ export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSe
 				),
 				outputSchema,
 				async execute(_id, input, signal) {
+					if (input.chars && host.inPlanMode?.()) throw new Error("Plan Mode does not allow stdin");
 					if (input.terminate && Object.keys(input).some((key) => key !== "terminate" && key !== "session_id"))
 						throw new Error("Pass only session_id and terminate: true to stop a process");
-					return commandResult(await manager().poll(input, signal));
+					return commandResult(await manager().poll(input, signal), automatic);
 				},
 			});
 			const reader = createReadToolDefinition(host.cwd);
@@ -156,5 +200,5 @@ export function createCodexToolsExtension(host: ShellHost, manager: () => ExecSe
 				},
 			});
 		},
-	};
+	} satisfies InlineExtension;
 }

@@ -308,6 +308,35 @@ describe("idle session unloading", () => {
 		expect(registry.get(session.sessionId)).toBeUndefined();
 	});
 
+	it("ends work on abort but retains a paused shell result across idle deadlines", async () => {
+		const { registry, session } = await setup();
+		const events = listen(registry);
+		const driver = session as unknown as { execSessions: ExecSessionManager; handlePiEvent(event: unknown): void };
+		expect(session.canIdleUnload).toBe(true);
+		driver.handlePiEvent({ type: "agent_start" });
+		const done = Promise.withResolvers<{ exitCode: number }>();
+		const start = driver.execSessions.start(() => done.promise, { yield_time_ms: 250 }, undefined, {
+			toolCallId: "shell",
+			cmd: "watch",
+		});
+		await vi.advanceTimersByTimeAsync(250);
+		await start;
+		done.resolve({ exitCode: 0 });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(session.hasPendingContinuation).toBe(true);
+		driver.handlePiEvent({ type: "agent_settled", aborted: true });
+		await vi.advanceTimersByTimeAsync(500);
+		expect(events.map((e) => e.notice)).toMatchObject([
+			{ kind: "work_started" },
+			{ kind: "work_ended", result: "stopped" },
+		]);
+		expect(session.hasPendingContinuation).toBe(false);
+		expect(session.canIdleUnload).toBe(false);
+		expect(registry.get(session.sessionId)).toBe(session);
+		expect(driver.execSessions.takeCompletions()).toHaveLength(1);
+		expect(session.canIdleUnload).toBe(true);
+	});
+
 	it("keeps a disconnected command across idle deadlines and starts a fresh grace period on exit", async () => {
 		const grace = 300_000;
 		const { registry, session } = await setup(grace);

@@ -9,6 +9,7 @@ export interface VmToolBinding {
 	exposed: string;
 	/** Optional description for `ALL_TOOLS`. */
 	description?: string;
+	signature?: string;
 	/** Guidelines exposed via `ALL_TOOLS`. */
 	guidelines?: string[];
 	/** Whether the tool is read-only (safe for concurrent execution under write barrier). */
@@ -40,6 +41,7 @@ export interface VmRunOptions extends VmProgress {
 	namespaceFor?: (name: string) => string | undefined;
 	waitForNamespace?: (name: string, signal: AbortSignal) => Promise<void> | undefined;
 	code: string;
+	enableNotify?: boolean;
 	stateMode: VmStateMode;
 	stripTypes: boolean;
 	allowTopLevelReturn: boolean;
@@ -63,6 +65,7 @@ export interface VmProgress {
 	/** pi binds executeTool to one invocation, never to the lifetime of the cell. */
 	toolContext?: ExtensionToolContext;
 	onWaiting?: (names: string[]) => void;
+	onNotify?: (text: string) => void;
 }
 
 export interface VmWaitOptions extends VmProgress {

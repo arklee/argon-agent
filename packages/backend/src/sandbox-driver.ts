@@ -58,6 +58,7 @@ export function classifySandboxOutcome(
 export interface SpawnSandboxedOptions {
 	/** Managed commands own the whole process group, including children left after the shell exits. */
 	cleanupGroup?: boolean;
+	ptyInput?: (write: (data: string) => void) => void;
 	onData: (data: Buffer) => void;
 	signal?: AbortSignal;
 	timeout?: number;
@@ -86,7 +87,17 @@ function killProcessTree(pid: number | undefined): void {
 	}
 }
 
-export function spawnSandboxedArgv(
+export async function loadExecPty() {
+	try {
+		const { spawn } = await import("@lydell/node-pty");
+		if (typeof spawn === "function") return spawn;
+	} catch {
+		// The optional platform binary may be missing.
+	}
+	throw new Error("PTY unavailable: could not load @lydell/node-pty. Retry with tty: false.");
+}
+
+export async function spawnSandboxedArgv(
 	argv: readonly string[],
 	cwd: string,
 	options: SpawnSandboxedOptions,
@@ -94,6 +105,7 @@ export function spawnSandboxedArgv(
 	const [command, ...args] = argv;
 	if (!command) return Promise.reject(new Error("Empty sandboxed command argv"));
 
+	const spawnPty = options.ptyInput ? await loadExecPty() : undefined;
 	return new Promise((resolve, reject) => {
 		if (options.signal?.aborted) {
 			reject(new Error("aborted"));
@@ -109,34 +121,38 @@ export function spawnSandboxedArgv(
 		let timedOut = false;
 		let settled = false;
 
-		const child = spawn(command, args, {
-			cwd,
-			env,
-			detached: process.platform !== "win32",
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const pty = spawnPty?.(command, args, { cwd, env, name: "dumb", cols: 120, rows: 30 });
+		const child = pty
+			? undefined
+			: spawn(command, args, {
+					cwd,
+					env,
+					detached: process.platform !== "win32",
+					stdio: ["ignore", "pipe", "pipe"],
+				});
 
 		const onChunk = (chunk: Buffer) => {
 			outputTail = appendTail(outputTail, chunk.toString("utf8"));
 			options.onData(chunk);
 		};
-		child.stdout?.on("data", onChunk);
-		child.stderr?.on("data", onChunk);
+		child?.stdout.on("data", onChunk);
+		child?.stderr.on("data", onChunk);
 
 		let timer: NodeJS.Timeout | undefined;
+		const pid = pty?.pid ?? child?.pid;
 		let groupKilled = false;
 		let exited = false;
 		const stop = () => {
-			if (!options.cleanupGroup || process.platform === "win32") return killProcessTree(child.pid);
-			if (!child.pid || groupKilled) return;
+			if (!options.cleanupGroup || process.platform === "win32") return killProcessTree(pid);
+			if (!pid || groupKilled) return;
 			try {
-				process.kill(-child.pid, "SIGKILL");
+				process.kill(-pid, "SIGKILL");
 				groupKilled = true;
 			} catch {
 				// Only fall back while the leader is still ours.
 				if (!exited) {
 					try {
-						process.kill(child.pid, "SIGKILL");
+						process.kill(pid, "SIGKILL");
 					} catch {
 						// Still wait for exit; failing to signal is not completion.
 					}
@@ -157,7 +173,7 @@ export function spawnSandboxedArgv(
 			options.signal?.removeEventListener("abort", stop);
 		};
 
-		if (options.cleanupGroup) {
+		if (options.cleanupGroup && child) {
 			child.once("exit", () => {
 				// Never target this PID again from a delayed timeout/abort. A descendant
 				// outside the group can keep inherited pipes open indefinitely.
@@ -171,14 +187,15 @@ export function spawnSandboxedArgv(
 			});
 		}
 
-		child.on("error", (error) => {
+		child?.on("error", (error) => {
 			if (settled) return;
 			settled = true;
 			cleanup();
 			reject(error);
 		});
 
-		child.on("close", (code) => {
+		let ptyError: Error | undefined;
+		const close = (code: number | null) => {
 			if (settled) return;
 			settled = true;
 			cleanup();
@@ -190,7 +207,27 @@ export function spawnSandboxedArgv(
 				reject(new Error(`timeout:${options.timeout}`));
 				return;
 			}
-			resolve({ exitCode: code, outputTail });
-		});
+			if (ptyError) reject(ptyError);
+			else resolve({ exitCode: code, outputTail });
+		};
+		child?.on("close", close);
+		if (pty) {
+			pty.onData((data) => onChunk(Buffer.from(data)));
+			pty.onExit(({ exitCode, signal }) => {
+				exited = true;
+				if (options.cleanupGroup) stop();
+				close(signal ? null : exitCode);
+			});
+			// node-pty also forwards normal POSIX EOF and transient read errors.
+			(pty as typeof pty & { on?: (event: "error", listener: (error: NodeJS.ErrnoException) => void) => void }).on?.(
+				"error",
+				(error) => {
+					if (error.code === "EIO" || error.code === "EAGAIN") return;
+					ptyError = error;
+					stop();
+				},
+			);
+			options.ptyInput?.((data) => pty.write(data));
+		}
 	});
 }

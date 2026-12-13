@@ -1,5 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI, ToolLoadout } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolLoadout, ToolNamespace } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { CODEMODE_WRAPPER_TOOLS } from "../../codemode-registry.ts";
 import type { VmEngine } from "../engine.ts";
@@ -11,7 +11,7 @@ import {
 	MAX_WAIT_YIELD_MS,
 	parseExecInput,
 } from "../exec-input.ts";
-import { connecting, hasNamespaceTools, namespaceResolver, pendingServers, toolMetadata } from "../pending.ts";
+import { hasNamespaceTools, namespaceResolver, pendingServers, toolMetadata } from "../pending.ts";
 import {
 	codexSignature,
 	collectToolContracts,
@@ -23,44 +23,41 @@ import {
 import { extractToolResult, formatOutcomeToAgentToolResult } from "../tool-bridge.ts";
 import type { VmStateMode, VmToolBinding } from "../types.ts";
 
+import { searchTools } from "./tool-search.ts";
+
 const DEFAULT_YIELD_MS = 10_000;
 const outputChars = (tokens = 10_000) => tokens * 4;
-const processHint = "For an exec_command session_id, call tools.write_stdin({ session_id }) inside exec instead.";
+const processHint =
+	"A process session_id is not a wait cell_id. Use tools.write_stdin inside exec only to inspect output or stop a process.";
 
 const codexInstructions = (stateMode: VmStateMode) =>
 	[
 		stateMode === "scoped-repl"
 			? "Execute JavaScript or erasable TypeScript in a persistent session-local VM (`scoped-repl`). Top-level `const`, `let`, `var`, `function`, and `class` bindings persist across `exec` calls and can be re-declared."
-			: "Execute JavaScript or erasable TypeScript in a fresh session-local VM for each exec call. Variables, globals, and store/load state do not persist across exec calls. wait resumes the same running cell without resetting its state. Completed external tool effects remain.",
+			: "Execute JavaScript or erasable TypeScript in a fresh session-local VM for each exec call. Variables and globals do not persist across exec calls. Use store/load to keep JSON data across calls. wait resumes the same running cell without resetting its state. Completed external tool effects remain.",
 		"",
 		'For raw input send JavaScript directly, optionally starting with // @exec: {"yield_time_ms":10000,"max_output_tokens":2000}. For JSON input use code and optional yield_time_ms, max_output_tokens fields.',
 		"Globals:",
-		"- `ALL_TOOLS` — array of { name, description, guidelines }; look up a full contract with `ALL_TOOLS.find(t => t.name === 'NAME')`.",
-		"- `tools.<name>(args)` — call an available tool asynchronously.",
-		"- `tools.mcp__<server>(req?)` — folded MCP server binding: call `()` to list tools, `({ tool })` for schema, `({ tool, args })` to invoke.",
+		"- `ALL_TOOLS` lists { name, description, signature, guidelines }, including deferred tools omitted here. Availability can change between cells.",
+		"- Call `await tools.<name>(args)` or `await tools.mcp__<server>__<tool>(args)` using normalized JavaScript identifiers.",
+		'- Use `await tools.tool_search({query: "...", limit: 8})` for BM25-ranked discovery (default 8). It returns `{tools: [{name, description, signature}]}` with full TypeScript declarations. Print results with `text()` and inspect unfamiliar declarations before calling `tools[result.name](args)` in a later cell.',
+		"- `tools.mcp__<server>(req?)` waits for connection. Use `()` to list, `({ tool })` for schema, `({ tool, args })` to invoke.",
 		"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
-		"- `store(key, value)` / `load(key)` — store/load small JSON state in the current VM environment.",
+		"- `store(key, value)` / `load(key)` — keep small JSON values in memory for this session.",
+		"- `notify(value)` — show a live update and include it in the next exec or wait response.",
 		"- `exit()` — finish the cell early.",
 		`Integer budgets (both default to 10000): yield_time_ms 0–${MAX_EXEC_YIELD_MS} (paused during tool calls), max_output_tokens 0–${MAX_OUTPUT_TOKENS} (~4 chars/token). Resume a yielded JS cell_id with wait; new tool calls queue until then.`,
 	].join("\n");
 
 interface McpServerGroup {
 	serverName: string;
-	exposed: string;
+
 	tools: Map<string, AgentTool>;
 }
 
-export function buildCodexBindings(
-	callableTools: readonly AgentTool[],
-	getNamespace: ToolLoadout["getNamespace"],
-): {
-	bindings: VmToolBinding[];
-	mcpServers: Map<string, McpServerGroup>;
-	directTools: Map<string, AgentTool>;
-} {
+function groupTools(callableTools: readonly AgentTool[], getNamespace: ToolLoadout["getNamespace"]) {
 	const mcpServers = new Map<string, McpServerGroup>();
 	const directTools = new Map<string, AgentTool>();
-	const bindings: VmToolBinding[] = [];
 
 	for (const tool of callableTools) {
 		if (CODEMODE_WRAPPER_TOOLS.has(tool.name)) continue;
@@ -71,33 +68,80 @@ export function buildCodexBindings(
 			if (!group) {
 				group = {
 					serverName,
-					exposed: sanitizeJsIdentifier(serverName),
 					tools: new Map(),
 				};
 				mcpServers.set(serverName, group);
 			}
-			const shortName = tool.name.startsWith(`${serverName}__`) ? tool.name.slice(serverName.length + 2) : tool.name;
-			group.tools.set(shortName, tool);
 			group.tools.set(tool.name, tool);
 		} else {
 			directTools.set(tool.name, tool);
-			bindings.push({
-				name: tool.name,
-				exposed: sanitizeJsIdentifier(tool.name),
-				description: tool.description.trim(),
-			});
 		}
 	}
+	return { mcpServers, directTools };
+}
 
-	for (const [serverName, group] of mcpServers) {
+export function buildCodexBindings(
+	callableTools: readonly AgentTool[],
+	getNamespace: ToolLoadout["getNamespace"],
+	pending: Iterable<string> = [],
+	metadata?: ReturnType<typeof toolMetadata>,
+) {
+	const { mcpServers, directTools } = groupTools(callableTools, getNamespace);
+	const bindings: VmToolBinding[] = [];
+	const aliases = new Map<string, { server: string; target: string }>();
+	const patch = verifiedPatch(callableTools, metadata);
+	const used = new Set(["tool_search"]);
+	function allocate(base: string) {
+		let exposed = base;
+		for (let i = 2; used.has(exposed); i++) exposed = `${base}_${i}`;
+		used.add(exposed);
+		return exposed;
+	}
+	function addTool(tool: AgentTool, name: string, base: string) {
+		const exposed = allocate(base);
+		const signature = codexSignature(tool, tool === patch, exposed);
 		bindings.push({
-			name: serverName,
-			exposed: group.exposed,
-			description: `MCP server ${serverName} (${new Set([...group.tools.values()].map((tool) => tool.name)).size} tools). Call () to list, ({ tool }) for schema, ({ tool, args }) to call.`,
+			name,
+			exposed,
+			signature,
+			description: tool.description.trim(),
+			guidelines: normalizeGuidelines(metadata?.get(tool.name)?.promptGuidelines),
 		});
 	}
-
-	return { bindings, mcpServers, directTools };
+	for (const tool of directTools.values()) addTool(tool, tool.name, sanitizeJsIdentifier(tool.name));
+	const servers = new Set([...mcpServers.keys(), ...pending]);
+	// Reserve folded names (including connecting servers) before allocating aliases.
+	for (const name of [...servers].sort()) {
+		const group = mcpServers.get(name);
+		const exposed = allocate(sanitizeJsIdentifier(name));
+		bindings.push({
+			name,
+			exposed,
+			signature: `${exposed}(req?: { tool?: string; args?: Record<string, unknown> }): Promise<unknown>;`,
+			description: group
+				? `MCP server ${name} (${group.tools.size} tools). Call () to list, ({ tool }) for schema, ({ tool, args }) to call.`
+				: "MCP server connecting. Call () to list tools.",
+		});
+	}
+	for (const server of [...mcpServers.keys()].sort()) {
+		const group = mcpServers.get(server);
+		if (!group) continue;
+		for (const tool of [...group.tools.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+			const full = tool.name.startsWith(`${server}__`) ? tool.name : `${server}__${tool.name}`;
+			// Dispatch keys are private, separate from both JS names and pi tool names.
+			const key = `\0mcp:${tool.name}`;
+			aliases.set(key, { server, target: tool.name });
+			addTool(tool, key, full.replace(/[^A-Za-z0-9_$]/gu, "_"));
+		}
+	}
+	bindings.push({
+		name: "tool_search",
+		exposed: "tool_search",
+		description: "Search available tools by name and description.",
+		signature:
+			"tool_search(args: { query: string; limit?: number }): Promise<{ tools: { name: string; description: string; signature: string }[] }>;",
+	});
+	return { bindings, mcpServers, directTools, aliases, servers, patch };
 }
 
 // Check pi's current registration, not just the name: inline extensions are replaceable.
@@ -108,13 +152,37 @@ function verifiedPatch(tools: readonly AgentTool[], metadata?: ReturnType<typeof
 	return tools.find((tool) => tool.name === info.name && tool.parameters === info.parameters);
 }
 
+/**
+ * Configured MCP servers by name and summary only. Connected and still-connecting servers read the same,
+ * so a connection finishing mid-session does not change the prompt; their tools stay in ALL_TOOLS.
+ */
+function mcpServerList(loadout: ToolLoadout, callable: readonly AgentTool[], pending: readonly ToolNamespace[]) {
+	const servers = new Map<string, string | undefined>();
+	for (const tool of callable) {
+		const ns = loadout.getNamespace(tool.name);
+		const name = mcpNamespace(tool.name, ns);
+		if (name && !servers.has(name)) servers.set(name, ns?.description);
+	}
+	for (const ns of pending) if (!servers.has(ns.name)) servers.set(ns.name, ns.description);
+	if (!servers.size) return [];
+	const lines = [...servers]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([name, description]) => {
+			const summary = description?.replace(/\s+/g, " ").trim();
+			const capped = summary && summary.length > 120 ? `${summary.slice(0, 119)}…` : summary;
+			return `- ${sanitizeJsIdentifier(name)}${capped ? `: ${capped}` : ""}`;
+		});
+	return ["", "MCP servers (find their tools with tools.tool_search or ALL_TOOLS):", ...lines];
+}
+
 export function buildCodexExecDescription(
 	loadout: ToolLoadout,
 	stateMode: VmStateMode = "scoped-repl",
 	metadata?: ReturnType<typeof toolMetadata>,
+	pendingNamespaces: readonly ToolNamespace[] = [],
 ): string {
 	const callable = loadout.callable.filter((t) => !CODEMODE_WRAPPER_TOOLS.has(t.name));
-	const { directTools } = buildCodexBindings(callable, (name) => loadout.getNamespace(name));
+	const { directTools } = groupTools(callable, (name) => loadout.getNamespace(name));
 	const patch = verifiedPatch([...directTools.values()], metadata);
 	const summary = formatCodexToolSummary(
 		collectToolContracts(loadout, callable),
@@ -131,7 +199,13 @@ export function buildCodexExecDescription(
 	else if (directTools.has("read")) examples.push('text(await tools.read({ path: "README.md" }));');
 	if (patch) examples.push("text(await tools.apply_patch(patch)); // patch is a multiline string");
 	if (directTools.has("view_image")) examples.push('image(await tools.view_image({ path: "screenshot.png" }));');
-	return [codexInstructions(stateMode), ...examples, "", summary].join("\n");
+	return [
+		codexInstructions(stateMode),
+		...examples,
+		"",
+		summary,
+		...mcpServerList(loadout, callable, pendingNamespaces),
+	].join("\n");
 }
 
 const MIN_ADAPTIVE_WAIT_MS = 5_000;
@@ -172,7 +246,15 @@ export function registerCodexVmDialect(
 			return {
 				hiddenDeclarations,
 				descriptions: {
-					exec: buildCodexExecDescription(loadout, getStateMode(), toolMetadata(pi)) + connecting(pi),
+					exec: buildCodexExecDescription(
+						loadout,
+						getStateMode(),
+						toolMetadata(pi),
+						pi
+							.getPendingNamespaces()
+							.map(({ namespace }) => namespace)
+							.filter((ns) => ns.name.startsWith("mcp__")),
+					),
 				},
 			};
 		},
@@ -180,29 +262,17 @@ export function registerCodexVmDialect(
 			const params = parseExecInput(input);
 			const pending = pendingServers(pi);
 			const metadata = toolMetadata(pi);
-			const { bindings, mcpServers, directTools } = buildCodexBindings(
+			const { bindings, servers, directTools, aliases, patch } = buildCodexBindings(
 				ctx.tools,
 				(name) => metadata.get(name)?.namespace,
+				pending.keys(),
+				metadata,
 			);
-			const servers = new Set([...mcpServers.keys(), ...pending.keys()]);
-			for (const name of pending.keys()) {
-				if (!mcpServers.has(name))
-					bindings.push({
-						name,
-						exposed: sanitizeJsIdentifier(name),
-						description: "MCP server connecting. Call () to list tools.",
-					});
-			}
-			const patch = verifiedPatch(ctx.tools, metadata);
-			for (const binding of bindings) {
-				binding.guidelines = normalizeGuidelines(metadata.get(binding.name)?.promptGuidelines);
-				const tool = directTools.get(binding.name);
-				if (tool) binding.description = `${binding.description}\n${codexSignature(tool, tool === patch)}`;
-			}
 			const maxOutputChars = outputChars(params.max_output_tokens);
 
 			const outcome = await engine.run({
 				code: params.code,
+				enableNotify: true,
 				stateMode: getStateMode(),
 				stripTypes: true,
 				allowTopLevelReturn: true,
@@ -215,30 +285,32 @@ export function registerCodexVmDialect(
 				pauseTimersOnToolCalls: true,
 				toolContext: ctx,
 				tools: bindings,
-				namespaceFor: (name) => (servers.has(name) ? name : undefined),
+				namespaceFor: (name) => aliases.get(name)?.server ?? (servers.has(name) ? name : undefined),
 				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(pi, ctx.tools, ns)),
+				onNotify: (text) => onUpdate?.({ content: [{ type: "text", text }], details: {} }),
 				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				signal,
 				async callTool(name, args, callSignal, parent) {
 					callSignal.throwIfAborted();
+					if (name === "tool_search") return { value: searchTools(bindings, args) };
+					const alias = aliases.get(name);
+					if (alias) {
+						name = alias.server;
+						args = { tool: alias.target, args: args ?? {} };
+					}
 					if (!parent) throw new Error("No active exec or wait call");
 					if (servers.has(name)) {
 						// Discovery may have registered new tools while the script was waiting.
 						const current = toolMetadata(pi);
-						const mcpGroup = buildCodexBindings(parent.tools, (tool) => current.get(tool)?.namespace).mcpServers.get(
-							name,
-						);
+						const mcpGroup = groupTools(parent.tools, (tool) => current.get(tool)?.namespace).mcpServers.get(name);
 						if (!mcpGroup) throw new Error(`No callable tools on MCP server "${name}"`);
 						const req = (args && typeof args === "object" ? args : {}) as {
 							tool?: unknown;
 							args?: unknown;
 						};
 						if (typeof req.tool !== "string" || !req.tool.trim()) {
-							const seen = new Set<string>();
 							const list: Array<{ name: string; description: string }> = [];
 							for (const t of mcpGroup.tools.values()) {
-								if (seen.has(t.name)) continue;
-								seen.add(t.name);
 								const shortName = t.name.startsWith(`${mcpGroup.serverName}__`)
 									? t.name.slice(mcpGroup.serverName.length + 2)
 									: t.name;
@@ -246,7 +318,10 @@ export function registerCodexVmDialect(
 							}
 							return { value: { server: mcpGroup.serverName, tools: list } };
 						}
-						const target = mcpGroup.tools.get(req.tool);
+						// A flat alias pins the exact canonical name captured at cell start.
+						const target = alias
+							? mcpGroup.tools.get(alias.target)
+							: (mcpGroup.tools.get(`${name}__${req.tool}`) ?? mcpGroup.tools.get(req.tool));
 						if (!target) {
 							throw new Error(`Unknown tool "${req.tool}" on MCP server "${mcpGroup.serverName}"`);
 						}
@@ -316,6 +391,7 @@ export function registerCodexVmDialect(
 					maxOutputChars: outputChars(params.max_tokens),
 					terminate: params.terminate,
 					toolContext: ctx,
+					onNotify: (text) => onUpdate?.({ content: [{ type: "text", text }], details: {} }),
 					onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 					signal,
 				});

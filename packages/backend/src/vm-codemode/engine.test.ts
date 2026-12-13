@@ -455,17 +455,17 @@ describe("stateless worker isolation", () => {
 		Map.prototype.mapLeak = 42;
 	`;
 	const probe = `
-		return [typeof saved, typeof globalThis.leaked, typeof load("saved"),
+		return [typeof saved, typeof globalThis.leaked, load("saved"),
 			typeof ({}).objectLeak, typeof [].arrayLeak, typeof new Map().mapLeak];
 	`;
-	const clean = Array(6).fill("undefined");
+	const clean = ["undefined", "undefined", { value: 42 }, "undefined", "undefined", "undefined"];
 
 	afterEach(async () => {
 		await Promise.all(engines.splice(0).map((engine) => engine.dispose()));
 	});
 
 	it.each(["", "throw new Error('boom');", "while (true) {}"])(
-		"does not retain variables, globals, stored data or prototypes after %s",
+		"retains only stored data across fresh workers after %s",
 		async (ending) => {
 			const engine = createEngine();
 			const first = await engine.run({ ...options, code: seed + ending, timeoutMs: 500 });
@@ -479,6 +479,78 @@ describe("stateless worker isolation", () => {
 			if (next.status === "completed") expect(next.value).toEqual(clean);
 		},
 	);
+
+	it("enforces the total store cap across workers and propagates deletions", async () => {
+		const engine = createEngine();
+		const run = (code: string) => engine.run({ ...options, code });
+		expect(await run('for (const k of "abcd") store(k, "x".repeat(262141))')).toMatchObject({ status: "completed" });
+		expect(await run('store("e",1)')).toMatchObject({
+			status: "failed",
+			error: expect.stringContaining("Store is full"),
+		});
+		await run('store("a",undefined); store("e",1)');
+		expect(await run('return [typeof load("a"), load("e")]')).toMatchObject({ value: ["undefined", 1] });
+	});
+
+	it("keeps the store through a scoped worker termination until explicit reset", async () => {
+		const engine = createEngine();
+		const run = (code: string) => engine.run({ ...options, stateMode: "scoped-repl", code });
+		await run('store("x",42)');
+		const blocked = run("await new Promise(()=>{})");
+		engine.abortActive();
+		expect(await blocked).toMatchObject({ stateReset: true });
+		expect(await run('return load("x")')).toMatchObject({ value: 42 });
+		await engine.reset();
+		expect(await run('return typeof load("x")')).toMatchObject({ value: "undefined" });
+	});
+
+	it("delivers notifications once per yield outside the normal output budget", async () => {
+		const engine = createEngine();
+		const gate = Promise.withResolvers<void>();
+		engine.setTimersPaused(true);
+		const first = await engine.run({
+			...options,
+			enableNotify: true,
+			yieldTimeMs: 10,
+			maxOutputChars: 1,
+			code: 'notify("first"); text("x"); await tools.gate(); notify("second"); text("y")',
+			tools: [{ name: "gate", exposed: "gate" }],
+			callTool: async () => {
+				engine.setTimersPaused(false);
+				await gate.promise;
+				return { value: null };
+			},
+		});
+		if (first.status !== "yielded") throw new Error("Expected yield");
+		expect(first.output).toEqual([
+			{ type: "text", text: "Notifications:\n- first" },
+			{ type: "text", text: "x" },
+		]);
+		gate.resolve();
+		expect(await engine.wait(first.cellId)).toMatchObject({
+			status: "completed",
+			outputTruncated: false,
+			output: [{ text: "Notifications:\n- second" }, { text: "y" }],
+		});
+	});
+
+	it("keeps the last 100 notifications with at most 16384 characters each", async () => {
+		const engine = createEngine();
+		const result = await engine.run({
+			...options,
+			enableNotify: true,
+			maxOutputChars: 0,
+			code: 'for(let i=0;i<100;i++) notify(i); notify("x".repeat(17000))',
+		});
+		expect(result.output).toEqual([
+			{
+				type: "text",
+				text: ["Notifications:", ...Array.from({ length: 99 }, (_, i) => String(i + 1)), "x".repeat(16384)].join(
+					"\n- ",
+				),
+			},
+		]);
+	});
 
 	it("discards both realms when switching between scoped-repl and stateless", async () => {
 		const engine = createEngine();
