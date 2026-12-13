@@ -10,6 +10,7 @@ import type {
 	UsageInfo,
 } from "@argon/shared";
 import type { SessionTreeNode as PiSessionTreeNode, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { NestedReadIndex } from "./nested-reads.ts";
 import { contentToText, toUsage } from "./translate.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: structural read of pi AgentMessage union
@@ -112,12 +113,13 @@ function isVisibleEntry(entry: SessionEntry): boolean {
 }
 
 // Both walks must tolerate a linear history deeper than the JS call stack.
-function visibleTree(roots: PiSessionTreeNode[], activeLeafId: string | null) {
+function visibleTree(roots: PiSessionTreeNode[], activeLeafId: string | null, reads?: NestedReadIndex) {
 	const visibleRoots: VisibleRawNode[] = [];
 	const stack: { node: PiSessionTreeNode; parent?: VisibleRawNode }[] = roots.map((node) => ({ node })).reverse();
 	let leaf: VisibleRawNode | undefined;
 	while (stack.length) {
 		const { node, parent } = stack.pop()!;
+		reads?.add(node.entry);
 		let nearest = parent;
 		if (isVisibleEntry(node.entry)) {
 			nearest = { entry: node.entry, label: node.label, parent, children: [] };
@@ -172,6 +174,7 @@ function entryToStep(
 	entry: SessionEntry,
 	label: string | undefined,
 	summary: boolean,
+	reads?: NestedReadIndex,
 ): SessionTreeStepSummary | SessionTreeStep {
 	const timestamp = parseTimestamp(entry.timestamp);
 	switch (entry.type) {
@@ -257,6 +260,7 @@ function entryToStep(
 					const { text, imageCount } = contentToText(msg.content);
 					const toolName = typeof msg.toolName === "string" ? msg.toolName : undefined;
 					const detailsJson = !summary && msg.details != null ? capFullText(detailsToJson(msg.details)) : undefined;
+					const outputs = reads?.resolve(entry.id, msg.toolCallId, text);
 					const nestedCalls: SessionTreeNestedCall[] = Array.isArray(msg.nestedCalls?.calls)
 						? msg.nestedCalls.calls.map(
 								(call: AnyMessage): SessionTreeNestedCall => ({
@@ -269,6 +273,9 @@ function entryToStep(
 											: {}),
 									...(Number.isFinite(call.argsBytes) ? { argsBytes: call.argsBytes } : {}),
 									status: call.status,
+									...(call.name === "read" && call.status === "ok" && outputs?.has(call.id)
+										? { output: outputs.get(call.id) }
+										: {}),
 									...(!summary && typeof call.error === "string" ? { error: call.error } : {}),
 									...(Number.isFinite(call.durationMs) ? { durationMs: call.durationMs } : {}),
 								}),
@@ -433,7 +440,8 @@ export function projectSessionTree(
 	sessionId: string,
 	mode?: Projection,
 ): SessionTreeSummary {
-	const { visibleRoots, activeVisibleIds, activeVisibleLeafId } = visibleTree(roots, activeLeafId);
+	const reads = mode === "summary" ? undefined : new NestedReadIndex();
+	const { visibleRoots, activeVisibleIds, activeVisibleLeafId } = visibleTree(roots, activeLeafId, reads);
 	const byTime = (a: VisibleRawNode, b: VisibleRawNode) => a.entry.timestamp.localeCompare(b.entry.timestamp);
 	visibleRoots.sort(byTime);
 
@@ -475,7 +483,7 @@ export function projectSessionTree(
 				break;
 		}
 		const steps = chain.map((item) => {
-			const step = entryToStep(item.entry, item.label, mode === "summary");
+			const step = entryToStep(item.entry, item.label, mode === "summary", reads);
 			if (mode === "summary" && step.preview.length > MAX_PREVIEW_LEN) step.preview = compactPreview(step.preview);
 			return step;
 		});

@@ -14,6 +14,7 @@ import type {
 } from "@argon/shared";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { resultDiff } from "./diff-preview.ts";
+import { NestedReadIndex } from "./nested-reads.ts";
 import type { SubagentToolDetails } from "./subagent/runner.ts";
 import { agentDisplayFromResult, describeToolCall, subagentDisplayFromResult } from "./tool-display.ts";
 
@@ -371,9 +372,11 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 	const blockedTools = new Map<string, string>();
 	const callArgs = new Map<string, unknown>();
 	const timings = new Map<string, MessageTiming>();
+	const reads = new NestedReadIndex();
 	const sources = recordedToolSources(entries);
 	const sourceFor: ToolSourceResolver = (name, id) => sources.get(id) ?? resolveToolSource?.(name, id);
 	for (const entry of entries) {
+		reads.add(entry);
 		if (entry.type === "custom" && entry.customType === MESSAGE_TIMING_ENTRY) {
 			const timing = readMessageTiming(entry.data);
 			if (timing) {
@@ -405,6 +408,7 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 							agentDisplayFromResult(message.toolName, callArgs.get(message.toolCallId), message) ??
 							subagentDisplayFromResult(message),
 					});
+					const outputs = reads.resolve(entry.id, message.toolCallId, output);
 					for (const record of message.nestedCalls?.calls ?? []) {
 						const childSource = sources.get(record.id);
 						const diff = (message.details as { argonNestedDiffs?: Record<string, unknown> } | undefined)
@@ -426,10 +430,13 @@ export function projectHistory(entries: SessionEntry[], resolveToolSource?: Tool
 								...(childSource ? { recordedSource: childSource } : {}),
 								isError: record.status !== "ok",
 								imageCount: 0,
+								// Only nested reads keep their text; other successful calls have no output to restore.
 								output:
 									record.status === "unfinished"
 										? "Unfinished: still running when the calling tool finished"
-										: (record.error ?? ""),
+										: record.name === "read" && record.status === "ok"
+											? (outputs?.get(record.id) ?? "")
+											: (record.error ?? ""),
 								durationMs: record.durationMs,
 								diffs: resultDiff({ details: typeof diff === "string" ? { diff } : { diffs: diff } }, record.arguments),
 							},

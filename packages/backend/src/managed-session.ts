@@ -95,12 +95,14 @@ import { createVmCallGuardExtension } from "./vm-codemode/call-guard.ts";
 const log = createLogger("session");
 
 import { RESPONSES_COMPACTION_APIS } from "../vendor/codex-compact/src/model-api.ts";
+import { CODEMODE_WRAPPER_TOOLS } from "./codemode-registry.ts";
 import { imagegenAvailable } from "./codex-imagegen.ts";
 import { createGoalExtension } from "./goal.ts";
 import { createMcpBridge, type McpBridge, type McpSignInUi } from "./mcp-bridge.ts";
 import { activeToolNames } from "./model-family.ts";
 import { EDIT_TOOLS, MODEL_FEATURES, reconcileFeatures, toolFeature } from "./model-features.ts";
 import { createNestedDiffExtension } from "./nested-diffs.ts";
+import { encodeNestedReads, NESTED_READS_ENTRY } from "./nested-reads.ts";
 import { configureSessionPackageManager, type PackageBunHost } from "./package-manager-command.ts";
 import { createPermissionExtension, type ToolCallCheck, type ToolCallDecision } from "./permissions.ts";
 import { createPlanModeExtension, PLAN_MODE_AVAILABLE_ENTRY, PLAN_MODE_ENTRY, planInstructions } from "./plan-mode.ts";
@@ -2936,7 +2938,12 @@ export class ManagedSession {
 		const history = projectHistory(entries, this.toolSourceResolver());
 		for (const entry of entries) {
 			if (entry.type === "custom") {
-				if (entry.customType === TURN_DIFF_ENTRY || entry.customType === TOOL_SOURCES_ENTRY) continue;
+				if (
+					entry.customType === TURN_DIFF_ENTRY ||
+					entry.customType === TOOL_SOURCES_ENTRY ||
+					entry.customType === NESTED_READS_ENTRY
+				)
+					continue;
 				const renderer = this.session.extensionRunner.getEntryRenderer(entry.customType);
 				if (!renderer) continue;
 				if (!this.noticeViews.has(entry.id))
@@ -3279,7 +3286,7 @@ export class ManagedSession {
 
 	private finalizePersistedMessage(
 		message: Extract<AgentSessionEvent, { type: "message_end" }>["message"],
-		metadata?: MessageTiming | ToolSources,
+		metadata?: MessageTiming | (ToolSources & { reads: ReturnType<typeof encodeNestedReads> }),
 		itemId?: string,
 	): void {
 		const manager = this.session.sessionManager;
@@ -3310,7 +3317,15 @@ export class ManagedSession {
 					return;
 				}
 				if (metadata && "calls" in metadata) {
-					manager.appendCustomEntry(TOOL_SOURCES_ENTRY, { messageEntryId: entry.id, ...metadata });
+					const { reads, ...sources } = metadata;
+					if (reads.length)
+						manager.appendCustomEntry(NESTED_READS_ENTRY, {
+							messageEntryId: entry.id,
+							toolCallId: sources.toolCallId,
+							reads,
+						});
+					if (sources.calls.length)
+						manager.appendCustomEntry(TOOL_SOURCES_ENTRY, { messageEntryId: entry.id, ...sources });
 				} else if (metadata) {
 					this.liveHttp.commitToEntry(entry.id);
 					manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...metadata });
@@ -3438,20 +3453,33 @@ export class ManagedSession {
 				if (event.message.role === "toolResult") {
 					const { toolCallId, toolName, nestedCalls } = event.message;
 					const calls: ToolSources["calls"] = [];
+					const outputs: { id: string; output: string }[] = [];
 					const root = this.state.tools[toolCallId];
 					if (root?.recordedSource && root.name === toolName && root.parentToolCallId === undefined)
 						calls.push({ id: toolCallId, name: toolName, source: root.recordedSource });
 					// pi flattens descendants in start order, retaining the original parent only in live events.
 					if (nestedCalls) {
 						const parents = new Set([toolCallId]);
-						for (const { id, name } of nestedCalls.calls) {
+						for (const { id, name, status } of nestedCalls.calls) {
 							const child = this.state.tools[id];
 							if (!child?.parentToolCallId || !parents.has(child.parentToolCallId) || child.name !== name) continue;
 							parents.add(id);
+							if (
+								CODEMODE_WRAPPER_TOOLS.has(toolName) &&
+								name === "read" &&
+								status === "ok" &&
+								child.status === "done" &&
+								!child.imageCount &&
+								child.output
+							)
+								outputs.push({ id, output: child.output });
 							if (child.recordedSource) calls.push({ id, name, source: child.recordedSource });
 						}
 					}
-					if (calls.length) this.finalizePersistedMessage(event.message, { toolCallId, toolName, calls });
+					if (calls.length || outputs.length) {
+						const reads = outputs.length ? encodeNestedReads(toolResultOutput(event.message).output, outputs) : [];
+						this.finalizePersistedMessage(event.message, { toolCallId, toolName, calls, reads });
+					}
 					return;
 				}
 				const message = event.message as { role: string };

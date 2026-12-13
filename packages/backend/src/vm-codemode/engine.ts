@@ -109,6 +109,7 @@ interface ActiveRun {
 	/** Outstanding calls per namespace. Publish only when the visible set changes. */
 	waiting: Map<string, number>;
 	waiter?: {
+		toolContext?: VmWaitOptions["toolContext"];
 		onWaiting?: (names: string[]) => void;
 		resolve: (outcome: VmRunOutcome) => void;
 		timer?: PausableTimer;
@@ -388,11 +389,10 @@ export class VmEngine {
 		}
 	}
 
+	// Only running calls pause the cell timeout. A call queued during a yield waits for the next
+	// `wait`; that gap counts toward the timeout like any other time the cell spends yielded.
 	private shouldPauseTimers(active: ActiveRun): boolean {
-		return (
-			this.timersPaused ||
-			(Boolean(active.options.pauseTimersOnToolCalls) && (active.activeCalls > 0 || active.waitQueue.length > 0))
-		);
+		return this.timersPaused || (Boolean(active.options.pauseTimersOnToolCalls) && active.activeCalls > 0);
 	}
 
 	private syncActiveTimers(active: ActiveRun): void {
@@ -435,7 +435,7 @@ export class VmEngine {
 
 	private awaitRunOrYield(
 		active: ActiveRun,
-		{ yieldTimeMs, signal: waitSignal, onWaiting }: VmWaitOptions,
+		{ yieldTimeMs, signal: waitSignal, onWaiting, toolContext }: VmWaitOptions,
 	): Promise<VmRunOutcome> {
 		return new Promise<VmRunOutcome>((resolve) => {
 			let timer: PausableTimer | undefined;
@@ -476,7 +476,7 @@ export class VmEngine {
 				);
 			}
 
-			active.waiter = { resolve: finishWaiter, timer, onWaiting };
+			active.waiter = { resolve: finishWaiter, timer, onWaiting, toolContext };
 			if (active.waiting.size) this.publishWaiting(active);
 			if (waitSignal && waitSignal !== active.options.signal) {
 				const onWaitAbort = () => {
@@ -491,6 +491,7 @@ export class VmEngine {
 				waitSignal.addEventListener("abort", onWaitAbort, { once: true });
 				cleanupSignal = () => waitSignal.removeEventListener("abort", onWaitAbort);
 			}
+			this.drainWaitQueue(active);
 		});
 	}
 
@@ -694,16 +695,15 @@ export class VmEngine {
 		const binding = active.toolMap.get(name);
 		const readOnly = binding?.readOnly ?? false;
 		const enforceBarrier = active.options.enforceWriteBarrier ?? false;
-		const maxParallel = active.options.maxParallelCalls ?? DEFAULT_MAX_PARALLEL_CALLS;
-
 		const start = () => {
 			if (active.settled || active.abortController.signal.aborted) return;
+			const parent = active.waiter?.toolContext;
 			active.activeCalls += 1;
 			if (!readOnly && enforceBarrier) active.writeInFlight = true;
 			this.syncActiveTimers(active);
 
 			Promise.resolve()
-				.then(() => active.options.callTool(name, args, active.abortController.signal))
+				.then(() => active.options.callTool(name, args, active.abortController.signal, parent))
 				.then(
 					(res: VmToolResult) => {
 						if (active.settled) return;
@@ -735,27 +735,22 @@ export class VmEngine {
 				.finally(() => {
 					active.activeCalls -= 1;
 					if (!readOnly && enforceBarrier) active.writeInFlight = false;
-					this.drainWaitQueue(active, enforceBarrier, maxParallel);
+					this.drainWaitQueue(active);
 					this.syncActiveTimers(active);
 				});
 		};
 
-		const canStart = enforceBarrier
-			? readOnly
-				? !active.writeInFlight && active.activeCalls < maxParallel
-				: active.activeCalls === 0
-			: active.activeCalls < maxParallel;
-
-		if (canStart) {
-			start();
-		} else {
-			active.waitQueue.push({ readOnly, start });
-			this.syncActiveTimers(active);
-		}
+		active.waitQueue.push({ readOnly, start });
+		this.drainWaitQueue(active);
 	}
 
-	private drainWaitQueue(active: ActiveRun, enforceBarrier: boolean, maxParallel: number): void {
+	private drainWaitQueue(active: ActiveRun): void {
 		if (active.settled) return;
+		// pi closes the parent's nested-call recorder at yield. A new call in the gap would
+		// reuse exec/1 and never reach history. Leave it queued until wait supplies its own context.
+		if (active.options.toolContext && !active.waiter) return;
+		const enforceBarrier = active.options.enforceWriteBarrier ?? false;
+		const maxParallel = active.options.maxParallelCalls ?? DEFAULT_MAX_PARALLEL_CALLS;
 		while (active.waitQueue.length > 0) {
 			const next = active.waitQueue[0]!;
 			const canStart = enforceBarrier

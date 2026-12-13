@@ -27,7 +27,7 @@ const codexInstructions = (stateMode: VmStateMode) =>
 		"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",
 		"- `store(key, value)` / `load(key)` — store/load small JSON state in the current VM environment.",
 		"- `exit()` — finish the cell early.",
-		"- `yield_time_ms` — optionally yield control after N ms and return a `cell_id` you can resume with `wait`.",
+		"- `yield_time_ms` — optionally yield control after N ms. Resume the returned `cell_id` with `wait`; new tool calls queue until then.",
 	].join("\n");
 
 interface McpServerGroup {
@@ -170,17 +170,21 @@ export function registerCodexVmDialect(
 				yieldTimeMs: params.yield_time_ms,
 				maxOutputChars,
 				pauseTimersOnToolCalls: true,
+				toolContext: ctx,
 				tools: bindings,
 				namespaceFor: (name) => (servers.has(name) ? name : undefined),
 				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(pi, ctx.tools, ns)),
 				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 				signal,
-				async callTool(name, args, callSignal) {
+				async callTool(name, args, callSignal, parent) {
 					callSignal.throwIfAborted();
+					if (!parent) throw new Error("No active exec or wait call");
 					if (servers.has(name)) {
 						// Discovery may have registered new tools while the script was waiting.
 						const current = toolMetadata(pi);
-						const mcpGroup = buildCodexBindings(ctx.tools, (tool) => current.get(tool)?.namespace).mcpServers.get(name);
+						const mcpGroup = buildCodexBindings(parent.tools, (tool) => current.get(tool)?.namespace).mcpServers.get(
+							name,
+						);
 						if (!mcpGroup) throw new Error(`No callable tools on MCP server "${name}"`);
 						const req = (args && typeof args === "object" ? args : {}) as {
 							tool?: unknown;
@@ -213,14 +217,14 @@ export function registerCodexVmDialect(
 								},
 							};
 						}
-						const res = await ctx.executeTool(target.name, req.args, { signal: callSignal });
+						const res = await parent.executeTool(target.name, req.args, { signal: callSignal });
 						const extracted = extractToolResult(res);
 						if (!extracted.ok) throw new Error(extracted.error);
 						return extracted.result;
 					}
 
 					if (!directTools.has(name)) throw new Error(`Unknown tool "${name}"`);
-					const res = await ctx.executeTool(name, args ?? {}, { signal: callSignal });
+					const res = await parent.executeTool(name, args ?? {}, { signal: callSignal });
 					const extracted = extractToolResult(res);
 					if (!extracted.ok) throw new Error(extracted.error);
 					return extracted.result;
@@ -245,7 +249,7 @@ export function registerCodexVmDialect(
 			),
 			terminate: Type.Optional(Type.Boolean({ description: "Set true to terminate the running cell." })),
 		}),
-		async execute(_toolCallId, params, signal, onUpdate) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			if (params.terminate) {
 				waitAttempts.delete(params.cell_id);
 				const outcome = await engine.wait(params.cell_id, {
@@ -261,6 +265,7 @@ export function registerCodexVmDialect(
 			try {
 				const outcome = await engine.wait(params.cell_id, {
 					yieldTimeMs,
+					toolContext: ctx,
 					onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
 					signal,
 				});

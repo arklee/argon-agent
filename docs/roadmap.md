@@ -41,7 +41,7 @@
 - [ ] 预设升级的"查看差异并合并"界面（目前只显示"预设有更新"）
 - [ ] `exec_command` 作为 `shellTool` 新取值恢复（先满足 D34 的条件）
 
-已知限制：重新打开会话后看不到子调用的输出（pi 不记录结果，diff 已由 `argon-nested-diffs` 保存）；Codex 远程压缩已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（上游设计）。
+已知限制：重新打开会话后，嵌套调用可恢复已记录的 read 文本和 diff，其他输出、图片及旧会话未保存的内容无法恢复；Codex 远程压缩已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（上游设计）。
 
 ## 扩展
 
@@ -143,8 +143,6 @@
 - [ ] PTC 在 MCP 服务器连接期间无法发现真实工具名：提示只有 `tools.mcp__<server>__<tool>`，`ALL_TOOLS` 在运行开始时冻结，同一轮内只能猜名字或等下一轮。可选方案：等待命名空间后刷新 `ALL_TOOLS`，或新增按服务器列工具的入口（会改变 PTC 的扁平接口，需先定设计）
 - [ ] VM 预设删掉 pi 的 `mcp_servers` 段后，连接失败或需要登录的 MCP 服务器不再出现在提示里（连接中和已连接的服务器有摘要）；需要从 MCP 状态里补一行说明
 - [ ] VM 输出预算按 4 字符 ≈ 1 token 计，中文约 1 字 1 token，实际可达预算的数倍；需要更贴近 token 的估算
-
-- [ ] VM codemode 里 yield 之后的嵌套调用记录归属：用户中止现已能终止 yielded cell，但 yield 之后继续产生的嵌套调用在 pi 1.8.0 里仍挂不到已返回的父工具结果上，嵌套 id 也可能重复（pi 1.8.0：`extensions/runner.js:711`、`agent-session.js:786`、`nested-tool-calls.js:168`）
 
 - [ ] `apply-patch.test.ts` 的 "replans inside pi's mutation queue" 在全量并发运行时偶发失败（`Failed to find expected lines in a: two`），单独运行稳定通过；待查是否共用临时文件或依赖时序
 - [ ] 本地桌面冒烟偶发在剪贴板检查前未获得焦点（`Document is not focused`）；应等待页面实际获得焦点，而不是固定 200ms 延迟

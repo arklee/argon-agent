@@ -245,7 +245,8 @@ function buildTurn(
 	/** Call steps and pinned entries made so far: a script line counts the ones its calls produced. */
 	let produced = 0;
 	const appendCall = (call: CallRef) => {
-		const children = call.display.kind === "script" ? childToolsOf(tools, call.toolCallId) : [];
+		// A resumed VM cell dispatches through wait, whose display is generic (no script source).
+		const children = call.display.kind === "script" || call.name === "wait" ? childToolsOf(tools, call.toolCallId) : [];
 		if (children.length) {
 			const before = produced;
 			for (const child of children)
@@ -260,6 +261,7 @@ function buildTurn(
 			const script = tools[call.toolCallId];
 			// The server being awaited has no nested tool row until it connects.
 			if (
+				call.name === "wait" ||
 				count > 1 ||
 				script?.status === "error" ||
 				script?.status === "blocked" ||

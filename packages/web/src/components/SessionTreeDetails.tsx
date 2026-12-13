@@ -462,7 +462,7 @@ function NestedCallsList({ calls }: { calls: SessionTreeNestedCall[] }) {
 function NestedCallRow({ call }: { call: SessionTreeNestedCall }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const canOpen = Boolean(call.argsJson || call.error);
+	const canOpen = Boolean(call.argsJson || call.error || call.output);
 	return (
 		<div className="text-[11px]">
 			<button
@@ -495,6 +495,13 @@ function NestedCallRow({ call }: { call: SessionTreeNestedCall }) {
 			{open && (
 				<div className="space-y-1.5 px-2.5 pb-2">
 					{call.argsJson && <CodeView text={call.argsJson} language="json" className="max-h-48 text-[10px]" />}
+					{call.output && (
+						<CodeView
+							text={call.output}
+							path={readResultPath(call.name, call.argsJson ?? "{}")}
+							className="max-h-48 text-[10px]"
+						/>
+					)}
 					{call.error && <CodeView text={call.error} tone="error" className="max-h-48 text-[10px]" />}
 				</div>
 			)}

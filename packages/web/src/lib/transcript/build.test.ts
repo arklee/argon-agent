@@ -169,6 +169,30 @@ describe("buildSegments", () => {
 		expect(turn.entries[0]?.type === "group" ? turn.entries[0].group.steps : []).toHaveLength(3);
 	});
 
+	it("shows reads dispatched by a resumed VM alongside the wait output", () => {
+		const tools: Tools = {
+			w: { toolCallId: "w", name: "wait", args: { cell_id: "cell" }, status: "done", output: "result" },
+			"w/1": {
+				toolCallId: "w/1",
+				parentToolCallId: "w",
+				name: "read",
+				args: { path: "demo.ts" },
+				status: "done",
+				output: "text",
+			},
+		};
+		const group = turnFrom([assistant("a", [call("w", "wait")])], tools).entries[0];
+		expect(group).toMatchObject({
+			type: "group",
+			group: {
+				steps: [
+					{ type: "call", call: { toolCallId: "w/1" } },
+					{ type: "script", call: { toolCallId: "w" } },
+				],
+			},
+		});
+	});
+
 	it("expands nested codemode calls before script lines with recursive counts", () => {
 		const tools: Tools = {
 			root: {

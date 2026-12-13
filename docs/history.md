@@ -219,6 +219,7 @@
 
 ## 工具预设与工具显示（设计见 decisions D13）
 
+- [x] Codemode、Codemode Only、Codex VM 和 PTC 的嵌套 read 文本随会话恢复，可在过程行和会话树详情展开；Codex VM 让出后新发起的工具调用排队到下一次 wait，由该次 wait 分配子调用 ID 并记录结果。
 - [x] read 内容、Shell 命令、工具参数、会话树详情和 diff 使用当前明暗主题做语法高亮；diff 按变更块分别处理，超限或未知语言显示纯文本。
 - [x] Codex VM 和 PTC 按工具声明确定 MCP 命名空间，仍以 `ctx.tools` 限制可调用范围；用真实 stdio 服务覆盖服务器名、工具名含 `__` 时的折叠、调用和等待。
 

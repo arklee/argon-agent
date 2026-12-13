@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ManagedSession } from "./managed-session.ts";
+import { NESTED_READS_ENTRY } from "./nested-reads.ts";
 import { ArgonSettingsStore } from "./settings.ts";
 import {
 	isPackageSource,
@@ -256,6 +257,84 @@ describe("assistant message timing", () => {
 		expect(manager.buildSessionContext().messages).toEqual([message()]);
 	});
 });
+
+it.each(["codemode", "exec", "wait", "run_code"])(
+	"restores %s reads from disk without changing model context",
+	async (toolName) => {
+		const dir = mkdtempSync(join(tmpdir(), "argon-nested-reads-"));
+		try {
+			const manager = SessionManager.create(cwd, dir);
+			const { emit } = await loadSession(manager);
+			const assistant = {
+				...message(),
+				content: [{ type: "toolCall" as const, id: "p", name: toolName, arguments: { code: "test" } }],
+			};
+			manager.appendMessage(assistant);
+			const shown = "  const x = '汉字';\n";
+			const hidden = "text not returned by the script";
+			const prefix = "✅\n";
+			const calls = [shown, hidden, "image note", "failed", "unrelated"].map((output, i) => {
+				const id = `p/${i}`;
+				const name = i === 4 ? "bash" : "read";
+				const args = { path: "test.ts", offset: i + 1 };
+				const tool = { toolCallId: id, toolName: name, parentToolCallId: "p" };
+				emit({ type: "tool_execution_start", ...tool, args });
+				const content = [
+					{ type: "text", text: output },
+					...(i === 2 ? [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }] : []),
+				];
+				emit({ type: "tool_execution_end", ...tool, isError: i === 3, result: { content } });
+				return {
+					id,
+					name,
+					arguments: args,
+					...(i === 3 ? { status: "error" as const, error: "failed" } : { status: "ok" as const }),
+				};
+			});
+			const result = {
+				role: "toolResult" as const,
+				toolName,
+				toolCallId: "p",
+				timestamp: 20,
+				isError: false,
+				content: [{ type: "text" as const, text: prefix + shown }],
+				nestedCalls: { complete: true, calls },
+			};
+			emit({ type: "message_end", message: result });
+			manager.appendMessage(result);
+			await Promise.resolve();
+			const reopened = SessionManager.open(manager.getSessionFile()!);
+			expect(reopened.buildSessionContext().messages).toEqual([assistant, result]);
+			const metadata = reopened.getBranch().find((e) => e.type === "custom" && e.customType === NESTED_READS_ENTRY);
+			expect(metadata).toMatchObject({
+				data: {
+					reads: [
+						{ id: "p/0", start: prefix.length, length: shown.length },
+						{ id: "p/1", text: hidden },
+					],
+				},
+			});
+			expect(JSON.stringify(metadata)).not.toContain("const x");
+			const { managed } = await loadSession(reopened);
+			expect(managed.snapshot().state.tools).toMatchObject({
+				"p/0": { output: shown, parentToolCallId: "p" },
+				"p/1": { output: hidden },
+				"p/2": { output: "" },
+				"p/3": { output: "failed", status: "error" },
+				"p/4": { output: "" },
+			});
+			expect(JSON.stringify(managed.getTree("summary"))).not.toContain(hidden);
+			const nested = managed
+				.getTree()
+				.nodes.flatMap((n) => n.steps)
+				.find((s) => s.toolCallId === "p")?.nestedCalls;
+			expect(nested?.[0]?.output).toBe(shown);
+			expect(nested?.[1]?.output).toBe(hidden);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	},
+);
 
 describe("tool execution provenance", () => {
 	const call = (id: string, name: string) => ({ type: "toolCall" as const, id, name, arguments: {} });

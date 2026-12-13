@@ -59,7 +59,7 @@ function setup(register = registerCodexVmDialect) {
 	const update = ({ details }: { details: { waitingNamespaces: string[] } }) => updates.push(details.waitingNamespaces);
 	const run = async (code: string, options = {}, signal?: AbortSignal) =>
 		JSON.stringify(await tool.execute("call", { code, ...options }, signal, update, { tools, executeTool }));
-	return { run, updates, executeTool, connect, wait: registerTool.mock.calls[1]?.[0] };
+	return { run, tools, updates, executeTool, connect, wait: registerTool.mock.calls[1]?.[0] };
 }
 
 it("folded pending namespace refreshes list, schema and call", async () => {
@@ -135,6 +135,32 @@ for (const register of [registerCodexVmDialect, registerPtcDialect]) {
 		expect(await run(`await ${call("slow")}`)).toContain("subagent denied");
 	});
 }
+
+it.each([false, true])(
+	"dispatches calls queued after yield only under the next wait (terminate=%s)",
+	async (terminate) => {
+		const { run, tools, executeTool, connect, wait } = setup();
+		const slow = connect("mcp__slow");
+		const { details } = JSON.parse(
+			await run('await tools.read({}); await tools.mcp__slow({tool:"ping",args:{}}); text(await tools.read({}))', {
+				yield_time_ms: 300,
+			}),
+		);
+		expect(details.status).toBe("yielded");
+		expect(executeTool.mock.calls).toEqual([["read", {}, expect.anything()]]);
+		slow.resolve();
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(executeTool).toHaveBeenCalledTimes(1);
+		const resumed = vi.fn(async (name: string) => ({ result: { content: [{ type: "text", text: name }] } }));
+		const result = await wait.execute("w", { cell_id: details.cellId, terminate }, undefined, undefined, {
+			tools,
+			executeTool: resumed,
+		});
+		expect(result.details.status).toBe(terminate ? "failed" : "completed");
+		expect(resumed.mock.calls.map(([name]) => name)).toEqual(terminate ? [] : ["mcp__slow__ping", "read"]);
+		expect(executeTool).toHaveBeenCalledTimes(1);
+	},
+);
 
 it("transfers waiting updates to wait and cancels after yield", async () => {
 	const { run, connect, updates, executeTool, wait } = setup();

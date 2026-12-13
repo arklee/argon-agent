@@ -712,10 +712,12 @@ export interface SessionTreeToolCall {
 	namespace?: string;
 }
 
-/** A call a tool made to other tools (e.g. codemode), recorded on its `tool_result` step. Results are not kept. */
+/** A call a tool made to other tools (e.g. codemode), recorded on its `tool_result` step. Results are not kept, except the text of nested reads (`output`). */
 export interface SessionTreeNestedCall {
 	id: string;
 	name: string;
+	/** Captured text of a nested read, possibly only its head. Never fetched from the current file. */
+	output?: string;
 	/** Pretty-printed JSON arguments; absent when pi dropped them for size (see `argsBytes`). */
 	argsJson?: string;
 	argsBytes?: number;
@@ -794,7 +796,7 @@ export type SessionTreeStepSummary = Omit<
 	hasText?: boolean;
 	subagentHandles?: string[];
 	toolCalls?: SessionTreeCallSummary[];
-	nestedCalls?: (Omit<SessionTreeNestedCall, "argsJson" | "error"> & { argsHint?: string })[];
+	nestedCalls?: (Omit<SessionTreeNestedCall, "argsJson" | "error" | "output"> & { argsHint?: string })[];
 };
 export type SessionTreeNodeSummary = Omit<SessionTreeNode, "steps"> & { steps: SessionTreeStepSummary[] };
 export type SessionTreeSummary = Omit<SessionTreeSnapshot, "nodes"> & { nodes: SessionTreeNodeSummary[] };

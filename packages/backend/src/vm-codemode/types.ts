@@ -1,3 +1,5 @@
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+
 export type VmStateMode = "stateless" | "scoped-repl";
 
 export interface VmToolBinding {
@@ -51,11 +53,13 @@ export interface VmRunOptions extends VmProgress {
 	enforceWriteBarrier?: boolean;
 	pauseTimersOnToolCalls?: boolean;
 	tools: readonly VmToolBinding[];
-	callTool: (name: string, args: unknown, signal: AbortSignal) => Promise<VmToolResult>;
+	callTool: (name: string, args: unknown, signal: AbortSignal, parent?: ExtensionToolContext) => Promise<VmToolResult>;
 	signal?: AbortSignal;
 }
 
 export interface VmProgress {
+	/** pi binds executeTool to one invocation, never to the lifetime of the cell. */
+	toolContext?: ExtensionToolContext;
 	onWaiting?: (names: string[]) => void;
 }
 
