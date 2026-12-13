@@ -11,7 +11,7 @@ import { ExecSessionManager } from "../src/exec-session-manager.ts";
 import { InteractionBroker } from "../src/interactions.ts";
 import { SessionRegistry } from "../src/registry.ts";
 import { sandboxFor } from "../src/sandbox.ts";
-import { loadExecPty, spawnSandboxedArgv } from "../src/sandbox-driver.ts";
+import { loadExecPty, ORPHANS_STOPPED, spawnSandboxedArgv } from "../src/sandbox-driver.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
 
 vi.mock("../src/magpie-host.ts", () => ({
@@ -137,7 +137,10 @@ it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 			faux.setResponses([fauxAssistantMessage("resumed")]);
 			await vi.waitFor(
 				() => {
-					expect(process()).toMatchObject({ status: "failed", exitCode: 3, output: "starttail" });
+					const completed = process();
+					expect(completed).toMatchObject({ status: "failed", exitCode: 3 });
+					// The sandbox driver can append a cleanup notice after the command's final chunk.
+					expect(["starttail", `starttail${ORPHANS_STOPPED}`]).toContain(completed?.output);
 					expect(
 						session.messages.filter((m) => m.role === "custom" && m.customType === "argon.exec_completion"),
 					).toHaveLength(1);
