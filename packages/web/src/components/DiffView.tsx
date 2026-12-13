@@ -50,14 +50,18 @@ export function diffsStats(diffs: readonly FileDiff[]): { added: number; removed
 	return { added, removed };
 }
 
-export function DiffStat({ diffs }: { diffs: readonly FileDiff[] }) {
-	const { added, removed } = useMemo(() => diffsStats(diffs), [diffs]);
+export function DiffCounts({ added, removed }: { added: number; removed: number }) {
 	return (
 		<span className="shrink-0 font-mono fs-code tabular-nums">
 			<span className="text-emerald-600 dark:text-emerald-400">+{added}</span>{" "}
 			<span className="text-red-600 dark:text-red-400">-{removed}</span>
 		</span>
 	);
+}
+
+export function DiffStat({ diffs }: { diffs: readonly FileDiff[] }) {
+	const { added, removed } = useMemo(() => diffsStats(diffs), [diffs]);
+	return <DiffCounts added={added} removed={removed} />;
 }
 
 /** Where a diff's review comments go (decisions D42 phase two); without it the diff takes none. */

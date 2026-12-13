@@ -53,11 +53,13 @@ export function FileLink({
 /** Icon button next to a tool call or changed file that opens it in the file panel. */
 export function OpenFileButton({
 	target,
+	relativeTo,
 	diffs,
 	className,
 	onOpen,
 }: {
 	target: string;
+	relativeTo?: string;
 	diffs?: FileDiff[];
 	className?: string;
 	onOpen?: () => void;
@@ -73,7 +75,7 @@ export function OpenFileButton({
 			title={t("files.open")}
 			onClick={(e) => {
 				e.stopPropagation();
-				if (files.open({ target, diffs })) onOpen?.();
+				if (files.open({ target, relativeTo, diffs })) onOpen?.();
 			}}
 			className={cn("shrink-0 text-muted-foreground", className)}
 		>

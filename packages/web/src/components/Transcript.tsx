@@ -558,6 +558,7 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 						turn={row.turn}
 						tools={turnTools(row.turn)}
 						turnDiff={turnDiffFor(row.turn, sessionTools, session?.turnDiffs)}
+						cwd={session?.cwd}
 						last={last}
 						locate={actions?.locate}
 						regenerate={last ? requestRegenerate : undefined}

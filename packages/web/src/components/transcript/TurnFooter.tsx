@@ -1,16 +1,13 @@
-import type { FileDiff, TurnDiff } from "@argon/shared";
+import type { TurnDiff } from "@argon/shared";
 import { ChevronRight, CircleAlert, CircleStop, Clock, LocateFixed, StepForward } from "lucide-react";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Collapse } from "@/components/Collapse";
-import { DiffStat, diffsStats } from "@/components/DiffView";
-import { OpenFileButton } from "@/components/FileLink";
 import { CopyButton, IconAction, RotateCcw } from "@/components/MessageActions";
+import { TurnChangesCard } from "@/components/transcript/TurnChangesCard";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useFileNavigation } from "@/gui/adapters/file-navigation";
 import { humanizeError } from "@/lib/errors";
-import { basename, formatElapsed, formatNumber } from "@/lib/format";
+import { formatElapsed, formatNumber } from "@/lib/format";
 import { turnChanges } from "@/lib/transcript/build";
 import { foldable } from "@/lib/transcript/rows";
 import type { Tools, Turn } from "@/lib/transcript/types";
@@ -83,68 +80,10 @@ function RequestFailure({
 	);
 }
 
-/** Files changed in the turn. A file opens its diff in the side panel; with several, a list picks one first. */
-function ChangesButton({ changes }: { changes: FileDiff[] }) {
-	const { t } = useTranslation();
-	const files = useFileNavigation();
-	const [open, setOpen] = useState(false);
-	const showDiff = (change: FileDiff) => {
-		if (files?.open({ target: change.path, diffs: [change], view: "changes" })) setOpen(false);
-	};
-	const label = (
-		<>
-			{t("chat.filesChanged", { count: changes.length })}
-			<DiffStat diffs={changes} />
-		</>
-	);
-	const triggerClass = "flex items-center gap-1.5 rounded-md px-1 hover:bg-muted hover:text-foreground";
-	const only = changes.length === 1 ? changes[0] : undefined;
-	if (only)
-		return (
-			<button type="button" disabled={!files} className={triggerClass} title={only.path} onClick={() => showDiff(only)}>
-				{label}
-			</button>
-		);
-	return (
-		<Popover open={open} onOpenChange={setOpen}>
-			<PopoverTrigger className={triggerClass}>
-				{label}
-				<ChevronRight className="size-3" />
-			</PopoverTrigger>
-			<PopoverContent align="end" className="w-[min(36rem,90vw)] p-1.5">
-				<ul className="max-h-80 overflow-auto">
-					{changes.map((change) => (
-						<li key={change.path} className="group/change flex items-center">
-							<button
-								type="button"
-								disabled={!files}
-								onClick={() => showDiff(change)}
-								className="flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-muted"
-								title={change.path}
-							>
-								<span className="shrink-0 font-mono fs-code">{basename(change.path)}</span>
-								<span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{change.path}</span>
-								<DiffStat diffs={[change]} />
-							</button>
-							<OpenFileButton
-								target={change.path}
-								diffs={[change]}
-								onOpen={() => setOpen(false)}
-								className="opacity-0 group-hover/change:opacity-100 focus-visible:opacity-100"
-							/>
-						</li>
-					))}
-				</ul>
-			</PopoverContent>
-		</Popover>
-	);
-}
-
-/** Time, output speed and file changes of a finished turn. */
-function TurnMeta({ turn, tools, turnDiff }: { turn: Turn; tools: Tools; turnDiff?: TurnDiff }) {
+/** Time and output speed of a finished turn. */
+function TurnMeta({ turn }: { turn: Turn }) {
 	const { t } = useTranslation();
 	const timing = turn;
-	const changes = useMemo(() => turnChanges(turn, tools, turnDiff), [turn, tools, turnDiff]);
 	const last = turn.items.at(-1);
 	const parts: ReactNode[] = [];
 	// A folded turn's header already says how long it worked.
@@ -163,8 +102,6 @@ function TurnMeta({ turn, tools, turnDiff }: { turn: Turn; tools: Tools; turnDif
 				})}
 			</span>,
 		);
-	if (changes.length && diffsStats(changes).added + diffsStats(changes).removed > 0)
-		parts.push(<ChangesButton key="changes" changes={changes} />);
 	if (!parts.length) return null;
 	return (
 		<div
@@ -181,6 +118,7 @@ interface TurnFooterProps {
 	tools: Tools;
 	/** The backend's net file changes for this turn, when it reports them (turnDiffFor). */
 	turnDiff?: TurnDiff;
+	cwd?: string;
 	/** The transcript's last turn: its actions show without hover. */
 	last: boolean;
 	locate?: (itemId: string) => void;
@@ -189,14 +127,15 @@ interface TurnFooterProps {
 	continueTurn?: () => void;
 }
 
-/** Under a turn that is not running: failure or stop notice, then actions, time and changed files. */
-function TurnFooterView({ turn, tools, turnDiff, last, locate, regenerate, continueTurn }: TurnFooterProps) {
+/** Under a turn that is not running: failure or stop notice, changed files, then actions and time. */
+function TurnFooterView({ turn, tools, turnDiff, cwd, last, locate, regenerate, continueTurn }: TurnFooterProps) {
 	const { t } = useTranslation();
 	const lastItem = turn.items.at(-1);
 	const replies = turn.entries.flatMap((entry) => (entry.type === "reply" ? [entry] : []));
 	const finals = replies.filter((reply) => reply.final);
 	const text = (finals.length ? finals : replies).map((reply) => reply.text).join("\n\n");
 	const failed = turn.status === "failed";
+	const changes = useMemo(() => turnChanges(turn, tools, turnDiff), [turn, tools, turnDiff]);
 	return (
 		<div className="group">
 			{failed && <RequestFailure message={turn.errorMessage} retry={regenerate} continueTurn={continueTurn} />}
@@ -214,6 +153,7 @@ function TurnFooterView({ turn, tools, turnDiff, last, locate, regenerate, conti
 					)}
 				</div>
 			)}
+			{changes.length > 0 && <TurnChangesCard turnId={turn.id} changes={changes} cwd={cwd} />}
 			<div className="mt-1 flex min-h-7 items-center gap-0.5">
 				<div
 					className={cn(
@@ -231,7 +171,7 @@ function TurnFooterView({ turn, tools, turnDiff, last, locate, regenerate, conti
 					)}
 					{regenerate && !failed && <IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />}
 				</div>
-				<TurnMeta turn={turn} tools={tools} turnDiff={turnDiff} />
+				<TurnMeta turn={turn} />
 			</div>
 		</div>
 	);
@@ -241,6 +181,7 @@ export const TurnFooter = memo(
 	TurnFooterView,
 	(prev, next) =>
 		prev.last === next.last &&
+		prev.cwd === next.cwd &&
 		prev.locate === next.locate &&
 		prev.turnDiff === next.turnDiff &&
 		prev.regenerate === next.regenerate &&
