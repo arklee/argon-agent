@@ -14,6 +14,7 @@ export default function activate(host: GuiHost) {
 
 const statuses = ["active", "paused", "blocked", "complete", "budget_limited", "turn_limited"] as const;
 interface Goal {
+	actionRevision?: string;
 	objective: string;
 	status: (typeof statuses)[number];
 	turns: number;
@@ -43,7 +44,8 @@ function GoalBar({ host, scope }: { host: GuiHost; scope: SessionScope }) {
 	const active = goal.status === "active";
 	const done = goal.status === "complete";
 	const overBudget = goal.budget !== undefined && goal.tokens >= goal.budget;
-	const runAction = async (command: GoalAction) => {
+	const { actionRevision } = goal;
+	const runAction = async (command: GoalAction, expectedRevision: string) => {
 		try {
 			if (command === "edit") {
 				const next = await host.gui.dialogs?.prompt(scope, {
@@ -54,7 +56,7 @@ function GoalBar({ host, scope }: { host: GuiHost; scope: SessionScope }) {
 				if (next === undefined) return;
 				const trimmed = next.trim();
 				if (!trimmed || trimmed === goal.objective) return;
-				await scope.extension!.call("edit", { objective: trimmed });
+				await scope.extension!.call("edit", { objective: trimmed, expectedRevision });
 				return;
 			}
 			await scope.extension!.call(command, {});
@@ -62,18 +64,20 @@ function GoalBar({ host, scope }: { host: GuiHost; scope: SessionScope }) {
 			reportError(host, t, scope, error);
 		}
 	};
-	const action = (command: GoalAction, Icon: typeof Play) => (
-		<button
-			type="button"
-			title={t(`goal.actions.${command}`)}
-			aria-label={t(`goal.actions.${command}`)}
-			className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-			disabled={scope.owner.readOnly || (busy && !active)}
-			onClick={() => void runAction(command)}
-		>
-			<Icon className="size-3.5" />
-		</button>
-	);
+	// Older backends publish goal state but have no RPC handler. Keep the status and details readable.
+	const action = (command: GoalAction, Icon: typeof Play) =>
+		typeof actionRevision === "string" && (
+			<button
+				type="button"
+				title={t(`goal.actions.${command}`)}
+				aria-label={t(`goal.actions.${command}`)}
+				className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+				disabled={scope.owner.readOnly || (busy && !active)}
+				onClick={() => void runAction(command, actionRevision)}
+			>
+				<Icon className="size-3.5" />
+			</button>
+		);
 	return (
 		<div className="mb-2 rounded-xl border bg-muted/40 text-xs">
 			<div className="flex items-center gap-1 px-2 py-1">

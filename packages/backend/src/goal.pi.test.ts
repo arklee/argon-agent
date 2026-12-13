@@ -90,9 +90,25 @@ it("runs goals through pi boundaries, persists status and stops on blockers, bud
 		expect(faux.state.callCount).toBe(calls);
 
 		// Goal RPC methods via argon:ui:serve ("builtin:goal")
-		await expect(reopened.callExtension("builtin:goal", "edit", { objective: "updated logs" })).resolves.toEqual({
-			ok: true,
-		});
+		const reopenedSession = (reopened as unknown as { session: AgentSession }).session;
+		const current = () => reopened.snapshot().state.extensionStates?.["builtin:goal"] as GoalState;
+		const original = current();
+		expect(original.actionRevision).toBeTypeOf("string");
+		const compacting = vi.spyOn(reopenedSession, "isCompacting", "get").mockReturnValue(true);
+		try {
+			await expect(reopened.callExtension("builtin:goal", "resume", {})).rejects.toThrow("Pause the current run");
+			expect(current()).toEqual(original);
+		} finally {
+			compacting.mockRestore();
+		}
+		const edit = (objective: string) =>
+			reopened.callExtension("builtin:goal", "edit", {
+				objective,
+				expectedRevision: original.actionRevision,
+			});
+		await expect(edit("updated logs")).resolves.toEqual({ ok: true });
+		expect(current().actionRevision).not.toBe(original.actionRevision);
+		await expect(edit("stale edit")).rejects.toThrow("goal changed");
 		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toMatchObject({
 			status: "paused",
 			objective: "updated logs",
@@ -101,7 +117,7 @@ it("runs goals through pi boundaries, persists status and stops on blockers, bud
 		await expect(reopened.callExtension("builtin:goal", "resume", { budget: 60000 })).resolves.toEqual({
 			ok: true,
 		});
-		await (reopened as unknown as { session: AgentSession }).session.waitForIdle();
+		await reopenedSession.waitForIdle();
 		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toMatchObject({
 			status: "paused",
 			budget: 60000,

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	expanded: false,
 	status: "idle" as "idle" | "running",
 	call: vi.fn(async () => ({ ok: true })),
+	notify: vi.fn(),
 	prompt: vi.fn<(...args: unknown[]) => Promise<string | undefined>>(async () => "Updated objective"),
 }));
 
@@ -16,8 +17,8 @@ vi.mock("react", async (importOriginal) => ({
 	useState: () => [mocks.expanded, vi.fn()],
 }));
 
-function setup(goalState: unknown) {
-	const ref = { id: "a", cwd: "/a", readOnly: false };
+function setup(goalState: unknown, readOnly = false) {
+	const ref = { id: "a", cwd: "/a", readOnly };
 	const scope: SessionScope = {
 		kind: "session",
 		key: "test",
@@ -33,6 +34,7 @@ function setup(goalState: unknown) {
 	};
 	let entry!: SlotMap["composer.status"];
 	const host = {
+		notify: mocks.notify,
 		gui: {
 			useT: () => (key: string) => key,
 			dialogs: {
@@ -55,70 +57,91 @@ beforeEach(() => {
 	mocks.expanded = false;
 	mocks.status = "idle";
 	mocks.call.mockClear();
+	mocks.notify.mockClear();
 	mocks.prompt.mockClear();
 });
 
-describe("builtin:goal GUI plugin (public GuiHost only)", () => {
-	it("renders nothing when goal state is absent and renders active/paused/complete states", () => {
-		const empty = setup(undefined);
-		const CompEmpty = empty.entry.component;
-		expect(renderToStaticMarkup(<CompEmpty scope={empty.scope} />)).toBe("");
+function findButton(node: unknown, label: string): React.ReactElement<{ onClick: () => void }> | undefined {
+	if (!node || typeof node !== "object") return undefined;
+	if (Array.isArray(node)) {
+		for (const child of node) {
+			const found = findButton(child, label);
+			if (found) return found;
+		}
+		return undefined;
+	}
+	const el = node as React.ReactElement<{ "aria-label"?: string; children?: unknown; onClick?: () => void }>;
+	if (typeof el.type === "function") {
+		return findButton((el.type as (p: unknown) => unknown)(el.props), label);
+	}
+	if (el.type === "button" && el.props?.["aria-label"] === label) {
+		return el as React.ReactElement<{ onClick: () => void }>;
+	}
+	return findButton(el.props?.children, label);
+}
 
-		const paused = setup({
-			objective: "Ship D58",
-			status: "paused",
-			turns: 2,
-			tokens: 1200,
-			budget: 5000,
-		});
-		const Comp = paused.entry.component;
-		const html = renderToStaticMarkup(<Comp scope={paused.scope} />);
-		expect(html).toContain("goal.status.paused");
-		expect(html).toContain("Ship D58");
-		expect(html).toContain("goal.actions.resume");
-		expect(html).toContain("goal.actions.edit");
+const paused = { objective: "Ship D58", status: "paused", turns: 1, tokens: 500, actionRevision: "r1" };
+
+function markup(state: unknown, readOnly = false) {
+	const { scope, entry } = setup(state, readOnly);
+	const Comp = entry.component;
+	return renderToStaticMarkup(<Comp scope={scope} />);
+}
+
+function click(action: string, status = "paused") {
+	const { scope, entry } = setup({ ...paused, status });
+	const Comp = entry.component as React.FC<{ scope: typeof scope }>;
+	findButton(Comp({ scope }), `goal.actions.${action}`)!.props.onClick();
+}
+
+describe("builtin:goal GUI plugin (public GuiHost only)", () => {
+	it("renders old backend state without sending unsupported RPCs, even when expanded", () => {
+		expect(markup(undefined)).toBe("");
+		mocks.expanded = true;
+		for (const status of ["active", "paused", "complete"]) {
+			const html = markup({ ...paused, status, actionRevision: undefined });
+			expect(html).toContain("Ship D58");
+			expect(html).toContain(`goal.status.${status}`);
+			expect(html).not.toContain("goal.actions.");
+		}
 	});
 
-	it("invokes extension.call for pause/resume/complete/clear and gui.dialogs.prompt for edit", async () => {
-		const { scope, entry } = setup({
-			objective: "Ship D58",
-			status: "paused",
-			turns: 1,
-			tokens: 500,
-		});
-		function findButton(node: unknown, label: string): React.ReactElement<{ onClick: () => void }> | undefined {
-			if (!node || typeof node !== "object") return undefined;
-			if (Array.isArray(node)) {
-				for (const child of node) {
-					const found = findButton(child, label);
-					if (found) return found;
-				}
-				return undefined;
-			}
-			const el = node as React.ReactElement<{ "aria-label"?: string; children?: unknown; onClick?: () => void }>;
-			if (typeof el.type === "function") {
-				return findButton((el.type as (p: unknown) => unknown)(el.props), label);
-			}
-			if (el.type === "button" && el.props?.["aria-label"] === label) {
-				return el as React.ReactElement<{ onClick: () => void }>;
-			}
-			return findButton(el.props?.children, label);
-		}
+	it("disables mutations for read-only or busy owners", () => {
+		mocks.expanded = true;
+		expect(markup(paused, true).match(/disabled=""/g)).toHaveLength(4);
+		mocks.status = "running";
+		expect(markup(paused).match(/disabled=""/g)).toHaveLength(4);
+		expect(markup({ ...paused, status: "active" })).not.toContain('disabled=""');
+	});
 
-		const Comp = entry.component as React.FC<{ scope: typeof scope }>;
-		const tree = Comp({ scope });
-		const resumeBtn = findButton(tree, "goal.actions.resume")!;
-		const editBtn = findButton(tree, "goal.actions.edit")!;
+	it.each(["pause", "resume", "complete", "clear"])("calls %s through the session extension", (action) => {
+		mocks.expanded = true;
+		click(action, action === "pause" ? "active" : "paused");
+		expect(mocks.call).toHaveBeenCalledWith(action, {});
+	});
 
-		await resumeBtn.props.onClick();
-		expect(mocks.call).toHaveBeenCalledWith("resume", {});
-
-		await editBtn.props.onClick();
-		expect(mocks.prompt).toHaveBeenCalledWith(scope, {
+	it("submits the revision from before the dialog opened", async () => {
+		click("edit");
+		expect(mocks.prompt).toHaveBeenCalledWith(expect.objectContaining({ kind: "session" }), {
 			title: "goal.actions.edit",
 			defaultValue: "Ship D58",
 			multiline: true,
 		});
-		expect(mocks.call).toHaveBeenCalledWith("edit", { objective: "Updated objective" });
+		await vi.waitFor(() =>
+			expect(mocks.call).toHaveBeenCalledWith("edit", { objective: "Updated objective", expectedRevision: "r1" }),
+		);
+	});
+
+	it.each([undefined, "  ", " Ship D58 "])("skips cancelled or unchanged edits (%s)", async (answer) => {
+		mocks.prompt.mockResolvedValueOnce(answer);
+		click("edit");
+		await mocks.prompt.mock.results[0]!.value;
+		expect(mocks.call).not.toHaveBeenCalled();
+	});
+
+	it("reports RPC errors", async () => {
+		mocks.call.mockRejectedValueOnce({ code: "failed", message: "Stale revision" });
+		click("edit");
+		await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalledWith("error", "Stale revision"));
 	});
 });

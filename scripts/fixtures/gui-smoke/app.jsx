@@ -2,6 +2,7 @@
 import { lazy, StrictMode, Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useTranslation } from "react-i18next";
+import { GuiDialogHost } from "@/gui/adapters/dialogs";
 import { watchWorkspaces } from "@/gui/adapters/workspaces";
 import { setLanguagePreference } from "@/i18n";
 import { useExtensionClientSlots } from "@/slots/extension-clients";
@@ -42,6 +43,7 @@ function Slots({ bare }) {
 	if (chatEnvironment === environment) return <Suspense>{session && <Chat session={session} bare={bare} />}</Suspense>;
 	return (
 		<>
+			<GuiDialogHost />
 			<button type="button" onClick={() => setChatEnvironment(environment)}>
 				Open chat
 			</button>

@@ -22,10 +22,10 @@ export default function activate({ gui, React }) {
 				{ className: "mb-2 flex items-center gap-2 rounded-xl border bg-muted/40 px-3 py-1.5 text-xs" },
 				h("span", { className: "font-medium" }, goal.status),
 				h("span", { className: "flex-1 truncate" }, goal.objective),
-				goal.status === "active"
-					? h("button", { type: "button", onClick: () => void call("pause") }, "Pause")
-					: h("button", { type: "button", onClick: () => void call("resume") }, "Resume"),
-				h("button", { type: "button", onClick: () => void edit() }, "Edit"),
+				goal.status === "active" && h("button", { type: "button", onClick: () => void call("pause") }, "Pause"),
+				goal.status === "paused" && h("button", { type: "button", onClick: () => void call("resume") }, "Resume"),
+				goal.status === "paused" && h("button", { type: "button", onClick: () => void edit() }, "Edit"),
+				goal.status !== "complete" && h("button", { type: "button", onClick: () => void call("complete") }, "Complete"),
 				h("button", { type: "button", onClick: () => void call("clear") }, "Clear"),
 			);
 		},

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { GoalState } from "@argon/shared";
 import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -38,7 +39,12 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 			let idleTurns = 0;
 			let usedTool = false;
 			let needsReset = false;
-			const publish = () => pi.events.emit("argon:ui:state", { namespace: NAMESPACE, state: goal });
+			// UI-only token: never persist it or expose it to the model. Restoring a branch invalidates open edits.
+			let actionRevision: string | undefined;
+			const publish = () => {
+				actionRevision = goal ? randomUUID() : undefined;
+				pi.events.emit("argon:ui:state", { namespace: NAMESPACE, state: goal && { ...goal, actionRevision } });
+			};
 			const save = (next: GoalState | undefined) => {
 				pi.appendEntry(ENTRY, next ?? null);
 				goal = next;
@@ -126,7 +132,9 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 							if (!params || typeof params !== "object" || Array.isArray(params)) {
 								throw new Error("Invalid params.");
 							}
-							const objective = (params as { objective?: unknown }).objective;
+							const { objective, expectedRevision } = params as { objective?: unknown; expectedRevision?: unknown };
+							if (expectedRevision !== undefined && expectedRevision !== actionRevision)
+								throw new Error("The goal changed while you were editing. Reopen the editor and try again.");
 							if (typeof objective !== "string") throw new Error("Objective must be a non-empty string.");
 							editGoal(objective);
 							return { ok: true };

@@ -303,6 +303,40 @@ async function smoke(page, temp) {
 				.map((r) => r.params.method),
 			["missing"],
 		);
+		// Install a separate pi extension and reload with the built-in disabled.
+		const replacement = join(folder, "..", "replacement-goal");
+		await mkdir(replacement);
+		await cp(join(fixtures, "goal.ts"), join(replacement, "index.ts"));
+		await cp(join(fixtures, "goal.mjs"), join(replacement, "goal.mjs"));
+		await page.evaluate(() =>
+			window.gui.getClient().request("extensions.setEnabled", { id: "builtin:goal", enabled: false }),
+		);
+		const externalGoal = page.getByTestId("ext:smoke.goal:goal");
+		await text(externalGoal, "External goal");
+		const goalSession = await page.evaluate(() => window.gui.app().activeSessionId);
+		assert.ok(!registry.require(goalSession).snapshot().state.loadedExtensions.includes("builtin:goal"));
+		assert.equal(await page.getByTestId("goal").count(), 0);
+		await click(externalGoal, "Edit");
+		const dialog = page.getByRole("dialog", { name: "Edit goal" });
+		await dialog.getByRole("textbox").fill("Revised goal");
+		await click(dialog, "Submit");
+		await text(externalGoal, "Revised goal");
+		await click(externalGoal, "Resume");
+		await text(externalGoal, "active");
+		await click(externalGoal, "Pause");
+		await text(externalGoal, "paused");
+		await click(externalGoal, "Complete");
+		await text(externalGoal, "complete");
+		await click(externalGoal, "Clear");
+		await externalGoal.getByText("Revised goal").waitFor({ state: "hidden" });
+		assert.deepEqual(
+			requests
+				.filter((r) => r.method === "extensions.call" && r.params.namespace === "smoke.goal")
+				.map(({ params }) => [params.sessionId, params.method]),
+			["edit", "resume", "pause", "complete", "clear"].map((method) => [goalSession, method]),
+		);
+		console.log("PASS standalone Goal replacement, scoped dialog and all five actions without built-in Goal");
+
 		// Existing hosts keep their snapshots. Newly created sessions see another hash, then no declaration.
 		await appendFile(join(folder, "scoped.mjs"), "\n// another revision\n");
 		await probe.filter({ hasText: await create() }).waitFor();

@@ -925,7 +925,7 @@ export class ManagedSession {
 													self!.session.prompt(text, { source: "rpc", expandPromptTemplates: false, preflightResult }),
 												),
 											abort: () => self!.abort(),
-											isIdle: () => !self!.isRunning && !self!.session.isStreaming,
+											isIdle: () => !self!.isRunning && self!.session.isIdle,
 										}),
 									]
 								: []),
@@ -2565,9 +2565,10 @@ export class ManagedSession {
 	}
 
 	private reportLoadedExtensions(): void {
+		const { extensions, warnings } = this.session.resourceLoader.getExtensions();
 		const ids = [
 			...new Set(
-				this.session.resourceLoader.getExtensions().extensions.flatMap(({ path }) => {
+				extensions.flatMap(({ path }) => {
 					const id = this.extensionIds.get(path) ?? (path.startsWith("builtin:") ? path : undefined);
 					return id ? [id] : [];
 				}),
@@ -2580,22 +2581,28 @@ export class ManagedSession {
 				({ name: toolName, sourceInfo }) =>
 					toolName === name && sourceInfo?.source === "builtin" && sourceInfo.path === path,
 			);
-		const commands = this.session.extensionRunner.getRegisteredCommands();
 		const hasBuiltinCommand = (name: string, path: string) =>
-			commands.some(
-				({ invocationName, sourceInfo }) =>
-					invocationName === name && sourceInfo.source === "builtin" && sourceInfo.path === path,
-			);
+			this.session.extensionRunner
+				.getRegisteredCommands()
+				.some(
+					({ invocationName, sourceInfo }) =>
+						invocationName === name && sourceInfo.source === "builtin" && sourceInfo.path === path,
+				);
 		const builtinSubagentTools = hasBuiltinTool("Agent", "builtin:subagent");
-		const yielded: string[] = [];
-		if (ids.includes("builtin:subagent") && !builtinSubagentTools) yielded.push("builtin:subagent");
-		if (ids.includes("builtin:todo") && !hasBuiltinTool("update_plan", "builtin:todo")) yielded.push("builtin:todo");
+		// pi 1.10 omits conflicting replaceable extensions before binding. Only replacements
+		// produce a warning keyed by the omitted builtin path; disabled extensions do not.
+		const yielded = new Set<string>();
+		for (const { path } of warnings ?? []) {
+			if (path.startsWith("builtin:") && !ids.includes(path)) yielded.add(path);
+		}
+		if (ids.includes("builtin:subagent") && !builtinSubagentTools) yielded.add("builtin:subagent");
+		if (ids.includes("builtin:todo") && !hasBuiltinTool("update_plan", "builtin:todo")) yielded.add("builtin:todo");
 		if (
 			ids.includes("builtin:goal") &&
 			(!hasBuiltinTool("update_goal", "builtin:goal") || (!this.readOnly && !hasBuiltinCommand("goal", "builtin:goal")))
 		)
-			yielded.push("builtin:goal");
-		const yieldedBuiltins = yielded.length ? yielded.sort() : undefined;
+			yielded.add("builtin:goal");
+		const yieldedBuiltins = yielded.size ? [...yielded].sort() : undefined;
 		if (
 			JSON.stringify(ids) !== JSON.stringify(this.state.loadedExtensions) ||
 			builtinSubagentTools !== this.state.builtinSubagentTools ||

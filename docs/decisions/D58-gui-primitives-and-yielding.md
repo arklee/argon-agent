@@ -8,9 +8,10 @@
 
 1. **开放宿主交互原语**：在 `@argon/gui-sdk` 公开 `composer.pill`、`gui.dialogs`、`gui.composer`（含 `registerMention`）、`gui.files.open`、`gui.styles`、`gui.icons` 以及扩充后的 `host.ui` 组件。所有原语均严格绑定宿主签发的 `Scope` 与 `scope.signal`，不授予跨会话、文件内容读写或替用户发送消息的权限。
 2. **内置让位由 backend 统一报告，不做固定提供者表**：
-   - 将 `builtinSubagentTools` 泛化为 `SessionState.yieldedBuiltins?: string[]`（随 `extensions_loaded` 下发，保留 `builtinSubagentTools` 兼容旧端）。当已加载的可替换内置扩展因同名扩展顶替而未注册其工具或命令时，由 backend 报告它已让位。
+   - 将 `builtinSubagentTools` 泛化为 `SessionState.yieldedBuiltins?: string[]`（随 `extensions_loaded` 下发，保留 `builtinSubagentTools` 兼容旧端）。既包括 pi 在加载时因同名冲突剔除的内置扩展（pi 1.10 的替换警告以该内置路径为键），也包括已加载但主动放弃注册的扩展。用户禁用不算让位。
    - 宿主槽位过滤与 `@` 补全检查统一依据 `loadedExtensions` 和 `yieldedBuiltins` 隐藏已让位的内置 UI；第三方扩展启用后自行通过公开 SDK 注册贡献，不在 backend 维护写死的功能名枚举表。
 3. **Goal 去特权**：`builtin:goal` 在 backend 通过 `argon:ui:serve` 提供 `pause`、`resume`、`complete`、`clear`、`edit` 五个扩展方法；前端 Goal 插件改为只使用公开的 `GuiHost`（`scope.extension.call` + `gui.dialogs.prompt`），删除 `BuiltinHost.goal` 与对应的内置适配器。
+   - 目标状态通过可选的 `actionRevision` 声明支持上述操作，旧 backend 缺少该字段时只展示目标和详情。编辑弹窗提交时回传打开时的版本（`expectedRevision`），目标变更、重载或切换分支后拒绝过期编辑。版本只在 UI 通道发布，不写入历史。
 
 **理由与取舍**：相比维护一张“功能名 → 提供者”的中心化映射表，让内置扩展自行报告让位、第三方自行注册贡献能自然支持不同工具名/命令名以及多个模式或状态条共存。接受 `SessionState` 与 `extensions_loaded` 增加可选字段的微调（不升 `PROTOCOL_VERSION`），换取所有可替换内置功能与第三方扩展遵循同一套激活与隐藏规则。
 

@@ -1849,6 +1849,8 @@ export interface ExtensionClientInfo {
 
 /** Branch-local state published on the builtin:goal extension channel. */
 export interface GoalState {
+	/** Present on the UI channel when Goal RPCs are supported. Echo on edit to reject stale dialogs. */
+	actionRevision?: string;
 	objective: string;
 	status: "active" | "paused" | "blocked" | "complete" | "budget_limited" | "turn_limited";
 	turns: number;
@@ -1910,7 +1912,7 @@ export interface SessionState {
 	loadedExtensions?: string[];
 	/** The built-in Agent tool actually registered. A loaded extension can yield to another provider (D47). */
 	builtinSubagentTools?: boolean;
-	/** Loaded replaceable built-in extension ids that yielded to another extension (D58). */
+	/** Built-ins omitted at load time or yielding during registration due to a conflict (D58). */
 	yieldedBuiltins?: string[];
 	/** True for read-only views such as subagent transcripts; mutating RPCs are rejected (abort still allowed). */
 	readOnly?: boolean;

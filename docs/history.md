@@ -364,6 +364,7 @@
 
 - [x] [宿主交互原语](../packages/gui-sdk/src/primitives.ts)：受信模块可注册输入框胶囊和 `@` 补全、读写绑定草稿、使用宿主弹窗与文件定位、复用 UI 组件、样式表和静态 SVG。[Chrome 冒烟](../scripts/gui-primitives-smoke.mjs)覆盖补全并发与撤销、折叠粘贴、分组选择、图标和文件行范围。
 - [x] 内置让位与 Goal 去特权（[D58](decisions/D58-gui-primitives-and-yielding.md)）：`SessionState.yieldedBuiltins` 统一报告已让位的可替换内置扩展（保留 `builtinSubagentTools` 兼容），扩展页显示让位状态；`builtin:goal` 通过 `argon:ui:serve` 提供 `pause`/`resume`/`complete`/`clear`/`edit` 方法，Goal 插件改为只用公开 `GuiHost`（`scope.extension.call` + `gui.dialogs.prompt`），删除 `BuiltinHost.goal` 并补齐替换夹具 [goal.mjs](../scripts/fixtures/gui-smoke/goal.mjs)。
+- [x] [Goal 替换冒烟](../scripts/gui-smoke.mjs)：关闭内置 Goal 后，独立的[测试扩展](../scripts/fixtures/gui-smoke/goal.ts)通过公开接口完成编辑、恢复、暂停、完成和清除；旧后端只展示目标，过期编辑不会覆盖新目标。
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement
 - [x] 修复语音音量条随上传积压改变刷新频率的问题：显示按独立的 100ms 音频窗口采样，避免开头粗、后面细

@@ -300,26 +300,36 @@ describe("global extension configuration", () => {
 			expect(session.snapshot().state.builtinSubagentTools).toBe(true);
 			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
 
-			// Replaceable built-in command takeover also marks builtin:goal as yielded.
+			// pi omits conflicting replaceable extensions before registration.
 			const goalCompetitor = join(agentDir, "extensions", "alternate-goal.js");
 			writeFileSync(
 				goalCompetitor,
 				`export default function(pi) {
 				pi.registerCommand("goal", { description: "Custom goal", async handler() {} });
+				pi.registerTool({ name: "update_plan", label: "Custom plan", description: "Custom plan",
+					parameters: { type: "object", properties: {} }, async execute() { throw Error("unused"); } });
 			}`,
 			);
 			await session.refreshProjectTrust(true);
 			const goalState = session.snapshot().state;
-			expect(
-				!goalState.loadedExtensions?.includes("builtin:goal") || goalState.yieldedBuiltins?.includes("builtin:goal"),
-			).toBe(true);
+			expect(goalState.loadedExtensions).not.toContain("builtin:goal");
+			expect(goalState.loadedExtensions).not.toContain("builtin:todo");
+			expect(goalState.yieldedBuiltins).toEqual(["builtin:goal", "builtin:todo"]);
+			await store.change("builtin:goal", { enabled: false });
+			await session.refreshProjectTrust(true);
+			expect(session.snapshot().state.yieldedBuiltins).toEqual(["builtin:todo"]);
+			await store.change("builtin:goal", { enabled: true });
 			unlinkSync(goalCompetitor);
 			await session.refreshProjectTrust(true);
+			expect(session.snapshot().state.loadedExtensions).toEqual(
+				expect.arrayContaining(["builtin:goal", "builtin:todo"]),
+			);
 			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
 			await store.change("builtin:subagent", { enabled: false });
 			await session.refreshProjectTrust(true);
 			expect(events.at(-1)).not.toContain("builtin:subagent");
 			expect(session.snapshot().state.builtinSubagentTools).toBe(false);
+			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
 		} finally {
 			await session?.dispose();
 			await modelRuntime.settleCredentialWrites();
