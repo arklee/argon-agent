@@ -8,6 +8,7 @@ import {
 	InstallFromSourceDialog,
 	OperationCard,
 	PackageGroup,
+	PackageNotice,
 	usePackages,
 } from "@/components/settings/PackagesSection";
 import { Group, Loading, Row, Segmented } from "@/components/settings/parts";
@@ -142,7 +143,17 @@ export function ExtensionsSection() {
 					{ value: "builtin", label: t("settings.extensions.tabBuiltin") },
 				]}
 			/>
-			{packages.status?.operation && (
+			{(tab === "discover" || packages.supported) && (
+				<div className="mb-4 space-y-2 empty:hidden">
+					<PackageNotice packages={packages} />
+					{packages.changeError && (
+						<p role="alert" className="break-words text-sm text-destructive">
+							{packages.changeError.source}: {packages.changeError.message}
+						</p>
+					)}
+				</div>
+			)}
+			{packages.status?.operation && !packages.changeError && !packages.submitting && (
 				<div className="mb-4">
 					<OperationCard operation={packages.status.operation} />
 				</div>

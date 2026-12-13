@@ -3,7 +3,7 @@ import { Check, Download, ExternalLink, Loader2, Search, TriangleAlert } from "l
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "@/components/Markdown";
-import { npmPackageName, type Packages } from "@/components/settings/PackagesSection";
+import { npmPackageName, OperationCard, PackageNotice, type Packages } from "@/components/settings/PackagesSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -58,7 +58,30 @@ export function PackageGallery({ packages }: { packages: Packages }) {
 		(packages.status?.items ?? []).map((p) => npmPackageName(p.source)).filter((n): n is string => !!n),
 	);
 	const install = (name: string) => packages.change("install", `npm:${name}`);
-	const running = packages.status?.operation?.state === "running" ? packages.status.operation.source : undefined;
+	const operation = packages.status?.operation;
+	const running = packages.submitting ?? (operation?.state === "running" ? operation.source : undefined);
+	const feedback = (name: string, detail = false) => {
+		const source = `npm:${name}`;
+		if (packages.changeError?.source === source)
+			return (
+				<p role="alert" className="break-words text-xs text-destructive">
+					{packages.changeError.message}
+				</p>
+			);
+		if (packages.submitting || operation?.action !== "install" || operation.source !== source) return null;
+		if (detail) return <OperationCard operation={operation} />;
+		const failure =
+			operation.state === "failed"
+				? [t("settings.packages.install_failed"), operation.error].filter(Boolean).join(": ")
+				: operation.reloadError && t("settings.packages.reloadFailed");
+		return (
+			failure && (
+				<p role="alert" className="line-clamp-3 break-words text-xs text-destructive" title={failure}>
+					{failure}
+				</p>
+			)
+		);
+	};
 
 	return (
 		<div>
@@ -119,6 +142,7 @@ export function PackageGallery({ packages }: { packages: Packages }) {
 						<PackageCard
 							key={item.name}
 							item={item}
+							feedback={feedback(item.name)}
 							installed={installed.has(item.name)}
 							installing={running === `npm:${item.name}`}
 							disabled={packages.busy || !packages.status}
@@ -139,6 +163,12 @@ export function PackageGallery({ packages }: { packages: Packages }) {
 			{selected && (
 				<PackageDetailDialog
 					item={selected}
+					feedback={
+						<>
+							<PackageNotice packages={packages} />
+							{feedback(selected.name, true)}
+						</>
+					}
 					installed={installed.has(selected.name)}
 					installing={running === `npm:${selected.name}`}
 					disabled={packages.busy || !packages.status}
@@ -151,6 +181,7 @@ export function PackageGallery({ packages }: { packages: Packages }) {
 }
 
 function PackageCard({
+	feedback,
 	item,
 	installed,
 	installing,
@@ -158,6 +189,7 @@ function PackageCard({
 	onOpen,
 	onInstall,
 }: {
+	feedback: React.ReactNode;
 	item: PiPackageSummary;
 	installed: boolean;
 	installing: boolean;
@@ -205,6 +237,7 @@ function PackageCard({
 				</p>
 			)}
 			{!!item.types?.length && <TypeBadges types={item.types} />}
+			{feedback}
 			{!item.description && !item.types?.length && (
 				<p className="text-xs text-muted-foreground/70 italic">{t("settings.gallery.noDescription")}</p>
 			)}
@@ -292,6 +325,7 @@ function GallerySkeleton() {
 }
 
 function PackageDetailDialog({
+	feedback,
 	item,
 	installed,
 	installing,
@@ -299,6 +333,7 @@ function PackageDetailDialog({
 	onInstall,
 	onClose,
 }: {
+	feedback: React.ReactNode;
 	item: PiPackageSummary;
 	installed: boolean;
 	installing: boolean;
@@ -408,6 +443,7 @@ function PackageDetailDialog({
 						)}
 					</div>
 				</div>
+				<div className="max-h-36 shrink-0 space-y-2 overflow-y-auto empty:hidden">{feedback}</div>
 				{!installed && (
 					<p className="flex items-start gap-1.5 text-xs text-muted-foreground">
 						<TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" />

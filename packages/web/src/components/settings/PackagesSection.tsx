@@ -29,6 +29,9 @@ export interface Packages {
 	supported: boolean;
 	status?: PackagesStatus;
 	error?: string;
+	loadError?: string;
+	changeError?: { source: string; message: string };
+	submitting?: string;
 	busy: boolean;
 	change(action: Action, source: string): Promise<boolean>;
 	refresh(): void;
@@ -38,8 +41,9 @@ export interface Packages {
 export function usePackages(): Packages {
 	const connection = useApp((s) => s.connection);
 	const [status, setStatus] = useState<PackagesStatus>();
-	const [error, setError] = useState<string>();
-	const [submitting, setSubmitting] = useState(false);
+	const [loadError, setLoadError] = useState<string>();
+	const [changeError, setChangeError] = useState<Packages["changeError"]>();
+	const [submitting, setSubmitting] = useState<string>();
 	const [revision, setRevision] = useState(0);
 	const generation = useRef(0);
 	const retry = useRef<MethodParams<"packages.change"> | undefined>(undefined);
@@ -49,8 +53,9 @@ export function usePackages(): Packages {
 	useEffect(() => {
 		const current = ++generation.current;
 		setStatus(undefined);
-		setError(undefined);
-		setSubmitting(false);
+		setLoadError(undefined);
+		setChangeError(undefined);
+		setSubmitting(undefined);
 		if (!supported) return;
 		const client = getClient();
 		let sequence = 0;
@@ -60,9 +65,9 @@ export function usePackages(): Packages {
 				const next = await client.request("packages.list", {});
 				if (current !== generation.current || request !== sequence) return;
 				setStatus(next);
-				setError(undefined);
+				setLoadError(undefined);
 			} catch (error) {
-				if (current === generation.current && request === sequence) setError(String(error));
+				if (current === generation.current && request === sequence) setLoadError(String(error));
 			}
 		};
 		void refresh();
@@ -80,38 +85,44 @@ export function usePackages(): Packages {
 		const client = getClient();
 		const current = generation.current;
 		// Keep the ID on ambiguous transport errors so a retry cannot run the same mutation twice.
-		const previous = retry.current;
-		const params =
-			previous?.action === action && previous.source === source
-				? previous
-				: { requestId: crypto.randomUUID(), action, source };
-		retry.current = params;
-		setSubmitting(true);
-		setError(undefined);
+		setSubmitting(source);
+		setChangeError(undefined);
 		try {
+			const previous = retry.current;
+			const params =
+				previous?.action === action && previous.source === source
+					? previous
+					: { requestId: crypto.randomUUID(), action, source };
+			retry.current = params;
 			const operation = await client.request("packages.change", params);
 			if (current !== generation.current) return false;
 			retry.current = undefined;
-			setStatus((previous) => (previous ? { ...previous, operation } : previous));
+			// A progress event can arrive before the acknowledgement.
+			setStatus((previous) =>
+				previous && previous.operation?.id !== operation.id ? { ...previous, operation } : previous,
+			);
 			return true;
 		} catch (error) {
 			if (current === generation.current) {
-				setError(String(error));
+				setChangeError({ source, message: String(error) });
 				// A definitive backend rejection is safe to retry as a new operation.
 				const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
 				if (!["disconnected", "timeout"].includes(code)) retry.current = undefined;
 			}
 			return false;
 		} finally {
-			if (current === generation.current) setSubmitting(false);
+			if (current === generation.current) setSubmitting(undefined);
 		}
 	};
 
 	return {
 		supported,
 		status,
-		error,
-		busy: submitting || status?.operation?.state === "running",
+		error: changeError?.message ?? loadError,
+		loadError,
+		changeError,
+		submitting,
+		busy: submitting !== undefined || status?.operation?.state === "running",
 		change,
 		refresh: () => setRevision((r) => r + 1),
 	};
@@ -227,6 +238,30 @@ function managerLabel(manager: PackageManagerInfo, t: (key: string, options?: ob
 	return t(`settings.packages.manager.${manager.kind}`, { name, version: manager.version ?? "" });
 }
 
+export function PackageNotice({ packages }: { packages: Packages }) {
+	const { t } = useTranslation();
+	if (!packages.supported) return <p className="text-xs text-muted-foreground">{t("settings.gallery.unavailable")}</p>;
+	if (packages.loadError)
+		return (
+			<div role="alert" className="flex items-center gap-2 text-xs text-destructive">
+				<span className="min-w-0 flex-1 break-words">
+					{t("settings.gallery.statusError", { error: packages.loadError })}
+				</span>
+				<Button variant="outline" size="xs" disabled={!!packages.submitting} onClick={packages.refresh}>
+					{t("settings.gallery.retry")}
+				</Button>
+			</div>
+		);
+	if (!packages.status)
+		return (
+			<p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+				<Loader2 className="size-3.5 animate-spin" />
+				{t("settings.gallery.checking")}
+			</p>
+		);
+	return null;
+}
+
 export function OperationCard({ operation }: { operation: PackageOperation }) {
 	const { t } = useTranslation();
 	return (
@@ -245,7 +280,7 @@ export function OperationCard({ operation }: { operation: PackageOperation }) {
 				<span className={operation.state === "failed" ? "text-destructive" : undefined}>
 					{operation.state === "running" && operation.phase === "prepare"
 						? t("settings.packages.preparingBun")
-						: operation.phase === "reload"
+						: operation.state === "running" && operation.phase === "reload"
 							? t("settings.packages.reloading")
 							: t(`settings.packages.${operation.action}_${operation.state}`)}
 				</span>
