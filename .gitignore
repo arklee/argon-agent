@@ -16,3 +16,5 @@ coverage/
 
 # Downloaded desktop search binaries
 packages/desktop/.search-tools/
+
+scripts/.ab-results/

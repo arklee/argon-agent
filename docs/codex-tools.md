@@ -8,7 +8,7 @@
 
 ## 首版使用与限制
 
-- 在设置里重新应用 **Codex 风格 v7**。不会静默覆盖 v6 或现有自定义配置。仅切换 VM 模式不会改 shell 或移除 `read`。后端宣告 `codex.exec` 时，预设选用 `exec_command` / `write_stdin`，支持图片输入的模型同时启用 `view_image`；目前仅在可用且有网络隔离的 macOS Seatbelt 上开放。Linux 的 bwrap 只设置代理环境变量，不能阻止直连；Linux / Windows 保留 bash / read，已有 `exec_command` 配置也按此回退，不改写配置。
+- 在设置里重新应用 **Codex 风格 v7**。不会静默覆盖 v6 或现有自定义配置。仅切换 VM 模式不会改 shell 或移除 `read`。后端宣告 `codex.exec` 时，预设选用 `exec_command` / `write_stdin`，支持图片输入的模型同时启用 `view_image`；目前在 macOS Seatbelt 和 Linux bwrap 上开放。Linux 的命令在独立网络命名空间里运行，只能经沙箱内的转发进程（Unix socket）走 Argon 代理，直连失败；已在 Linux 容器里验证。Windows 没有网络隔离，保留 bash / read，已有 `exec_command` 配置也按此回退，不改写配置。
 - 已实现普通管道、工作区内 `workdir`、单次提权审批、输出增量领取、主动终止和会话回收。进程按会话隔离，运行中和保留的进程合计最多 64 个，满了按最近使用保护 8 个，优先淘汰已退出的，再停止最久未用的运行中进程（不拒绝新命令）。不限运行时长，缓冲最近 1 MiB；手动领取窗口为 10 分钟，待自动通知的结果保留到投递边界。句柄不跨会话卸载或 backend 重启。空轮询等待 5–300 秒，写入后等待 0.25–30 秒。用 `write_stdin({ session_id, terminate: true })` 停止。`tty: true` 分配 PTY（默认仍是管道），与管道走同一层沙箱，输出去掉 ANSI 控制序列；只有 PTY 进程可以用 `chars` 写入。写入在进程以提权启动或权限模式已变化时询问，Plan Mode 下拒绝，只能单次放行（见 [D34](decisions/D34-no-pty-tools.md) 修订）。不支持指定解释器。
 - 切换到 Minimal 或关闭预设时，一次性撤销预设对工具的改动，停止托管进程并作废句柄。显式终止等待进程收尾，2 秒超时则返回错误，仍可轮询；销毁会话最多等待 2 秒。终止范围为 Unix 进程组，主动脱离该组的后代不保证被终止。
 - 已接入 grammar / JSON 双路径、`// @exec:`、字符串 patch、工具返回类型、`exec` 和 `wait` 默认 10 秒 / 10K tokens、`wait.max_tokens`。审批和 VM 内嵌套工具运行时继续暂停 cell 计时，命令自己管理返回时机；两者的输出预算上限均为 100,000 tokens；`exec` 等待最多 120 秒，`wait` 连同退避最多 30 分钟。`store` / `load` 由 backend 按会话保存在内存中（总量 1 MiB），新环境模式和 VM 重启后仍可读取，切换 VM 模式或关闭会话时清空。Codex VM 提供 `notify(value)`：立即显示在 `exec` 行上，并附在该 cell 下一次让出或结束的返回里（每条 16K 字符，每个 cell 保留最近 100 条），不占输出预算。
@@ -20,7 +20,11 @@
 - 退出通知的输出超出预算时只带尾部，并标记 `truncated` 和取回方法；该进程在 10 分钟内可用 `write_stdin` 一次取回缓冲中的完整未读输出（最多 1 MiB）。
 - Codex VM 里的 MCP 工具既可用折叠写法 `tools.mcp__服务器({ tool, args })`，也可用 Codex 的扁平名 `tools.mcp__服务器__工具(args)`；`ALL_TOOLS` 带 TypeScript 签名，`tools.tool_search({ query, limit })` 做只读的 BM25 搜索。`exec` 描述只列服务器名和简介，连接前后相同，工具清单只在运行时提供，不影响提示词缓存。
 - 登录 shell 的环境由桌面版启动 backend 时统一抓取（`desktopShellEnvironment`），命令继承该环境。
-- 待做：Windows、Linux 实机与跨版本验收、Seatbelt 下 PTY 的实机验收、真实 GPT 对跑。
+- 命令退出后，Argon 会清理它的进程组；如果组里还有用 `&` / `nohup` 留下的进程，输出末尾会注明它们已被停止，并提示直接用 `exec_command` 运行长命令（否则模型只看到正常退出，会反复尝试）。Linux 上这类进程随沙箱的 PID 命名空间一起结束，没有这条提示。
+- Codex VM 里写错 MCP 名字时：服务器名错了会列出已连接的服务器并指向 `tool_search`；工具名错了会提示列出该服务器的工具；cell 开始后才连上的工具按名字转给对应服务器。
+- `exec_command` 在 PATH 末尾追加 Argon 下载的 rg / fd 所在目录 `$ARGON_HOME/agent/bin`（用户自己的优先）。沙箱禁止读取整个 Argon 主目录，唯独这个目录可读不可写（`SandboxPolicy.readAllow`；Seatbelt 在读取禁止规则之后放行，bwrap 在遮蔽目录里只读挂载），`auth.json` 等仍读不到。
+- 真实模型对跑：`scripts/codex-ab.ts` 用同一模型、同一组任务分别跑 Argon 和 pi + 对应扩展（结果见下文“对跑”）。
+- 待做：Windows、Linux 实机与跨版本验收、Seatbelt 下 PTY 的实机验收。
 
 ## 1. 对照基线（实施前）
 
@@ -180,3 +184,9 @@ declare function write_stdin(
 **启用前的安全回归**：覆盖只读与工作区写入、外部 `workdir`、敏感路径、提权审批、复合命令、同名扩展、子代理越权、跨会话续接、审批期间超时、后台网络请求归属，以及 macOS / Linux / Windows 的进程树清理。任何平台缺少所需隔离时，不得用无提示的非沙箱执行代替。
 
 阶段 1、2 是核心编码路径。阶段 3 的 PTY 和通知不是启用普通管道的前提。源码对齐不能证明模型效果相同；阶段 4 的实测结果另行记录。
+
+## 对跑（2026-12-14）
+
+`npx tsx scripts/codex-ab.ts [--only 场景] [--side argon|pi|both] [--repeat N]`，模型默认 `openai-codex/gpt-6-luna`（`AB_MODEL` 可改）。`AB_TRACE=1` 时把 Argon 一侧的事件和工具调用写到 `scripts/.ab-results/traces/`。pi 一侧用临时 agent 目录，凭据取自 Argon（避免在临时副本里刷新 OAuth，令原登录失效）。
+
+首轮（各 2 次）：交互输入、大输出取值、VM 存取两边都通过，耗时相近；停止常驻进程 Argon 通过，pi 一侧两次都超时（只有 1 轮，可能是脚本驱动 pi 的问题，未查）。等待后台命令 Argon 明显更慢（96–152 秒，pi 约 40 秒）：模型有时用 `&` 自行放到后台，进程随即被进程组清理杀掉，而输出只显示正常退出，模型于是换着法子重试。加了上面的停止提示后，同样的情况约 57 秒恢复；不用 `&` 时约 42 秒，与 pi 相当。另有一次多余调用来自模型先用 `rg`，而沙箱里找不到；已在沙箱里放开 Argon 的 rg / fd 目录。

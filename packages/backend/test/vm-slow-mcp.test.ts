@@ -73,6 +73,12 @@ for (const mode of ["codex_vm", "ptc"] as const) {
 						expect(nested.at(-1)).toEqual({ name: "mcp__slow__ping", parent: "entry-3" });
 						expect(nested).toHaveLength(3);
 						expect(checkToolCall.mock.calls.filter(([check]) => check.toolName.startsWith("mcp__"))).toHaveLength(3);
+						const typo = await script("text(await tools.mcp__slwo__ping({}))");
+						expect(typo?.text).toMatch(/No MCP server matches tools\.mcp__slwo__ping\. Connected servers: .*mcp__slow/);
+						expect(typo?.text).toContain("tools.tool_search");
+						const wrongTool = await script("text(await tools.mcp__slow__pong({}))");
+						expect(wrongTool?.text).toContain('Unknown tool "pong" on MCP server "mcp__slow". Call tools.mcp__slow()');
+						expect(nested).toHaveLength(3);
 					}
 				},
 				["fast", "slow", "unrelated"],

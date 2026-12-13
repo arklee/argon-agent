@@ -269,6 +269,18 @@ export function registerCodexVmDialect(
 				metadata,
 			);
 			const maxOutputChars = outputChars(params.max_output_tokens);
+			// A guessed `mcp__<server>__<tool>` that has no alias still reaches the host, so a tool that appeared
+			// after the cell started is routed to its server and a wrong name gets a pointer instead of "not a function".
+			const serverOf = (name: string) => {
+				if (servers.has(name)) return name;
+				let best: string | undefined;
+				for (const server of servers) {
+					const prefix = `${sanitizeJsIdentifier(server)}__`;
+					if (name.startsWith(prefix) && name.length > prefix.length && (!best || server.length > best.length))
+						best = server;
+				}
+				return best;
+			};
 
 			const outcome = await engine.run({
 				code: params.code,
@@ -285,7 +297,8 @@ export function registerCodexVmDialect(
 				pauseTimersOnToolCalls: true,
 				toolContext: ctx,
 				tools: bindings,
-				namespaceFor: (name) => aliases.get(name)?.server ?? (servers.has(name) ? name : undefined),
+				dynamicPrefixes: ["mcp__"],
+				namespaceFor: (name) => aliases.get(name)?.server ?? serverOf(name),
 				waitForNamespace: namespaceResolver(pi, pending, (ns) => hasNamespaceTools(pi, ctx.tools, ns)),
 				onNotify: (text) => onUpdate?.({ content: [{ type: "text", text }], details: {} }),
 				onWaiting: (names) => onUpdate?.({ content: [], details: { waitingNamespaces: names } }),
@@ -297,6 +310,16 @@ export function registerCodexVmDialect(
 					if (alias) {
 						name = alias.server;
 						args = { tool: alias.target, args: args ?? {} };
+					} else if (name.startsWith("mcp__") && !servers.has(name)) {
+						const server = serverOf(name);
+						if (!server) {
+							const known = [...servers].map(sanitizeJsIdentifier).sort();
+							throw new Error(
+								`No MCP server matches tools.${name}. ${known.length ? `Connected servers: ${known.join(", ")}.` : "No MCP servers are connected."} Find tools with tools.tool_search({ query }) or ALL_TOOLS.`,
+							);
+						}
+						args = { tool: name.slice(sanitizeJsIdentifier(server).length + 2), args: args ?? {} };
+						name = server;
 					}
 					if (!parent) throw new Error("No active exec or wait call");
 					if (servers.has(name)) {
@@ -323,7 +346,9 @@ export function registerCodexVmDialect(
 							? mcpGroup.tools.get(alias.target)
 							: (mcpGroup.tools.get(`${name}__${req.tool}`) ?? mcpGroup.tools.get(req.tool));
 						if (!target) {
-							throw new Error(`Unknown tool "${req.tool}" on MCP server "${mcpGroup.serverName}"`);
+							throw new Error(
+								`Unknown tool "${req.tool}" on MCP server "${mcpGroup.serverName}". Call tools.${sanitizeJsIdentifier(mcpGroup.serverName)}() to list its tools.`,
+							);
 						}
 						if (req.args === undefined) {
 							return {

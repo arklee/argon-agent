@@ -55,6 +55,9 @@ export function classifySandboxOutcome(
 	return { denied };
 }
 
+export const ORPHANS_STOPPED =
+	"\n[Background processes this command left running (for example with & or nohup) were stopped when it exited. Run long-lived commands directly with exec_command: they keep running and their exit is reported.]\n";
+
 export interface SpawnSandboxedOptions {
 	/** Managed commands own the whole process group, including children left after the shell exits. */
 	cleanupGroup?: boolean;
@@ -148,6 +151,9 @@ export async function spawnSandboxedArgv(
 			try {
 				process.kill(-pid, "SIGKILL");
 				groupKilled = true;
+				// After the shell exits the group only holds what it left behind (`cmd &`, `nohup`). Say so, or the
+				// model sees a clean exit and keeps waiting for a process that no longer exists.
+				if (exited && !options.signal?.aborted && !timedOut) options.onData(Buffer.from(ORPHANS_STOPPED));
 			} catch {
 				// Only fall back while the leader is still ours.
 				if (!exited) {

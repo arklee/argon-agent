@@ -110,7 +110,9 @@ for (const register of [registerCodexVmDialect, registerPtcDialect]) {
 		expect(await result).toContain("Unknown tool");
 		expect(updates.at(-1)).toEqual([]);
 		expect(executeTool).toHaveBeenCalledTimes(3);
-		expect(await run(`await ${call("undeclared")}`)).toContain("not a function");
+		expect(await run(`await ${call("undeclared")}`)).toContain(
+			register === registerCodexVmDialect ? "No MCP server matches tools.mcp__undeclared" : "not a function",
+		);
 		expect(executeTool).toHaveBeenCalledTimes(3);
 	});
 	it(`${register.name}: a matching prefix cannot claim a tool registered under another namespace`, async () => {
@@ -261,7 +263,7 @@ it("keeps the exec prompt fixed while refreshing the cell catalog", async () => 
 	const { run, connect, prepare, executeTool } = setup();
 	const slow = connect("mcp__slow");
 	const before = prepare();
-	expect(await run("text(typeof tools.mcp__slow__ping)")).toContain("undefined");
+	expect(await run('text(ALL_TOOLS.some(t=>t.name==="mcp__slow__ping"))')).toContain("false");
 	slow.resolve();
 	await Promise.resolve();
 	expect(prepare()).toBe(before);

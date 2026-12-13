@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { delimiter } from "node:path";
 import { createReadToolDefinition, getShellConfig, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { supportsCodexTools } from "./codex-support.ts";
@@ -45,6 +46,8 @@ export function createCodexToolsExtension(
 	host: ShellHost,
 	getManager: () => ExecSessionManager | undefined,
 	automatic = true,
+	/** Argon's own rg / fd, appended to PATH so a model following Codex's "prefer rg" advice finds one. */
+	toolsBin?: string,
 ) {
 	return {
 		name: "codex-tools",
@@ -118,8 +121,12 @@ export function createCodexToolsExtension(
 					const escalated = input.sandbox_permissions === "require_escalated";
 					if (escalated && host.inPlanMode?.()) throw new Error("Plan Mode does not allow escalation");
 					const command = host.commandPrefix ? `${host.commandPrefix}\n${input.cmd}` : input.cmd;
+					const path = process.env.PATH ?? "";
 					const env = {
 						...process.env,
+						...(toolsBin && !path.split(delimiter).includes(toolsBin)
+							? { PATH: path ? `${path}${delimiter}${toolsBin}` : toolsBin }
+							: {}),
 						TERM: "dumb",
 						COLORTERM: "",
 						LANG: "C.UTF-8",

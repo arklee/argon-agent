@@ -954,6 +954,7 @@ export class ManagedSession {
 										shellHost,
 										() => (self && !self.disposed ? self.execSessions : undefined),
 										!subagentConfig,
+										join(agentDir, "bin"),
 									),
 								]
 							: []),

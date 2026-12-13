@@ -1,6 +1,9 @@
 import { lookup } from "node:dns/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { log } from "./log.ts";
 import { isPrivateOrLoopbackIp } from "./sandbox-domain.ts";
 
@@ -84,7 +87,15 @@ function rejectConnectSocket(socket: net.Socket, status = "403 Forbidden"): void
 
 export class SandboxProxy {
 	private server: http.Server | undefined;
+	private unixServer?: http.Server;
+	// HTTP closeAllConnections does not close upgraded CONNECT tunnels.
+	private readonly tunnels = new Set<net.Socket>();
+	private dir?: string;
 	private _port = 0;
+
+	get socketDir() {
+		return this.dir;
+	}
 
 	constructor(private readonly decide: ProxyDecider) {}
 
@@ -92,8 +103,7 @@ export class SandboxProxy {
 		return this._port;
 	}
 
-	async start(): Promise<number> {
-		if (this.server) return this._port;
+	private createServer() {
 		const server = http.createServer((req, res) => {
 			void this.handleHttpRequest(req, res).catch((error) => {
 				log.debug(`SandboxProxy HTTP error: ${error instanceof Error ? error.message : error}`);
@@ -101,6 +111,9 @@ export class SandboxProxy {
 			});
 		});
 		server.on("connect", (req, clientSocket, head) => {
+			const socket = clientSocket as net.Socket;
+			this.tunnels.add(socket);
+			socket.once("close", () => this.tunnels.delete(socket));
 			clientSocket.on("error", () => {});
 			void this.handleConnect(req, clientSocket as net.Socket, head).catch((error) => {
 				log.debug(`SandboxProxy CONNECT error: ${error instanceof Error ? error.message : error}`);
@@ -110,6 +123,12 @@ export class SandboxProxy {
 		server.on("clientError", (_err, socket) => {
 			if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
 		});
+		return server;
+	}
+
+	async start(withUnixSocket = false): Promise<number> {
+		if (this.server) return this._port;
+		const server = this.createServer();
 		await new Promise<void>((resolve, reject) => {
 			const onError = (err: Error) => reject(err);
 			server.once("error", onError);
@@ -125,6 +144,24 @@ export class SandboxProxy {
 				resolve();
 			});
 		});
+		if (withUnixSocket) {
+			try {
+				this.dir = await mkdtemp(join(tmpdir(), "argon-proxy-"));
+				const path = join(this.dir, "proxy.sock");
+				const unix = this.createServer();
+				this.unixServer = unix;
+				await new Promise<void>((resolve, reject) => {
+					unix.once("error", reject);
+					unix.listen(path, () => {
+						unix.off("error", reject);
+						resolve();
+					});
+				});
+			} catch (error) {
+				await this.close();
+				throw error;
+			}
+		}
 		return this._port;
 	}
 
@@ -240,13 +277,20 @@ export class SandboxProxy {
 	}
 
 	async close(): Promise<void> {
-		const server = this.server;
-		this.server = undefined;
+		const servers = [this.server, this.unixServer];
+		const dir = this.dir;
+		this.server = this.unixServer = this.dir = undefined;
 		this._port = 0;
-		if (!server) return;
-		server.closeAllConnections?.();
-		await new Promise<void>((resolve) => {
-			server.close(() => resolve());
-		});
+		for (const socket of this.tunnels) socket.destroy();
+		await Promise.all(
+			servers.map(async (server) => {
+				if (!server?.listening) return;
+				await new Promise<void>((resolve) => {
+					server.close(() => resolve());
+					server.closeAllConnections();
+				});
+			}),
+		);
+		if (dir) await rm(dir, { recursive: true, force: true });
 	}
 }

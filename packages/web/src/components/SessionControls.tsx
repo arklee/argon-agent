@@ -99,7 +99,7 @@ export function PermissionPicker({ session }: { session: SessionState }) {
 			? t("chat.sandboxUnavailableFallback")
 			: sandbox.reason
 				? t("chat.sandboxFailed", { reason: sandbox.reason })
-				: sandbox.enforcement === "partial"
+				: sandbox.enforcement === "partial" && !sandbox.networkIsolation
 					? t("chat.sandboxPartial")
 					: t("chat.workspaceWriteDescription");
 	return (

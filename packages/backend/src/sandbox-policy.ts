@@ -21,7 +21,7 @@ export function sandboxSupport(platform: string = process.platform, probes?: San
 	if (platform === "linux") {
 		const res = probes?.bwrap ? probes.bwrap() : platform === process.platform ? probeBwrap() : { ok: true };
 		return res.ok
-			? { supported: true, mechanism: "bwrap", enforcement: "partial", networkIsolation: false }
+			? { supported: true, mechanism: "bwrap", enforcement: "partial", networkIsolation: true }
 			: { supported: false, reason: res.reason ?? "Bubblewrap (bwrap) is not available" };
 	}
 	if (platform === "win32") {
@@ -86,6 +86,8 @@ export class SandboxPolicy {
 	private readonly plansRootAlias: string;
 	readonly writableRoots: string[];
 	readonly readDeny: string[];
+	/** Readable (never writable) despite readDeny: Argon's downloaded rg / fd, so shell commands can run them. */
+	readonly readAllow: string[];
 	readonly writeDeny: string[];
 
 	constructor(
@@ -113,6 +115,7 @@ export class SandboxPolicy {
 				".pi/agent/auth.json",
 			].map((p) => join(home, p)),
 		]);
+		this.readAllow = aliases([resolve(argonHome, "agent", "bin")]);
 		this.writeDeny = aliases([
 			...this.readDeny,
 			...[".zshrc", ".bashrc", ".bash_profile", ".profile", ".zprofile", ".gitconfig"].map((p) => join(home, p)),
@@ -153,6 +156,7 @@ export class SandboxPolicy {
 				)
 					return true;
 				if (this.extraWritableRoots.some((root) => within(real, canonicalPath(root)))) return true;
+				if (!recursive && this.readAllow.some((allow) => within(candidate, allow) && within(real, allow))) return true;
 				return !this.readDeny.some(
 					(deny) => within(candidate, deny) || within(real, deny) || (recursive && within(deny, real)),
 				);

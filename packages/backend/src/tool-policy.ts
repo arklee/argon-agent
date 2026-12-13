@@ -116,7 +116,10 @@ function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision |
 
 	const codexSupported = params.settings?.support ? supportsCodexTools(params.settings.support) : CODEX_TOOLS_SUPPORTED;
 	if (!sandboxSupported || !codexSupported)
-		return { kind: "deny", reason: "Unified Exec requires a macOS Seatbelt sandbox with network isolation." };
+		return {
+			kind: "deny",
+			reason: "Unified Exec requires an OS sandbox with network isolation (macOS Seatbelt or Linux bubblewrap).",
+		};
 	if (toolName === "write_stdin") {
 		if (
 			typeof args?.session_id !== "number" ||

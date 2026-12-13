@@ -109,10 +109,9 @@ export class ArgonSandbox {
 	}
 
 	private async initializeOnce(): Promise<void> {
-		// bwrap still provides approval for proxy-aware clients, not network isolation.
-		if (this.settings.support.networkIsolation || this.settings.support.mechanism === "bwrap") {
+		if (this.settings.support.networkIsolation) {
 			const proxy = new SandboxProxy((request) => this.askNetwork(request.host, request.port, request.token));
-			await proxy.start();
+			await proxy.start(this.settings.support.mechanism === "bwrap");
 			this.proxy = proxy;
 		}
 	}
@@ -209,7 +208,17 @@ export class ArgonSandbox {
 
 					let wrapped: WrappedCommand;
 					if (mechanism === "bwrap") {
-						wrapped = wrapBwrap(commandArgv, policy, { mode });
+						const dir = this.proxy?.socketDir;
+						if (mode !== "full-write-keep-read-deny" && (!dir || !proxyPort))
+							throw new Error("Sandbox runner failed: missing bwrap proxy socket");
+						const stripElectron = Boolean(
+							proxyPort && process.versions.electron && env.ELECTRON_RUN_AS_NODE === undefined,
+						);
+						if (proxyPort && process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+						wrapped = wrapBwrap(commandArgv, policy, {
+							mode,
+							proxy: dir && proxyPort ? { dir, port: proxyPort, stripElectron } : undefined,
+						});
 					} else {
 						wrapped = wrapSeatbelt(commandArgv, policy, { mode, proxyPort });
 					}

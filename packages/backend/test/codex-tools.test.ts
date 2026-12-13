@@ -225,6 +225,7 @@ for (const mode of ["full-access", "workspace-write"] as const) {
 	it.skipIf(
 		!ptyAvailable ||
 			(mode === "workspace-write" &&
+				process.platform === "darwin" &&
 				spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status !== 0),
 	)(`reads PTY stdin through Codex tools in ${mode}`, async () => {
 		const root = await mkdtemp(join(tmpdir(), "argon-pty-"));
@@ -239,6 +240,8 @@ for (const mode of ["full-access", "workspace-write"] as const) {
 			const extension = createCodexToolsExtension(
 				{ cwd, settings, mode: () => mode, session: () => ({ id: "pty", cwd, broker, allowedDomains: new Set() }) },
 				() => manager,
+				true,
+				join(root, "tools-bin"),
 			);
 			const registerTool = vi.fn();
 			await extension.factory({ registerTool, on: vi.fn() } as unknown as Parameters<typeof extension.factory>[0]);
@@ -246,7 +249,7 @@ for (const mode of ["full-access", "workspace-write"] as const) {
 				registerTool.mock.calls.find(([tool]) => tool.name === name)![0].execute(name, input);
 			// The temporary directory is writable, but Argon home outside cwd is explicitly protected.
 			const probe = mode === "workspace-write" ? "if touch ../home/forbidden; then exit 42; fi; " : "";
-			const cmd = `${probe}read x; echo got:$x`;
+			const cmd = `${probe}case "$PATH" in *:${join(root, "tools-bin")}) echo path-ok;; esac; read x; echo got:$x`;
 			const start = await execute("exec_command", { cmd, tty: true, yield_time_ms: 500 });
 			expect(start.details.session_id).toEqual(expect.any(Number));
 			const result = await execute("write_stdin", {
@@ -256,6 +259,7 @@ for (const mode of ["full-access", "workspace-write"] as const) {
 			});
 			expect(result.details.exit_code).toBe(0);
 			expect(result.details.output).toContain("got:hi\n");
+			expect(`${start.details.output}${result.details.output}`).toContain("path-ok");
 			if (mode === "workspace-write")
 				await expect(readFile(join(home, "forbidden"))).rejects.toMatchObject({ code: "ENOENT" });
 		} finally {

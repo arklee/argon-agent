@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +19,12 @@ import { InteractionBroker } from "../src/interactions.ts";
 import { ArgonSandbox, domainMatches, NetworkAttribution, validateAllowedDomains } from "../src/sandbox.ts";
 import { isPrivateOrLoopbackIp } from "../src/sandbox-domain.ts";
 import { classifySandboxOutcome } from "../src/sandbox-driver.ts";
-import { BWRAP_DENIAL_SIGNATURES, BWRAP_RUNNER_FAILURE_RULES, buildBwrapArgs } from "../src/sandbox-linux.ts";
+import {
+	BWRAP_DENIAL_SIGNATURES,
+	BWRAP_RUNNER_FAILURE_RULES,
+	buildBwrapArgs,
+	wrapBwrap,
+} from "../src/sandbox-linux.ts";
 import { buildSeatbeltProfile } from "../src/sandbox-macos.ts";
 import { canonicalPath, effectiveMode, SandboxPolicy, sandboxSupport } from "../src/sandbox-policy.ts";
 import { SandboxProxy } from "../src/sandbox-proxy.ts";
@@ -93,11 +108,14 @@ it("protects metadata, gitdir targets, shell configuration and secret paths", ()
 	expect(bwrapArgs).toContain(f.argon);
 });
 
-it("only enables Unified Exec with network-isolated Seatbelt", () => {
+it("only enables Unified Exec with matching network-isolated runners", () => {
 	const seatbelt = sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) });
 	expect(supportsCodexTools(seatbelt, "darwin")).toBe(true);
 	expect(supportsCodexTools({ ...seatbelt, networkIsolation: false }, "darwin")).toBe(false);
-	expect(supportsCodexTools(sandboxSupport("linux", { bwrap: () => ({ ok: true }) }), "linux")).toBe(false);
+	const linux = sandboxSupport("linux", { bwrap: () => ({ ok: true }) });
+	expect(supportsCodexTools(linux, "linux")).toBe(true);
+	expect(supportsCodexTools({ ...linux, networkIsolation: false }, "linux")).toBe(false);
+	expect(supportsCodexTools(linux, "darwin")).toBe(false);
 	expect(supportsCodexTools(sandboxSupport("win32"), "win32")).toBe(false);
 });
 
@@ -112,7 +130,7 @@ it("reports platform support accurately and keeps unavailability distinct from i
 		supported: true,
 		mechanism: "bwrap",
 		enforcement: "partial",
-		networkIsolation: false,
+		networkIsolation: true,
 	});
 	expect(sandboxSupport("linux", { bwrap: () => ({ ok: false, reason: "bwrap missing" }) })).toEqual({
 		supported: false,
@@ -243,7 +261,8 @@ it("blocks disallowed hosts and private destinations in SandboxProxy", async () 
 		seenTokens.push(token);
 		return host === "127.0.0.1" || host === "allowed.example";
 	});
-	const port = await proxy.start();
+	const port = await proxy.start(process.platform === "linux");
+	const dir = proxy.socketDir;
 	try {
 		const auth = Buffer.from("argon:tok-123").toString("base64");
 		const denied = await new Promise<number>((resolve, reject) => {
@@ -265,6 +284,27 @@ it("blocks disallowed hosts and private destinations in SandboxProxy", async () 
 		});
 		expect(denied).toBe(403);
 		expect(seenTokens).toEqual(["tok-123"]);
+		if (process.platform === "linux") {
+			if (!dir) throw new Error("Missing proxy socket directory");
+			expect(statSync(dir).mode & 0o777).toBe(0o700);
+			const status = await new Promise<number | undefined>((resolve, reject) => {
+				http
+					.get(
+						{
+							socketPath: join(dir, "proxy.sock"),
+							path: "http://blocked.example/",
+							headers: { "Proxy-Authorization": `Basic ${auth}` },
+						},
+						(res) => {
+							res.resume();
+							resolve(res.statusCode);
+						},
+					)
+					.on("error", reject);
+			});
+			expect(status).toBe(403);
+			expect(seenTokens).toEqual(["tok-123", "tok-123"]);
+		}
 
 		// Even if decider allows 127.0.0.1, private-IP guard rejects loopback destination.
 		const loopbackBlocked = await new Promise<number>((resolve, reject) => {
@@ -279,6 +319,7 @@ it("blocks disallowed hosts and private destinations in SandboxProxy", async () 
 	} finally {
 		await proxy.close();
 	}
+	if (dir) expect(existsSync(dir)).toBe(false);
 });
 
 it("classifies runner failures before denial signatures", () => {
@@ -414,3 +455,136 @@ it("adds live project domain grants to global grants for the attributed session"
 	expect(await sandbox.askNetwork("global.example", 443, afterUnset.token)).toBe(true);
 	afterUnset.finish();
 });
+
+it("isolates bwrap networking and mounts the relay socket only in restricted modes", () => {
+	const policy = fixture().policy();
+	const proxy = { dir: "/tmp/argon-proxy-test", port: 4567, stripElectron: false };
+	for (const mode of ["workspace-write", "read-only"] as const) {
+		const args = buildBwrapArgs(policy, { mode, proxy });
+		expect(args).toContain("--unshare-net");
+		const index = args.indexOf(proxy.dir);
+		expect(args.slice(index - 1, index + 2)).toEqual(["--bind", proxy.dir, proxy.dir]);
+	}
+	const full = buildBwrapArgs(policy, { mode: "full-write-keep-read-deny", proxy });
+	expect(full).not.toContain("--unshare-net");
+	expect(full).not.toContain(proxy.dir);
+});
+
+it.runIf(process.platform === "linux" && sandboxSupport().supported)(
+	"blocks direct TCP and routes authenticated CONNECT to the Linux approval broker",
+	async () => {
+		const f = fixture();
+		const sandbox = new ArgonSandbox(new ArgonSettingsStore(f.argon));
+		const owner = { ...session("linux"), cwd: f.cwd };
+		const operations = sandbox.operations({ session: owner, toolCallId: "linux-tcp" });
+		const script = `
+			const net = require("node:net");
+			const direct = net.connect(443, "1.1.1.1");
+			direct.once("connect", () => process.exit(42));
+			direct.once("error", error => {
+				if (error.code !== "ENETUNREACH") throw error;
+				const proxy = new URL(process.env.HTTPS_PROXY);
+				const auth = Buffer.from(proxy.username + ":" + proxy.password).toString("base64");
+				const socket = net.connect(Number(proxy.port), proxy.hostname, () => {
+					socket.write("CONNECT example.com:443 HTTP/1.1\\r\\nHost: example.com:443\\r\\nProxy-Authorization: Basic " + auth + "\\r\\n\\r\\n");
+				});
+				let response = "";
+				socket.on("data", data => response += data);
+				socket.on("end", () => process.exit(response.startsWith("HTTP/1.1 403") ? 0 : 43));
+			});`;
+		try {
+			let output = "";
+			const result = await operations.exec(`node -e '${script}'`, f.cwd, {
+				timeout: 8,
+				onData: (data) => {
+					output += data.toString();
+				},
+			});
+			expect(result.exitCode, output).toBe(0);
+			expect(owner.requested).toHaveBeenCalledWith(
+				expect.objectContaining({ kind: "network_access", host: "example.com", port: 443, toolCallId: "linux-tcp" }),
+			);
+		} finally {
+			await sandbox.dispose();
+		}
+	},
+	12000,
+);
+
+it.skipIf(process.platform === "win32")("reports an unreachable relay socket before starting the command", () => {
+	const f = fixture();
+	const wrapped = wrapBwrap([process.execPath, "-e", "console.log('unexpected launch')"], f.policy(), {
+		proxy: { dir: f.temp, port: 45678, stripElectron: true },
+	});
+	const result = spawnSync(process.execPath, wrapped.argv.slice(wrapped.argv.indexOf("--") + 2), {
+		encoding: "utf8",
+		timeout: 3000,
+	});
+	expect(result.stdout).toBe("");
+	expect(result.status).toBe(125);
+	expect(
+		classifySandboxOutcome(result.status, result.stderr, wrapped.denialSignatures, wrapped.runnerFailureRules)
+			.runnerFailure,
+	).toContain("Argon sandbox relay failed:");
+});
+
+it("keeps Argon's tool bin readable but not writable inside the denied Argon home", () => {
+	const f = fixture();
+	const bin = join(f.argon, "agent", "bin");
+	mkdirSync(bin, { recursive: true });
+	const policy = f.policy();
+	expect(policy.canRead(join(bin, "rg"))).toBe(true);
+	expect(policy.canRead(join(f.argon, "agent", "auth.json"))).toBe(false);
+	expect(policy.canRead(f.argon, true)).toBe(false);
+	expect(policy.canWrite(join(bin, "rg"))).toBe(false);
+	for (const mode of ["workspace-write", "read-only", "full-write-keep-read-deny"] as const) {
+		const profile = buildSeatbeltProfile(policy, { mode });
+		const allow = `(allow file-read* (subpath "${bin}"))`;
+		expect(profile.indexOf(allow)).toBeGreaterThan(profile.lastIndexOf(`(subpath "${f.argon}")`));
+		expect(profile).not.toMatch(new RegExp(`allow file-write\\*[^)]*${bin}`));
+		const args = buildBwrapArgs(policy, { mode });
+		const mask = args.indexOf(f.argon);
+		const bind = args.findIndex((arg, i) => arg === "--ro-bind" && args[i + 1] === bin);
+		const remount = args.findIndex((arg, i) => arg === "--remount-ro" && args[i + 1] === f.argon);
+		expect(mask).toBeGreaterThan(-1);
+		expect(bind).toBeGreaterThan(mask);
+		expect(remount).toBeGreaterThan(bind);
+	}
+});
+
+const seatbeltRuns =
+	process.platform === "darwin" &&
+	spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status === 0;
+it.runIf(seatbeltRuns || (process.platform === "linux" && sandboxSupport().supported))(
+	"runs tools from Argon's bin while the rest of the Argon home stays unreadable",
+	async () => {
+		const f = fixture();
+		const bin = join(f.argon, "agent", "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "argon-tool"), "#!/bin/sh\necho tool-ok\n", { mode: 0o755 });
+		writeFileSync(join(f.argon, "agent", "auth.json"), "fixture-secret");
+		const sandbox = new ArgonSandbox(new ArgonSettingsStore(f.argon));
+		const operations = sandbox.operations({ session: { ...session("bin"), cwd: f.cwd }, toolCallId: "bin" });
+		const run = async (command: string) => {
+			let output = "";
+			const { exitCode } = await operations.exec(command, f.cwd, {
+				onData: (data) => {
+					output += data.toString();
+				},
+				timeout: 15,
+			});
+			return { exitCode, output };
+		};
+		try {
+			expect(await run(`PATH="$PATH:${bin}" argon-tool`)).toMatchObject({ exitCode: 0, output: "tool-ok\n" });
+			const secret = await run(`cat '${join(f.argon, "agent", "auth.json")}'`);
+			expect(secret.exitCode).not.toBe(0);
+			expect(secret.output).not.toContain("fixture-secret");
+			expect((await run(`touch '${join(bin, "planted")}'`)).exitCode).not.toBe(0);
+			expect(existsSync(join(bin, "planted"))).toBe(false);
+		} finally {
+			await sandbox.dispose();
+		}
+	},
+	30_000,
+);

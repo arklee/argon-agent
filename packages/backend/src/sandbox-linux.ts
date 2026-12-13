@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import type { RunnerFailureRule, SandboxMode, WrappedCommand } from "./sandbox-driver.ts";
 import { canonicalPath, type SandboxPolicy, within } from "./sandbox-policy.ts";
+import { relaySource } from "./sandbox-relay.ts";
 
 export const BWRAP_DENIAL_SIGNATURES: readonly string[] = [
 	"read-only file system",
@@ -11,20 +12,21 @@ export const BWRAP_DENIAL_SIGNATURES: readonly string[] = [
 
 export const BWRAP_RUNNER_FAILURE_RULES: readonly RunnerFailureRule[] = [
 	{
-		fatalSignatures: ["bwrap: "],
+		fatalSignatures: ["bwrap: ", "Argon sandbox relay failed: "],
 	},
 ];
 
 export interface BwrapOptions {
 	mode?: SandboxMode;
 	offline?: boolean;
+	proxy?: { dir: string; port: number; stripElectron: boolean };
 }
 
 export function probeBwrap(): { ok: true } | { ok: false; reason: string } {
 	try {
 		const res = spawnSync(
 			"bwrap",
-			["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--", "/bin/true"],
+			["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--unshare-net", "--", "/bin/true"],
 			{ timeout: 5000, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" },
 		);
 		if (res.error) {
@@ -38,7 +40,7 @@ export function probeBwrap(): { ok: true } | { ok: false; reason: string } {
 			return {
 				ok: false,
 				reason: detail
-					? `Bubblewrap (bwrap) cannot create user namespaces: ${detail}`
+					? `Bubblewrap (bwrap) cannot create sandbox namespaces: ${detail}`
 					: `Bubblewrap (bwrap) probe exited with code ${res.status}`,
 			};
 		}
@@ -102,6 +104,14 @@ export function buildBwrapArgs(policy: SandboxPolicy, options: BwrapOptions = {}
 		const kind = existingPathKind(resolved);
 		if (kind === "dir") {
 			args.push("--tmpfs", resolved);
+			// Mount allowed subdirectories read-only before the mask turns read-only (bwrap creates mount points).
+			for (const allow of policy.readAllow) {
+				const target = canonicalPath(allow);
+				if (target !== resolved && within(target, resolved) && existingPathKind(target) === "dir")
+					args.push("--ro-bind", target, target);
+			}
+			// A writable mask would let a sandboxed command appear to modify protected files.
+			args.push("--remount-ro", resolved);
 		} else if (kind === "file") {
 			args.push("--ro-bind", "/dev/null", resolved);
 		}
@@ -116,7 +126,11 @@ export function buildBwrapArgs(policy: SandboxPolicy, options: BwrapOptions = {}
 		}
 	}
 
-	if (options.offline) {
+	if (mode !== "full-write-keep-read-deny") {
+		if (options.proxy && !options.offline) {
+			const { dir } = options.proxy;
+			args.push("--bind", dir, dir);
+		}
 		args.push("--unshare-net");
 	}
 
@@ -128,8 +142,21 @@ export function wrapBwrap(
 	policy: SandboxPolicy,
 	options: BwrapOptions = {},
 ): WrappedCommand {
+	const proxy = options.mode === "full-write-keep-read-deny" || options.offline ? undefined : options.proxy;
+	const relay = proxy
+		? [
+				process.execPath,
+				"--input-type=commonjs",
+				"-e",
+				relaySource,
+				"--",
+				`${proxy.dir}/proxy.sock`,
+				String(proxy.port),
+				proxy.stripElectron ? "1" : "0",
+			]
+		: [];
 	return {
-		argv: ["bwrap", ...buildBwrapArgs(policy, options), "--", ...commandArgv],
+		argv: ["bwrap", ...buildBwrapArgs(policy, options), "--", ...relay, ...commandArgv],
 		denialSignatures: BWRAP_DENIAL_SIGNATURES,
 		runnerFailureRules: BWRAP_RUNNER_FAILURE_RULES,
 	};

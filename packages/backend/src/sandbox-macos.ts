@@ -39,6 +39,11 @@ function protectedNameRegex(name: string): string {
 	return `/${escaped}(/|$)`;
 }
 
+// Last match wins, so these follow the read denies. Writes stay denied by writeDeny.
+function readAllowRules(policy: SandboxPolicy) {
+	return policy.readAllow.map((allow) => `(allow file-read* (subpath ${sbplString(canonicalPath(allow))}))`);
+}
+
 export function buildSeatbeltProfile(policy: SandboxPolicy, options: SeatbeltOptions = {}): string {
 	const mode = options.mode ?? "workspace-write";
 	if (mode === "full-write-keep-read-deny") {
@@ -46,6 +51,7 @@ export function buildSeatbeltProfile(policy: SandboxPolicy, options: SeatbeltOpt
 		for (const deny of policy.readDeny) {
 			lines.push(`(deny file-read* file-write* (subpath ${sbplString(canonicalPath(deny))}))`);
 		}
+		lines.push(...readAllowRules(policy));
 		for (const root of policy.extraWritableRoots) {
 			lines.push(`(allow file-read* file-write* (subpath ${sbplString(canonicalPath(root))}))`);
 		}
@@ -76,6 +82,7 @@ export function buildSeatbeltProfile(policy: SandboxPolicy, options: SeatbeltOpt
 	for (const deny of policy.readDeny) {
 		lines.push(`(deny file-read* (subpath ${sbplString(canonicalPath(deny))}))`);
 	}
+	lines.push(...readAllowRules(policy));
 
 	// Seatbelt last-match wins: grant child-owned roots (e.g. subagent memory) after deny rules.
 	if (mode === "workspace-write") {
