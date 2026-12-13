@@ -213,8 +213,8 @@ export function GitTab({ cwd }: { cwd: string }) {
 			client,
 			request: gitQueue(
 				client,
-				() => !!git?.mounted && useApp.getState().connection === connection && client.connection === connection,
-				gitVisible,
+				() => useApp.getState().connection === connection && client.connection === connection,
+				() => !!git?.mounted && gitVisible(),
 			),
 		};
 		connections.set(connection, git);
@@ -229,7 +229,7 @@ function GitPanel({ cwd }: { cwd: string }) {
 	const { t } = useTranslation();
 	const git = useGit();
 	const { request } = git;
-	// The shell only mounts the displayed tab. The stored preference can point to an unavailable tab.
+	// Activity disconnects effects while hidden. Let immutable commit reads finish, but pause polling.
 	useLayoutEffect(() => {
 		git.mounted = true;
 		return () => {
@@ -443,7 +443,7 @@ function useRepository(
 	useEffect(
 		() => () => {
 			requestId.current++;
-			generation.current++;
+			// A hidden Activity retains state. Don't discard a pending log page or leave it loading.
 		},
 		[],
 	);

@@ -1,5 +1,6 @@
 import { MoreHorizontal, PanelRight, PanelRightClose } from "lucide-react";
 import {
+	Activity,
 	type CSSProperties,
 	memo,
 	type RefObject,
@@ -159,7 +160,6 @@ export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 		i18n.resolvedLanguage ?? i18n.language,
 	);
 	if (!tab) return null;
-	const Content = tab.component;
 	const hideLabel = t("sidePanel.hide", { shortcut: shortcutLabels.toggleSidePanel });
 	const tabById = new Map(tabs.map((x) => [x.id, x]));
 	const visibleTabs =
@@ -316,7 +316,15 @@ export const SidePanel = memo(function SidePanel({ cwd }: { cwd: string }) {
 						</Button>
 					</div>
 					<div role="tabpanel" className="flex min-h-0 flex-1 flex-col">
-						{(open || mounted) && <Content key={cwd} cwd={cwd} />}
+						{tabs.map(({ id, component: Content, keepAlive }) => {
+							const visible = (open || mounted) && id === tab.id;
+							if (!visible && !keepAlive) return null;
+							return (
+								<Activity key={id} mode={visible ? "visible" : "hidden"}>
+									<Content key={cwd} cwd={cwd} />
+								</Activity>
+							);
+						})}
 					</div>
 					<ReviewCommentsTray cwd={cwd} />
 				</div>

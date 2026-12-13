@@ -35,6 +35,7 @@ export function registerBuiltinSlots(): void {
 		icon: GitBranch,
 		title: (t) => t("sidePanel.git"),
 		component: GitTab,
+		keepAlive: true,
 		commands: { "git.history": gitHistoryCommand },
 	});
 	registerSlot("sidePanel.tab", {
