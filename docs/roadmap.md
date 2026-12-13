@@ -49,9 +49,11 @@
 
 - [ ] 全局包管理后续：可取消任务、失败事务回滚、后端重启后的操作恢复；Windows/SSH/WSL 实机安装 npm/Git 包验收
 - [ ] 独立扩展的磁盘清理
+- [ ] 可替换的内置功能（[草案](gui-replaceable-features.md)），按顺序：交互原语（Composer pill、`gui.dialogs`、`gui.composer`、`files.open`、UI 组件、样式表与图标）；内置让位 `yieldedBuiltins`；Goal 动作改为扩展方法、删掉 `BuiltinHost.goal`；会话模式原语（Plan 作为内置模式，修订 D50）；公开主区视图、`gui.layout`、命令、菜单项、`gui.storage`；扩展可用的托管子会话。定稿前先拆成决策
+- [ ] Goal、Plan 的替换夹具：关掉内置后，用只依赖公开接口的测试扩展跑同一套冒烟（同 UI5 子代理）
 - [ ] TUI：语义视图里用不了的扩展自有交互（如 Tab 切换标签页）走通用手段，候选：说明文字保留 ANSI 样式、卡片获得焦点时把控件不处理的按键转发给扩展。不为单个扩展做专门组件
 - [ ] TUI 以后：输入框类（`setEditorText` 等）、`registerShortcut` 入口、小游戏与交互式 diff 的适配
-- [ ] GUI 插槽：扩展只能使用应用已用到的 Tailwind 类；考虑给宿主 API 提供样式原语或允许扩展注入 CSS
+- [ ] GUI 插槽：扩展只能使用应用已用到的 Tailwind 类（方案见 gui-replaceable-features.md 第 3 节：主题 token + 扩展样式表）
 - [ ] 宿主 API `composer.insertText` / `setText` / `getText`
 - [ ] `extensions.call` 大小上限，大的二进制复用分块上传
 - [ ] 桌面版放行麦克风权限；iframe 模式下不显示需要麦克风的入口
