@@ -690,3 +690,5 @@ body {
 .argon-process[aria-expanded="true"] {
 	opacity: 1;
 }
+
+@layer argon-extensions;

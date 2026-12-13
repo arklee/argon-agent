@@ -194,6 +194,22 @@ export default function activate(host) {
 - 消息按 pi 自定义消息的 `customType` 精确匹配。可用本扩展的 namespace 或以 `namespace:` 开头的子类型，不能使用旧记录占位名 `Extension`。宿主校验接收模块的声明，无法验证自定义消息的发送者。请将 `message.text` 视为不可信文本。`argon:ui:event` 是临时通知，不会生成这样的会话记录。
 - 宿主核对显示会话里的模块声明和版本。原生内容可以展开查看。来源不明、匹配冲突、渲染异常或插件卸载时保留原生显示。已有 pi 自绘内容时优先使用 pi 的输出。给旧版或未开启界面信任的连接保留可读的文本。
 
+### 宿主交互原语（`composer.pill`、弹窗、输入框、文件定位、样式与图标）
+
+除上述插槽和渲染器外，受信模块可在检查对应字段存在后使用以下可选原语：
+
+- **`composer.pill`**：在输入框上方注册状态胶囊。`gui.add("composer.pill", { id, order?, usePill(scope) })`；`usePill` 返回 `null`/`undefined` 时隐藏，否则返回 `{ label, title?, icon?, tone?, active?, items?, popover?, onClick? }`（`tone` 支持 `"default" | "accent" | "success" | "warning" | "danger"`；`items` 渲染宿主下拉菜单，`popover` 渲染 `{ scope, close }` 弹层，`onClick` 直接响应点击）。
+- **`gui.dialogs`**：按队列展示宿主模态弹窗，并在 `scope.signal` 中止时自动关闭（`confirm` 返回 `false`，`prompt`/`select` 返回 `undefined`）：
+  - `confirm(scope, { title, description?, confirmLabel?, cancelLabel?, danger? })`
+  - `prompt(scope, { title, description?, placeholder?, defaultValue?, multiline?, secret?, submitLabel?, cancelLabel? })`
+  - `select(scope, { title, description?, placeholder?, options: [{ value, label, description?, group? }], current? })`
+- **`gui.composer`**：读写绑定会话的输入框文本（仅前端草稿，不能替用户发送消息），并注册 `@` 补全来源：
+  - `getText(scope)`、`setText(scope, text)`、`insertText(scope, text)`
+  - `registerMention((scope, { query, atStart, signal }) => MentionItem[])`（`id`、`name`、`label?`、`description?`、`badge?`）
+- **`gui.files`**：`open(scope, { path, line?, endLine? })` 请求在右侧面板打开或定位文件；`path` 为 backend 上的不透明字符串（相对或绝对路径），不返回文件内容。
+- **`gui.styles`**：`add(css)` 在激活期间注入扩展样式表（≤ 256 KiB，禁止 `@import` 与不匹配的花括号），宿主会包进 `@layer argon-extensions` 并在卸载时自动移除。可直接使用宿主主题 CSS 变量：`--background`、`--foreground`、`--card`、`--popover`、`--primary`、`--secondary`、`--muted`、`--muted-foreground`、`--accent`、`--destructive`、`--border`、`--input`、`--ring`、`--radius`、`--ui-font`、`--content-font`、`--code-font`、`--ui-font-size`、`--content-font-size`、`--code-font-size`。
+- **`gui.icons` 与 `host.ui`**：`gui.icons.register(name, svg)` 注册静态 SVG（≤ 32 KiB，禁止 `<script>`、`<foreignObject>`、`<image>`、`<use>`、`<animate*>`、`on*` 及外部引用），可用于 `sidePanel.tab.icon`、`settings.section.icon`、`composer.pill` 及 `host.ui.Icon`。`host.ui` 还提供 `Badge`、`Button`、`Input`、`Textarea`、`Switch`、`Select*`、`Dialog*`、`DropdownMenu*`、`Popover*`、`Tooltip*`、`Tabs*`、`Collapsible*`、`ScrollArea`、`Icon`。
+
 ### 兼容：旧版注册示例
 
 ```js

@@ -131,6 +131,21 @@ export class Bindings {
 		check();
 	}
 
+	/** Validate that a session or global scope is still live (allows read-only sessions). */
+	requireAlive(scope: Scope) {
+		if (!this.checks.has(scope)) throw new GuiError("forbidden");
+		if (scope.signal.aborted) throw new GuiError("stale");
+		const connection = this.client.connection;
+		if (connection.status !== "connected") throw new GuiError("offline");
+		if (connection.instanceId !== this.instanceId) throw new GuiError("stale");
+		const app = useApp.getState();
+		if (app.connection !== connection) throw new GuiError("stale");
+		if (scope.kind === "session") {
+			const session = app.sessionStates[scope.owner.id];
+			if (!session || app.unloadedSessions[scope.owner.id]) throw new GuiError("stale");
+		}
+	}
+
 	bind(target: Target, policy: SlotOwner, declaration?: ExtensionClientInfo) {
 		const { client, namespace, instance } = this;
 		const controller = new AbortController();

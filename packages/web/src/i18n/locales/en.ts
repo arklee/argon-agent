@@ -2284,6 +2284,11 @@ export const en = {
 		type: "Type in composer",
 	},
 	gui: {
+		dialogs: {
+			confirm: "Confirm",
+			searchPlaceholder: "Search…",
+			noMatches: "No matches",
+		},
 		errors: {
 			offline: "Not connected to the backend.",
 			syncing: "The session is syncing. Try again shortly.",

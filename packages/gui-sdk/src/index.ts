@@ -1,10 +1,21 @@
 /** Public GUI contracts (D57). External clients get all runtime values from activate(host). */
 import type * as React from "react";
 import type { ConversationProps } from "./conversation.ts";
+import type {
+	ComposerPillEntry,
+	GuiComposer,
+	GuiDialogs,
+	GuiFiles,
+	GuiIcons,
+	GuiStyles,
+	GuiUi,
+	IconName,
+} from "./primitives.ts";
 import type { Renderers } from "./renderers.ts";
 import type { Subagents } from "./subagents.ts";
 
 export type * from "./conversation.ts";
+export type * from "./primitives.ts";
 export type * from "./renderers.ts";
 export type * from "./subagents.ts";
 
@@ -52,9 +63,10 @@ export type SlotProps<S extends Scope> = { readonly scope: S };
 type Item<S extends Scope> = { id: string; order?: number; component: React.ComponentType<SlotProps<S>> };
 export interface SlotMap {
 	"composer.action": Item<SessionScope>;
+	"composer.pill": ComposerPillEntry;
 	"composer.status": Item<SessionScope>;
-	"sidePanel.tab": Item<SessionScope> & { title: Label };
-	"settings.section": { title: Label; description?: Label } & (
+	"sidePanel.tab": Item<SessionScope> & { title: Label; icon?: IconName };
+	"settings.section": { title: Label; description?: Label; icon?: IconName } & (
 		| ({ scope: "global" } & Item<GlobalScope>)
 		| ({ scope: "session" } & Item<SessionScope>)
 	);
@@ -65,6 +77,11 @@ export interface Gui {
 	/** Available since UI4. Feature-test independently on older hosts. */
 	readonly Conversation?: React.FunctionComponent<ConversationProps>;
 	readonly renderers?: Renderers;
+	readonly icons?: GuiIcons;
+	readonly styles?: GuiStyles;
+	readonly dialogs?: GuiDialogs;
+	readonly composer?: GuiComposer;
+	readonly files?: GuiFiles;
 	readonly signal: AbortSignal;
 	add<K extends keyof SlotMap>(slot: K, item: SlotMap[K]): Dispose;
 	onDispose(cleanup: Dispose): Dispose;
@@ -75,10 +92,6 @@ export interface Gui {
 export interface GuiHost {
 	readonly React: typeof React;
 	readonly gui: Gui;
-	readonly ui: {
-		readonly Button: React.ComponentType<
-			React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "secondary" | "ghost"; size?: "xs" }
-		>;
-	};
+	readonly ui: GuiUi;
 	notify(level: "info" | "success" | "warning" | "error", message: string): void;
 }

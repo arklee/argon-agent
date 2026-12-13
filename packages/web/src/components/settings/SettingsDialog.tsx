@@ -67,6 +67,7 @@ import { canSaveMax, thinkingOptions } from "@/lib/thinking-options";
 import { setTurnFoldMode, type TurnFoldMode, useTurnFoldMode } from "@/lib/transcript/fold-mode";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
+import type { SlotIcon } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
@@ -117,7 +118,7 @@ function groupOf(order: number): SectionGroup {
 interface ShownSection {
 	id: string;
 	group: SectionGroup;
-	icon: LucideIcon;
+	icon: SlotIcon;
 	title: string;
 	description: string;
 	component: ComponentType;

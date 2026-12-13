@@ -167,6 +167,24 @@ export function Composer({ session }: { session: SessionState }) {
 				void addBackendPath(item, signal);
 				return true;
 			},
+			getText() {
+				return editorRef.current?.getSnapshot().expanded ?? "";
+			},
+			setText(nextText) {
+				const editor = editorRef.current;
+				if (!editor) return false;
+				const folded = collapseLargeBlocks(nextText, 1);
+				editor.replaceContent(folded.text, folded.pastes);
+				editor.focus();
+				return true;
+			},
+			insertText(nextText) {
+				const editor = editorRef.current;
+				if (!editor) return false;
+				editor.insertText(nextText);
+				editor.focus();
+				return true;
+			},
 		});
 	}, [target, session.sessionId, addBackendPath]);
 	const { suggestions, dismiss, extensionNames } = useSlashCompletion(session.sessionId, text, cursor);
@@ -188,6 +206,7 @@ export function Composer({ session }: { session: SessionState }) {
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
 	const visibleStatusSlots = useSlot("composer.status", "session", session.sessionId);
+	const visiblePillSlots = useSlot("composer.pill", "session", session.sessionId);
 	const visibleActionSlots = useSlot("composer.action", "session", session.sessionId);
 
 	const submit = async (behavior?: "steer" | "followUp") => {
@@ -310,6 +329,12 @@ export function Composer({ session }: { session: SessionState }) {
 					const Component = entry.component;
 					return <Component key={entry.id} session={session} />;
 				})}
+				<div className="mb-2 flex flex-wrap items-center gap-1.5 empty:hidden">
+					{visiblePillSlots.map((entry) => {
+						const Component = entry.component;
+						return <Component key={entry.id} session={session} />;
+					})}
+				</div>
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: drop target for files; the textarea and attach button are the accessible inputs */}
 				<div
 					className={cn(

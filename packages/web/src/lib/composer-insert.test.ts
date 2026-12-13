@@ -15,7 +15,13 @@ const b = createEmptySessionState({ sessionId: "b", cwd });
 const environment = { id: "local" } as EnvironmentInfo;
 const connection = { status: "connected" as const, environment, capabilities: [] };
 const item = { path: "/same/file", ref: "file", name: "file", isDir: false };
-const editor = () => ({ insert: vi.fn(() => true), addPath: vi.fn(() => true) });
+const editor = () => ({
+	insert: vi.fn(() => true),
+	addPath: vi.fn(() => true),
+	getText: vi.fn(() => ""),
+	setText: vi.fn(() => true),
+	insertText: vi.fn(() => true),
+});
 
 beforeEach(() => {
 	useApp.setState({ connection, environment, activeSessionId: "a", sessionStates: { a, b } });

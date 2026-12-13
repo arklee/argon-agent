@@ -22,6 +22,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Welcome } from "@/components/Welcome";
 import { WindowControls } from "@/components/WindowControls";
 import { WslConnectionsDialog } from "@/components/WslConnectionsDialog";
+import { GuiDialogHost } from "@/gui/adapters/dialogs";
 import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } from "@/lib/connection";
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
 import { useResolvedTheme } from "@/lib/theme";
@@ -142,6 +143,7 @@ function Shell() {
 			<KeyboardShortcuts />
 			<Onboarding />
 			<SettingsDialog />
+			<GuiDialogHost />
 			<AddProjectDialog />
 			{desktopConnections && (
 				<>

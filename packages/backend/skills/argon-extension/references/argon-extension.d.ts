@@ -115,11 +115,162 @@ export interface GlobalScope extends BoundScope {
 export type Scope = SessionScope | GlobalScope;
 export type SlotProps<S extends Scope> = { readonly scope: S };
 type Item<S extends Scope> = { id: string; order?: number; component: Component<SlotProps<S>> };
+export type BuiltinIconName =
+	| "puzzle"
+	| "target"
+	| "compass"
+	| "bot"
+	| "file"
+	| "folder"
+	| "git-branch"
+	| "terminal"
+	| "sparkles"
+	| "wrench"
+	| "settings"
+	| "search"
+	| "check"
+	| "x"
+	| "plus"
+	| "pencil"
+	| "play"
+	| "pause"
+	| "square"
+	| "info"
+	| "alert-triangle"
+	| "alert-circle"
+	| "clock"
+	| "list-todo"
+	| "layers"
+	| "code"
+	| "globe"
+	| "message-square";
+
+export type IconName = BuiltinIconName | (string & {});
+
+export interface GuiIcons {
+	register(name: string, svg: string): Dispose;
+}
+
+export interface GuiStyles {
+	add(css: string): Dispose;
+}
+
+export type PillTone = "default" | "accent" | "success" | "warning" | "danger";
+
+export interface ComposerPillItem {
+	readonly id: string;
+	readonly label: string;
+	readonly description?: string;
+	readonly icon?: IconName;
+	readonly tone?: PillTone;
+	readonly disabled?: boolean;
+	onSelect?(): void;
+}
+
+export interface ComposerPillView {
+	readonly label: string;
+	readonly title?: string;
+	readonly icon?: IconName;
+	readonly tone?: PillTone;
+	readonly active?: boolean;
+	readonly items?: readonly ComposerPillItem[];
+	readonly popover?: Component<{ readonly scope: SessionScope; close(): void }>;
+	onClick?(): void;
+}
+
+export interface ComposerPillEntry {
+	readonly id: string;
+	readonly order?: number;
+	usePill(scope: SessionScope): ComposerPillView | null | undefined;
+}
+
+export interface ConfirmOptions {
+	readonly title: string;
+	readonly description?: string;
+	readonly confirmLabel?: string;
+	readonly cancelLabel?: string;
+	readonly danger?: boolean;
+}
+
+export interface PromptOptions {
+	readonly title: string;
+	readonly description?: string;
+	readonly placeholder?: string;
+	readonly defaultValue?: string;
+	readonly multiline?: boolean;
+	readonly secret?: boolean;
+	readonly submitLabel?: string;
+	readonly cancelLabel?: string;
+}
+
+export interface SelectOption {
+	readonly value: string;
+	readonly label: string;
+	readonly description?: string;
+	readonly group?: string;
+}
+
+export interface SelectOptions {
+	readonly title: string;
+	readonly description?: string;
+	readonly placeholder?: string;
+	readonly options: readonly SelectOption[];
+	readonly current?: string;
+}
+
+export interface GuiDialogs {
+	confirm(scope: Scope, options: ConfirmOptions): Promise<boolean>;
+	prompt(scope: Scope, options: PromptOptions): Promise<string | undefined>;
+	select(scope: Scope, options: SelectOptions): Promise<string | undefined>;
+}
+
+export interface MentionItem {
+	readonly id: string;
+	readonly name: string;
+	readonly label?: string;
+	readonly description?: string;
+	readonly badge?: string;
+}
+
+export interface MentionQuery {
+	readonly query: string;
+	readonly atStart: boolean;
+	readonly signal: AbortSignal;
+}
+
+export type MentionSource = (
+	scope: SessionScope,
+	input: MentionQuery,
+) => readonly MentionItem[] | Promise<readonly MentionItem[]>;
+
+export interface GuiComposer {
+	getText(scope: SessionScope): string;
+	setText(scope: SessionScope, text: string): void;
+	insertText(scope: SessionScope, text: string): void;
+	registerMention(source: MentionSource): Dispose;
+}
+
+export interface OpenFileOptions {
+	readonly path: string;
+	readonly line?: number;
+	readonly endLine?: number;
+}
+
+export interface GuiFiles {
+	open(scope: SessionScope, options: OpenFileOptions): Promise<void>;
+}
+
+export interface GuiIconProps {
+	readonly name: IconName;
+	readonly className?: string;
+}
+
 export interface SlotMap {
 	"composer.action": Item<SessionScope>;
+	"composer.pill": ComposerPillEntry;
 	"composer.status": Item<SessionScope>;
-	"sidePanel.tab": Item<SessionScope> & { title: Label };
-	"settings.section": { title: Label; description?: Label } & (
+	"sidePanel.tab": Item<SessionScope> & { title: Label; icon?: IconName };
+	"settings.section": { title: Label; description?: Label; icon?: IconName } & (
 		| ({ scope: "global" } & Item<GlobalScope>)
 		| ({ scope: "session" } & Item<SessionScope>)
 	);
@@ -200,6 +351,11 @@ export interface Gui {
 	readonly signal: AbortSignal;
 	readonly Conversation?: Component<ConversationProps>;
 	readonly renderers?: Renderers;
+	readonly icons?: GuiIcons;
+	readonly styles?: GuiStyles;
+	readonly dialogs?: GuiDialogs;
+	readonly composer?: GuiComposer;
+	readonly files?: GuiFiles;
 	add<K extends keyof SlotMap>(slot: K, item: SlotMap[K]): Dispose;
 	onDispose(cleanup: Dispose): Dispose;
 	useT(): Text;
@@ -235,7 +391,7 @@ export interface ExtensionHost {
 	readonly gui?: Gui;
 	namespace: Namespace;
 	React: ReactLike;
-	/** App components: Button, Input, Textarea, Switch, Badge, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue. */
+	/** App components: Badge, Button, Input, Textarea, Switch, Select*, Dialog*, DropdownMenu*, Popover*, Tooltip*, Tabs*, Collapsible*, ScrollArea, Icon. */
 	ui: Record<string, Component<Record<string, unknown>>>;
 	/** Ids get the prefix `ext:<namespace>:`. Returns an unregister function; all entries unregister on unload. */
 	registerSlot(slot: "sidePanel.tab", entry: SidePanelTabEntry): () => void;

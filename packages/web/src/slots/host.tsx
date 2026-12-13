@@ -1,25 +1,13 @@
-import type { Gui } from "@argon/gui-sdk";
+import type { BuiltinIconName, Gui, GuiIconProps, GuiUi } from "@argon/gui-sdk";
 import type { SessionState } from "@argon/shared";
 import { Puzzle } from "lucide-react";
 import * as React from "react";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-	Select,
-	SelectContent,
-	SelectGroup,
-	SelectItem,
-	SelectLabel,
-	SelectSeparator,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
+import { BUILTIN_ICONS } from "@/gui/adapters/icons";
+import { createHostUi } from "@/gui/adapters/ui";
 import { getLanguage } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { registerSlot, type SidePanelTabProps } from "./registry";
 
@@ -28,21 +16,12 @@ import { registerSlot, type SidePanelTabProps } from "./registry";
  * Additive changes only; anything breaking bumps `version`. Everything is scoped to the extension's namespace.
  */
 
-const ui = Object.freeze({
-	Badge,
-	Button,
-	Input,
-	Textarea,
-	Switch,
-	Select,
-	SelectContent,
-	SelectGroup,
-	SelectItem,
-	SelectLabel,
-	SelectSeparator,
-	SelectTrigger,
-	SelectValue,
-});
+function DefaultIcon({ name, className }: GuiIconProps) {
+	const Builtin = Object.hasOwn(BUILTIN_ICONS, name) ? BUILTIN_ICONS[name as BuiltinIconName] : Puzzle;
+	return <Builtin className={cn("size-4 shrink-0", className)} />;
+}
+
+const ui = createHostUi(DefaultIcon);
 
 type AppState = ReturnType<typeof useApp.getState>;
 
@@ -110,7 +89,12 @@ export const presentation = Object.freeze({
 	},
 });
 
-export function createExtensionHost(namespace: string, track: (dispose: () => void) => void, gui?: Gui): ExtensionHost {
+export function createExtensionHost(
+	namespace: string,
+	track: (dispose: () => void) => void,
+	gui?: Gui,
+	customUi?: GuiUi,
+): ExtensionHost {
 	const prefixed = (id: string) => {
 		if (!validId.test(id)) throw new Error(`Invalid slot entry id: ${id}`);
 		return `ext:${namespace}:${id}`;
@@ -162,6 +146,7 @@ export function createExtensionHost(namespace: string, track: (dispose: () => vo
 		version: 1 as const,
 		namespace,
 		...presentation,
+		...(customUi ? { ui: customUi } : {}),
 		gui,
 		registerSlot: register as ExtensionHost["registerSlot"],
 		async call<T>(method: string, params?: unknown) {

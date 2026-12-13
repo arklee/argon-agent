@@ -1,4 +1,14 @@
-import type { Gui, Label, Scope, SessionRef, SlotMap, SlotProps, Text } from "@argon/gui-sdk";
+import type {
+	ComposerPillEntry,
+	Gui,
+	Label,
+	Scope,
+	SessionRef,
+	SessionScope,
+	SlotMap,
+	SlotProps,
+	Text,
+} from "@argon/gui-sdk";
 import { Puzzle } from "lucide-react";
 import { type ComponentType, memo, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,8 +19,14 @@ import { publishSlots, type Registration, removeSlot, type SlotLabel, type SlotO
 import { useApp } from "@/stores/app";
 import { GuiError } from "../runtime/lifecycle";
 import type { Bindings } from "./bindings";
+import { createComposer } from "./composer";
 import { createConversation } from "./conversation";
+import { createDialogs } from "./dialogs";
+import { createFiles } from "./files";
+import { createIcons, type IconRegistry } from "./icons";
+import { PillView } from "./pills";
 import { createRenderers } from "./renderers";
+import { createStyles } from "./styles";
 import { createSubagents } from "./subagents";
 
 function useSessionRef(id: string | undefined): SessionRef | undefined {
@@ -81,7 +97,11 @@ function label(value: Label, fallback: string): SlotLabel {
 }
 
 /** Translate the new public entries into the existing D28 registry, not a second set of renderers. */
-export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
+export function createGui(
+	bindings: Bindings,
+	owner: SlotOwner,
+	icons: IconRegistry = createIcons(bindings.instance),
+): Gui {
 	const { instance } = bindings;
 	const pending = new Map<string, Registration>();
 	let published = false;
@@ -103,6 +123,11 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 		Conversation: createConversation(bindings),
 		subagents: createSubagents(bindings, owner),
 		renderers: createRenderers(bindings, owner),
+		icons: icons.api,
+		styles: createStyles(instance),
+		dialogs: createDialogs(bindings),
+		composer: createComposer(bindings, owner),
+		files: createFiles(bindings),
 		signal: instance.signal,
 		onDispose: instance.onDispose,
 		useT() {
@@ -114,20 +139,26 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 				!item ||
 				typeof item.id !== "string" ||
 				!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(item.id) ||
-				!(
-					typeof item.component === "function" ||
-					(item.component && typeof item.component === "object" && "$$typeof" in item.component)
-				) ||
 				(item.order !== undefined && !Number.isFinite(item.order))
 			)
 				throw new GuiError("invalid");
+
+			const isPill = slot === "composer.pill";
+			if (isPill) {
+				if (typeof (item as ComposerPillEntry).usePill !== "function") throw new GuiError("invalid");
+			} else {
+				const comp = "component" in item ? item.component : undefined;
+				if (!(typeof comp === "function" || (comp && typeof comp === "object" && "$$typeof" in comp))) {
+					throw new GuiError("invalid");
+				}
+			}
+
 			const target = slot === "settings.section" && "scope" in item ? item.scope : "session";
 			if (slot === "settings.section" && (!("scope" in item) || (target !== "global" && target !== "session")))
 				throw new GuiError("invalid");
 			const policy: SlotOwner = { ...owner, target };
 			if (target === "global" && owner.client)
 				policy.capabilities = [...(owner.capabilities ?? []), "ui.extensions.global"];
-			const props = { id: item.id, policy, bindings, component: item.component as ComponentType<SlotProps<Scope>> };
 			const common = {
 				// A catalog plugin's primary entry retains its original key. External ids are always prefixed.
 				id: instance.id === `builtin:${item.id}` ? item.id : `${instance.id}:${item.id}`,
@@ -138,28 +169,53 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 			const key = `${slot}:${item.id}`;
 			if (pending.has(key)) throw new GuiError("conflict");
 			let registration: Registration;
-			if (slot === "composer.action" || slot === "composer.status") {
+			if (isPill) {
+				const pillEntry = item as ComposerPillEntry;
+				// biome-ignore lint/correctness/noComponentHookFactories: Built once per registration, not per render.
+				const PillComponent = ({ scope }: SlotProps<Scope>) => (
+					<PillView scope={scope as SessionScope} entry={pillEntry} resolveIcon={icons.resolve} />
+				);
+				const props = { id: item.id, policy, bindings, component: PillComponent };
 				registration = {
-					slot,
+					slot: "composer.pill",
 					entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
 				};
-			} else if (slot === "sidePanel.tab" && "title" in item) {
-				registration = {
-					slot,
-					entry: { ...common, icon: Puzzle, title: label(item.title, item.id), component: () => <Mount {...props} /> },
+			} else {
+				const slotItem = item as Exclude<SlotMap[keyof SlotMap], ComposerPillEntry>;
+				const props = {
+					id: item.id,
+					policy,
+					bindings,
+					component: slotItem.component as ComponentType<SlotProps<Scope>>,
 				};
-			} else if (slot === "settings.section" && "scope" in item) {
-				registration = {
-					slot,
-					entry: {
-						...common,
-						icon: Puzzle,
-						title: label(item.title, item.id),
-						description: label(item.description ?? "", ""),
-						component: () => <Mount {...props} />,
-					},
-				};
-			} else throw new GuiError("invalid");
+				if (slot === "composer.action" || slot === "composer.status") {
+					registration = {
+						slot,
+						entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
+					};
+				} else if (slot === "sidePanel.tab" && "title" in slotItem) {
+					registration = {
+						slot,
+						entry: {
+							...common,
+							icon: icons.resolve(slotItem.icon, Puzzle),
+							title: label(slotItem.title, slotItem.id),
+							component: () => <Mount {...props} />,
+						},
+					};
+				} else if (slot === "settings.section" && "scope" in slotItem) {
+					registration = {
+						slot,
+						entry: {
+							...common,
+							icon: icons.resolve(slotItem.icon, Puzzle),
+							title: label(slotItem.title, slotItem.id),
+							description: label(slotItem.description ?? "", ""),
+							component: () => <Mount {...props} />,
+						},
+					};
+				} else throw new GuiError("invalid");
+			}
 			pending.set(key, registration);
 			return instance.onDispose(() => {
 				pending.delete(key);

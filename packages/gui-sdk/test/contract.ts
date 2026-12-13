@@ -1,17 +1,32 @@
 // Compile-only tests. The reference ships separately with the backend and needs no React dependency.
 import type {
 	ExtensionHost,
+	ComposerPillEntry as ReferenceComposerPillEntry,
 	ConversationProps as ReferenceConversationProps,
 	Gui as ReferenceGui,
+	GuiComposer as ReferenceGuiComposer,
+	GuiDialogs as ReferenceGuiDialogs,
+	GuiFiles as ReferenceGuiFiles,
+	GuiIcons as ReferenceGuiIcons,
+	GuiStyles as ReferenceGuiStyles,
+	IconName as ReferenceIconName,
 	MessageRecord as ReferenceMessage,
 	Scope as ReferenceScope,
 	SubagentSource as ReferenceSubagentSource,
 	ToolRecord as ReferenceTool,
 } from "../../backend/skills/argon-extension/references/argon-extension.d.ts";
 import type {
+	ComposerPillEntry,
 	ConversationProps,
+	GlobalScope,
 	Gui,
+	GuiComposer,
+	GuiDialogs,
+	GuiFiles,
 	GuiHost,
+	GuiIcons,
+	GuiStyles,
+	IconName,
 	MessageRecord,
 	Scope,
 	SubagentSource,
@@ -112,3 +127,44 @@ gui.subagents?.register(() => [
 	// @ts-expect-error A session file cannot be used as a conversation.
 	{ id: "x", handle: "a", agent: "helper", description: "Read", status: "completed", conversation: "/path" },
 ]);
+
+declare const pillEntry: ComposerPillEntry;
+declare const referencePillEntry: ReferenceComposerPillEntry;
+pillEntry satisfies ReferenceComposerPillEntry;
+referencePillEntry satisfies ComposerPillEntry;
+declare const dialogs: GuiDialogs;
+declare const referenceDialogs: ReferenceGuiDialogs;
+dialogs satisfies ReferenceGuiDialogs;
+referenceDialogs satisfies GuiDialogs;
+declare const composer: GuiComposer;
+declare const referenceComposer: ReferenceGuiComposer;
+composer satisfies ReferenceGuiComposer;
+referenceComposer satisfies GuiComposer;
+declare const files: GuiFiles;
+declare const referenceFiles: ReferenceGuiFiles;
+files satisfies ReferenceGuiFiles;
+referenceFiles satisfies GuiFiles;
+declare const styles: GuiStyles;
+declare const referenceStyles: ReferenceGuiStyles;
+styles satisfies ReferenceGuiStyles;
+referenceStyles satisfies GuiStyles;
+declare const icons: GuiIcons;
+declare const referenceIcons: ReferenceGuiIcons;
+icons satisfies ReferenceGuiIcons;
+referenceIcons satisfies GuiIcons;
+declare const iconName: IconName;
+declare const referenceIconName: ReferenceIconName;
+iconName satisfies ReferenceIconName;
+referenceIconName satisfies IconName;
+
+declare const globalScope: GlobalScope;
+// @ts-expect-error gui.dialogs is optional and must be feature-tested.
+gui.dialogs.confirm(globalScope, { title: "Continue?" });
+// @ts-expect-error gui.files.open requires a SessionScope.
+gui.files?.open(globalScope, { path: "a.ts" });
+// @ts-expect-error gui.composer.setText requires a SessionScope.
+gui.composer?.setText(globalScope, "hi");
+// @ts-expect-error gui.composer cannot send prompts.
+gui.composer?.send;
+// @ts-expect-error composer.pill expects usePill, not component.
+gui.add("composer.pill", { id: "p", component: () => null });

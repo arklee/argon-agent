@@ -1,6 +1,7 @@
 import type { CompletionItem, SlashCommand, SubagentInfo } from "@argon/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { usePluginMentionSuggestions } from "@/gui/adapters/composer";
 import { t as translate } from "@/i18n";
 import { ARGON_COMMANDS } from "@/lib/builtin-commands";
 import { canMention } from "@/lib/subagent-mentions";
@@ -97,6 +98,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 		return () => clearTimeout(timer);
 	}, [wantsFiles, sessionId, textBeforeCursor, fileKey]);
 	const mentions = useMentionSuggestions(sessionId, text, cursor);
+	const pluginMentions = usePluginMentionSuggestions(sessionId, text, cursor);
 	const parsed = parseCommand(text);
 	const typingCommand = parsed !== undefined;
 	const skills = useApp((s) => s.sessionStates[sessionId]?.skills);
@@ -135,7 +137,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 
 	const suggestions = useMemo<Suggestion[]>(() => {
 		if (wantsFiles) {
-			if (fileResult?.forKey !== fileKey) return mentions;
+			if (fileResult?.forKey !== fileKey) return [...mentions, ...pluginMentions];
 			const start = cursor - fileResult.prefix.length;
 			const files = fileResult.items.map((item) => {
 				// Like pi's editor: a space after files, none after directories so completion can continue.
@@ -150,7 +152,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 					cursor: caret,
 				};
 			});
-			return [...mentions, ...files];
+			return [...mentions, ...pluginMentions, ...files];
 		}
 		if (!parsed) return [];
 		if (parsed.args === undefined) {
@@ -173,7 +175,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 			kind: "argument" as const,
 			apply: `/${command.name} ${item.value}`,
 		}));
-	}, [parsed, commands, command, argItems, text, wantsFiles, fileResult, fileKey, cursor, mentions]);
+	}, [parsed, commands, command, argItems, text, wantsFiles, fileResult, fileKey, cursor, mentions, pluginMentions]);
 
 	const open = suggestions.length > 0 && dismissedFor !== fileKey;
 	return { suggestions: open ? suggestions : [], dismiss: () => setDismissedFor(fileKey), extensionNames };

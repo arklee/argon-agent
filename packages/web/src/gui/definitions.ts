@@ -6,7 +6,9 @@ import { Bindings } from "./adapters/bindings";
 import { builtinServices } from "./adapters/builtin";
 import { createGui } from "./adapters/contributions";
 import { registerHeader } from "./adapters/header";
+import { createIcons } from "./adapters/icons";
 import { registerNativeSubagents } from "./adapters/subagents";
+import { createHostUi } from "./adapters/ui";
 import { type Definition, GuiError } from "./runtime/lifecycle";
 import { importClient, readClientCode } from "./runtime/module";
 
@@ -31,8 +33,18 @@ export function builtinDefinitions(client: AgentClient): Definition[] {
 			const module = await definition.load();
 			if (instance.signal.aborted) return;
 			const bindings = new Bindings(instance, client, definition.namespace);
-			const gui = createGui(bindings, { extension: definition.extensionId, capabilities: definition.capabilities });
-			return module.default({ ...presentation, gui, ...builtinServices(definition.id, bindings) });
+			const icons = createIcons(instance);
+			const gui = createGui(
+				bindings,
+				{ extension: definition.extensionId, capabilities: definition.capabilities },
+				icons,
+			);
+			return module.default({
+				...presentation,
+				ui: createHostUi(icons.Icon),
+				gui,
+				...builtinServices(definition.id, bindings),
+			});
 		},
 	}));
 }
@@ -59,8 +71,13 @@ export function externalDefinition(
 			if (expired()) return;
 			if (typeof activate !== "function") throw new GuiError("invalid", "Expected default export activate(host)");
 			const bindings = new Bindings(instance, client, namespace);
-			const gui = createGui(bindings, { client: { namespace, moduleHash }, capabilities: ["ui.extensions.client"] });
-			const cleanup = await activate(createExtensionHost(namespace, instance.onDispose, gui));
+			const icons = createIcons(instance);
+			const gui = createGui(
+				bindings,
+				{ client: { namespace, moduleHash }, capabilities: ["ui.extensions.client"] },
+				icons,
+			);
+			const cleanup = await activate(createExtensionHost(namespace, instance.onDispose, gui, createHostUi(icons.Icon)));
 			expired();
 			return cleanup;
 		},

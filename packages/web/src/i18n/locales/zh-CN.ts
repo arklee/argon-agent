@@ -2224,6 +2224,11 @@ export const zhCN = {
 		type: "在输入框中输入",
 	},
 	gui: {
+		dialogs: {
+			confirm: "确认",
+			searchPlaceholder: "搜索…",
+			noMatches: "无匹配项",
+		},
 		errors: {
 			offline: "未连接到后端。",
 			syncing: "会话正在同步，请稍后再试。",

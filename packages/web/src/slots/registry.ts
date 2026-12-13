@@ -1,6 +1,5 @@
 import type { Capability, ExtensionClientInfo, ExtensionInfo, SessionState } from "@argon/shared";
 import type { TFunction } from "i18next";
-import type { LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 import { create } from "zustand";
 import type { WorkspaceCommands } from "@/gui/adapters/workspace-command";
@@ -28,6 +27,9 @@ export interface SlotOwner {
 /** Text resolved at render time so it follows the UI language. */
 export type SlotLabel = (t: TFunction) => string;
 
+/** Icon component rendered in slot triggers and settings lists. */
+export type SlotIcon = ComponentType<{ className?: string }>;
+
 /** Props of a side panel tab: the active session's project. */
 export interface SidePanelTabProps {
 	cwd: string;
@@ -49,7 +51,7 @@ export interface SlotMap {
 	};
 	/** A tab of the right side panel (D26). */
 	"sidePanel.tab": {
-		icon: LucideIcon;
+		icon: SlotIcon;
 		title: SlotLabel;
 		component: ComponentType<SidePanelTabProps>;
 		main?: {
@@ -64,10 +66,14 @@ export interface SlotMap {
 	};
 	/** A page of the settings dialog. */
 	"settings.section": {
-		icon: LucideIcon;
+		icon: SlotIcon;
 		title: SlotLabel;
 		description: SlotLabel;
 		component: ComponentType;
+	};
+	/** Status pill rendered in the row above the composer input box. */
+	"composer.pill": {
+		component: ComponentType<{ session: SessionState }>;
 	};
 	/** Status bar or card rendered directly above the composer input box. */
 	"composer.status": {
@@ -100,6 +106,7 @@ export const useSlots = create<Registry>(() => ({
 		"header.action": [],
 		"sidePanel.tab": [],
 		"settings.section": [],
+		"composer.pill": [],
 		"composer.status": [],
 		"composer.action": [],
 	},

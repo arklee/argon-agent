@@ -12,12 +12,18 @@ interface Target {
 interface Editor {
 	insert(text: string, mode?: "transcript"): boolean;
 	addPath(item: DraggedPath, signal: AbortSignal): boolean;
+	getText(): string;
+	setText(text: string): boolean;
+	insertText(text: string): boolean;
 }
 
 interface Composer {
 	readonly signal: AbortSignal;
 	insert: Editor["insert"];
 	addPath(item: DraggedPath): boolean;
+	getText: Editor["getText"];
+	setText: Editor["setText"];
+	insertText: Editor["insertText"];
 }
 
 const useRoute = create<{ target?: Target; composer?: Composer }>(() => ({}));
@@ -78,6 +84,9 @@ export function registerComposer(target: Target, editor: Editor) {
 		signal,
 		insert: (text, mode) => current() && editor.insert(text, mode),
 		addPath: (item) => current() && editor.addPath(item, signal),
+		getText: () => (current() ? editor.getText() : ""),
+		setText: (text) => current() && editor.setText(text),
+		insertText: (text) => current() && editor.insertText(text),
 	};
 	useRoute.setState({ composer });
 	return () => {
