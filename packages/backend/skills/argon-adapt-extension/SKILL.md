@@ -17,7 +17,7 @@ Argon already runs many pi extensions unchanged. Read [references/compat.md](ref
 
 - **Already works.** Commands, tools, dialogs, `SettingsList` / `SelectList` menus and renderers are translated automatically. Tell the user; change nothing unless they want more.
 - **Works, but wants a native entry.** Add Argon GUI on top (a button, a panel, a settings page).
-- **Needs something Argon lacks** (custom editor, key bindings, reading the composer text). Say what will not work.
+- **Needs something Argon lacks** (custom editor, key bindings). Say what will not work.
 
 Tell the user your assessment and what you propose, and get a yes before editing.
 

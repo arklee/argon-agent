@@ -210,6 +210,67 @@ export default function activate(host) {
 - **`gui.styles`**：`add(css)` 在激活期间注入扩展样式表（≤ 256 KiB，禁止 `@import` 与不匹配的花括号），宿主会包进 `@layer argon-extensions` 并在卸载时自动移除。可直接使用宿主主题 CSS 变量：`--background`、`--foreground`、`--card`、`--popover`、`--primary`、`--secondary`、`--muted`、`--muted-foreground`、`--accent`、`--destructive`、`--border`、`--input`、`--ring`、`--radius`、`--ui-font`、`--content-font`、`--code-font`、`--ui-font-size`、`--content-font-size`、`--code-font-size`。
 - **`gui.icons` 与 `host.ui`**：`gui.icons.register(name, svg)` 注册静态 SVG（≤ 32 KiB，禁止 `<script>`、`<foreignObject>`、`<image>`、`<use>`、`<animate*>`、`on*` 及外部引用），可用于 `sidePanel.tab.icon`、`settings.section.icon`、`composer.pill` 及 `host.ui.Icon`。`host.ui` 还提供 `Badge`、`Button`、`Input`、`Textarea`、`Switch`、`Select*`、`Dialog*`、`DropdownMenu*`、`Popover*`、`Tooltip*`、`Tabs*`、`Collapsible*`、`ScrollArea`、`Icon`。
 
+```js
+export default function activate(host) {
+	const { gui } = host;
+	if (!gui) return;
+
+	gui.icons?.register(
+		"ext-flag",
+		'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 2v12M3 3h8l-1.5 3L11 9H3"/></svg>',
+	);
+	gui.styles?.add(".my-ext-note { color: var(--muted-foreground); font-size: var(--ui-font-size); }");
+
+	gui.add("composer.pill", {
+		id: "flag",
+		usePill(scope) {
+			const state = scope.extension?.useState();
+			if (!state?.label) return null;
+			return {
+				label: state.label,
+				icon: "ext-flag",
+				tone: "accent",
+				items: [
+					{
+						id: "edit",
+						label: "Edit note",
+						onSelect: async () => {
+							const text = await gui.dialogs?.prompt(scope, { title: "Update note", defaultValue: state.label });
+							if (text !== undefined) await scope.extension?.call("setLabel", { text });
+						},
+					},
+					{
+						id: "open-file",
+						label: "Open plan file",
+						onSelect: () => {
+							if (state.filePath) void gui.files?.open(scope, { path: state.filePath, line: 1 });
+						},
+					},
+					{
+						id: "insert",
+						label: "Insert summary",
+						onSelect: () => gui.composer?.insertText(scope, `[${state.label}] `),
+					},
+				],
+			};
+		},
+	});
+
+	gui.composer?.registerMention(async (scope, { query, signal }) => {
+		if (signal.aborted) return [];
+		const items = await scope.extension?.call("searchItems", { query });
+		if (signal.aborted || !Array.isArray(items)) return [];
+		return items.map((item) => ({ id: item.id, name: item.name, description: item.summary }));
+	});
+}
+```
+
+### 替换内置功能
+
+Todo、Goal、子代理等可替换的内置功能在“设置 → 扩展”里被用户禁用，或被同名扩展顶替时，backend 会通过 `yieldedBuiltins` 报告让位，宿主自动隐藏对应的内置 GUI。
+
+第三方扩展不需要向 backend 声明“我是哪项内置功能的替代品”，只需按公开 SDK 正常注册自己的 `composer.status`、`composer.pill`、`gui.subagents` 等入口即可。如果用户希望用你的扩展替代内置功能，提醒用户在“设置 → 扩展”中关闭对应的内置项（或启用同名替换）并重载。
+
 ### 兼容：旧版注册示例
 
 ```js
@@ -243,9 +304,9 @@ export default function activate(host) {
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                           | `1`。以后只做新增，破坏性改动会提升版本号。                                                                                                                                                                                      |
 | `namespace`                         | 当前扩展的 namespace。                                                                                                                                                                                                           |
-| `gui?`                              | 绑定作用域的插槽和生命周期接口。按需检查 `gui.Conversation`、`gui.renderers` 和 `gui.subagents`。 |
+| `gui?`                              | 绑定作用域的插槽、生命周期与可选能力接口。按需检查 `gui.Conversation`、`gui.renderers`、`gui.subagents`、`gui.dialogs`、`gui.composer`、`gui.files`、`gui.icons`、`gui.styles`。 |
 | `React`                             | 应用使用的 React。                                                                                                                                                                                                               |
-| `ui`                                | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
+| `ui`                                | 应用的组件：`Badge`、`Button`、`Input`、`Textarea`、`Switch`、`Select` / `SelectTrigger` / `SelectValue` / `SelectContent` / `SelectItem` / `SelectGroup` / `SelectLabel` / `SelectSeparator`、`Dialog*`、`DropdownMenu*`、`Popover*`、`Tooltip*`、`Tabs*`、`Collapsible*`、`ScrollArea`、`Icon`。属性和应用里的 shadcn/ui 组件一致。 |
 | `registerSlot(slot, entry)`         | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。                                                                                                                                                                 |
 | `call(method, params?)`             | 调用后端用 `argon:ui:serve` 提供的方法，返回 Promise。                                                                                                                                                                           |
 | `useExtensionState()`               | Hook，返回后端最近一次用 `argon:ui:state` 发布的状态。                                                                                                                                                                           |
@@ -257,12 +318,13 @@ export default function activate(host) {
 
 ### Slot
 
-| slot               | entry 字段                                           | 组件收到的 props              |
-| ------------------ | ---------------------------------------------------- | ----------------------------- |
-| `sidePanel.tab`    | `id`、`title`、`component`、`order?`                 | `{ cwd }`：当前会话的项目路径 |
-| `settings.section` | `id`、`title`、`description?`、`component`、`order?` | 无                            |
-| `composer.action`  | `id`、`component`、`order?`                          | `{ sessionId }`               |
-| `composer.status`  | `id`、`component`、`order?`                          | `{ sessionId }`               |
+| slot               | entry 字段                                                                | 组件收到的 props                                               |
+| ------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `sidePanel.tab`    | `id`、`title`、`component`、`order?`、`icon?`                             | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ cwd }`       |
+| `settings.section` | `id`、`title`、`description?`、`component`、`order?`、`icon?`、`scope`（`gui.add` 必填 `"session"` 或 `"global"`） | `gui.add` 传 `{ scope }`；旧 `registerSlot` 无 props           |
+| `composer.action`  | `id`、`component`、`order?`                                               | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ sessionId }` |
+| `composer.status`  | `id`、`component`、`order?`                                               | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ sessionId }` |
+| `composer.pill`    | `id`、`order?`、`usePill(scope)`（仅 `host.gui.add` 可用）                 | `usePill` 接收 `SessionScope`；`popover` 接收 `{ scope, close }` |
 
 `composer.action` 是输入框左侧工具栏里的按钮，建议用 `ui.Button` 的 `variant: "ghost"`、`size: "xs"`，和内置的 plan mode 开关保持一致。`composer.status` 显示在输入框正上方，适合状态条或待处理的卡片，没有内容时返回 `null`。这两个 slot 只在输入框所属的会话加载了这个扩展时才显示，并且只在受信模块里提供，沙箱脚本的 `contributes` 不支持。
 

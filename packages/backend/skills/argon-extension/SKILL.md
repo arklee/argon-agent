@@ -61,6 +61,10 @@ Check `host.gui?.Conversation` and `host.gui?.renderers` separately. Both are op
 - For a [subagent source](references/extension-ui.md#子代理数据源), register a pure projection with `gui.subagents?.register` during activation. Keep ids stable per session. Offer only supported actions through `scope.extension.call`. Argon uses this source when the built-in subagent tools are unavailable.
 - During activation, use `gui.renderers.tool` for one exact `npm:…` or `git:…` source and tool name. Match the literal installation string, including any version or ref. Bare HTTPS and SSH URLs do not qualify. Argon requires the backend's call-time `recordedSource`. Old records without it use the native display. Use `gui.renderers.message` for a custom message named after your namespace or `namespace:subtype`. Treat message text as untrusted input. The namespace is a routing convention and does not authenticate the sender. Handle missing arguments and output. Existing pi rendering takes precedence. See [the renderer examples](references/extension-ui.md#工具与自定义消息的渲染器).
 
+## Replacing built-in features
+
+To replace built-in Todo, Goal, or subagents, no private API is needed: register your own public slots or `gui.subagents` source, and tell the user to disable the corresponding built-in extension in Settings → Extensions and reload (Argon automatically yields and hides the disabled or overridden built-in UI).
+
 ## After writing
 
 1. Tell the user the files you wrote and that the extension runs as code with full access on the next reload.
