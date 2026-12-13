@@ -1910,6 +1910,8 @@ export interface SessionState {
 	loadedExtensions?: string[];
 	/** The built-in Agent tool actually registered. A loaded extension can yield to another provider (D47). */
 	builtinSubagentTools?: boolean;
+	/** Loaded replaceable built-in extension ids that yielded to another extension (D58). */
+	yieldedBuiltins?: string[];
 	/** True for read-only views such as subagent transcripts; mutating RPCs are rejected (abort still allowed). */
 	readOnly?: boolean;
 	/** Parent session id when this session was spawned as a subagent. */
@@ -2038,7 +2040,7 @@ export type SessionEvent =
 	| { type: "editor_text"; op: "set" | "insert"; text: string }
 	| { type: "mcp_changed"; mcp: McpStatus }
 	| { type: "skills_changed"; skills: SessionSkill[] }
-	| { type: "extensions_loaded"; ids: string[]; builtinSubagentTools?: boolean }
+	| { type: "extensions_loaded"; ids: string[]; builtinSubagentTools?: boolean; yieldedBuiltins?: string[] }
 	| { type: "context_usage_changed"; usage?: ContextUsageInfo }
 	| { type: "branches_changed"; userBranches: (BranchPoint | null)[] }
 	/** Insert or replace `state.subagents` entry by id ("subagents.async"). */

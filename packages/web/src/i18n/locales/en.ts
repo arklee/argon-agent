@@ -2169,6 +2169,7 @@ export const en = {
 				"On: extensions on this connection draw their UI with the app's own components. Off: their UI runs in an isolated frame. Turn off for a remote machine you do not fully trust.",
 			applyPatchDescription:
 				"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
+			yielded: "Yielded to another extension in the active conversation.",
 			packages: "Packages",
 			standalone: "Stand-alone extensions",
 			standaloneDescription:

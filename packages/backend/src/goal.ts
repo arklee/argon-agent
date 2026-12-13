@@ -24,6 +24,7 @@ function reminder(goal: GoalState, attempt: number) {
 interface GoalHost {
 	start(text: string): Promise<"started" | "handled" | "queued">;
 	abort(): Promise<void>;
+	isIdle(): boolean;
 }
 
 export function createGoalExtension(host?: GoalHost): InlineExtension {
@@ -90,12 +91,56 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 				goal = saved?.status === "active" ? { ...saved, status: "paused" } : (saved ?? undefined);
 				publish();
 			};
+			const registerUi = () => {
+				publish();
+				pi.events.emit("argon:ui:serve", {
+					namespace: NAMESPACE,
+					handle: async (method: string, params: unknown) => {
+						if (method === "pause") {
+							await pauseGoal();
+							return { ok: true };
+						}
+						if (method === "complete") {
+							await completeGoal();
+							return { ok: true };
+						}
+						if (method === "clear") {
+							await clearGoal();
+							return { ok: true };
+						}
+						if (method === "resume") {
+							if (params !== undefined && (!params || typeof params !== "object" || Array.isArray(params))) {
+								throw new Error("Invalid params.");
+							}
+							const rawBudget = (params as { budget?: unknown } | undefined)?.budget;
+							if (
+								rawBudget !== undefined &&
+								(typeof rawBudget !== "number" || !Number.isSafeInteger(rawBudget) || rawBudget <= 0)
+							) {
+								throw new Error("Invalid budget.");
+							}
+							await resumeGoal(rawBudget);
+							return { ok: true };
+						}
+						if (method === "edit") {
+							if (!params || typeof params !== "object" || Array.isArray(params)) {
+								throw new Error("Invalid params.");
+							}
+							const objective = (params as { objective?: unknown }).objective;
+							if (typeof objective !== "string") throw new Error("Objective must be a non-empty string.");
+							editGoal(objective);
+							return { ok: true };
+						}
+						throw new Error(`Unknown method: ${method}`);
+					},
+				});
+			};
 			pi.on("session_start", (_event, ctx) => restore(ctx));
 			pi.on("session_tree", (_event, ctx) => restore(ctx));
-			pi.events.on("argon:ui:hello", publish);
+			pi.events.on("argon:ui:hello", registerUi);
 
-			const start = async (next: GoalState, text: string, ctx: ExtensionContext) => {
-				if (!ctx.isIdle() || goal?.status === "active") throw new Error("Pause the current run first.");
+			const start = async (next: GoalState, text: string) => {
+				if (!host.isIdle() || goal?.status === "active") throw new Error("Pause the current run first.");
 				if (!pi.getActiveTools().includes("update_goal")) throw new Error("Enable update_goal before starting a goal.");
 				if (next.budget && next.tokens >= next.budget)
 					throw new Error("Increase the total budget: /goal resume --tokens N");
@@ -109,6 +154,49 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 					if (goal === next) save({ ...next, status: "paused" });
 					throw error;
 				}
+			};
+
+			const pauseGoal = async () => {
+				const current = goal;
+				if (!current) throw new Error(USAGE);
+				if (current.status !== "active") return;
+				save({ ...current, status: "paused" });
+				await host.abort();
+			};
+
+			const completeGoal = async () => {
+				const current = goal;
+				if (!current) throw new Error(USAGE);
+				const wasActive = current.status === "active";
+				save({ ...current, status: "complete" });
+				if (wasActive) await host.abort();
+			};
+
+			const clearGoal = async () => {
+				const current = goal;
+				if (!current) throw new Error(USAGE);
+				const wasActive = current.status === "active";
+				save(undefined);
+				if (wasActive) await host.abort();
+			};
+
+			const resumeGoal = async (nextBudget?: number, commandText?: string) => {
+				const current = goal;
+				if (!current || current.status === "complete") throw new Error(USAGE);
+				if (!host.isIdle() || current.status === "active") throw new Error("Pause the current run first.");
+				const budget = nextBudget ?? current.budget;
+				if (budget !== undefined && (!Number.isSafeInteger(budget) || budget <= 0)) throw new Error(USAGE);
+				const text = commandText ?? (nextBudget !== undefined ? `/goal resume --tokens ${nextBudget}` : "/goal resume");
+				await start({ ...current, turns: current.turns + 1, status: "active", budget }, text);
+			};
+
+			const editGoal = (rawObjective: string) => {
+				const current = goal;
+				if (!current) throw new Error(USAGE);
+				if (!host.isIdle() || current.status === "active") throw new Error("Pause the current run first.");
+				const objective = rawObjective.trim();
+				if (!objective) throw new Error("Objective must be a non-empty string.");
+				save({ ...current, objective, status: "paused" });
 			};
 
 			pi.registerCommand("goal", {
@@ -130,25 +218,20 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 						ctx.ui.notify(`${current.status}: ${current.objective}\n${USAGE}`, "info");
 						return;
 					}
-					if (["pause", "complete", "clear", "edit", "resume"].includes(input) && !current) throw new Error(USAGE);
-					if (input === "clear" || input === "pause" || input === "complete") {
-						if (!current || (input === "pause" && current.status !== "active")) return;
-						save(input === "clear" ? undefined : { ...current, status: input === "pause" ? "paused" : "complete" });
-						if (current.status === "active") await host.abort();
-						return;
-					}
-					if (!ctx.isIdle() || current?.status === "active") throw new Error("Pause the current run first.");
+					if (input === "pause") return await pauseGoal();
+					if (input === "complete") return await completeGoal();
+					if (input === "clear") return await clearGoal();
+					if (!host.isIdle() || current?.status === "active") throw new Error("Pause the current run first.");
 					const resume = /^resume(?:\s+--tokens\s+(\d+))?$/.exec(input);
 					if (resume) {
-						if (!current || current.status === "complete") throw new Error(USAGE);
-						const budget = resume[1] ? Number(resume[1]) : current.budget;
-						if (budget !== undefined && (!Number.isSafeInteger(budget) || budget <= 0)) throw new Error(USAGE);
-						await start({ ...current, turns: current.turns + 1, status: "active", budget }, `/goal ${input}`, ctx);
+						const parsedBudget = resume[1] ? Number(resume[1]) : undefined;
+						await resumeGoal(parsedBudget, `/goal ${input}`);
 						return;
 					}
-					if (input === "edit" && current) {
+					if (input === "edit") {
+						if (!current) throw new Error(USAGE);
 						const objective = (await ctx.ui.editor("Edit goal", current.objective))?.trim();
-						if (objective && goal === current) save({ ...current, objective, status: "paused" });
+						if (objective && goal === current) editGoal(objective);
 						return;
 					}
 					const draft = input || (await ctx.ui.editor("Set goal", ""))?.trim();
@@ -169,7 +252,7 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 					)
 						return;
 					if (goal !== current) return;
-					await start({ objective, status: "active", tokens: 0, turns: 1, budget }, `/goal ${draft}`, ctx);
+					await start({ objective, status: "active", tokens: 0, turns: 1, budget }, `/goal ${draft}`);
 				},
 			});
 

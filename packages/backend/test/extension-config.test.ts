@@ -283,6 +283,7 @@ describe("global extension configuration", () => {
 			await session.refreshProjectTrust(true);
 			expect(events.at(-1)).toContain("builtin:subagent");
 			expect(session.snapshot().state.builtinSubagentTools).toBe(true);
+			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
 			const competitor = join(agentDir, "extensions", "alternate-agent.js");
 			writeFileSync(
 				competitor,
@@ -292,10 +293,29 @@ describe("global extension configuration", () => {
 			);
 			await session.refreshProjectTrust(true);
 			expect(session.snapshot().state.builtinSubagentTools).toBe(false);
+			expect(session.snapshot().state.yieldedBuiltins).toContain("builtin:subagent");
 			expect(session.getAvailableTools().some((tool) => tool.name === "Agent" && tool.source !== "builtin")).toBe(true);
 			unlinkSync(competitor);
 			await session.refreshProjectTrust(true);
 			expect(session.snapshot().state.builtinSubagentTools).toBe(true);
+			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
+
+			// Replaceable built-in command takeover also marks builtin:goal as yielded.
+			const goalCompetitor = join(agentDir, "extensions", "alternate-goal.js");
+			writeFileSync(
+				goalCompetitor,
+				`export default function(pi) {
+				pi.registerCommand("goal", { description: "Custom goal", async handler() {} });
+			}`,
+			);
+			await session.refreshProjectTrust(true);
+			const goalState = session.snapshot().state;
+			expect(
+				!goalState.loadedExtensions?.includes("builtin:goal") || goalState.yieldedBuiltins?.includes("builtin:goal"),
+			).toBe(true);
+			unlinkSync(goalCompetitor);
+			await session.refreshProjectTrust(true);
+			expect(session.snapshot().state.yieldedBuiltins).toBeUndefined();
 			await store.change("builtin:subagent", { enabled: false });
 			await session.refreshProjectTrust(true);
 			expect(events.at(-1)).not.toContain("builtin:subagent");

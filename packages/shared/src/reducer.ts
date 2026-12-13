@@ -328,7 +328,12 @@ export function applySessionEvent(state: SessionState, event: SessionEvent): Ses
 		case "skills_changed":
 			return { ...state, skills: event.skills };
 		case "extensions_loaded":
-			return { ...state, loadedExtensions: event.ids, builtinSubagentTools: event.builtinSubagentTools };
+			return {
+				...state,
+				loadedExtensions: event.ids,
+				builtinSubagentTools: event.builtinSubagentTools,
+				yieldedBuiltins: event.yieldedBuiltins,
+			};
 		case "extension_client_changed": {
 			if (event.client !== undefined)
 				return { ...state, extensionClients: { ...state.extensionClients, [event.namespace]: event.client } };

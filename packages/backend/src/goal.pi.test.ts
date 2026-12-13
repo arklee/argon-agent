@@ -88,6 +88,29 @@ it("runs goals through pi boundaries, persists status and stops on blockers, bud
 			budget: 50000,
 		});
 		expect(faux.state.callCount).toBe(calls);
+
+		// Goal RPC methods via argon:ui:serve ("builtin:goal")
+		await expect(reopened.callExtension("builtin:goal", "edit", { objective: "updated logs" })).resolves.toEqual({
+			ok: true,
+		});
+		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toMatchObject({
+			status: "paused",
+			objective: "updated logs",
+		});
+		faux.setResponses([reply("resumed via rpc")]);
+		await expect(reopened.callExtension("builtin:goal", "resume", { budget: 60000 })).resolves.toEqual({
+			ok: true,
+		});
+		await (reopened as unknown as { session: AgentSession }).session.waitForIdle();
+		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toMatchObject({
+			status: "paused",
+			budget: 60000,
+		});
+		await expect(reopened.callExtension("builtin:goal", "complete", {})).resolves.toEqual({ ok: true });
+		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toMatchObject({ status: "complete" });
+		await expect(reopened.callExtension("builtin:goal", "clear", {})).resolves.toEqual({ ok: true });
+		expect(reopened.snapshot().state.extensionStates?.["builtin:goal"]).toBeUndefined();
+		await expect(reopened.callExtension("builtin:goal", "edit", { objective: "nope" })).rejects.toThrow();
 	} finally {
 		await registry?.dispose();
 		await rm(home, { recursive: true, force: true });

@@ -72,3 +72,4 @@
 | [D55](D55-turn-per-user-message.md)          | 子代理结果续跑并入同一轮，折叠只管已结束的段         | 已实施                             | 补充 D45、D51                             |
 | [D56](D56-idle-session-unload.md)            | 无人查看的空闲会话由 backend 定时卸载                | 已实施                             | 补充边界 6、D47                           |
 | [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                        | UI0–UI5 已实施                     | 修订 D28 第 1 条                          |
+| [D58](D58-gui-primitives-and-yielding.md)    | GUI 交互原语、内置让位与 Goal 去特权                 | 已实施                             | 补充 D57                                  |

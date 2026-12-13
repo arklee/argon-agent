@@ -925,6 +925,7 @@ export class ManagedSession {
 													self!.session.prompt(text, { source: "rpc", expandPromptTemplates: false, preflightResult }),
 												),
 											abort: () => self!.abort(),
+											isIdle: () => !self!.isRunning && !self!.session.isStreaming,
 										}),
 									]
 								: []),
@@ -2572,18 +2573,35 @@ export class ManagedSession {
 				}),
 			),
 		].sort();
-		// A replaceable extension can load but decline registration when another package owns Agent.
-		const builtinSubagentTools = this.session
-			.getAllTools()
-			.some(
-				({ name, sourceInfo }) =>
-					name === "Agent" && sourceInfo?.source === "builtin" && sourceInfo.path === "builtin:subagent",
+		// A replaceable extension can load but decline registration when another package owns its tool or command.
+		const tools = this.session.getAllTools();
+		const hasBuiltinTool = (name: string, path: string) =>
+			tools.some(
+				({ name: toolName, sourceInfo }) =>
+					toolName === name && sourceInfo?.source === "builtin" && sourceInfo.path === path,
 			);
+		const commands = this.session.extensionRunner.getRegisteredCommands();
+		const hasBuiltinCommand = (name: string, path: string) =>
+			commands.some(
+				({ invocationName, sourceInfo }) =>
+					invocationName === name && sourceInfo.source === "builtin" && sourceInfo.path === path,
+			);
+		const builtinSubagentTools = hasBuiltinTool("Agent", "builtin:subagent");
+		const yielded: string[] = [];
+		if (ids.includes("builtin:subagent") && !builtinSubagentTools) yielded.push("builtin:subagent");
+		if (ids.includes("builtin:todo") && !hasBuiltinTool("update_plan", "builtin:todo")) yielded.push("builtin:todo");
+		if (
+			ids.includes("builtin:goal") &&
+			(!hasBuiltinTool("update_goal", "builtin:goal") || (!this.readOnly && !hasBuiltinCommand("goal", "builtin:goal")))
+		)
+			yielded.push("builtin:goal");
+		const yieldedBuiltins = yielded.length ? yielded.sort() : undefined;
 		if (
 			JSON.stringify(ids) !== JSON.stringify(this.state.loadedExtensions) ||
-			builtinSubagentTools !== this.state.builtinSubagentTools
+			builtinSubagentTools !== this.state.builtinSubagentTools ||
+			JSON.stringify(yieldedBuiltins) !== JSON.stringify(this.state.yieldedBuiltins)
 		)
-			this.emit({ type: "extensions_loaded", ids, builtinSubagentTools });
+			this.emit({ type: "extensions_loaded", ids, builtinSubagentTools, yieldedBuiltins });
 	}
 
 	private async reload(): Promise<void> {

@@ -5,6 +5,7 @@ export function canMention(state: SessionState | undefined): boolean {
 		!!state &&
 		!state.readOnly &&
 		state.builtinSubagentTools !== false &&
+		!state.yieldedBuiltins?.includes("builtin:subagent") &&
 		(!state.loadedExtensions || state.loadedExtensions.includes("builtin:subagent"))
 	);
 }

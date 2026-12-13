@@ -147,7 +147,7 @@ export function setGlobalExtensions(items: ExtensionInfo[] | undefined): void {
 export interface SlotContext {
 	capabilities: readonly string[];
 	/** The session in view, if any. */
-	session?: Pick<SessionState, "loadedExtensions" | "extensionClients" | "builtinSubagentTools">;
+	session?: Pick<SessionState, "loadedExtensions" | "extensionClients" | "builtinSubagentTools" | "yieldedBuiltins">;
 	globalClients?: Record<string, ExtensionClientInfo>;
 	globalExtensions?: readonly ExtensionInfo[];
 }
@@ -169,6 +169,7 @@ export function isOwnerAvailable(owner: SlotOwner | undefined, ctx: SlotContext)
 	if (owner.when && !owner.when(ctx)) return false;
 	if (!owner.extension) return true;
 	const id = owner.extension.toLowerCase();
+	if (owner.target !== "global" && ctx.session?.yieldedBuiltins?.some((x) => x.toLowerCase() === id)) return false;
 	const loaded = owner.target === "global" ? undefined : ctx.session?.loadedExtensions;
 	if (loaded) return loaded.some((x) => x.toLowerCase() === id);
 	const global = ctx.globalExtensions?.find((x) => x.id.toLowerCase() === id);

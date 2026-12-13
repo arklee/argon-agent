@@ -2112,6 +2112,7 @@ export const zhCN = {
 			uiTrustDescription:
 				"开启：此连接上的扩展直接用应用自身的组件绘制界面。关闭：扩展界面在隔离的框架中运行。连接到不完全信任的远程机器时建议关闭。",
 			applyPatchDescription: "用 Codex 的补丁工具代替 edit 和 write 修改文件。从下一轮开始生效。",
+			yielded: "在当前对话中已让位给其他扩展。",
 			packages: "包",
 			standalone: "独立扩展",
 			standaloneDescription: "后端扩展目录中的扩展文件，或在其设置中登记的扩展。可在此停用，不会删除文件。",

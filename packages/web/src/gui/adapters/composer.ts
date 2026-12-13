@@ -116,6 +116,7 @@ export function usePluginMentionSuggestions(sessionId: string, text: string, cur
 	const loadedExtensions = useApp((s) => s.sessionStates[sessionId]?.loadedExtensions);
 	const extensionClients = useApp((s) => s.sessionStates[sessionId]?.extensionClients);
 	const builtinSubagentTools = useApp((s) => s.sessionStates[sessionId]?.builtinSubagentTools);
+	const yieldedBuiltins = useApp((s) => s.sessionStates[sessionId]?.yieldedBuiltins);
 	const present = useApp(
 		(s) => !!s.sessionStates[sessionId] && !s.unloadedSessions[sessionId] && !s.syncingSessions[sessionId],
 	);
@@ -125,7 +126,7 @@ export function usePluginMentionSuggestions(sessionId: string, text: string, cur
 		if (!present || cwd === undefined || !entries.length) return;
 		const match = mentionAtCursor(text, cursor);
 		if (!match) return;
-		const session = { loadedExtensions, extensionClients, builtinSubagentTools };
+		const session = { loadedExtensions, extensionClients, builtinSubagentTools, yieldedBuiltins };
 		const sources = entries
 			.filter((entry) => isOwnerAvailable(entry.owner, { capabilities, globalExtensions, globalClients, session }))
 			.sort((a, b) => a.discovery - b.discovery);
@@ -146,6 +147,7 @@ export function usePluginMentionSuggestions(sessionId: string, text: string, cur
 		loadedExtensions,
 		extensionClients,
 		builtinSubagentTools,
+		yieldedBuiltins,
 	]);
 
 	const [results, setResults] = useState<{ request: typeof request; items: Suggestion[] }>();

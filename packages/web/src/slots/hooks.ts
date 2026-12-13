@@ -37,9 +37,10 @@ export function useSlot<K extends SlotName>(
 	const present = useApp((s) => !!id && !!s.sessionStates[id] && (slot === "header.action" || !s.unloadedSessions[id]));
 	const loadedExtensions = useApp((s) => (id ? s.sessionStates[id]?.loadedExtensions : undefined));
 	const builtinSubagentTools = useApp((s) => (id ? s.sessionStates[id]?.builtinSubagentTools : undefined));
+	const yieldedBuiltins = useApp((s) => (id ? s.sessionStates[id]?.yieldedBuiltins : undefined));
 	const extensionClients = useApp((s) => (id ? s.sessionStates[id]?.extensionClients : undefined));
 	return useMemo(() => {
-		const session = present ? { loadedExtensions, extensionClients, builtinSubagentTools } : undefined;
+		const session = present ? { loadedExtensions, extensionClients, builtinSubagentTools, yieldedBuiltins } : undefined;
 		return sortedEntries(list).filter(({ owner }) =>
 			isOwnerAvailable(owner, {
 				capabilities,
@@ -56,6 +57,7 @@ export function useSlot<K extends SlotName>(
 		loadedExtensions,
 		extensionClients,
 		builtinSubagentTools,
+		yieldedBuiltins,
 		globalExtensions,
 		globalClients,
 	]);

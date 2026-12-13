@@ -49,6 +49,22 @@ describe("isOwnerAvailable", () => {
 			false,
 		);
 	});
+
+	it("hides session entries whose built-in extension yielded to another provider", () => {
+		const owner = { extension: "builtin:goal", target: "session" as const };
+		expect(
+			isOwnerAvailable(owner, {
+				capabilities: [],
+				session: { loadedExtensions: ["builtin:goal"], yieldedBuiltins: ["builtin:goal"] },
+			}),
+		).toBe(false);
+		expect(
+			isOwnerAvailable(owner, {
+				capabilities: [],
+				session: { loadedExtensions: ["builtin:goal"] },
+			}),
+		).toBe(true);
+	});
 });
 
 describe("sortedEntries", () => {

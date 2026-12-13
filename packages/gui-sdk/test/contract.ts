@@ -47,6 +47,8 @@ external.gui.useT();
 host.call("send");
 // @ts-expect-error no built-in operation in the public host.
 host.planMode;
+// @ts-expect-error Goal no longer has a built-in host privilege (D58).
+host.goal;
 // @ts-expect-error settings must choose a specific target.
 gui.add("settings.section", { id: "s", title: "Settings", component: () => null });
 // @ts-expect-error no header action until a future API version exposes it.

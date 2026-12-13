@@ -261,41 +261,22 @@ it("keeps composer entries in order, without exposing services to namesakes", as
 	expect(Object.values(useSlots.getState().entries).flat()).toEqual([]);
 });
 
-it("routes Goal and Plan Mode only to the originating owner and rejects a foreign handle", async () => {
+it("does not grant Goal privilege and routes Plan Mode only to the originating owner", async () => {
 	const { client, request, bindings } = setup();
-	const sendPrompt = vi.fn(async () => {});
-	useApp.setState({ sendPrompt, sessionStates: { a: { ...session, planMode: { active: false, planPath: "file" } } } });
-	const goal = builtinServices("goal", bindings).goal!;
+	useApp.setState({ sessionStates: { a: { ...session, planMode: { active: false, planPath: "file" } } } });
+	expect(builtinServices("goal", bindings)).toEqual({});
 	const other = new Bindings(new Activation("builtin:plan-mode", "bundled", 2), client);
 	const plan = builtinServices("plan-mode", other).planMode!;
 	const first = bindings.bind(target, policy, declaration);
 	const second = other.bind(target, { target: "session" });
 	if (first.scope.kind !== "session" || second.scope.kind !== "session") throw Error();
-	await goal.run(first.scope, "pause");
-	expect(sendPrompt).toHaveBeenCalledWith("/goal pause", undefined, undefined, "a");
-	await expect(goal.run(first.scope, "other" as "pause")).rejects.toMatchObject({ code: "invalid" });
 	await expect(plan.setActive(first.scope, true)).rejects.toMatchObject({ code: "forbidden" });
 	await plan.setActive(second.scope, true);
 	expect(request).toHaveBeenCalledWith("sessions.setPlanMode", { sessionId: "a", active: true });
 	first.dispose();
 	second.dispose();
-	await expect(goal.run(first.scope, "clear")).rejects.toMatchObject({ code: "stale" });
 	await expect(plan.setActive(second.scope, false)).rejects.toMatchObject({ code: "stale" });
 	expect(request).toHaveBeenCalledTimes(1);
-	expect(sendPrompt).toHaveBeenCalledTimes(1);
-});
-
-it("propagates Goal preflight errors but not failures already reported by sendPrompt", async () => {
-	const { client, bindings } = setup();
-	const { scope } = bindings.bind(target, policy, declaration);
-	if (scope.kind !== "session") throw Error();
-	const goal = builtinServices("goal", bindings).goal!;
-	const sendPrompt = vi.fn().mockRejectedValue(new Error("already reported"));
-	useApp.setState({ sendPrompt });
-	await expect(goal.run(scope, "pause")).resolves.toBeUndefined();
-	Object.assign(client, { connection: { status: "disconnected" } });
-	await expect(goal.run(scope, "pause")).rejects.toMatchObject({ code: "offline" });
-	expect(sendPrompt).toHaveBeenCalledOnce();
 });
 
 it("Todo ignores the global namesake, uses state events, and never clears B while A is in flight", async () => {

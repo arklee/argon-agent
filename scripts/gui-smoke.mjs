@@ -230,8 +230,12 @@ async function smoke(page, temp) {
 		});
 		await click(page, "Clear goal");
 		await page.getByText("Smoketest").waitFor({ state: "hidden" });
-		assert.equal(latest("sessions.prompt").text, "/goal clear");
-		assert.equal(latest("sessions.prompt").sessionId, a);
+		assert.deepEqual(latest("extensions.call"), {
+			namespace: "builtin:goal",
+			method: "clear",
+			params: {},
+			sessionId: a,
+		});
 		await click(page, "Plan");
 		await page.getByRole("button", { name: "Plan", pressed: true }).waitFor();
 		assert.deepEqual(latest("sessions.setPlanMode"), { sessionId: a, active: true });
@@ -316,7 +320,7 @@ async function smoke(page, temp) {
 		assert.equal(await probe.count(), 0);
 		assert.deepEqual(
 			requests.filter((r) => r.method === "sessions.prompt").map((r) => r.params.text),
-			["/goal clear"],
+			[],
 		);
 		await writeFile(join(cwd, "sample.txt"), "A sentence");
 		await click(page, "Open chat");

@@ -28,6 +28,9 @@ export function ExtensionsSection() {
 	const [changing, setChanging] = useState(false);
 	const [revision, setRevision] = useState(0);
 	const packages = usePackages();
+	const yieldedBuiltins = useApp((s) =>
+		s.activeSessionId ? s.sessionStates[s.activeSessionId]?.yieldedBuiltins : undefined,
+	);
 	const busy = changing || packages.busy;
 	const gallery = connection?.status === "connected" && getClient().hasCapability("packages.search");
 
@@ -91,6 +94,9 @@ export function ExtensionsSection() {
 					<div className="text-sm">{item.name}</div>
 					{item.id === "builtin:apply-patch" && (
 						<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.extensions.applyPatchDescription")}</div>
+					)}
+					{item.builtin && item.enabled && yieldedBuiltins?.includes(item.id) && (
+						<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.extensions.yielded")}</div>
 					)}
 					{!item.builtin && (
 						<div className="truncate font-mono text-xs text-muted-foreground" title={item.path}>

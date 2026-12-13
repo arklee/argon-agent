@@ -1,11 +1,10 @@
-import type { SessionScope } from "@argon/gui-sdk";
-import type { BuiltinHost, GoalAction } from "@argon/gui-sdk/builtin";
+import type { GuiHost, SessionScope } from "@argon/gui-sdk";
 import { cn } from "cn";
 import { Check, CheckCircle2, ChevronDown, Pause, Pencil, Play, Target, X } from "lucide-react";
 import { useState } from "react";
 import { reportError } from "../common/report-error.ts";
 
-export default function activate(host: BuiltinHost) {
+export default function activate(host: GuiHost) {
 	return host.gui.add("composer.status", {
 		id: "goal",
 		order: 5,
@@ -33,7 +32,9 @@ function isGoal(value: unknown): value is Goal {
 	);
 }
 
-function GoalBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
+type GoalAction = "resume" | "pause" | "edit" | "clear" | "complete";
+
+function GoalBar({ host, scope }: { host: GuiHost; scope: SessionScope }) {
 	const t = host.gui.useT();
 	const goal = scope.extension!.useState();
 	const busy = scope.useOwnerStatus() !== "idle";
@@ -42,6 +43,25 @@ function GoalBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
 	const active = goal.status === "active";
 	const done = goal.status === "complete";
 	const overBudget = goal.budget !== undefined && goal.tokens >= goal.budget;
+	const runAction = async (command: GoalAction) => {
+		try {
+			if (command === "edit") {
+				const next = await host.gui.dialogs?.prompt(scope, {
+					title: t("goal.actions.edit"),
+					defaultValue: goal.objective,
+					multiline: true,
+				});
+				if (next === undefined) return;
+				const trimmed = next.trim();
+				if (!trimmed || trimmed === goal.objective) return;
+				await scope.extension!.call("edit", { objective: trimmed });
+				return;
+			}
+			await scope.extension!.call(command, {});
+		} catch (error) {
+			reportError(host, t, scope, error);
+		}
+	};
 	const action = (command: GoalAction, Icon: typeof Play) => (
 		<button
 			type="button"
@@ -49,11 +69,7 @@ function GoalBar({ host, scope }: { host: BuiltinHost; scope: SessionScope }) {
 			aria-label={t(`goal.actions.${command}`)}
 			className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
 			disabled={scope.owner.readOnly || (busy && !active)}
-			onClick={() =>
-				void host
-					.goal!.run(scope, command)
-					.catch((error) => reportError(host, t, scope, error, "notifications.connectToSend"))
-			}
+			onClick={() => void runAction(command)}
 		>
 			<Icon className="size-3.5" />
 		</button>
