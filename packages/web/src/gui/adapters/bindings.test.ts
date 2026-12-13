@@ -114,6 +114,35 @@ it.each(["client switch", "backend restart"])(
 	},
 );
 
+it("checks the live declaration and owner policy on reads, before React cleans up a mount", () => {
+	const { bindings, instance } = setup();
+	const { scope } = bindings.bind(target, policy, declaration);
+	const gui = createGui(bindings, policy);
+	const read = () => bindings.requireAlive(scope);
+	const ro = { ...session, readOnly: true };
+	useApp.setState({ sessionStates: { a: ro } });
+	expect(read).not.toThrow();
+	useApp.setState({ syncingSessions: { a: true } });
+	expect(read).toThrow("syncing");
+	useApp.setState({
+		syncingSessions: {},
+		sessionStates: { a: { ...ro, extensionClients: { [namespace]: { ...declaration } } } },
+	});
+	expect(read).toThrow("stale");
+	useApp.setState({ sessionStates: { a: { ...ro, extensionClients: {} } } });
+	expect(() => gui.dialogs!.confirm(scope, { title: "Stale" })).toThrow("stale");
+	if (scope.kind !== "session") throw Error();
+	expect(() => gui.composer!.getText(scope)).toThrow("stale");
+	const { scope: unavailable } = bindings.bind(target, { target: "session", capabilities: ["missing"] });
+	expect(() => bindings.requireAlive(unavailable)).toThrow("unavailable");
+	useGlobalExtensionUi.setState({ clients: { [namespace]: declaration } });
+	const { scope: global } = bindings.bind({ kind: "global" }, { ...policy, target: "global" }, declaration);
+	bindings.requireAlive(global);
+	useGlobalExtensionUi.setState({ clients: {} });
+	expect(() => bindings.requireAlive(global)).toThrow("stale");
+	instance.dispose();
+});
+
 it("does not retry ambiguous results or deliver a late response to another mount", async () => {
 	const { bindings, request, instance } = setup();
 	const { scope } = bindings.bind(target, policy, declaration);

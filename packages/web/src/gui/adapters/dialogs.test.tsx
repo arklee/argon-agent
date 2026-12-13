@@ -120,3 +120,46 @@ it("rejects invalid options and forged/stale scopes", () => {
 	dispose();
 	expect(() => dialogs.confirm(scope, { title: "Hi" })).toThrowError(expect.objectContaining({ code: "stale" }));
 });
+
+it("validates JS extensions' optional fields and refuses to show secrets as plain text", () => {
+	const bindings = new Bindings(new Activation("ext:demo", "v1", 0), client);
+	const dialogs = createDialogs(bindings);
+	const { scope } = bindings.bind({ kind: "global" }, { target: "global" });
+	for (const call of [
+		() => dialogs.confirm(scope, { title: "Check", description: {} } as never),
+		() => dialogs.confirm(scope, { title: "Check", confirmLabel: 2 } as never),
+		() => dialogs.prompt(scope, { title: "Token", secret: true, multiline: true } as never),
+		() => dialogs.prompt(scope, { title: "Token", secret: "false" } as never),
+		() => dialogs.prompt(scope, { title: "Text", defaultValue: {} } as never),
+		() => dialogs.select(scope, { title: "Pick", options: [{ value: "a", label: "A", group: 1 }] } as never),
+		() => dialogs.select(scope, { title: "Pick", options: [{ value: "a", label: "A", description: {} }] } as never),
+	])
+		expect(call).toThrowError(expect.objectContaining({ code: "invalid" }));
+	expect(useGuiDialogs.getState().queue).toHaveLength(0);
+});
+
+it("snapshots prompts and renders interleaved groups in keyboard order", async () => {
+	const bindings = new Bindings(new Activation("ext:demo", "v1", 0), client);
+	const dialogs = createDialogs(bindings);
+	const { scope, dispose } = bindings.bind({ kind: "global" }, { target: "global" });
+	const prompt = { title: "Secret", secret: true };
+	const first = dialogs.prompt(scope, prompt);
+	prompt.secret = false;
+	expect(renderToStaticMarkup(<GuiDialogHost />)).toContain('type="password"');
+	const options = [
+		{ value: "a", label: "First", group: "1" },
+		{ value: "b", label: "Third", group: "2" },
+		{ value: "c", label: "Second", group: "1" },
+	];
+	const next = dialogs.select(scope, { title: "Select", options });
+	options[0]!.label = "Changed";
+	options.length = 0;
+	const active = useGuiDialogs.getState().queue[0]!;
+	if (active.kind !== "prompt") throw new Error("expected prompt");
+	active.resolve(undefined);
+	await expect(first).resolves.toBeUndefined();
+	const html = renderToStaticMarkup(<GuiDialogHost />);
+	expect(html).toMatch(/data-index="0".*First.*data-index="1".*Second.*data-index="2".*Third/);
+	dispose();
+	await expect(next).resolves.toBeUndefined();
+});

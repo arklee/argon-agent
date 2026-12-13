@@ -123,6 +123,17 @@ it("sanitizes filled and stroked SVGs and prefixes local id and url(#id) referen
 	expect(stroked.strokeLinecap).toBe("round");
 });
 
+it("accepts an SVG namespace without passing it through and paints unstyled shapes", () => {
+	const instance = new Activation("ext:demo", "v1", 0);
+	const icons = createIcons(instance);
+	icons.api.register("circle", '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="5"/></svg>');
+	icons.api.register("outline", '<svg fill="none" stroke="currentColor"><circle r="5"/></svg>');
+	instance.commit();
+	expect(renderToStaticMarkup(<icons.Icon name="circle" />)).toContain('fill="currentColor"');
+	expect(renderToStaticMarkup(<icons.Icon name="outline" />)).toContain('fill="none"');
+	instance.dispose();
+});
+
 it("supports registering an icon after resolve(), renders it via Icon, and falls back on dispose", () => {
 	const instance = new Activation("ext:demo", "v1", 0);
 	const icons = createIcons(instance);

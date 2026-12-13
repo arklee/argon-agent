@@ -1,4 +1,4 @@
-import type { ComposerPillEntry, ComposerPillView, IconName, PillTone, SessionScope } from "@argon/gui-sdk";
+import type { ComposerPillEntry, ComposerPillView, GuiUi, PillTone, SessionScope } from "@argon/gui-sdk";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { RenderBoundary } from "@/components/RenderBoundary";
@@ -10,7 +10,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import type { SlotIcon } from "@/slots/registry";
 
 const TONE_ICON_CLASS: Record<PillTone, string> = {
 	default: "text-muted-foreground",
@@ -20,19 +19,12 @@ const TONE_ICON_CLASS: Record<PillTone, string> = {
 	danger: "text-destructive",
 };
 
-function PillTrigger({
-	view,
-	resolveIcon,
-}: {
-	view: ComposerPillView;
-	resolveIcon: (name?: IconName, fallback?: SlotIcon) => SlotIcon;
-}) {
-	const Icon = view.icon ? resolveIcon(view.icon) : undefined;
+function PillTrigger({ view, Icon }: { view: ComposerPillView; Icon: GuiUi["Icon"] }) {
 	const tone = view.tone ?? "default";
 	const hasMenu = Boolean(view.popover || view.items?.length);
 	return (
 		<span className="inline-flex min-w-0 items-center gap-1.5">
-			{Icon && <Icon className={cn("size-3.5 shrink-0", TONE_ICON_CLASS[tone])} />}
+			{view.icon && <Icon name={view.icon} className={cn("size-3.5 shrink-0", TONE_ICON_CLASS[tone])} />}
 			<span className="truncate">{view.label}</span>
 			{hasMenu && <ChevronDown className="size-3 shrink-0 text-muted-foreground" />}
 		</span>
@@ -50,11 +42,11 @@ const pillClass = (active?: boolean) =>
 export function PillView({
 	scope,
 	entry,
-	resolveIcon,
+	Icon,
 }: {
 	scope: SessionScope;
 	entry: ComposerPillEntry;
-	resolveIcon: (name?: IconName, fallback?: SlotIcon) => SlotIcon;
+	Icon: GuiUi["Icon"];
 }) {
 	const [open, setOpen] = useState(false);
 	const view = entry.usePill(scope);
@@ -74,7 +66,7 @@ export function PillView({
 						aria-pressed={view.active}
 						className={pillClass(view.active)}
 					>
-						<PillTrigger view={view} resolveIcon={resolveIcon} />
+						<PillTrigger view={view} Icon={Icon} />
 					</button>
 				</PopoverTrigger>
 				<PopoverContent align="start" side="top" className="w-72 p-3">
@@ -97,12 +89,11 @@ export function PillView({
 						aria-pressed={view.active}
 						className={pillClass(view.active)}
 					>
-						<PillTrigger view={view} resolveIcon={resolveIcon} />
+						<PillTrigger view={view} Icon={Icon} />
 					</button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="start" side="top" className="min-w-48">
 					{view.items.map((item) => {
-						const ItemIcon = item.icon ? resolveIcon(item.icon) : undefined;
 						const itemTone = item.tone ?? "default";
 						return (
 							<DropdownMenuItem
@@ -114,7 +105,9 @@ export function PillView({
 								}}
 								className="flex items-start gap-2"
 							>
-								{ItemIcon && <ItemIcon className={cn("mt-0.5 size-3.5 shrink-0", TONE_ICON_CLASS[itemTone])} />}
+								{item.icon && (
+									<Icon name={item.icon} className={cn("mt-0.5 size-3.5 shrink-0", TONE_ICON_CLASS[itemTone])} />
+								)}
 								<div className="min-w-0 flex-1">
 									<div className="truncate font-medium">{item.label}</div>
 									{item.description && <div className="truncate text-xs text-muted-foreground">{item.description}</div>}
@@ -136,7 +129,7 @@ export function PillView({
 			onClick={() => view.onClick?.()}
 			className={pillClass(view.active)}
 		>
-			<PillTrigger view={view} resolveIcon={resolveIcon} />
+			<PillTrigger view={view} Icon={Icon} />
 		</button>
 	);
 }

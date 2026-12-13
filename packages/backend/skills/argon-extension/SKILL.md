@@ -27,7 +27,7 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 - Declare the client and handlers inside `pi.events.on("argon:ui:hello", …)` after every reload. Check `hello.scope ?? "session"`; the global host is separate and should not run session-only code. Always send `contributes: []` for a module without a sandbox script. Keep pi CLI behaviour independent of this handshake.
 - In `activate(host)` prefer `host.gui.add`. If `!host.gui`, return or use only the legacy API. Components receive `{ scope }`: use `scope.extension.useState/useEvent/call` together, not the legacy implicit target. Choose `scope: "global"` or `"session"` for settings. Stop async UI work on `scope.signal`; never retry an unknown outcome automatically.
 - Frontend files: no `import` statements at all. In a trusted module, React and components come from `host` (`host.React`, `host.ui`); never bundle React. Write `const h = host.React.createElement` by hand rather than adding a bundler for one extension.
-- Styling: only Tailwind classes the app already uses take effect. When unsure, use inline `style`. Use the theme variables (`var(--border)`, `var(--muted-foreground)`, …) for colours so light and dark both work.
+- Styling: only Tailwind classes the app already uses take effect. Register CSS for your own prefixed classes with `gui.styles?.add(css)` during activation, or use inline `style`. Use theme variables (`var(--border)`, `var(--muted-foreground)`, …) for light and dark modes.
 - Everything crossing `call`, state and events must be JSON. `call` times out after 60 s.
 - Paths in `argon:ui:client` are absolute paths on the backend machine: build them with `fileURLToPath(new URL("./ui.mjs", import.meta.url))`.
 - Titles are shown as written; Argon does not translate them. Match the user's language.
@@ -47,8 +47,11 @@ Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_
 | `settings.section` | settings dialog                | yes            | yes              |
 | `composer.action`  | button in the composer toolbar | yes            | no               |
 | `composer.status`  | bar above the composer         | yes            | no               |
+| `composer.pill`    | status pill with optional menu | yes (GUI SDK)  | no               |
 
-The trusted module has no direct access to the composer draft. On backends with `editor.text`, pi's `ctx.ui.getEditorText()` reads the last reported draft, `setEditorText` replaces it and `pasteToEditor` inserts at the caret.
+Check `host.gui?.composer` before using the pill or composer APIs. A session scope can read or edit its mounted draft with `getText(scope)`, `setText(scope, text)` and `insertText(scope, text)`, not send it. Register `@` sources during activation with `registerMention`. Check `gui.dialogs`, `gui.files` and `gui.icons` independently. See [interaction primitives](references/extension-ui.md#宿主交互原语).
+
+On backends with `editor.text`, pi's `ctx.ui.getEditorText()` reads the last reported draft, `setEditorText` replaces it and `pasteToEditor` inserts at the caret.
 
 ## Conversation, subagents and renderers
 

@@ -10,6 +10,7 @@ import { createServer } from "vite";
 import scopedCounter from "../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs";
 import { setStderrLogging } from "../packages/backend/src/log.ts";
 import { smokeConversation } from "./gui-conversation-smoke.mjs";
+import { smokePrimitives } from "./gui-primitives-smoke.mjs";
 import { smokeSubagents } from "./gui-subagents-smoke.mjs";
 
 const fixtures = resolve("scripts/fixtures/gui-smoke");
@@ -774,6 +775,7 @@ async function smoke(page, temp) {
 			console.log("PASS real PTY start directory, selection, hidden output, detach and reconnect replay");
 		} else console.log("SKIP controlled POSIX PTY unavailable");
 		await writeFile(join(cwd, "navigate.md"), "First line\nQuick target\nLink target\nLast line");
+		await smokePrimitives(page, panel);
 		seeded.emit({
 			type: "item_added",
 			item: {

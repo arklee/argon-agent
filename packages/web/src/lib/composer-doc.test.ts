@@ -1,6 +1,7 @@
 import { history, redo, undo } from "@codemirror/commands";
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
+import { editedText, mentionAtCursor, textEdit } from "@/lib/composer-completion";
 import {
 	buildComposerDoc,
 	composerDocExtension,
@@ -23,6 +24,49 @@ function stateOf(text: string, ps: readonly Paste[] = [], files: readonly FileAt
 }
 
 describe("composer-doc", () => {
+	it("uses CodeMirror offsets for CRLF insertions and tags after line breaks", () => {
+		const state = stateOf("a\r\n[paste #2 9 chars]", pastes);
+		expect(serializeState(state).expanded).toBe("a\nlong body");
+		const end = state.doc.length;
+		const next = state.update(textEdit(end, end, "b\r\nc")).state;
+		expect(next.selection.main.head).toBe(next.doc.length);
+		expect(serializeState(next).expanded).toBe("a\nlong bodyb\nc");
+	});
+
+	it("completes a mention without replacing pasted content or inline file tags", () => {
+		const file: FileAttachment = {
+			id: "f",
+			name: "a.ts",
+			ref: "a.ts",
+			openPath: "/a.ts",
+			isDir: false,
+			source: "workspace",
+			status: "ready",
+		};
+		const text = "[paste #2 9 chars] ask (@rev)\n  @a.ts";
+		const state = stateOf(text, pastes, [file]);
+		const edit = mentionAtCursor(text, text.indexOf(")"))!.edit("reviewer");
+		const next = state.update(edit).state;
+		expect(serializeState(next)).toMatchObject({
+			expanded: "long body ask (@reviewer)\n  @a.ts",
+			pastes: [pastes[1]],
+			files: [file],
+		});
+		expect(next.selection.main.head).toBe(next.doc.toString().indexOf(")"));
+	});
+
+	it.each([
+		["@re", 3, true, "@reviewer "],
+		[" @re\n    details", 4, false, " @reviewer\n    details"],
+		["(@rev)", 5, false, "(@reviewer)"],
+		["@review. Next", 3, true, "@reviewer. Next"],
+		["@re  more", 3, true, "@reviewer  more"],
+	])("preserves surrounding text and reports atStart for %s", (text, cursor, atStart, expected) => {
+		const match = mentionAtCursor(text, cursor)!;
+		expect(match.atStart).toBe(atStart);
+		expect(editedText(text, match.edit("reviewer"))).toBe(expected);
+	});
+
 	it("round-trips plain multi-line text", () => {
 		const doc = buildComposerDoc("hello\n\nworld", []);
 		expect(doc.tags).toEqual([]);

@@ -81,6 +81,8 @@ export function buildComposerDoc(
 	pastes: readonly Paste[],
 	files: readonly FileAttachment[] = [],
 ): { text: string; tags: PlacedTag[] } {
+	// Normalize before locating tags: CodeMirror counts CRLF as one document position.
+	text = text.replace(/\r\n?/g, "\n");
 	const candidates: ComposerTag[] = [
 		...pastes.map(pasteTag),
 		...files.filter((f) => f.status === "ready" && f.ref.length > 0).map(fileTag),

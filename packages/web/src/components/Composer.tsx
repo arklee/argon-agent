@@ -11,9 +11,10 @@ import { DictationButton } from "@/components/DictationButton";
 import { ExtensionWidgets } from "@/components/ExtensionWidgets";
 import { openMcpPanel } from "@/components/McpPanel";
 import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
-import { SlashCompletionMenu, type Suggestion, useSlashCompletion } from "@/components/SlashCompletion";
+import { SlashCompletionMenu, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
+import { editedText, type Suggestion } from "@/lib/composer-completion";
 import { registerComposer, useComposerTarget } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
 import {
@@ -198,10 +199,8 @@ export function Composer({ session }: { session: SessionState }) {
 	}, [suggestions.length, text]);
 
 	const pick = (suggestion: Suggestion) => {
-		editorRef.current?.replaceContent(suggestion.apply);
-		requestAnimationFrame(() => {
-			editorRef.current?.focus();
-		});
+		editorRef.current?.applyCompletion(text, suggestion.edit);
+		if (suggestion.kind === "mention") dismiss(suggestion.edit);
 	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
@@ -432,10 +431,12 @@ export function Composer({ session }: { session: SessionState }) {
 								// Tab always accepts. Enter accepts a command name (unless already typed in full), but an
 								// argument only after the user picked one, so "/cmd ⏎" still sends "/cmd".
 								const enterAccepts =
+									e.key === "Enter" &&
+									!e.shiftKey &&
 									current !== undefined &&
-									current.apply.trimEnd() !== text.trimEnd() &&
-									(current.kind !== "argument" || navigated);
-								if (current && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && enterAccepts))) {
+									(current.kind !== "argument" || navigated) &&
+									editedText(text, current.edit).trimEnd() !== text.trimEnd();
+								if (current && (e.key === "Tab" || enterAccepts)) {
 									e.preventDefault();
 									pick(current);
 									return true;

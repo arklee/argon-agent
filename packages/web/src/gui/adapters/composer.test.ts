@@ -1,4 +1,4 @@
-import type { GlobalScope, SessionScope } from "@argon/gui-sdk";
+import type { SessionScope } from "@argon/gui-sdk";
 import { type AgentClient, type ConnectionState, createEmptySessionState, type EnvironmentInfo } from "@argon/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getComposerTarget, registerComposer, watchComposer } from "@/lib/composer-insert";
@@ -113,7 +113,13 @@ it("rejects readOnly, offline, and stale scopes with exact GuiErrorCode", () => 
 
 	dispose();
 	expect(() => composer.getText(scopeA as SessionScope)).toThrowError(expect.objectContaining({ code: "stale" }));
-	void (undefined as unknown as GlobalScope);
+});
+
+it("rejects late mention registrations even if the initial batch was empty", () => {
+	const instance = new Activation("ext:demo", "v1", 0);
+	const composer = createComposer(new Bindings(instance, client), { target: "session" });
+	instance.commit();
+	expect(() => composer.registerMention(() => [])).toThrowError(expect.objectContaining({ code: "stale" }));
 });
 
 it("stages mention sources before commit and removes them on dispose", () => {

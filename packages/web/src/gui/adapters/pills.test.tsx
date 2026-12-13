@@ -38,7 +38,7 @@ it("renders composer.pill view, hides when null, and resolves built-in icons", (
 	} satisfies SessionScope;
 
 	const hiddenEntry: ComposerPillEntry = { id: "hidden", usePill: () => null };
-	expect(renderToStaticMarkup(<PillView scope={scope} entry={hiddenEntry} resolveIcon={icons.resolve} />)).toBe("");
+	expect(renderToStaticMarkup(<PillView scope={scope} entry={hiddenEntry} Icon={icons.Icon} />)).toBe("");
 
 	const activeEntry: ComposerPillEntry = {
 		id: "mode",
@@ -51,7 +51,7 @@ it("renders composer.pill view, hides when null, and resolves built-in icons", (
 			items: [{ id: "exit", label: "Exit", description: "Leave plan mode" }],
 		}),
 	};
-	const html = renderToStaticMarkup(<PillView scope={scope} entry={activeEntry} resolveIcon={icons.resolve} />);
+	const html = renderToStaticMarkup(<PillView scope={scope} entry={activeEntry} Icon={icons.Icon} />);
 	expect(html).toContain("Plan");
 	expect(html).toContain('aria-label="Planning mode"');
 	expect(html).toContain('aria-pressed="true"');

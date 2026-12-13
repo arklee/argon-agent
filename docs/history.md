@@ -362,6 +362,7 @@
 - [x] UI4：[工具与消息渲染器、只读对话](gui-plugin-protocol.md#7-ui4渲染器与只读对话)支持受信模块。记录外部工具执行来源，搜索和生图随内置清单装卸。同步作者声明和示例。
 - [x] UI5：[子代理数据源](gui-plugin-protocol.md#8-ui5子代理数据源)共用运行条、列表和详情，删除聊天和侧栏 store 的专用布局逻辑。只读子会话、审批和内置操作仍由宿主控制。[Chrome 冒烟](../scripts/gui-subagents-smoke.mjs)验证兄弟切换、草稿、父子会话 TUI 操作、断线审批、停止、同 id 续聊、暂存结果手动交付和[独立模块](../scripts/fixtures/gui-smoke/agents.mjs)接管，模型执行用测试替身。旧 backend 按扩展加载情况显示内置入口，已验证归属的运行中子会话按旧能力保留停止和插话。
 
+- [x] [宿主交互原语](../packages/gui-sdk/src/primitives.ts)：受信模块可注册输入框胶囊和 `@` 补全、读写绑定草稿、使用宿主弹窗与文件定位、复用 UI 组件、样式表和静态 SVG。[Chrome 冒烟](../scripts/gui-primitives-smoke.mjs)覆盖补全并发与撤销、折叠粘贴、分组选择、图标和文件行范围。
 - [x] 扩展读写输入框（D38 前置）：`ctx.ui.setEditorText` / `pasteToEditor` / `getEditorText` 接到 GUI 输入框，`editor_text` 事件 + `sessions.reportEditorText`，能力 `editor.text`
 - [x] 语音输入第一版（D38）：输入框麦克风按钮（录音、音量条、计时、Esc 放弃），`audio.*` 方法经 OpenAI Realtime 转写（ChatGPT 登录优先，其次 OpenAI API key），桌面版只对主窗口放行音频权限并补上 macOS 麦克风说明与 entitlement
 - [x] 修复语音音量条随上传积压改变刷新频率的问题：显示按独立的 100ms 音频窗口采样，避免开头粗、后面细

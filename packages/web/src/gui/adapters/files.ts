@@ -35,7 +35,7 @@ export function createFiles(bindings: Bindings): GuiFiles {
 			const target =
 				options.line !== undefined
 					? options.endLine !== undefined
-						? `${options.path}:${options.line}-${options.endLine}`
+						? `${options.path}#L${options.line}-L${options.endLine}`
 						: `${options.path}:${options.line}`
 					: options.path;
 			// Omit literal so backend resolveDisplayTarget resolves both relative/absolute paths and :line anchors.

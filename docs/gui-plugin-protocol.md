@@ -1,6 +1,6 @@
 # GUI 插件协议与实现规范
 
-**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–6 节仅供 Web 内部使用，第 7–8 节是可选的公开接口。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
+**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–6 节仅供 Web 内部使用，第 7–8 节是可选的公开接口。后续新增的[交互原语](../packages/gui-sdk/src/primitives.ts)见[扩展作者指南](../packages/backend/skills/argon-extension/references/extension-ui.md#宿主交互原语)。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
 
 “必须”表示合入条件，“可”表示实现选择。下文的 TypeScript 是同一份工作区契约的节选，非外部模块要导入的运行时代码。
 
@@ -149,7 +149,7 @@ const todo = {
 
 | 挂载位置               | 绑定谁                                                   | 没有有效绑定时             |
 | ---------------------- | -------------------------------------------------------- | -------------------------- |
-| 输入框两类贡献         | 这个输入框的操作归属会话，不查前台窗口                   | 不显示                     |
+| 输入框插槽和补全来源   | 这个输入框的操作归属会话，不查前台窗口                   | 不显示                     |
 | 侧栏 tab、主区附属入口 | 当前工作会话；检视子会话时仍为父，display 可不同         | 不显示，临时回退到可见 tab |
 | 新版设置项 `global`    | 全局声明或内置全局设置服务                               | 不显示，不能借已加载会话   |
 | 新版设置项 `session`   | 打开设置时的工作会话，切换目标必须重绑并丢弃旧表单动作   | 不显示，不能退到全局       |

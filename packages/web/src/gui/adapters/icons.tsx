@@ -150,7 +150,6 @@ const ALLOWED_ATTRS = new Set([
 	"clipPathUnits",
 	"maskUnits",
 	"maskContentUnits",
-	"xmlns",
 ]);
 
 const UNSAFE_VALUE_RE = /(?:javascript:|data:|https?:|\/\/)/i;
@@ -288,7 +287,7 @@ function CustomSvgIcon({ svg, className }: { svg: SanitizedSvg; className?: stri
 		<svg
 			aria-hidden="true"
 			viewBox={svg.viewBox}
-			fill={svg.fill ?? "none"}
+			fill={svg.fill ?? "currentColor"}
 			stroke={svg.stroke}
 			strokeWidth={svg.strokeWidth}
 			strokeLinecap={svg.strokeLinecap}

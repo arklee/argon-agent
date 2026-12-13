@@ -173,7 +173,7 @@ export function createGui(
 				const pillEntry = item as ComposerPillEntry;
 				// biome-ignore lint/correctness/noComponentHookFactories: Built once per registration, not per render.
 				const PillComponent = ({ scope }: SlotProps<Scope>) => (
-					<PillView scope={scope as SessionScope} entry={pillEntry} resolveIcon={icons.resolve} />
+					<PillView scope={scope as SessionScope} entry={pillEntry} Icon={icons.Icon} />
 				);
 				const props = { id: item.id, policy, bindings, component: PillComponent };
 				registration = {

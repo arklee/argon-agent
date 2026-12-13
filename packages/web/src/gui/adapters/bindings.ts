@@ -103,7 +103,7 @@ function extensionPort(
 
 /** A plugin instance only recognises its own live handles, never a caller-supplied session id. */
 export class Bindings {
-	private readonly checks = new WeakMap<Scope, () => void>();
+	private readonly checks = new WeakMap<Scope, (access?: "read" | "write") => void>();
 	private static sequence = 0;
 	private readonly instanceId?: string;
 	constructor(
@@ -133,17 +133,9 @@ export class Bindings {
 
 	/** Validate that a session or global scope is still live (allows read-only sessions). */
 	requireAlive(scope: Scope) {
-		if (!this.checks.has(scope)) throw new GuiError("forbidden");
-		if (scope.signal.aborted) throw new GuiError("stale");
-		const connection = this.client.connection;
-		if (connection.status !== "connected") throw new GuiError("offline");
-		if (connection.instanceId !== this.instanceId) throw new GuiError("stale");
-		const app = useApp.getState();
-		if (app.connection !== connection) throw new GuiError("stale");
-		if (scope.kind === "session") {
-			const session = app.sessionStates[scope.owner.id];
-			if (!session || app.unloadedSessions[scope.owner.id]) throw new GuiError("stale");
-		}
+		const check = this.checks.get(scope);
+		if (!check) throw new GuiError("forbidden");
+		check("read");
 	}
 
 	bind(target: Target, policy: SlotOwner, declaration?: ExtensionClientInfo) {
@@ -151,7 +143,7 @@ export class Bindings {
 		const controller = new AbortController();
 		const signal = AbortSignal.any([instance.signal, controller.signal]);
 		const sessionId = target.kind === "session" ? target.owner.id : undefined;
-		const check = () => {
+		const check = (access: "read" | "write" = "write") => {
 			if (signal.aborted) throw new GuiError("stale");
 			const connection = client.connection;
 			if (connection.status !== "connected") throw new GuiError("offline");
@@ -161,7 +153,7 @@ export class Bindings {
 			const session = sessionId === undefined ? undefined : app.sessionStates[sessionId];
 			if (sessionId !== undefined) {
 				if (!session || app.unloadedSessions[sessionId]) throw new GuiError("stale");
-				if (session.readOnly) throw new GuiError("forbidden");
+				if (access === "write" && session.readOnly) throw new GuiError("forbidden");
 				if (app.syncingSessions[sessionId]) throw new GuiError("syncing");
 			}
 			const globalClients = useGlobalExtensionUi.getState().clients;

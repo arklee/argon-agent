@@ -1,7 +1,7 @@
 import type { Dispose, GuiComposer, MentionItem, MentionSource, SessionRef } from "@argon/gui-sdk";
 import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
-import type { Suggestion } from "@/components/SlashCompletion";
+import { mentionAtCursor, type Suggestion } from "@/lib/composer-completion";
 import { captureComposer } from "@/lib/composer-insert";
 import { useGlobalExtensionUi } from "@/slots/global-ui";
 import { isOwnerAvailable, type SlotOwner, useSlots } from "@/slots/registry";
@@ -65,7 +65,7 @@ export function createComposer(bindings: Bindings, owner: SlotOwner): GuiCompose
 			if (!composer?.insertText(text)) throw new GuiError("unavailable");
 		},
 		registerMention(source): Dispose {
-			if (published || instance.signal.aborted) throw new GuiError("stale");
+			if (instance.ready || instance.signal.aborted) throw new GuiError("stale");
 			if (typeof source !== "function") throw new GuiError("invalid");
 			const entry: RegisteredMention = {
 				id: `${instance.id}:mention:${++mentionSeq}`,
@@ -102,6 +102,7 @@ function isValidMentionItem(item: unknown): item is MentionItem {
 }
 
 const noCapabilities: readonly string[] = [];
+const noSuggestions: Suggestion[] = [];
 
 export function usePluginMentionSuggestions(sessionId: string, text: string, cursor: number): Suggestion[] {
 	const entries = useMentionSources((s) => s.entries);
@@ -115,24 +116,29 @@ export function usePluginMentionSuggestions(sessionId: string, text: string, cur
 	const loadedExtensions = useApp((s) => s.sessionStates[sessionId]?.loadedExtensions);
 	const extensionClients = useApp((s) => s.sessionStates[sessionId]?.extensionClients);
 	const builtinSubagentTools = useApp((s) => s.sessionStates[sessionId]?.builtinSubagentTools);
-	const present = useApp((s) => !!s.sessionStates[sessionId] && !s.unloadedSessions[sessionId]);
+	const present = useApp(
+		(s) => !!s.sessionStates[sessionId] && !s.unloadedSessions[sessionId] && !s.syncingSessions[sessionId],
+	);
 
-	const textBeforeCursor = text.slice(0, cursor);
-	const match = /(?:^|[\s(["'])@([A-Za-z0-9][\w.-]*)?$/.exec(textBeforeCursor);
-	const query = match ? (match[1] ?? "") : undefined;
-	const atStart = match ? match.index === 0 : false;
-	const tokenLength = match ? 1 + (match[1]?.length ?? 0) : 0;
-
-	const eligible = useMemo(() => {
-		if (query === undefined || !present || cwd === undefined) return [];
+	// A query's identity includes the live source set, even if the user hasn't edited the draft.
+	const request = useMemo(() => {
+		if (!present || cwd === undefined || !entries.length) return;
+		const match = mentionAtCursor(text, cursor);
+		if (!match) return;
 		const session = { loadedExtensions, extensionClients, builtinSubagentTools };
-		return [...entries]
-			.sort((a, b) => a.discovery - b.discovery)
-			.filter((entry) => isOwnerAvailable(entry.owner, { capabilities, globalExtensions, globalClients, session }));
+		const sources = entries
+			.filter((entry) => isOwnerAvailable(entry.owner, { capabilities, globalExtensions, globalClients, session }))
+			.sort((a, b) => a.discovery - b.discovery);
+		if (!sources.length) return;
+		const ref: SessionRef = { id: sessionId, cwd, readOnly };
+		return { match, ref, sources, extensionClients };
 	}, [
-		query,
+		text,
+		cursor,
+		sessionId,
 		present,
 		cwd,
+		readOnly,
 		entries,
 		capabilities,
 		globalExtensions,
@@ -142,70 +148,50 @@ export function usePluginMentionSuggestions(sessionId: string, text: string, cur
 		builtinSubagentTools,
 	]);
 
-	const [results, setResults] = useState<{ forKey: string; items: { sourceId: string; item: MentionItem }[] }>();
-	const key = `${sessionId}:${cursor}:${text}`;
-
+	const [results, setResults] = useState<{ request: typeof request; items: Suggestion[] }>();
 	useEffect(() => {
-		if (query === undefined || eligible.length === 0 || cwd === undefined) {
-			setResults(undefined);
-			return;
-		}
-		const controller = new AbortController();
-		const sessionRef: SessionRef = { id: sessionId, cwd, readOnly };
-		const disposers: Dispose[] = [];
-
-		const run = async () => {
-			const collected: { sourceId: string; item: MentionItem }[] = [];
-			await Promise.all(
-				eligible.map(async (entry) => {
-					const namespace = entry.owner.client?.namespace;
-					const declaration = namespace ? extensionClients?.[namespace] : undefined;
-					const bound = entry.bindings.bind(
-						{ kind: "session", owner: sessionRef, display: sessionRef },
-						entry.owner,
-						declaration,
-					);
-					disposers.push(bound.dispose);
-					if (bound.scope.kind !== "session") return;
-					const signal = AbortSignal.any([controller.signal, bound.scope.signal]);
-					try {
-						const raw = await entry.source(bound.scope, { query, atStart, signal });
-						if (signal.aborted || !Array.isArray(raw)) return;
-						for (const item of raw) {
-							if (isValidMentionItem(item)) collected.push({ sourceId: entry.id, item });
-						}
-					} catch {
-						// Ignore failing mention sources so built-in @file and other providers keep working.
-					}
-				}),
+		setResults(undefined);
+		if (!request) return;
+		const { match, ref, sources, extensionClients } = request;
+		const batches: Suggestion[][] = [];
+		const disposers = sources.map((entry, index) => {
+			const namespace = entry.owner.client?.namespace;
+			const { scope, dispose } = entry.bindings.bind(
+				{ kind: "session", owner: ref, display: ref },
+				entry.owner,
+				namespace ? extensionClients?.[namespace] : undefined,
 			);
-			if (!controller.signal.aborted) {
-				setResults({ forKey: key, items: collected });
-			}
-		};
-
-		void run();
+			const run = async () => {
+				if (scope.kind !== "session") return;
+				try {
+					entry.bindings.requireAlive(scope);
+					const raw = await entry.source(scope, { query: match.query, atStart: match.atStart, signal: scope.signal });
+					entry.bindings.requireAlive(scope);
+					if (!Array.isArray(raw)) return;
+					// Publish independently in discovery order. A slow source cannot block the others.
+					batches[index] = raw
+						.filter(isValidMentionItem)
+						.slice(0, 20)
+						.map((item) => ({
+							key: `${entry.id}:${item.id}`,
+							label: item.label ?? `@${item.name}`,
+							description: item.description,
+							badge: item.badge,
+							kind: "mention",
+							edit: match.edit(item.name),
+						}));
+					setResults({ request, items: batches.flat().slice(0, 20) });
+				} catch {
+					// One broken provider must not affect other sources or native file suggestions.
+				}
+			};
+			void run();
+			return dispose;
+		});
 		return () => {
-			controller.abort();
 			for (const dispose of disposers) dispose();
 		};
-	}, [query, atStart, eligible, sessionId, cwd, readOnly, extensionClients, key]);
+	}, [request]);
 
-	return useMemo(() => {
-		if (query === undefined || results?.forKey !== key) return [];
-		const start = cursor - tokenLength;
-		const rest = text.slice(cursor).replace(/^\S*/, "");
-		return results.items.slice(0, 20).map(({ sourceId, item }) => {
-			const inserted = `@${item.name} `;
-			return {
-				key: `${sourceId}:${item.id}`,
-				label: item.label ?? `@${item.name}`,
-				description: item.description,
-				badge: item.badge,
-				kind: "mention" as const,
-				apply: text.slice(0, start) + inserted + rest.replace(/^\s+/, ""),
-				cursor: start + inserted.length,
-			};
-		});
-	}, [query, results, key, cursor, tokenLength, text]);
+	return request && results?.request === request ? results.items : noSuggestions;
 }

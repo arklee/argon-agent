@@ -160,6 +160,8 @@ referenceIconName satisfies IconName;
 declare const globalScope: GlobalScope;
 // @ts-expect-error gui.dialogs is optional and must be feature-tested.
 gui.dialogs.confirm(globalScope, { title: "Continue?" });
+// @ts-expect-error Multiline prompts cannot mask a secret.
+gui.dialogs?.prompt(globalScope, { title: "Token", secret: true, multiline: true });
 // @ts-expect-error gui.files.open requires a SessionScope.
 gui.files?.open(globalScope, { path: "a.ts" });
 // @ts-expect-error gui.composer.setText requires a SessionScope.

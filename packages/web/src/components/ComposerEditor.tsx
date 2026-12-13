@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { FileIcon } from "@/components/FileIcon";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useFileNavigation } from "@/gui/adapters/file-navigation";
+import { type ComposerEdit, textEdit } from "@/lib/composer-completion";
 import {
 	buildComposerDoc,
 	type ComposerTag,
@@ -188,6 +189,7 @@ export interface ComposerEditorHandle {
 	focus: () => void;
 	isFocused: () => boolean;
 	insertText: (text: string, opts?: { spacer?: boolean; latinSpacing?: boolean }) => void;
+	applyCompletion: (expectedText: string, edit: ComposerEdit) => void;
 	insertFile: (file: FileAttachment) => void;
 	replaceContent: (text: string, pastes?: readonly Paste[], files?: readonly FileAttachment[]) => void;
 	clear: () => void;
@@ -372,13 +374,17 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 					if (latin.test(prevChar) && latin.test(insert[0] ?? "")) lead = " ";
 					if (latin.test(nextChar) && latin.test(insert.at(-1) ?? "")) trail = " ";
 				}
-				const text = lead + insert + trail;
 				view.dispatch({
-					changes: { from, to, insert: text },
-					selection: { anchor: from + text.length },
+					...textEdit(from, to, lead + insert + trail),
 					userEvent: "input",
 					scrollIntoView: true,
 				});
+				view.focus();
+			},
+			applyCompletion: (expectedText, edit) => {
+				const view = viewRef.current;
+				if (!view || view.state.doc.toString() !== expectedText) return;
+				view.dispatch({ ...edit, userEvent: "input.complete", scrollIntoView: true });
 				view.focus();
 			},
 			insertFile: (file) => {

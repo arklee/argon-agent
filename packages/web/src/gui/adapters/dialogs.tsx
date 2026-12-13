@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
+import { RenderBoundary } from "@/components/RenderBoundary";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -64,24 +65,66 @@ function enqueueDialog<T>(
 	});
 }
 
-function assertTitle(title: unknown): asserts title is string {
-	if (typeof title !== "string" || !title.trim()) {
+function isOptionalText(value: unknown) {
+	return value === undefined || typeof value === "string";
+}
+
+/** Snapshot extension-owned inputs before validation so queued dialogs cannot change afterwards. */
+function checkedOptions<T extends ConfirmOptions | PromptOptions | SelectOptions>(
+	options: T,
+	strings: (keyof T)[],
+	flags: (keyof T)[] = [],
+): T {
+	const copy = { ...options };
+	if (typeof copy.title !== "string" || !copy.title.trim()) {
 		throw new GuiError("invalid", "Dialog title must be a non-empty string");
 	}
+	if (
+		!isOptionalText(copy.description) ||
+		strings.some((key) => !isOptionalText(copy[key])) ||
+		flags.some((key) => copy[key] !== undefined && typeof copy[key] !== "boolean")
+	)
+		throw new GuiError("invalid", "Invalid dialog option");
+	return copy;
+}
+
+function checkedSelect(options: SelectOptions): SelectOptions {
+	const copy = checkedOptions(options, ["current", "placeholder"]);
+	if (!Array.isArray(copy.options) || !copy.options.length) throw new GuiError("invalid", "Expected select options");
+	// Filtering, rendering and keyboard navigation must all use the same grouped order.
+	const groups = new Map<string | undefined, SelectOption[]>();
+	for (const item of copy.options) {
+		const { value, label, description, group } = item ?? {};
+		if (
+			typeof value !== "string" ||
+			typeof label !== "string" ||
+			!isOptionalText(description) ||
+			!isOptionalText(group)
+		) {
+			throw new GuiError("invalid", "Invalid select option");
+		}
+		const items = groups.get(group) ?? [];
+		items.push({ value, label, description, group });
+		groups.set(group, items);
+	}
+	return { ...copy, options: [...groups.values()].flat() };
 }
 
 export function createDialogs(bindings: Bindings): GuiDialogs {
 	const api: GuiDialogs = {
-		confirm(scope, options) {
+		confirm(scope, input) {
 			bindings.requireAlive(scope);
-			if (!options || typeof options !== "object") throw new GuiError("invalid");
-			assertTitle(options.title);
+			const options = checkedOptions(input, ["confirmLabel", "cancelLabel"], ["danger"]);
 			return enqueueDialog(scope, false, (id, resolve) => ({ id, kind: "confirm", options, resolve }));
 		},
-		prompt(scope, options) {
+		prompt(scope, input) {
 			bindings.requireAlive(scope);
-			if (!options || typeof options !== "object") throw new GuiError("invalid");
-			assertTitle(options.title);
+			const options = checkedOptions(
+				input,
+				["placeholder", "defaultValue", "submitLabel", "cancelLabel"],
+				["secret", "multiline"],
+			);
+			if (options.secret && options.multiline) throw new GuiError("invalid", "Secret prompts must be single-line");
 			return enqueueDialog<string | undefined>(scope, undefined, (id, resolve) => ({
 				id,
 				kind: "prompt",
@@ -89,19 +132,9 @@ export function createDialogs(bindings: Bindings): GuiDialogs {
 				resolve,
 			}));
 		},
-		select(scope, options) {
+		select(scope, input) {
 			bindings.requireAlive(scope);
-			if (!options || typeof options !== "object") throw new GuiError("invalid");
-			assertTitle(options.title);
-			if (
-				!Array.isArray(options.options) ||
-				options.options.length === 0 ||
-				options.options.some(
-					(o) => !o || typeof o !== "object" || typeof o.value !== "string" || typeof o.label !== "string",
-				)
-			) {
-				throw new GuiError("invalid", "Select dialog requires a non-empty options array");
-			}
+			const options = checkedSelect(input);
 			return enqueueDialog<string | undefined>(scope, undefined, (id, resolve) => ({
 				id,
 				kind: "select",
@@ -229,24 +262,6 @@ function SelectView({ request }: { request: Extract<DialogRequest, { kind: "sele
 		listRef.current?.querySelector(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [activeIndex]);
 
-	const grouped = useMemo(() => {
-		const groups: { name?: string; items: { option: SelectOption; flatIndex: number }[] }[] = [];
-		const byName = new Map<
-			string | undefined,
-			{ name?: string; items: { option: SelectOption; flatIndex: number }[] }
-		>();
-		filtered.forEach((option, flatIndex) => {
-			let group = byName.get(option.group);
-			if (!group) {
-				group = { name: option.group, items: [] };
-				byName.set(option.group, group);
-				groups.push(group);
-			}
-			group.items.push({ option, flatIndex });
-		});
-		return groups;
-	}, [filtered]);
-
 	return (
 		<Dialog open onOpenChange={(open) => !open && resolve(undefined)}>
 			<DialogContent className="sm:max-w-md" {...(options.description ? {} : { "aria-describedby": undefined })}>
@@ -276,40 +291,37 @@ function SelectView({ request }: { request: Extract<DialogRequest, { kind: "sele
 					{filtered.length === 0 ? (
 						<div className="px-3 py-6 text-center text-xs text-muted-foreground">{t("gui.dialogs.noMatches")}</div>
 					) : (
-						grouped.map((group) => (
-							<div key={group.name ?? "__ungrouped"} className="py-0.5">
-								{group.name && (
-									<div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">{group.name}</div>
-								)}
-								{group.items.map(({ option, flatIndex }) => {
-									const selected = flatIndex === activeIndex;
-									const isCurrent = options.current === option.value;
-									return (
-										<button
-											key={option.value}
-											type="button"
-											role="option"
-											aria-selected={selected}
-											data-index={flatIndex}
-											onMouseEnter={() => setActiveIndex(flatIndex)}
-											onClick={() => resolve(option.value)}
-											className={cn(
-												"flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm",
-												selected && "bg-accent text-accent-foreground",
+						filtered.map((option, index) => {
+							const selected = index === activeIndex;
+							const isCurrent = options.current === option.value;
+							return (
+								<div key={option.value}>
+									{option.group && option.group !== filtered[index - 1]?.group && (
+										<div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">{option.group}</div>
+									)}
+									<button
+										type="button"
+										role="option"
+										aria-selected={selected}
+										data-index={index}
+										onMouseEnter={() => setActiveIndex(index)}
+										onClick={() => resolve(option.value)}
+										className={cn(
+											"flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm",
+											selected && "bg-accent text-accent-foreground",
+										)}
+									>
+										<div className="min-w-0 flex-1">
+											<div className="truncate font-medium">{option.label}</div>
+											{option.description && (
+												<div className="truncate text-xs text-muted-foreground">{option.description}</div>
 											)}
-										>
-											<div className="min-w-0 flex-1">
-												<div className="truncate font-medium">{option.label}</div>
-												{option.description && (
-													<div className="truncate text-xs text-muted-foreground">{option.description}</div>
-												)}
-											</div>
-											{isCurrent && <Check className="size-4 shrink-0 text-primary" />}
-										</button>
-									);
-								})}
-							</div>
-						))
+										</div>
+										{isCurrent && <Check className="size-4 shrink-0 text-primary" />}
+									</button>
+								</div>
+							);
+						})
 					)}
 				</div>
 			</DialogContent>
@@ -324,7 +336,19 @@ export function GuiDialogHost() {
 		() => useGuiDialogs.getState().queue[0],
 	);
 	if (!current) return null;
-	if (current.kind === "confirm") return <ConfirmView key={current.id} request={current} />;
-	if (current.kind === "prompt") return <PromptView key={current.id} request={current} />;
-	return <SelectView key={current.id} request={current} />;
+	const cancel = () => {
+		if (current.kind === "confirm") current.resolve(false);
+		else current.resolve(undefined);
+	};
+	return (
+		<RenderBoundary key={current.id} fallback={() => null} onError={cancel}>
+			{current.kind === "confirm" ? (
+				<ConfirmView request={current} />
+			) : current.kind === "prompt" ? (
+				<PromptView request={current} />
+			) : (
+				<SelectView request={current} />
+			)}
+		</RenderBoundary>
+	);
 }

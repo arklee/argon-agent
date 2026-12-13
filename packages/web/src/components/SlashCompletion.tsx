@@ -4,22 +4,11 @@ import { useTranslation } from "react-i18next";
 import { usePluginMentionSuggestions } from "@/gui/adapters/composer";
 import { t as translate } from "@/i18n";
 import { ARGON_COMMANDS } from "@/lib/builtin-commands";
+import { type ComposerEdit, editedText, mentionAtCursor, type Suggestion, textEdit } from "@/lib/composer-completion";
 import { canMention } from "@/lib/subagent-mentions";
 import { isActiveSubagent, useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
-
-export interface Suggestion {
-	key: string;
-	label: string;
-	description?: string;
-	badge?: string;
-	kind: "command" | "argument" | "file" | "mention";
-	/** Full composer text after accepting. */
-	apply: string;
-	/** Caret position after accepting (default: end of text). */
-	cursor?: number;
-}
 
 /** An `@` reference ending at the caret: `@path` or `@"path with spaces`, starting a word. */
 function atReferenceBefore(textBeforeCursor: string): boolean {
@@ -137,19 +126,18 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 
 	const suggestions = useMemo<Suggestion[]>(() => {
 		if (wantsFiles) {
-			if (fileResult?.forKey !== fileKey) return [...mentions, ...pluginMentions];
+			if (fileResult?.forKey !== fileKey || !textBeforeCursor.endsWith(fileResult.prefix))
+				return [...mentions, ...pluginMentions];
 			const start = cursor - fileResult.prefix.length;
 			const files = fileResult.items.map((item) => {
 				// Like pi's editor: a space after files, none after directories so completion can continue.
 				const inserted = item.value + (item.isDirectory ? "" : " ");
-				const caret = start + (item.isDirectory && item.value.endsWith('"') ? item.value.length - 1 : inserted.length);
 				return {
 					key: item.value,
 					label: item.label,
 					description: item.description,
 					kind: "file" as const,
-					apply: text.slice(0, start) + inserted + text.slice(cursor),
-					cursor: caret,
+					edit: textEdit(start, cursor, inserted, item.isDirectory && item.value.endsWith('"') ? -1 : 0),
 				};
 			});
 			return [...mentions, ...pluginMentions, ...files];
@@ -164,7 +152,7 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 					description: c.description,
 					badge: c.source === "extension" ? c.origin : c.source,
 					kind: "command" as const,
-					apply: `/${c.name} `,
+					edit: textEdit(0, text.length, `/${c.name} `),
 				}));
 		}
 		if (!command || argItems?.forText !== text) return [];
@@ -173,12 +161,27 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 			label: item.label,
 			description: item.description,
 			kind: "argument" as const,
-			apply: `/${command.name} ${item.value}`,
+			edit: textEdit(0, text.length, `/${command.name} ${item.value}`),
 		}));
-	}, [parsed, commands, command, argItems, text, wantsFiles, fileResult, fileKey, cursor, mentions, pluginMentions]);
+	}, [
+		parsed,
+		commands,
+		command,
+		argItems,
+		text,
+		textBeforeCursor,
+		wantsFiles,
+		fileResult,
+		fileKey,
+		cursor,
+		mentions,
+		pluginMentions,
+	]);
 
 	const open = suggestions.length > 0 && dismissedFor !== fileKey;
-	return { suggestions: open ? suggestions : [], dismiss: () => setDismissedFor(fileKey), extensionNames };
+	const dismiss = (edit?: ComposerEdit) =>
+		setDismissedFor(edit ? `${edit.selection.anchor}:${editedText(text, edit)}` : fileKey);
+	return { suggestions: open ? suggestions : [], dismiss, extensionNames };
 }
 
 /**
@@ -195,12 +198,11 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 			!s.syncingSessions[sessionId] &&
 			!s.unloadedSessions[sessionId],
 	);
-	const match = asyncSubagents && eligible ? /^@([A-Za-z0-9][\w.-]*)?$/.exec(text.slice(0, cursor)) : null;
-	const query = match ? (match[1] ?? "").toLowerCase() : undefined;
+	const match = useMemo(() => mentionAtCursor(text, cursor), [text, cursor]);
+	const wanted = asyncSubagents && eligible && !!match?.atStart;
 	const records = useApp((s) => s.sessionStates[sessionId]?.subagents);
 	const cwd = useApp((s) => s.sessionStates[sessionId]?.cwd);
 	const [types, setTypes] = useState<{ sessionId: string; agents: SubagentInfo[] }>();
-	const wanted = query !== undefined;
 	useEffect(() => {
 		if (!wanted) return;
 		let cancelled = false;
@@ -217,12 +219,8 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 		};
 	}, [wanted, cwd, sessionId]);
 	return useMemo(() => {
-		if (query === undefined) return [];
-		const rest = text.slice(cursor).replace(/^\S*/, "");
-		const apply = (name: string) => {
-			const head = `@${name} `;
-			return { apply: head + rest.replace(/^\s+/, ""), cursor: head.length };
-		};
+		if (!wanted || !match) return [];
+		const query = match.query.toLowerCase();
 		const matches = (name: string) => name.toLowerCase().startsWith(query);
 		const seen = new Set<string>();
 		const out: Suggestion[] = [];
@@ -239,7 +237,7 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 				description: record.description,
 				badge: translate(`subagents.status.${record.status}`),
 				kind: "mention",
-				...apply(record.handle),
+				edit: match.edit(record.handle),
 			});
 		}
 		for (const agent of types && types.sessionId === sessionId ? types.agents : []) {
@@ -252,11 +250,11 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 				description: agent.description,
 				badge: translate("subagents.newSubagent"),
 				kind: "mention",
-				...apply(agent.name),
+				edit: match.edit(agent.name),
 			});
 		}
 		return out.slice(0, 20);
-	}, [query, records, types, sessionId, text, cursor]);
+	}, [wanted, match, records, types, sessionId]);
 }
 
 export function SlashCompletionMenu({

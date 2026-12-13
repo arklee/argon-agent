@@ -1,9 +1,9 @@
-import type { GlobalScope, SessionScope } from "@argon/gui-sdk";
+import type { SessionScope } from "@argon/gui-sdk";
 import { type AgentClient, type ConnectionState, createEmptySessionState } from "@argon/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerSlot } from "@/slots/registry";
 import { useApp } from "@/stores/app";
-import { Activation, GuiError } from "../runtime/lifecycle";
+import { Activation } from "../runtime/lifecycle";
 import { Bindings } from "./bindings";
 import { watchFileNavigation } from "./file-navigation";
 import { createFiles } from "./files";
@@ -45,7 +45,7 @@ afterEach(() => {
 	useApp.setState(useApp.getInitialState(), true);
 });
 
-it("opens path, path:line, and path:line-endLine without literal: true", async () => {
+it("opens paths with backend display anchors for single lines and ranges", async () => {
 	const instance = new Activation("ext:demo", "v1", 0);
 	const bindings = new Bindings(instance, client);
 	const files = createFiles(bindings);
@@ -59,7 +59,7 @@ it("opens path, path:line, and path:line-endLine without literal: true", async (
 	expect(openSpy).toHaveBeenCalledTimes(3);
 	expect(openSpy.mock.calls[0]?.[1]).toEqual({ target: "src/app.ts", relativeTo: "/repo" });
 	expect(openSpy.mock.calls[1]?.[1]).toEqual({ target: "src/app.ts:12", relativeTo: "/repo" });
-	expect(openSpy.mock.calls[2]?.[1]).toEqual({ target: "src/app.ts:12-20", relativeTo: "/repo" });
+	expect(openSpy.mock.calls[2]?.[1]).toEqual({ target: "src/app.ts#L12-L20", relativeTo: "/repo" });
 	expect(openSpy.mock.calls[0]?.[1]).not.toHaveProperty("literal");
 });
 
@@ -110,8 +110,4 @@ it("rejects invalid paths/lines, forged/stale scopes, and missing file service",
 
 	dispose();
 	await expect(files.open(scope as SessionScope, { path: "a.ts" })).rejects.toMatchObject({ code: "stale" });
-
-	// Unused import check
-	void (undefined as unknown as GlobalScope);
-	void GuiError;
 });

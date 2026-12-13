@@ -1,6 +1,7 @@
 // Intentionally has no RPC handler. Retain the port to try stale/offline writes.
 export default function activate({ gui, React }) {
 	addConversation({ gui, React });
+	addPrimitives({ gui, React });
 	window.activations = (window.activations ?? 0) + 1;
 	gui.add("settings.section", {
 		id: "todo",
@@ -18,6 +19,33 @@ export default function activate({ gui, React }) {
 		id: "todo",
 		component() {
 			throw new Error("intentional GUI smoke fault");
+		},
+	});
+}
+
+function addPrimitives({ gui, React }) {
+	gui.icons.register("dot", '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8"/></svg>');
+	gui.composer.registerMention((_, { query, signal }) => {
+		if (query !== "argontest") return [];
+		return new Promise((resolve) => {
+			window.finishMention = () => resolve([{ id: "first", name: "probe-first" }]);
+			signal.addEventListener("abort", () => resolve([]), { once: true });
+		});
+	});
+	const removeSource = gui.composer.registerMention((_, { query }) =>
+		query === "argontest" ? [{ id: "second", name: "probe-second" }] : [],
+	);
+	gui.add("composer.pill", {
+		id: "primitives",
+		usePill(scope) {
+			const [active, setActive] = React.useState(false);
+			React.useLayoutEffect(() => {
+				window.primitives = { gui, scope, removeSource };
+				return () => {
+					delete window.primitives;
+				};
+			}, [scope]);
+			return { label: "Probe pill", icon: "dot", active, onClick: () => setActive(!active) };
 		},
 	});
 }

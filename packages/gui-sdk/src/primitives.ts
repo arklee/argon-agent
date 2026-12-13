@@ -79,16 +79,17 @@ export interface ConfirmOptions {
 	readonly danger?: boolean;
 }
 
-export interface PromptOptions {
+export type PromptOptions = {
 	readonly title: string;
 	readonly description?: string;
 	readonly placeholder?: string;
 	readonly defaultValue?: string;
-	readonly multiline?: boolean;
-	readonly secret?: boolean;
 	readonly submitLabel?: string;
 	readonly cancelLabel?: string;
-}
+} & (
+	| { readonly multiline?: false; readonly secret?: boolean }
+	| { readonly multiline?: boolean; readonly secret?: false }
+);
 
 export interface SelectOption {
 	readonly value: string;
