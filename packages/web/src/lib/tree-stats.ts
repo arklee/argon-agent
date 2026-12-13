@@ -22,14 +22,17 @@ export function nodeContextTokens(node: SessionTreeNodeSummary): number | undefi
 
 type PromptUsage = Pick<UsageInfo, "input" | "cacheRead" | "cacheWrite">;
 
-/** Sum completed prompts on the active branch, including history before compaction and summary calls. */
-export function sessionPromptUsage(items: readonly TranscriptItem[]): PromptUsage {
-	const total = { input: 0, cacheRead: 0, cacheWrite: 0 };
+/** Sum completed usage on the active branch, including history before compaction and summary calls. */
+export function sessionUsage(items: readonly TranscriptItem[]): UsageInfo {
+	const total: UsageInfo = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, costTotal: 0 };
 	for (const item of items) {
 		if (item.kind === "user" || (item.kind === "assistant" && item.streaming) || !item.usage) continue;
 		total.input += item.usage.input;
+		total.output += item.usage.output;
 		total.cacheRead += item.usage.cacheRead;
 		total.cacheWrite += item.usage.cacheWrite;
+		total.totalTokens += item.usage.totalTokens;
+		total.costTotal += item.usage.costTotal;
 	}
 	return total;
 }

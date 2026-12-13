@@ -1,4 +1,4 @@
-import type { SessionState } from "@argon/shared";
+import type { SessionState, UsageInfo } from "@argon/shared";
 import { Layers, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatCurrency, formatPercent, formatTokens } from "@/lib/format";
-import { cacheHitPercent, sessionPromptUsage } from "@/lib/tree-stats";
+import { cacheHitPercent, sessionUsage } from "@/lib/tree-stats";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
 
@@ -36,29 +36,79 @@ function Ring({ percent, className }: { percent: number; className?: string }) {
 	);
 }
 
-/** Only scan the transcript while the dropdown is mounted. */
-function CacheHitRows({ session }: { session: SessionState }) {
+function barTone(percent: number | null): string {
+	if (percent === null) return "bg-muted-foreground/40";
+	if (percent >= 85) return "bg-red-500 dark:bg-red-400";
+	if (percent >= 60) return "bg-amber-500 dark:bg-amber-400";
+	return "bg-primary";
+}
+
+function UsageTotalText({ usage }: { usage: Pick<UsageInfo, "totalTokens" | "costTotal"> }) {
 	const { t } = useTranslation();
-	const total = sessionPromptUsage(session.items);
-	const hit = cacheHitPercent(total);
-	if (hit === undefined) return null;
+	const tokens = formatTokens(usage.totalTokens);
+	return usage.costTotal > 0
+		? t("context.tokensWithCost", { tokens, cost: formatCurrency(usage.costTotal) })
+		: t("context.tokens", { tokens });
+}
+
+/** Only scan the transcript while the dropdown is mounted. */
+function UsageSection({ session }: { session: SessionState }) {
+	const { t } = useTranslation();
+	const total = sessionUsage(session.items);
 	const last = session.lastUsage;
+	const hasSession = total.totalTokens > 0 || total.costTotal > 0;
+	const hasLast = Boolean(last && (last.totalTokens > 0 || last.costTotal > 0));
+	if (!hasSession && !hasLast) return null;
+
+	const sessionHit = cacheHitPercent(total);
+	const lastHit = last ? cacheHitPercent(last) : undefined;
+	const showLastHit = Boolean(
+		last && (lastHit !== undefined || (sessionHit !== undefined && last.input + last.cacheRead + last.cacheWrite > 0)),
+	);
+
 	return (
 		<>
-			<div className="flex justify-between gap-2">
-				<span>{t("context.sessionCacheHit")}</span>
-				<span className="tabular-nums text-emerald-600 dark:text-emerald-400">
-					{hit}% ({formatTokens(total.cacheRead)})
-				</span>
+			<DropdownMenuSeparator />
+			<div className="space-y-2.5 px-2 py-2 text-xs text-muted-foreground">
+				{hasSession && (
+					<div className="space-y-1">
+						<div className="font-medium text-foreground">{t("context.session")}</div>
+						<div className="flex justify-between gap-2">
+							<span>{t("context.total")}</span>
+							<span className="tabular-nums">
+								<UsageTotalText usage={total} />
+							</span>
+						</div>
+						{sessionHit !== undefined && (
+							<div className="flex justify-between gap-2">
+								<span>{t("context.cacheHit")}</span>
+								<span className="tabular-nums text-emerald-600 dark:text-emerald-400">
+									{sessionHit}% ({formatTokens(total.cacheRead)})
+								</span>
+							</div>
+						)}
+					</div>
+				)}
+				{hasLast && last && (
+					<div className="space-y-1">
+						<div className="font-medium text-foreground">{t("context.lastRequest")}</div>
+						<div className="flex justify-between gap-2">
+							<span>{t("context.total")}</span>
+							<span className="tabular-nums">
+								<UsageTotalText usage={last} />
+							</span>
+						</div>
+						{showLastHit && (
+							<div className="flex justify-between gap-2">
+								<span>{t("context.cacheHit")}</span>
+								<span className="tabular-nums">
+									{lastHit ?? 0}% ({formatTokens(last.cacheRead)})
+								</span>
+							</div>
+						)}
+					</div>
+				)}
 			</div>
-			{last && last.input + last.cacheRead + last.cacheWrite > 0 && (
-				<div className="flex justify-between gap-2">
-					<span>{t("context.lastCacheHit")}</span>
-					<span className="tabular-nums">
-						{cacheHitPercent(last) ?? 0}% ({formatTokens(last.cacheRead)})
-					</span>
-				</div>
-			)}
 		</>
 	);
 }
@@ -79,7 +129,7 @@ export function ContextMeter({ session }: { session: SessionState }) {
 					? "text-amber-600 dark:text-amber-400"
 					: "text-muted-foreground";
 	const canCompact = !session.compacting && session.items.length > 0;
-	const last = session.lastUsage;
+	const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
 
 	return (
 		<DropdownMenu>
@@ -105,8 +155,11 @@ export function ContextMeter({ session }: { session: SessionState }) {
 					<span>{t("context.window")}</span>
 					{percent !== null && <span className="tabular-nums">{formatPercent(percent)}</span>}
 				</DropdownMenuLabel>
-				<div className="space-y-1 px-2 pb-2 text-xs text-muted-foreground">
-					<div className="flex justify-between">
+				<div className="space-y-1.5 px-2 pb-2 text-xs text-muted-foreground">
+					<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+						<div className={cn("h-full rounded-full", barTone(percent))} style={{ width: `${clamped}%` }} />
+					</div>
+					<div className="flex justify-between gap-2">
 						<span>{t("context.used")}</span>
 						<span className="tabular-nums">
 							{t("context.tokenUsage", {
@@ -115,21 +168,14 @@ export function ContextMeter({ session }: { session: SessionState }) {
 							})}
 						</span>
 					</div>
-					{last && (
-						<div className="flex justify-between">
-							<span>{t("context.lastRequest")}</span>
-							<span className="tabular-nums">
-								{last.costTotal > 0
-									? t("context.tokensWithCost", {
-											tokens: formatTokens(last.totalTokens),
-											cost: formatCurrency(last.costTotal),
-										})
-									: t("context.tokens", { tokens: formatTokens(last.totalTokens) })}
-							</span>
+					{usage.tokens !== null && (
+						<div className="flex justify-between gap-2">
+							<span>{t("context.remaining")}</span>
+							<span className="tabular-nums">{formatTokens(Math.max(0, usage.contextWindow - usage.tokens))}</span>
 						</div>
 					)}
-					<CacheHitRows session={session} />
 				</div>
+				<UsageSection session={session} />
 				{!session.readOnly && (
 					<>
 						<DropdownMenuSeparator />

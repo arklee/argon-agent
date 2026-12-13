@@ -1,6 +1,6 @@
 import type { SessionTreeNode, SessionTreeSnapshot, UsageInfo } from "@argon/shared";
 import { describe, expect, it } from "vitest";
-import { cacheHitPercent, computePathStats, nodeContextTokens, sessionPromptUsage } from "./tree-stats";
+import { cacheHitPercent, computePathStats, nodeContextTokens, sessionUsage } from "./tree-stats";
 
 function makeUsage(partial: Partial<UsageInfo> = {}): UsageInfo {
 	return {
@@ -67,23 +67,39 @@ describe("nodeContextTokens", () => {
 	});
 });
 
-describe("sessionPromptUsage", () => {
-	it("weights completed requests by input size across compaction, including cold prompts and summary calls", () => {
+describe("sessionUsage", () => {
+	it("sums completed usage across compaction, including cold prompts and summary calls", () => {
 		const reply = { kind: "assistant" as const, blocks: [], streaming: false, timestamp: 1 };
-		const total = sessionPromptUsage([
-			{ ...reply, id: "cold", usage: makeUsage({ input: 500, output: 900 }) },
+		const total = sessionUsage([
+			{ ...reply, id: "cold", usage: makeUsage({ input: 500, output: 900, totalTokens: 1400, costTotal: 0.01 }) },
 			{
 				kind: "notice",
 				id: "summary",
 				variant: "compaction",
 				title: "Compacted",
 				timestamp: 2,
-				usage: makeUsage({ cacheWrite: 100, cacheRead: 400 }),
+				usage: makeUsage({ cacheWrite: 100, cacheRead: 400, output: 50, totalTokens: 550, costTotal: 0.002 }),
 			},
-			{ ...reply, id: "hot", usage: makeUsage({ input: 10, cacheRead: 8990 }) },
-			{ ...reply, id: "pending", streaming: true, usage: makeUsage({ input: 9000 }) },
+			{
+				...reply,
+				id: "hot",
+				usage: makeUsage({ input: 10, cacheRead: 8990, output: 100, totalTokens: 9100, costTotal: 0.02 }),
+			},
+			{
+				...reply,
+				id: "pending",
+				streaming: true,
+				usage: makeUsage({ input: 9000, totalTokens: 9000, costTotal: 0.5 }),
+			},
 		]);
-		expect(total).toEqual({ input: 510, cacheRead: 9390, cacheWrite: 100 });
+		expect(total).toEqual({
+			input: 510,
+			output: 1050,
+			cacheRead: 9390,
+			cacheWrite: 100,
+			totalTokens: 11_050,
+			costTotal: 0.032,
+		});
 		expect(cacheHitPercent(total)).toBe(94);
 	});
 });
