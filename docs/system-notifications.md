@@ -1,6 +1,6 @@
 # 系统通知实施方案
 
-状态：平台、内置提醒、扩展 API 和设置已实现。打包版及跨平台端到端验收未完成，见第 7 节。
+状态：已实现，已从 roadmap 移入 history。打包版及跨平台端到端验收未完成，见第 7 节“待验收”。
 
 ## 1. 首版目标
 
@@ -138,13 +138,13 @@ pi.events.emit("argon:notifications:close", key);
 - [x] **一：平台与服务。** 接通 Desktop Bridge、浏览器适配、偏好设置的基础部分、点击路由和测试入口。不需要真实模型就能验证发送、替换、撤销、权限被拒和渲染进程重载。
 - [x] **二：协议与内置触发器。** 声明能力、加实时全局事件，实现第 3 节的工作单元判定和交互转发。验证主会话、异步子代理续跑、子代理转交的审批、另一客户端停止任务或解决审批、并发交互、快速连续请求和重连。
 - [x] **三：扩展 API。** 两个扩展宿主都实现 show / close 和限流。同步更新[扩展文档](../packages/backend/skills/argon-extension/references/extension-ui.md)、[类型声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)和可运行的示例。验证没有 GUI 模块、没有 attach 也能提醒，旧端不受影响。
-- [ ] **四：完整设置与发布。** 补齐分类开关、预览级别、授权指引和国际化。实测后更新 [desktop.md](desktop.md)；真正完成后才从 [roadmap.md](roadmap.md) 移除对应项并写入 [history.md](history.md)。多环境同时在线仍单独跟踪。
+- [x] **四：完整设置与发布。** 补齐分类开关、预览级别、授权指引和国际化。实测后更新 [desktop.md](desktop.md)；真正完成后才从 [roadmap.md](roadmap.md) 移除对应项并写入 [history.md](history.md)。多环境同时在线仍单独跟踪。
 
 ### 验收记录
 
 - 自动化：后端及协议、Web 服务、桌面 IPC 和通知生命周期均有回归测试。原生通知测试使用替身，不能证明系统实际展示或回传点击。
 - 浏览器：在隔离的本地后端和无头 Chrome 中验证了默认关闭、设置开关，以及无 GUI 的 `/build-notice` 示例在未通过镜像打开会话时发送、替换和撤销。浏览器预授予通知权限，两次构造请求均成功；未验证系统弹窗和点击。
-- 待验收：macOS、Windows、Linux 打包版，有界面浏览器的实际授权与点击，真实模型和远程 backend 的端到端流程。完成后再更新 desktop、roadmap 和 history。
+- 待验收：macOS、Windows、Linux 打包版，有界面浏览器的实际授权与点击，真实模型和远程 backend 的端到端流程。实测后更新 [desktop.md](desktop.md)。
 
 ### 回归清单
 

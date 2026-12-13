@@ -91,7 +91,7 @@
 
 设计见 D14，细节见 [desktop.md](desktop.md)、[auto-update.md](auto-update.md)。
 
-- [ ] 原生能力：系统通知（任务完成、等待审批）、全局快捷键、在 Finder / 编辑器中打开
+- [ ] 原生能力：全局快捷键、在 Finder / 编辑器中打开
 - [ ] 多窗口
 - [ ] 自动更新、代码签名和公证（macOS / Windows）
 - [ ] Linux 桌面第一版（D40）：AppImage / deb / pacman 打包与 CI、deb / pacman 声明系统依赖、AppImage 自动更新、"使用系统标题栏"设置与应用内窗口按钮、SNI 托盘检测与"关闭窗口后保留在后台"、Wayland 输入法

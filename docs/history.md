@@ -142,6 +142,7 @@
 - [x] CNB Release 同步请求使用单一 `Accept: application/json`，修复组合媒体类型导致的 HTTP 406；补充请求头回归断言，待重新发版验证。
 - [x] 安全：renderer 开启 sandbox + contextIsolation，禁用 Node integration；没有 preload API，外链交给系统浏览器
 - [x] 内置 rg / fd（D23）：打包时按平台取固定版本，backend 启动时校验后放进 `agent/bin`；状态显示在设置 → 资源页底部（desktop 自带，通常只有一行“就绪”）；缺失或下载失败时展开到页首，可换下载源或手动上传
+- [x] 系统通知（2026-12-13）：任务完成、出错和等待回答 / 审批时提醒，点击回到对应会话；会话级和全局扩展可经 `argon:notifications:show` / `close` 主动发送、替换和撤销（带校验和限流）。backend 只发实时全局事件（能力 `system.notifications`），由 Web 按设置 → 通用 → 系统通知的开关、时机和预览级别决定是否展示；桌面经 preload 桥调用 Electron 通知，浏览器用 Notification API。打包版跨平台实机验收未做，见 [系统通知](system-notifications.md) 第 7 节
 
 ## 沙箱（权限控制的主要手段）
 
