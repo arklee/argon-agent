@@ -228,12 +228,28 @@ async function smoke(page, temp) {
 			params: {},
 			sessionId: a,
 		});
+		const goalBar = page.getByTestId("goal");
+		await goalBar.getByRole("button", { name: "Reopen and resume goal" }).waitFor();
+		await click(goalBar, "Edit goal");
+		const goalDialog = page.getByRole("dialog", { name: "Edit goal" });
+		await goalDialog.getByRole("textbox").fill("Edited without starting a run");
+		await click(goalDialog, "Submit");
+		await text(goalBar, "Goal paused");
+		await text(goalBar, "Resume goal");
+		await goalBar.getByText("Edited without starting a run", { exact: true }).click();
+		await click(goalBar, "Set total token budget and resume");
+		const budgetDialog = page.getByRole("dialog", { name: "Set total token budget and resume" });
+		await budgetDialog.getByRole("textbox").waitFor();
+		await budgetDialog.press("Escape");
+		await budgetDialog.waitFor({ state: "hidden" });
+		const expectedRevision = managed.snapshot().state.extensionStates["builtin:goal"].actionRevision;
+		assert.equal(typeof expectedRevision, "string");
 		await click(page, "Clear goal");
-		await page.getByText("Smoketest").waitFor({ state: "hidden" });
+		await goalBar.getByRole("button").first().waitFor({ state: "hidden" });
 		assert.deepEqual(latest("extensions.call"), {
 			namespace: "builtin:goal",
 			method: "clear",
-			params: {},
+			params: { expectedRevision },
 			sessionId: a,
 		});
 		await click(page, "Plan");

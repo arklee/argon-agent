@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { GoalState } from "@argon/shared";
 import type { ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 const ENTRY = "argon.goal";
+const CHECKPOINT = "argon.goal.usage";
 const NAMESPACE = "builtin:goal";
 const MAX_TURNS = 20;
 const USAGE = "/goal [--tokens N] <objective> | pause | resume [--tokens N] | edit | complete | clear";
@@ -13,7 +14,7 @@ function reminder(goal: GoalState, attempt: number) {
 		customType: "argon.goal.reminder",
 		display: false,
 		content: [
-			"Continue the user's active goal. Keep its full scope and work from current evidence. Respect newer user instructions and all permission limits.",
+			"Continue the user's active goal. This objective replaces earlier goal objectives. Keep useful work, follow newer user instructions and respect all permission limits.",
 			`Objective: ${JSON.stringify(goal.objective)}`,
 			`Goal turn ${attempt} of ${MAX_TURNS} before automatic pause. Non-cached tokens used: ${goal.tokens}${goal.budget ? ` / ${goal.budget}` : ""}.`,
 			"Verify each requirement before calling update_goal with status complete, then report the evidence. Ending a response without updating the goal will trigger another turn.",
@@ -37,18 +38,32 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 			let goal: GoalState | undefined;
 			let attempt = 0;
 			let idleTurns = 0;
-			let usedTool = false;
+			let previousProgress: string | undefined;
+			let progress = createHash("sha256");
+			let activeSince: number | undefined;
+			let pendingEdit = false;
+			let failure: "error" | "quota" | undefined;
 			let needsReset = false;
 			// UI-only token: never persist it or expose it to the model. Restoring a branch invalidates open edits.
 			let actionRevision: string | undefined;
-			const publish = () => {
-				actionRevision = goal ? randomUUID() : undefined;
-				pi.events.emit("argon:ui:state", { namespace: NAMESPACE, state: goal && { ...goal, actionRevision } });
+			const publish = (invalidate = true) => {
+				if (invalidate) actionRevision = goal ? randomUUID() : undefined;
+				pi.events.emit("argon:ui:state", {
+					namespace: NAMESPACE,
+					state: goal && { ...goal, actionRevision, liveEdit: true },
+				});
 			};
-			const save = (next: GoalState | undefined) => {
-				pi.appendEntry(ENTRY, next ?? null);
+			const save = (next: GoalState | undefined, mode: "mutation" | "usage" | "turn" = "mutation") => {
+				if (next && activeSince !== undefined) {
+					const now = Date.now();
+					next = { ...next, elapsedMs: (next.elapsedMs ?? 0) + Math.max(0, now - activeSince) };
+					activeSince = now;
+				}
+				// Checkpoint each provider response without copying a long objective for every tool call.
+				if (next && mode === "usage") pi.appendEntry(CHECKPOINT, { tokens: next.tokens, elapsedMs: next.elapsedMs });
+				else pi.appendEntry(ENTRY, next ?? null);
 				goal = next;
-				publish();
+				publish(mode === "mutation");
 			};
 			// Context-inheriting subagents need identical tool schemas, never the parent's goal loop.
 			const result = () => ({
@@ -75,9 +90,14 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 				),
 				async execute(_id, { status }) {
 					if (goal?.status !== "active") throw new Error("No active goal.");
+					if (pendingEdit) throw new Error("The objective changed during this request. Review the updated goal first.");
 					if (status === "blocked" && attempt < 3)
 						throw new Error("Check for safe alternatives before reporting a persistent blocker.");
-					save({ ...goal, status });
+					save({
+						...goal,
+						status,
+						stopReason: status === "blocked" ? "blocked" : status === "paused" ? "stopped" : undefined,
+					});
 					return result();
 				},
 			});
@@ -85,7 +105,8 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 
 			const restore = (ctx: ExtensionContext) => {
 				const branch = ctx.sessionManager.getBranch();
-				const entry = branch.findLast((e) => e.type === "custom" && e.customType === ENTRY);
+				const index = branch.findLastIndex((e) => e.type === "custom" && e.customType === ENTRY);
+				const entry = branch[index];
 				const lastNotice = branch.findLast(
 					(e) =>
 						e.type === "custom_message" &&
@@ -94,14 +115,26 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 				needsReset = lastNotice?.type === "custom_message" && lastNotice.customType === "argon.goal.reminder";
 				const saved = entry?.type === "custom" ? (entry.data as GoalState | null) : undefined;
 				// Opening a session or navigating history must never authorize new requests.
-				goal = saved?.status === "active" ? { ...saved, status: "paused" } : (saved ?? undefined);
+				goal =
+					saved?.status === "active" ? { ...saved, status: "paused", stopReason: "restored" } : (saved ?? undefined);
+				const usage =
+					goal && branch.findLast((e, i) => i > index && e.type === "custom" && e.customType === CHECKPOINT);
+				if (goal && usage?.type === "custom") {
+					const { tokens, elapsedMs } = usage.data as Pick<GoalState, "tokens" | "elapsedMs">;
+					goal = { ...goal, tokens, elapsedMs };
+				}
+				activeSince = undefined;
+				pendingEdit = false;
 				publish();
 			};
 			const registerUi = () => {
-				publish();
+				publish(false);
 				pi.events.emit("argon:ui:serve", {
 					namespace: NAMESPACE,
 					handle: async (method: string, params: unknown) => {
+						const revision = (params as { expectedRevision?: unknown } | undefined)?.expectedRevision;
+						if (revision !== undefined && revision !== actionRevision)
+							throw new Error("The goal changed. Review the current goal and try again.");
 						if (method === "pause") {
 							await pauseGoal();
 							return { ok: true };
@@ -132,9 +165,7 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 							if (!params || typeof params !== "object" || Array.isArray(params)) {
 								throw new Error("Invalid params.");
 							}
-							const { objective, expectedRevision } = params as { objective?: unknown; expectedRevision?: unknown };
-							if (expectedRevision !== undefined && expectedRevision !== actionRevision)
-								throw new Error("The goal changed while you were editing. Reopen the editor and try again.");
+							const { objective } = params as { objective?: unknown };
 							if (typeof objective !== "string") throw new Error("Objective must be a non-empty string.");
 							editGoal(objective);
 							return { ok: true };
@@ -147,19 +178,27 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 			pi.on("session_tree", (_event, ctx) => restore(ctx));
 			pi.events.on("argon:ui:hello", registerUi);
 
-			const start = async (next: GoalState, text: string) => {
+			const requireIdle = () => {
 				if (!host.isIdle() || goal?.status === "active") throw new Error("Pause the current run first.");
+			};
+			const start = async (next: GoalState, text: string) => {
+				requireIdle();
 				if (!pi.getActiveTools().includes("update_goal")) throw new Error("Enable update_goal before starting a goal.");
 				if (next.budget && next.tokens >= next.budget)
 					throw new Error("Increase the total budget: /goal resume --tokens N");
 				attempt = 1;
 				idleTurns = 0;
-				usedTool = false;
-				save(next);
+				progress = createHash("sha256");
+				previousProgress = undefined;
+				pendingEdit = false;
+				failure = undefined;
+				activeSince = Date.now();
+				save({ ...next, stopReason: undefined });
 				try {
 					if ((await host.start(text)) !== "started") throw new Error("Goal prompt did not start.");
 				} catch (error) {
-					if (goal === next) save({ ...next, status: "paused" });
+					if (goal?.status === "active") save({ ...goal, status: "paused", stopReason: "error" });
+					activeSince = undefined;
 					throw error;
 				}
 			};
@@ -168,7 +207,7 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 				const current = goal;
 				if (!current) throw new Error(USAGE);
 				if (current.status !== "active") return;
-				save({ ...current, status: "paused" });
+				save({ ...current, status: "paused", stopReason: "stopped" });
 				await host.abort();
 			};
 
@@ -176,7 +215,7 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 				const current = goal;
 				if (!current) throw new Error(USAGE);
 				const wasActive = current.status === "active";
-				save({ ...current, status: "complete" });
+				save({ ...current, status: "complete", stopReason: undefined });
 				if (wasActive) await host.abort();
 			};
 
@@ -190,8 +229,7 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 
 			const resumeGoal = async (nextBudget?: number, commandText?: string) => {
 				const current = goal;
-				if (!current || current.status === "complete") throw new Error(USAGE);
-				if (!host.isIdle() || current.status === "active") throw new Error("Pause the current run first.");
+				if (!current) throw new Error(USAGE);
 				const budget = nextBudget ?? current.budget;
 				if (budget !== undefined && (!Number.isSafeInteger(budget) || budget <= 0)) throw new Error(USAGE);
 				const text = commandText ?? (nextBudget !== undefined ? `/goal resume --tokens ${nextBudget}` : "/goal resume");
@@ -201,10 +239,21 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 			const editGoal = (rawObjective: string) => {
 				const current = goal;
 				if (!current) throw new Error(USAGE);
-				if (!host.isIdle() || current.status === "active") throw new Error("Pause the current run first.");
+				const active = current.status === "active";
+				if (!active && !host.isIdle()) throw new Error("Wait for the current run to finish.");
 				const objective = rawObjective.trim();
 				if (!objective) throw new Error("Objective must be a non-empty string.");
-				save({ ...current, objective, status: "paused" });
+				if (current.objective === objective) return;
+				const updated = { ...current, objective, stopReason: undefined };
+				save({ ...updated, status: active ? "active" : "paused" });
+				if (active) {
+					pendingEdit = true;
+					idleTurns = 0;
+					previousProgress = undefined;
+					progress = createHash("sha256");
+					// Don't split an outstanding tool call from its result or enqueue another run.
+					pi.sendMessage(reminder(updated, attempt), { triggerTurn: false });
+				}
 			};
 
 			pi.registerCommand("goal", {
@@ -213,9 +262,9 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 					if (!goal) return null;
 					const actions =
 						goal.status === "active"
-							? ["pause", "complete", "clear"]
+							? ["pause", "edit", "complete", "clear"]
 							: goal.status === "complete"
-								? ["edit", "clear"]
+								? ["resume", "edit", "clear"]
 								: ["resume", "edit", "complete", "clear"];
 					return actions.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
 				},
@@ -229,17 +278,20 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 					if (input === "pause") return await pauseGoal();
 					if (input === "complete") return await completeGoal();
 					if (input === "clear") return await clearGoal();
-					if (!host.isIdle() || current?.status === "active") throw new Error("Pause the current run first.");
+					if (input === "edit") {
+						if (!current) throw new Error(USAGE);
+						const revision = actionRevision;
+						const objective = (await ctx.ui.editor("Edit goal", current.objective))?.trim();
+						if (!objective) return;
+						if (actionRevision !== revision) throw new Error("The goal changed. Reopen the editor and try again.");
+						editGoal(objective);
+						return;
+					}
+					requireIdle();
 					const resume = /^resume(?:\s+--tokens\s+(\d+))?$/.exec(input);
 					if (resume) {
 						const parsedBudget = resume[1] ? Number(resume[1]) : undefined;
 						await resumeGoal(parsedBudget, `/goal ${input}`);
-						return;
-					}
-					if (input === "edit") {
-						if (!current) throw new Error(USAGE);
-						const objective = (await ctx.ui.editor("Edit goal", current.objective))?.trim();
-						if (objective && goal === current) editGoal(objective);
 						return;
 					}
 					const draft = input || (await ctx.ui.editor("Set goal", ""))?.trim();
@@ -282,18 +334,49 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 					};
 				}
 			});
-			pi.on("message_end", ({ message }) => {
-				if (goal?.status !== "active" || message.role !== "assistant") return;
-				const { input, output, cacheWrite } = message.usage;
-				goal = { ...goal, tokens: goal.tokens + input + output + cacheWrite };
-				publish();
+			pi.on("context", ({ messages }) => {
+				if (!pendingEdit || goal?.status !== "active") return;
+				pendingEdit = false;
+				// An edit can land after the previous turn flushed its custom messages.
+				const updated = reminder(goal, attempt);
+				if (
+					!messages.some(
+						(m) => m.role === "custom" && m.customType === updated.customType && m.content === updated.content,
+					)
+				)
+					return { messages: [...messages, { ...updated, role: "custom", timestamp: Date.now() }] };
 			});
-			pi.on("tool_execution_end", ({ toolName, isError }) => {
-				if (!isError && toolName !== "get_goal" && toolName !== "update_goal") usedTool = true;
+			pi.on("message_end", ({ message }) => {
+				if (!goal || activeSince === undefined) return;
+				// Include the model's final report after update_goal, but not unrelated queued prompts.
+				if (message.role === "user" && goal.status !== "active") activeSince = undefined;
+				if (message.role !== "assistant" || activeSince === undefined) return;
+				// Only explicit quota errors, not transient rate limits or generic HTTP 429s.
+				failure =
+					message.stopReason !== "error"
+						? undefined
+						: /insufficient_quota|usage_limit_reached|usage limit reached|quota exceeded|exceeded your current quota/i.test(
+									message.errorMessage ?? "",
+								)
+							? "quota"
+							: "error";
+				const { input, output, cacheWrite } = message.usage;
+				save({ ...goal, tokens: goal.tokens + input + output + cacheWrite }, "usage");
 			});
 			pi.on("turn_end", (event, ctx) => {
+				if (goal?.status !== "active") return;
+				// Text-only tasks can progress too. Fingerprint visible work, not unique call IDs,
+				// thinking or get_goal (whose token counters change even in a loop).
+				if (event.message.role === "assistant") {
+					for (const part of event.message.content) if (part.type === "text") progress.update(part.text.trim());
+				}
+				for (const tool of event.toolResults) {
+					if (tool.isError || tool.toolName === "get_goal" || tool.toolName === "update_goal") continue;
+					progress.update(tool.toolName);
+					for (const part of tool.content) progress.update(part.type === "text" ? part.text : part.data);
+				}
 				// A tool loop can make many requests without reaching agent_before_settle.
-				if (goal?.status !== "active" || !goal.budget || goal.tokens < goal.budget) return;
+				if (!goal.budget || goal.tokens < goal.budget) return;
 				save({ ...goal, status: "budget_limited" });
 				if (event.toolResults.length) ctx.abort();
 			});
@@ -302,17 +385,22 @@ export function createGoalExtension(host?: GoalHost): InlineExtension {
 			pi.on("agent_before_settle", (event, ctx) => {
 				if (goal?.status !== "active" || event.outcome !== "completed" || event.continue || ctx.hasPendingMessages())
 					return;
-				idleTurns = usedTool ? 0 : idleTurns + 1;
-				usedTool = false;
-				if (idleTurns >= 3) return save({ ...goal, status: "blocked" });
+				const fingerprint = progress.digest("hex");
+				progress = createHash("sha256");
+				idleTurns = fingerprint === previousProgress ? idleTurns + 1 : 1;
+				previousProgress = fingerprint;
+				if (idleTurns >= 3) return save({ ...goal, status: "blocked", stopReason: "stalled" });
 				if (attempt >= MAX_TURNS) return save({ ...goal, status: "turn_limited" });
 				attempt++;
-				save({ ...goal, turns: goal.turns + 1 });
+				save({ ...goal, turns: goal.turns + 1 }, "turn");
 				return { entries: [...event.entries, { type: "custom_message", ...reminder(goal, attempt) }], continue: true };
 			});
-			pi.on("agent_settled", () => {
+			pi.on("agent_settled", ({ aborted }) => {
 				// Includes explicit stop, final provider errors and suppressed continuations.
-				if (goal?.status === "active") save({ ...goal, status: "paused" });
+				if (goal?.status === "active")
+					save({ ...goal, status: "paused", stopReason: aborted ? "stopped" : (failure ?? "stopped") });
+				activeSince = undefined;
+				pendingEdit = false;
 			});
 		},
 	};

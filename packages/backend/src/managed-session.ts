@@ -7,6 +7,7 @@
  * while no client is attached.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -329,6 +330,10 @@ export class ManagedSession {
 	private trustRefreshPending = false;
 	private trustRefresh: Promise<void> | undefined;
 	private promptPreflights = 0;
+	// pi dispatches slash commands with just their text. Keep attachments scoped to the
+	// originating prompt, including across asynchronous confirmation dialogs.
+	private readonly commandImages = new AsyncLocalStorage<ImageData[]>();
+	private goalStartup?: AbortController;
 	private reloading = false;
 	private resourceDiagnostics = new Map<string, SessionDiagnostic>();
 	private settingsDiagnostics: ResourceDiagnostic[] = [];
@@ -920,12 +925,9 @@ export class ManagedSession {
 							: !isReadOnlyTarget
 								? [
 										createGoalExtension({
-											start: (text) =>
-												self!.startPromptRun(randomUUID(), (preflightResult) =>
-													self!.session.prompt(text, { source: "rpc", expandPromptTemplates: false, preflightResult }),
-												),
+											start: (text) => self!.startGoal(text),
 											abort: () => self!.abort(),
-											isIdle: () => !self!.isRunning && self!.session.isIdle,
+											isIdle: () => !self!.goalStartup && !self!.isRunning && self!.session.isIdle,
 										}),
 									]
 								: []),
@@ -1583,18 +1585,42 @@ export class ManagedSession {
 		const existing = this.promptResults.get(params.clientMessageId);
 		if (existing) return existing;
 
-		return this.startPromptRun(params.clientMessageId, (preflightResult) =>
-			this.session.prompt(params.text, {
-				source: "rpc",
-				images: params.images?.map((image) => ({
-					type: "image" as const,
-					data: image.data,
-					mimeType: image.mimeType,
-				})),
-				streamingBehavior: this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined,
-				preflightResult,
-			}),
-		);
+		return this.startPromptRun(params.clientMessageId, (preflightResult) => {
+			const send = () =>
+				this.session.prompt(params.text, {
+					source: "rpc",
+					images: params.images?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
+					streamingBehavior: this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined,
+					preflightResult,
+				});
+			return params.images?.length && params.text.startsWith("/")
+				? this.commandImages.run(params.images, send)
+				: send();
+		});
+	}
+
+	private async startGoal(text: string): Promise<PromptDisposition> {
+		const startup = new AbortController();
+		this.goalStartup = startup;
+		const images = this.commandImages.getStore();
+		try {
+			return await this.startPromptRun(randomUUID(), async (preflightResult) => {
+				if (startup.signal.aborted) return;
+				await this.session.prompt(text, {
+					source: "rpc",
+					expandPromptTemplates: false,
+					images: images?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
+					preflightResult: (disposition) => {
+						// During authentication pi has no active run for abort() to cancel. Replay
+						// the stop as soon as pi owns this run, before its first provider call.
+						if (startup.signal.aborted && disposition === "started") void this.session.abort();
+						preflightResult(disposition);
+					},
+				});
+			});
+		} finally {
+			this.goalStartup = undefined;
+		}
 	}
 
 	private startPromptRun(
@@ -2071,6 +2097,7 @@ export class ManagedSession {
 	}
 
 	async abort(): Promise<void> {
+		this.goalStartup?.abort();
 		this.broker.cancelParent();
 		this.abortVmActive?.("Session aborted");
 		await this.session.abort();
@@ -2468,6 +2495,8 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.goalStartup?.abort();
+		this.commandImages.disable();
 		this.idleStateListeners.clear();
 		this.liveHttp.clear();
 		this.turnDiffTracker?.close();

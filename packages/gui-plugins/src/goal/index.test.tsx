@@ -108,16 +108,43 @@ describe("builtin:goal GUI plugin (public GuiHost only)", () => {
 
 	it("disables mutations for read-only or busy owners", () => {
 		mocks.expanded = true;
-		expect(markup(paused, true).match(/disabled=""/g)).toHaveLength(4);
+		expect(markup(paused, true).match(/disabled=""/g)).toHaveLength(5);
 		mocks.status = "running";
-		expect(markup(paused).match(/disabled=""/g)).toHaveLength(4);
+		expect(markup(paused).match(/disabled=""/g)).toHaveLength(5);
 		expect(markup({ ...paused, status: "active" })).not.toContain('disabled=""');
 	});
 
 	it.each(["pause", "resume", "complete", "clear"])("calls %s through the session extension", (action) => {
 		mocks.expanded = true;
 		click(action, action === "pause" ? "active" : "paused");
-		expect(mocks.call).toHaveBeenCalledWith(action, {});
+		expect(mocks.call).toHaveBeenCalledWith(action, { expectedRevision: "r1" });
+	});
+
+	it("offers live edits and reopening only when supported", () => {
+		for (const status of ["active", "complete"]) {
+			expect(markup({ ...paused, status })).not.toContain("goal.actions.edit");
+			const html = markup({ ...paused, status, liveEdit: true });
+			expect(html).toContain("goal.actions.edit");
+			if (status === "complete") expect(html).toContain("goal.actions.reopen");
+		}
+	});
+
+	it("shows a restored goal and offers a budget increase instead of a doomed resume", () => {
+		const html = markup({ ...paused, stopReason: "restored", budget: 100 });
+		expect(html).toContain("goal.reason.restored");
+		expect(html).toContain("goal.actions.budget");
+		expect(html).not.toContain("goal.actions.resume");
+	});
+
+	it("resumes with a validated total and the revision captured before the dialog", async () => {
+		mocks.expanded = true;
+		mocks.prompt.mockResolvedValueOnce("500");
+		click("budget");
+		await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalledWith("error", "goal.invalidBudget"));
+		expect(mocks.call).not.toHaveBeenCalled();
+		mocks.prompt.mockResolvedValueOnce("700");
+		click("budget");
+		await vi.waitFor(() => expect(mocks.call).toHaveBeenCalledWith("resume", { budget: 700, expectedRevision: "r1" }));
 	});
 
 	it("submits the revision from before the dialog opened", async () => {

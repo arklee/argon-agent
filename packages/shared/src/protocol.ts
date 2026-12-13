@@ -1849,8 +1849,12 @@ export interface ExtensionClientInfo {
 
 /** Branch-local state published on the builtin:goal extension channel. */
 export interface GoalState {
-	/** Present on the UI channel when Goal RPCs are supported. Echo on edit to reject stale dialogs. */
+	/** Echo on mutations. Stable across progress updates, invalidated by edits and status changes. */
 	actionRevision?: string;
+	/** UI only. Older hosts don't accept edits during execution or reopening a completed goal. */
+	liveEdit?: boolean;
+	elapsedMs?: number;
+	stopReason?: "stopped" | "restored" | "error" | "quota" | "stalled" | "blocked";
 	objective: string;
 	status: "active" | "paused" | "blocked" | "complete" | "budget_limited" | "turn_limited";
 	turns: number;
