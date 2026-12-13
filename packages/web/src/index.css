@@ -161,6 +161,18 @@ body {
 @utility fs-code {
 	font-size: var(--code-font-size);
 }
+.argon-code-token {
+	color: var(--shiki-light, inherit);
+	font-style: var(--shiki-light-font-style, inherit);
+	font-weight: var(--shiki-light-font-weight, inherit);
+	text-decoration: var(--shiki-light-text-decoration, inherit);
+}
+.dark .argon-code-token {
+	color: var(--shiki-dark, var(--shiki-light, inherit));
+	font-style: var(--shiki-dark-font-style, inherit);
+	font-weight: var(--shiki-dark-font-weight, inherit);
+	text-decoration: var(--shiki-dark-text-decoration, inherit);
+}
 /* Conversation text: messages, tool calls, the composer. */
 .argon-chat {
 	font-family: var(--content-font);

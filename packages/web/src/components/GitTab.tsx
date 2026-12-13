@@ -1255,8 +1255,14 @@ function DiffDetail({
 					<>
 						{diff.value.truncated && <Note>{t("git.diffTruncated")}</Note>}
 						{diff.value.diffs.map((d, i) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
-							<DiffView key={i} diff={d.diff} review={review} className="overflow-visible rounded-none border-0" />
+							<DiffView
+								// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
+								key={i}
+								diff={d.diff}
+								path={d.path}
+								review={review}
+								className="overflow-visible rounded-none border-0"
+							/>
 						))}
 					</>
 				)}
@@ -1400,6 +1406,7 @@ function FileHistoryView({
 									// biome-ignore lint/suspicious/noArrayIndexKey: diffs of one path have no other identity
 									key={i}
 									diff={d.diff}
+									path={d.path}
 									review={
 										repoRoot
 											? {

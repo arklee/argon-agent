@@ -8,6 +8,7 @@ import type {
 import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, ImageIcon, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { HighlightedCode } from "@/components/HighlightedCode";
 import { scriptSource, toolCallTitle } from "@/components/inspector/labels";
 import { Markdown } from "@/components/Markdown";
 import { CopyButton } from "@/components/MessageActions";
@@ -154,18 +155,40 @@ function DetailBlock({
 	);
 }
 
-function CodeView({ text, tone, className }: { text: string; tone?: "error"; className?: string }) {
-	return (
-		<pre
-			className={cn(
-				"max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-foreground",
-				tone === "error" && "bg-destructive/8 text-destructive",
-				className,
-			)}
-		>
-			{text}
-		</pre>
+function CodeView({
+	text,
+	tone,
+	language,
+	path,
+	className,
+}: {
+	text: string;
+	tone?: "error";
+	language?: string;
+	path?: string;
+	className?: string;
+}) {
+	const classes = cn(
+		"max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-foreground",
+		tone === "error" && "bg-destructive/8 text-destructive",
+		className,
 	);
+	if (tone !== "error" && (language || path)) {
+		return <HighlightedCode code={text} language={language} path={path} className={classes} />;
+	}
+	return <pre className={classes}>{text}</pre>;
+}
+
+function readResultPath(toolName: string, argsJson: string): string | undefined {
+	if (toolName.toLowerCase() !== "read") return undefined;
+	try {
+		const args = JSON.parse(argsJson) as { path?: unknown; file_path?: unknown };
+		if (typeof args.path === "string" && args.path) return args.path;
+		if (typeof args.file_path === "string" && args.file_path) return args.file_path;
+	} catch {
+		return undefined;
+	}
+	return undefined;
 }
 
 function ProseView({ text, className }: { text: string; className?: string }) {
@@ -314,11 +337,11 @@ export function LlmCallDetail({
 									title={t("inspector.http.responseHeaders")}
 									copyText={JSON.stringify(exchange.responseHeaders, null, 2)}
 								>
-									<CodeView text={JSON.stringify(exchange.responseHeaders, null, 2)} />
+									<CodeView text={JSON.stringify(exchange.responseHeaders, null, 2)} language="json" />
 								</DetailBlock>
 							)}
 							<DetailBlock title={t("inspector.http.requestPayload")} copyText={exchange.payloadJson}>
-								<CodeView text={exchange.payloadJson} />
+								<CodeView text={exchange.payloadJson} language="json" />
 							</DetailBlock>
 						</>
 					)}
@@ -471,7 +494,7 @@ function NestedCallRow({ call }: { call: SessionTreeNestedCall }) {
 			</button>
 			{open && (
 				<div className="space-y-1.5 px-2.5 pb-2">
-					{call.argsJson && <CodeView text={call.argsJson} className="max-h-48 text-[10px]" />}
+					{call.argsJson && <CodeView text={call.argsJson} language="json" className="max-h-48 text-[10px]" />}
 					{call.error && <CodeView text={call.error} tone="error" className="max-h-48 text-[10px]" />}
 				</div>
 			)}
@@ -486,6 +509,7 @@ export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 	const def = useToolDefinition(call.name);
 	const resultText = result ? (result.fullText ?? "") : undefined;
 	const script = scriptSource(call.name, call.argsJson);
+	const readPath = readResultPath(call.name, call.argsJson);
 
 	return (
 		<div className="space-y-3.5">
@@ -538,7 +562,11 @@ export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 						)}
 						{def.parametersJson && (
 							<DetailSection title={t("tree.toolCall.schema")} action={<CopyButton text={def.parametersJson} />}>
-								<CodeView text={def.parametersJson} className="max-h-64 border-0 bg-transparent p-0 text-[10px]" />
+								<CodeView
+									text={def.parametersJson}
+									language="json"
+									className="max-h-64 border-0 bg-transparent p-0 text-[10px]"
+								/>
 							</DetailSection>
 						)}
 						{def.sourcePath && (
@@ -556,12 +584,15 @@ export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 			{script ? (
 				<DetailSection title={t("tree.toolCall.arguments")} action={<CopyButton text={call.argsJson} />}>
 					{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
-					<CodeView text={call.argsJson} />
+					<CodeView text={call.argsJson} language="json" />
 				</DetailSection>
 			) : (
 				<DetailBlock title={t("tree.toolCall.arguments")} copyText={call.argsJson}>
 					{call.argsError && <CodeView text={call.argsError} tone="error" className="mb-1.5" />}
-					<CodeView text={call.argsJson === "{}" ? t("tree.toolCall.noArgs") : call.argsJson} />
+					<CodeView
+						text={call.argsJson === "{}" ? t("tree.toolCall.noArgs") : call.argsJson}
+						language={call.argsJson === "{}" ? undefined : "json"}
+					/>
 				</DetailBlock>
 			)}
 
@@ -581,6 +612,7 @@ export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 					<CodeView
 						text={resultText || result.preview}
 						tone={result.isError ? "error" : undefined}
+						path={result.isError ? undefined : readPath}
 						className="max-h-96"
 					/>
 				</DetailBlock>
@@ -593,7 +625,7 @@ export function ToolCallDetail({ paired }: { paired: PairedToolCall }) {
 			{result?.detailsJson && (
 				<DetailSection title={t("tree.toolCall.details")} action={<CopyButton text={result.detailsJson} />}>
 					<p className="mb-1.5 text-[10px] text-muted-foreground">{t("tree.toolCall.detailsHint")}</p>
-					<CodeView text={result.detailsJson} className="max-h-72 text-[10px]" />
+					<CodeView text={result.detailsJson} language="json" className="max-h-72 text-[10px]" />
 				</DetailSection>
 			)}
 

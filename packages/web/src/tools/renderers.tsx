@@ -10,6 +10,7 @@ import { SubagentRunBadge } from "@/components/AgentBadge";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { DiffStat, DiffView } from "@/components/DiffView";
 import { FileLink } from "@/components/FileLink";
+import { HighlightedCode } from "@/components/HighlightedCode";
 import { SessionImages } from "@/components/Images";
 import { Markdown } from "@/components/Markdown";
 import {
@@ -43,27 +44,40 @@ function ArgsJson({ view }: { view: ToolView }) {
 	// During a delta, the reducer holds an empty object until final arguments arrive.
 	const json = JSON.stringify(view.args, null, 2);
 	const text = json === undefined || (json === "{}" && view.argsText) ? view.argsText : json;
-	return text ? <pre className={cn(codeBlock, "text-muted-foreground")}>{text}</pre> : null;
+	return text ? (
+		<HighlightedCode code={text} language="json" className={cn(codeBlock, "text-muted-foreground")} />
+	) : null;
 }
 
+const outputBlock =
+	"argon-scroll-fade max-h-80 overflow-auto rounded-md bg-background p-2 font-mono fs-code whitespace-pre-wrap break-all";
+
 /** Tool output and result images. Hidden for a finished change whose diff already says it all. */
-function Output({ view, hideWhenDone = false }: { view: ToolView; hideWhenDone?: boolean }) {
+function Output({
+	view,
+	hideWhenDone = false,
+	path,
+	language,
+}: {
+	view: ToolView;
+	hideWhenDone?: boolean;
+	path?: string;
+	language?: string;
+}) {
 	const sessionId = useTranscriptSessionId();
 	const tool = view.tool;
 	if (!tool) return null;
 	const status = tool.status;
+	const isError = status === "error" || status === "blocked";
 	return (
 		<>
-			{tool.output && !(hideWhenDone && status === "done") && (
-				<pre
-					className={cn(
-						"argon-scroll-fade max-h-80 overflow-auto rounded-md bg-background p-2 font-mono fs-code whitespace-pre-wrap break-all",
-						(status === "error" || status === "blocked") && "text-destructive",
-					)}
-				>
-					{tool.output}
-				</pre>
-			)}
+			{tool.output &&
+				!(hideWhenDone && status === "done") &&
+				((path || language) && !isError ? (
+					<HighlightedCode code={tool.output} path={path} language={language} className={outputBlock} />
+				) : (
+					<pre className={cn(outputBlock, isError && "text-destructive")}>{tool.output}</pre>
+				))}
 			{tool.imageCount && sessionId && status !== "running" ? (
 				<SessionImages sessionId={sessionId} toolCallId={tool.toolCallId} count={tool.imageCount} />
 			) : null}
@@ -104,7 +118,8 @@ function Diffs({ diffs, view }: { diffs: FileDiff[]; view: ToolView }) {
 	const status = view.tool?.status;
 	const settled = status === undefined || status === "done" || status === "running";
 	const dim = !settled && "opacity-60";
-	if (diffs.length === 1) return <DiffView diff={diffs[0]!.diff} className={cn("max-h-96", dim)} />;
+	if (diffs.length === 1)
+		return <DiffView diff={diffs[0]!.diff} path={diffs[0]!.path} className={cn("max-h-96", dim)} />;
 	const files = view.display.kind === "file_change" ? view.display.files : [];
 	return (
 		<div className="space-y-2">
@@ -115,7 +130,7 @@ function Diffs({ diffs, view }: { diffs: FileDiff[]; view: ToolView }) {
 						<FileHeader path={file.path} file={files.find((f) => f.path === file.path)} diff={file} />
 						<DiffStat diffs={[file]} />
 					</div>
-					<DiffView diff={file.diff} className="max-h-72" />
+					<DiffView diff={file.diff} path={file.path} className="max-h-72" />
 				</div>
 			))}
 		</div>
@@ -124,10 +139,12 @@ function Diffs({ diffs, view }: { diffs: FileDiff[]; view: ToolView }) {
 
 function ShellCommand({ command }: { command: string }) {
 	return (
-		<pre className={codeBlock}>
-			<span className="select-none text-muted-foreground">$ </span>
-			{command}
-		</pre>
+		<HighlightedCode
+			code={command}
+			language="shellscript"
+			prefix={<span className="select-none text-muted-foreground">$ </span>}
+			className={codeBlock}
+		/>
 	);
 }
 
@@ -164,7 +181,7 @@ registerKindRenderer("shell", {
 });
 
 registerKindRenderer("file_read", {
-	Body: ({ view }) => <Output view={view} />,
+	Body: ({ view }) => <Output view={view} path={(view.display as DisplayOf<"file_read">).path} />,
 });
 
 registerKindRenderer("file_change", {

@@ -2,7 +2,9 @@ import type { FileDiff } from "@argon/shared";
 import { Plus } from "lucide-react";
 import { Fragment, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { HighlightedTokens } from "@/components/HighlightedCode";
 import { CommentBox } from "@/components/ReviewComments";
+import { useHighlightedLines } from "@/lib/syntax-highlight";
 import { cn } from "@/lib/utils";
 import { addComment, type CommentedDiffRow, type DiffComment, useReviewComments } from "@/stores/review-comments";
 
@@ -88,9 +90,20 @@ function selectedRows(table: HTMLElement): [number, number] | undefined {
 	return [Math.min(a, b), Math.max(a, b)];
 }
 
-export function DiffView({ diff, className, review }: { diff: string; className?: string; review?: DiffReview }) {
+export function DiffView({
+	diff,
+	path,
+	className,
+	review,
+}: {
+	diff: string;
+	path?: string;
+	className?: string;
+	review?: DiffReview;
+}) {
 	const { t } = useTranslation();
 	const lines = useMemo(() => parse(diff), [diff]);
+	const highlighted = useHighlightedLines(lines, undefined, path ?? review?.path);
 	const table = useRef<HTMLTableElement>(null);
 	const anchor = useRef<number>(undefined);
 	const diffKey = review?.diffKey;
@@ -191,7 +204,9 @@ export function DiffView({ diff, className, review }: { diff: string; className?
 									>
 										{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
 									</td>
-									<td className="pr-3 whitespace-pre-wrap break-all">{line.text}</td>
+									<td className="pr-3 whitespace-pre-wrap break-all">
+										<HighlightedTokens tokens={highlighted?.[i]} fallback={line.text} />
+									</td>
 								</tr>
 								{!collapsed &&
 									notes?.map((id) => (

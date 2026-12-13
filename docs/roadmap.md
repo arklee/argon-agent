@@ -28,7 +28,7 @@
 
 - [ ] 预设控制显示偏好（D13 第 4 条）：例如"仅 Codemode"下脚本卡片的子调用默认展开；现在所有预设一样，默认折叠
 - [ ] shell 显示退出码：`ToolDisplay` 的 shell 类型加退出码（以及是否后台运行），卡片标题和输出区显示
-- [ ] 各类型的显示细节（按需）：read 内容语法高亮；search 结果做成列表；MCP 工具标题带上服务器名；按需注册第一个"来源 + 工具名"覆盖渲染器
+- [ ] 各类型的显示细节（按需）：search 结果做成列表；MCP 工具标题带上服务器名；按需注册第一个"来源 + 工具名"覆盖渲染器
 - [ ] 第三方扩展注册同名 `apply_patch`，或装了独立 Rust 程序的 `exec_command` / `write_stdin` / `apply_patch` 时，检测到不受沙箱覆盖的工具并在界面上标"未隔离"
 - [ ] apply_patch：补齐 Codex `codex-rs/apply-patch` 的场景用例（目前只移植了一个）
 - [ ] Codex 风格模式的预设（Structured、Code、TS Notebook、VM Code）：先按 [tool-modes-comparison.md](tool-modes-comparison.md) 做对比；做时把旧会话里的 `exec` / `wait` 在 presenter 里映射成 `script`

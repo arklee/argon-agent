@@ -60,12 +60,12 @@ const LANGUAGE_BY_NAME: Record<string, string> = {
 /** Highlighting language for a file name, if `supports` knows it. */
 export function languageFor(path: string, supports: (language: string) => boolean): string | undefined {
 	const name = (path.split(/[/\\]/).pop() ?? "").toLowerCase();
-	const byName = LANGUAGE_BY_NAME[name];
+	const byName = Object.hasOwn(LANGUAGE_BY_NAME, name) ? LANGUAGE_BY_NAME[name] : undefined;
 	if (byName !== undefined) return byName && supports(byName) ? byName : undefined;
 	const dot = name.lastIndexOf(".");
 	if (dot <= 0) return undefined;
 	const extension = name.slice(dot + 1);
-	const language = LANGUAGE_BY_EXTENSION[extension] ?? extension;
+	const language = Object.hasOwn(LANGUAGE_BY_EXTENSION, extension) ? LANGUAGE_BY_EXTENSION[extension] : extension;
 	return language && supports(language) ? language : undefined;
 }
 

@@ -323,7 +323,7 @@ const LANGUAGES: Record<string, () => Promise<LanguageSupport | StreamLanguage<u
 
 /** The language support for a file, or undefined for plain text (unknown or failed to load). */
 export async function loadLanguage(path: string): Promise<Extension | undefined> {
-	const name = languageFor(path, (language) => language in LANGUAGES);
+	const name = languageFor(path, (language) => Object.hasOwn(LANGUAGES, language));
 	const load = name ? LANGUAGES[name] : undefined;
 	if (!load) return undefined;
 	try {

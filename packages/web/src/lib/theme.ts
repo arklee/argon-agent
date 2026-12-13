@@ -303,5 +303,5 @@ export function useActiveDarkScheme(): ColorScheme {
 }
 
 export function useShikiThemes(): [ShikiThemeName, ShikiThemeName] {
-	return useSyncExternalStore(subscribe, getShikiThemes);
+	return useSyncExternalStore(subscribe, getShikiThemes, getShikiThemes);
 }
