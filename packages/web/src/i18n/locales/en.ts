@@ -211,7 +211,12 @@ export const en = {
 		pasteSize: "{{lines, number}} lines · {{chars, number}} characters",
 		pasteRemove: "Remove pasted text #{{id, number}}",
 		pastePreview: "Pasted text #{{id, number}}",
-		attach: "Attach images or files",
+		addMenu: "Add",
+		menu: {
+			attach: "Files and images",
+			skills: "Skills",
+			slashCommands: "Slash commands",
+		},
 		widget: "Extension widget {{key}}",
 		discardQueue: "Discard queued messages",
 		editQueue: "Edit",
@@ -2595,6 +2600,10 @@ export const en = {
 		matchCount: "{{count}} matches in {{files}} files",
 	},
 	goal: {
+		menu: {
+			label: "Goal",
+			description: "Set a goal to keep pursuing",
+		},
 		status: {
 			active: "Active goal",
 			paused: "Goal paused",
@@ -2638,6 +2647,10 @@ export const en = {
 		label: "Plan",
 		enableTooltip: "Switch to read-only Plan Mode",
 		disableTooltip: "Exit Plan Mode",
+		menu: {
+			turnOn: "Turn plan mode on",
+			turnOff: "Turn plan mode off",
+		},
 		proposedPlan: "Proposed plan",
 		openFile: "Open file",
 		keepPlanning: "Keep planning",

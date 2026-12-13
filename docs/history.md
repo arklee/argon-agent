@@ -392,6 +392,7 @@
 - [x] S6 受信扩展在主 React 树运行：按连接的开关（默认开），`argon:ui:client.module` + `activate(host)`，宿主 API v1（`web/src/slots/host.tsx`）；2026-12-01 浏览器实测受信 / iframe 切换
 - [x] 侧栏 tab 栏放不下时切换为紧凑模式（只显示图标，选中的 tab 保留标题，悬停显示名称）
 - [x] 扩展的设置页由任一已加载会话提供（优先当前会话）；完全没有已加载会话时仍不显示，以后考虑全局声明
+- [x] 输入框“+”菜单与 `composer.menu` 插槽（2026-12-14，参考 Claude Code / Codex）：回形针换成“+”菜单，宿主自带附件（⌘U）、斜杠命令、技能三行，插件经 `gui.add("composer.menu", { useMenuItem })` 追加行（标签 + 说明、开关勾选、`command` 由宿主插到草稿开头并替换已有命令）。Goal 和 Plan 改为由各自插件登记菜单行，web 不再写死；Plan 的工具栏胶囊只在开启时显示。“斜杠命令”遇到已有草稿时在前面插 “/ ” 并把光标放进命令名，补全支持光标在命令名里时只补名字、保留后面的参数
 
 ## 扩展编写 skill（设计见 decisions D36）
 

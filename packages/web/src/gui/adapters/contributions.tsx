@@ -1,4 +1,5 @@
 import type {
+	ComposerMenuEntry,
 	ComposerPillEntry,
 	Gui,
 	Label,
@@ -20,6 +21,7 @@ import { useApp } from "@/stores/app";
 import { GuiError } from "../runtime/lifecycle";
 import type { Bindings } from "./bindings";
 import { createComposer } from "./composer";
+import { ComposerMenuItem } from "./composer-menu";
 import { createConversation } from "./conversation";
 import { createDialogs } from "./dialogs";
 import { createFiles } from "./files";
@@ -144,8 +146,11 @@ export function createGui(
 				throw new GuiError("invalid");
 
 			const isPill = slot === "composer.pill";
+			const isMenu = slot === "composer.menu";
 			if (isPill) {
 				if (typeof (item as ComposerPillEntry).usePill !== "function") throw new GuiError("invalid");
+			} else if (isMenu) {
+				if (typeof (item as ComposerMenuEntry).useMenuItem !== "function") throw new GuiError("invalid");
 			} else {
 				const comp = "component" in item ? item.component : undefined;
 				if (!(typeof comp === "function" || (comp && typeof comp === "object" && "$$typeof" in comp))) {
@@ -180,8 +185,19 @@ export function createGui(
 					slot: "composer.pill",
 					entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
 				};
+			} else if (isMenu) {
+				const menuEntry = item as ComposerMenuEntry;
+				// biome-ignore lint/correctness/noComponentHookFactories: Built once per registration, not per render.
+				const MenuComponent = ({ scope }: SlotProps<Scope>) => (
+					<ComposerMenuItem scope={scope as SessionScope} entry={menuEntry} Icon={icons.Icon} />
+				);
+				const props = { id: item.id, policy, bindings, component: MenuComponent };
+				registration = {
+					slot: "composer.menu",
+					entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
+				};
 			} else {
-				const slotItem = item as Exclude<SlotMap[keyof SlotMap], ComposerPillEntry>;
+				const slotItem = item as Exclude<SlotMap[keyof SlotMap], ComposerPillEntry | ComposerMenuEntry>;
 				const props = {
 					id: item.id,
 					policy,

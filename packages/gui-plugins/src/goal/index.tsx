@@ -5,11 +5,24 @@ import { useState } from "react";
 import { reportError } from "../common/report-error.ts";
 
 export default function activate(host: GuiHost) {
-	return host.gui.add("composer.status", {
+	const disposeStatus = host.gui.add("composer.status", {
 		id: "goal",
 		order: 5,
 		component: ({ scope }) => <GoalBar host={host} scope={scope} />,
 	});
+	const disposeMenu = host.gui.add("composer.menu", {
+		id: "goal",
+		order: 10,
+		useMenuItem: (scope) => {
+			const t = host.gui.useT();
+			if (scope.owner.readOnly) return null;
+			return { label: t("goal.menu.label"), description: t("goal.menu.description"), icon: "target", command: "goal" };
+		},
+	});
+	return () => {
+		disposeMenu();
+		disposeStatus();
+	};
 }
 
 const statuses = ["active", "paused", "blocked", "complete", "budget_limited", "turn_limited"] as const;

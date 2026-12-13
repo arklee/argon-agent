@@ -18,6 +18,7 @@ export const shortcutLabels = {
 	toggleSidePanel: mac ? "⌘⌥B" : "Ctrl+Alt+B",
 	steer: mac ? "⌥↵" : "Alt+Enter",
 	quickOpen: mac ? "⌘P" : "Ctrl+P",
+	attach: mac ? "⌘U" : "Ctrl+U",
 };
 
 export function useGlobalShortcuts() {

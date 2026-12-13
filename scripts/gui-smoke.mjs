@@ -252,7 +252,8 @@ async function smoke(page, temp) {
 			params: { expectedRevision },
 			sessionId: a,
 		});
-		await click(page, "Plan");
+		await click(page, "Add");
+		await page.getByRole("menuitemcheckbox", { name: "Plan" }).click();
 		await page.getByRole("button", { name: "Plan", pressed: true }).waitFor();
 		assert.deepEqual(latest("sessions.setPlanMode"), { sessionId: a, active: true });
 		console.log("PASS Todo dismiss, Goal clear, Plan Mode");

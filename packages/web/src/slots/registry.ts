@@ -85,6 +85,10 @@ export interface SlotMap {
 	"composer.action": {
 		component: ComponentType<{ session: SessionState }>;
 	};
+	/** A row of the composer's "+" menu; rendered inside the open menu. */
+	"composer.menu": {
+		component: ComponentType<{ session: SessionState }>;
+	};
 }
 
 export type SlotName = keyof SlotMap;
@@ -111,6 +115,7 @@ export const useSlots = create<Registry>(() => ({
 		"composer.pill": [],
 		"composer.status": [],
 		"composer.action": [],
+		"composer.menu": [],
 	},
 }));
 

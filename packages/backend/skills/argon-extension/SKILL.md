@@ -48,6 +48,7 @@ Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_
 | `composer.action`  | button in the composer toolbar | yes            | no               |
 | `composer.status`  | bar above the composer         | yes            | no               |
 | `composer.pill`    | status pill with optional menu | yes (GUI SDK)  | no               |
+| `composer.menu`    | row in the composer "+" menu   | yes (GUI SDK)  | no               |
 
 Check `host.gui?.composer` before using the pill or composer APIs. A session scope can read or edit its mounted draft with `getText(scope)`, `setText(scope, text)` and `insertText(scope, text)`, not send it. Register `@` sources during activation with `registerMention`. Check `gui.dialogs`, `gui.files` and `gui.icons` independently. See [interaction primitives](references/extension-ui.md#宿主交互原语).
 

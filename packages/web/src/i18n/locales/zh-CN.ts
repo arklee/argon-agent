@@ -212,7 +212,12 @@ export const zhCN = {
 		pasteSize: "{{lines, number}} 行 · {{chars, number}} 字符",
 		pasteRemove: "删除粘贴的文本 #{{id, number}}",
 		pastePreview: "粘贴的文本 #{{id, number}}",
-		attach: "添加图片或文件",
+		addMenu: "添加",
+		menu: {
+			attach: "文件和图片",
+			skills: "技能",
+			slashCommands: "斜杠命令",
+		},
 		widget: "扩展组件 {{key}}",
 		discardQueue: "丢弃排队的消息",
 		editQueue: "编辑",
@@ -2526,6 +2531,10 @@ export const zhCN = {
 		matchCount: "在 {{files}} 个文件中找到 {{count}} 条匹配",
 	},
 	goal: {
+		menu: {
+			label: "目标",
+			description: "设定目标，让助手持续推进",
+		},
 		status: {
 			active: "目标进行中",
 			paused: "目标已暂停",
@@ -2569,6 +2578,10 @@ export const zhCN = {
 		label: "Plan",
 		enableTooltip: "切换到只读规划模式（Plan Mode）",
 		disableTooltip: "退出规划模式",
+		menu: {
+			turnOn: "开启规划模式",
+			turnOff: "关闭规划模式",
+		},
 		proposedPlan: "实施计划",
 		openFile: "打开文件",
 		keepPlanning: "继续规划",

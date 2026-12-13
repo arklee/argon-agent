@@ -33,6 +33,7 @@ function setup(goalState: unknown, readOnly = false) {
 		},
 	};
 	let entry!: SlotMap["composer.status"];
+	let menu!: SlotMap["composer.menu"];
 	const host = {
 		notify: mocks.notify,
 		gui: {
@@ -42,15 +43,20 @@ function setup(goalState: unknown, readOnly = false) {
 				prompt: mocks.prompt,
 				select: vi.fn(),
 			},
-			add(slot: string, item: SlotMap["composer.status"]) {
-				expect([slot, item.id, item.order]).toEqual(["composer.status", "goal", 5]);
-				entry = item;
+			add(slot: string, item: SlotMap["composer.status"] | SlotMap["composer.menu"]) {
+				if (slot === "composer.menu") {
+					expect([item.id, item.order]).toEqual(["goal", 10]);
+					menu = item as SlotMap["composer.menu"];
+				} else {
+					expect([slot, item.id, item.order]).toEqual(["composer.status", "goal", 5]);
+					entry = item as SlotMap["composer.status"];
+				}
 				return () => {};
 			},
 		},
 	} as unknown as GuiHost;
 	activate(host);
-	return { scope, entry };
+	return { scope, entry, menu };
 }
 
 beforeEach(() => {
@@ -171,4 +177,16 @@ describe("builtin:goal GUI plugin (public GuiHost only)", () => {
 		click("edit");
 		await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalledWith("error", "Stale revision"));
 	});
+});
+
+it("adds a menu row that inserts /goal, hidden in read-only sessions", () => {
+	const { scope, menu } = setup(undefined);
+	expect(menu.useMenuItem(scope)).toEqual({
+		label: "goal.menu.label",
+		description: "goal.menu.description",
+		icon: "target",
+		command: "goal",
+	});
+	const readOnly = setup(undefined, true);
+	expect(readOnly.menu.useMenuItem(readOnly.scope)).toBeNull();
 });

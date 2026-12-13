@@ -71,6 +71,30 @@ export interface ComposerPillEntry {
 	usePill(scope: SessionScope): ComposerPillView | null | undefined;
 }
 
+/** One row of the composer's "+" menu. */
+export interface ComposerMenuItemView {
+	readonly label: string;
+	/** Short hint shown after the label, e.g. what selecting the row does now. */
+	readonly description?: string;
+	readonly icon?: IconName;
+	/** Set for on/off rows: the host shows a check mark while true. */
+	readonly checked?: boolean;
+	readonly disabled?: boolean;
+	/**
+	 * Slash command name without "/" (e.g. "goal"). The host puts it at the start of the draft and keeps the
+	 * rest of the draft as its arguments, replacing a command already there. Used instead of `onSelect`.
+	 */
+	readonly command?: string;
+	onSelect?(): void;
+}
+
+export interface ComposerMenuEntry {
+	readonly id: string;
+	readonly order?: number;
+	/** React hook, called only while the menu is open. Return null to hide the row. */
+	useMenuItem(scope: SessionScope): ComposerMenuItemView | null | undefined;
+}
+
 export interface ConfirmOptions {
 	readonly title: string;
 	readonly description?: string;

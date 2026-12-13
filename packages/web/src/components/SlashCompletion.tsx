@@ -110,7 +110,11 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 		};
 	}, [typingCommand, sessionId, skills]);
 
-	const command = parsed?.args !== undefined ? commands.find((c) => c.name === parsed.name) : undefined;
+	// The caret is in the command name although arguments follow (e.g. "/ draft" from the composer's "+" menu):
+	// complete the name only and keep the arguments.
+	const nameEnd = parsed ? 1 + parsed.name.length : 0;
+	const editingName = parsed?.args !== undefined && cursor >= 1 && cursor <= nameEnd;
+	const command = parsed?.args !== undefined && !editingName ? commands.find((c) => c.name === parsed.name) : undefined;
 	const wantsArgs = command?.completesArguments === true && parsed?.args !== undefined;
 	useEffect(() => {
 		if (!wantsArgs || !command || parsed?.args === undefined) return;
@@ -143,6 +147,19 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 			return [...mentions, ...pluginMentions, ...files];
 		}
 		if (!parsed) return [];
+		if (editingName) {
+			return rankCommands(commands, text.slice(1, cursor))
+				.slice(0, 50)
+				.map((c) => ({
+					key: c.name,
+					label: `/${c.name}`,
+					description: c.description,
+					badge: c.source === "extension" ? c.origin : c.source,
+					kind: "command" as const,
+					// Take the space after the name too, so the caret lands in the arguments as after a normal pick.
+					edit: textEdit(0, nameEnd + 1, `/${c.name} `),
+				}));
+		}
 		if (parsed.args === undefined) {
 			return rankCommands(commands, parsed.name)
 				.slice(0, 50)
@@ -165,6 +182,8 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
 		}));
 	}, [
 		parsed,
+		editingName,
+		nameEnd,
 		commands,
 		command,
 		argItems,

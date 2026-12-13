@@ -192,6 +192,7 @@ export interface ComposerEditorHandle {
 	applyCompletion: (expectedText: string, edit: ComposerEdit) => void;
 	insertFile: (file: FileAttachment) => void;
 	replaceContent: (text: string, pastes?: readonly Paste[], files?: readonly FileAttachment[]) => void;
+	setCursor: (pos: number) => void;
 	clear: () => void;
 	getSnapshot: () => SerializedComposerDoc;
 }
@@ -409,6 +410,11 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 					...insertWithTags(0, view.state.doc.length, doc.text, doc.tags),
 					selection: { anchor: doc.text.length },
 				});
+			},
+			setCursor: (pos) => {
+				const view = viewRef.current;
+				if (!view) return;
+				view.dispatch({ selection: { anchor: Math.max(0, Math.min(pos, view.state.doc.length)) } });
 			},
 			clear: () => {
 				const view = viewRef.current;

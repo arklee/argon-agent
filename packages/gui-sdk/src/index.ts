@@ -2,6 +2,7 @@
 import type * as React from "react";
 import type { ConversationProps } from "./conversation.ts";
 import type {
+	ComposerMenuEntry,
 	ComposerPillEntry,
 	GuiComposer,
 	GuiDialogs,
@@ -64,6 +65,8 @@ type Item<S extends Scope> = { id: string; order?: number; component: React.Comp
 export interface SlotMap {
 	"composer.action": Item<SessionScope>;
 	"composer.pill": ComposerPillEntry;
+	/** A row of the composer's "+" menu, under the host's own rows. */
+	"composer.menu": ComposerMenuEntry;
 	"composer.status": Item<SessionScope>;
 	"sidePanel.tab": Item<SessionScope> & { title: Label; icon?: IconName };
 	"settings.section": { title: Label; description?: Label; icon?: IconName } & (

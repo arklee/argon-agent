@@ -1,10 +1,11 @@
 import type { SessionState } from "@argon/shared";
-import { ArrowUp, CornerDownRight, Paperclip, Pencil, Square, X } from "lucide-react";
+import { ArrowUp, CornerDownRight, Pencil, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AnsiBlock } from "@/components/AnsiBlock";
 import { AttachmentStrip, useAttachments } from "@/components/Attachments";
+import { ComposerAddMenu } from "@/components/ComposerAddMenu";
 import { ComposerEditor, type ComposerEditorHandle } from "@/components/ComposerEditor";
 import { ContextMeter } from "@/components/ContextMeter";
 import { DictationButton } from "@/components/DictationButton";
@@ -15,6 +16,7 @@ import { ModelPicker, ThinkingPicker } from "@/components/SessionControls";
 import { SlashCompletionMenu, useSlashCompletion } from "@/components/SlashCompletion";
 import { Button } from "@/components/ui/button";
 import { matchBuiltin } from "@/lib/builtin-commands";
+import { commandDraft } from "@/lib/command-draft";
 import { editedText, type Suggestion } from "@/lib/composer-completion";
 import { registerComposer, useComposerTarget } from "@/lib/composer-insert";
 import { draftKey, loadDraft, saveDraft } from "@/lib/drafts";
@@ -28,7 +30,7 @@ import {
 import { hasDraggedPath, readDraggedPath } from "@/lib/file-drag";
 import { targetOf } from "@/lib/folderless";
 import { collapseLargeBlocks, expandPastes, type Paste, rememberSentFold } from "@/lib/pastes";
-import { shortcutLabels } from "@/lib/shortcuts";
+import { mac, shortcutLabels } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useSlot } from "@/slots/hooks";
 import { useApp } from "@/stores/app";
@@ -203,6 +205,14 @@ export function Composer({ session }: { session: SessionState }) {
 		editorRef.current?.applyCompletion(text, suggestion.edit);
 		if (suggestion.kind === "mention") dismiss(suggestion.edit);
 	};
+	const insertCommand = (name: string) => {
+		const editor = editorRef.current;
+		if (!editor) return;
+		const snap = editor.getSnapshot();
+		const next = commandDraft(snap.text, name);
+		if (next.text !== undefined) editor.replaceContent(next.text, snap.pastes, snap.files);
+		editor.setCursor(next.cursor);
+	};
 	const running = session.status === "running";
 	const queued = [...session.queue.steering, ...session.queue.followUp];
 	const visibleStatusSlots = useSlot("composer.status", "session", session.sessionId);
@@ -347,6 +357,8 @@ export function Composer({ session }: { session: SessionState }) {
 						"relative rounded-[22px] border border-foreground/[0.08] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-6px_rgb(0_0_0/0.07)] focus-within:border-foreground/[0.14] focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.05),0_10px_28px_-6px_rgb(0_0_0/0.11)] dark:border-white/[0.05] dark:bg-[color-mix(in_oklab,var(--card)_91%,var(--foreground))] dark:[--muted:color-mix(in_oklab,var(--card)_78%,var(--foreground))] dark:shadow-[0_1px_2px_rgb(0_0_0/0.16),0_6px_18px_-6px_rgb(0_0_0/0.22)] dark:focus-within:border-white/[0.09] dark:focus-within:shadow-[0_2px_6px_rgb(0_0_0/0.2),0_8px_22px_-6px_rgb(0_0_0/0.28)]",
 						// The composer remounts per session and focuses itself: animating that first focus flashes the border.
 						settled && "transition-[border-color,box-shadow] duration-150",
+						session.planMode?.active &&
+							"border-primary/45 focus-within:border-primary/65 dark:border-primary/45 dark:focus-within:border-primary/65",
 						dragging && "border-primary/50",
 					)}
 					onDragOver={(e) => {
@@ -416,6 +428,12 @@ export function Composer({ session }: { session: SessionState }) {
 						}}
 						onCursorChange={setCursor}
 						onKeyDown={(e) => {
+							const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+							if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "u") {
+								e.preventDefault();
+								fileInput.current?.click();
+								return true;
+							}
 							if (suggestions.length > 0) {
 								const current = suggestions[Math.min(activeIndex, suggestions.length - 1)];
 								if (!e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -454,15 +472,12 @@ export function Composer({ session }: { session: SessionState }) {
 					/>
 					<div className="@container/toolbar flex items-center gap-2 px-2.5 pt-0.5 pb-2.5">
 						<div className="flex shrink-0 items-center gap-0.5">
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								className="rounded-full text-muted-foreground"
-								title={t("composer.attach")}
-								onClick={() => fileInput.current?.click()}
-							>
-								<Paperclip />
-							</Button>
+							<ComposerAddMenu
+								session={session}
+								onAttachFiles={() => fileInput.current?.click()}
+								onInsertCommand={insertCommand}
+								onFocusEditor={() => editorRef.current?.focus()}
+							/>
 							{visibleActionSlots.map((entry) => {
 								const Component = entry.component;
 								return <Component key={entry.id} session={session} />;

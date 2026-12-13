@@ -216,6 +216,7 @@ export default function activate(host) {
 除上述插槽和渲染器外，受信模块可在检查对应字段存在后使用以下可选原语。旧宿主可能已有 `gui.add` 但不支持 `composer.pill`，可用同期加入的 `gui.composer` 判断。
 
 - **`composer.pill`**：在输入框上方注册状态胶囊。`gui.add("composer.pill", { id, order?, usePill(scope) })`；`usePill` 返回 `null`/`undefined` 时隐藏，否则返回 `{ label, title?, icon?, tone?, active?, items?, popover?, onClick? }`（`tone` 支持 `"default" | "accent" | "success" | "warning" | "danger"`；`items` 渲染宿主下拉菜单，`popover` 渲染 `{ scope, close }` 弹层，`onClick` 直接响应点击）。
+- **`composer.menu`**：在输入框左下角的“+”菜单里加一行，排在宿主自带的行（附件、斜杠命令、技能）之后。`gui.add("composer.menu", { id, order?, useMenuItem(scope) })`；`useMenuItem` 是 hook，只在菜单打开时调用，返回 `null`/`undefined` 时隐藏，否则返回 `{ label, description?, icon?, checked?, disabled?, command?, onSelect? }`。`description` 显示在标签后面，宜写成“选中后会做什么”；开关类的行给 `checked`。`command` 是不带 `/` 的命令名：宿主把 `/<command> ` 放到草稿开头（替换已有的命令，其余草稿作为参数），此时不调用 `onSelect`。菜单关闭后焦点回到输入框。这个插槽比 `composer.pill` 晚加入，旧宿主上 `gui.add` 会抛出 `invalid`，注册时用 `try/catch` 包住。
 - **`gui.dialogs`**：按队列展示宿主模态弹窗，并在 `scope.signal` 中止时自动关闭（`confirm` 返回 `false`，`prompt`/`select` 返回 `undefined`）：
   - `confirm(scope, { title, description?, confirmLabel?, cancelLabel?, danger? })`
   - `prompt(scope, { title, description?, placeholder?, defaultValue?, multiline?, secret?, submitLabel?, cancelLabel? })`。密码框只能单行；同时启用 `secret` 和 `multiline` 会抛出 `invalid`。
@@ -342,6 +343,7 @@ export default function activate(host) {
 | `composer.action`  | `id`、`component`、`order?`                                               | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ sessionId }` |
 | `composer.status`  | `id`、`component`、`order?`                                               | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ sessionId }` |
 | `composer.pill`    | `id`、`order?`、`usePill(scope)`（仅 `host.gui.add` 可用）                 | `usePill` 接收 `SessionScope`；`popover` 接收 `{ scope, close }` |
+| `composer.menu`    | `id`、`order?`、`useMenuItem(scope)`（仅 `host.gui.add` 可用）             | `useMenuItem` 接收 `SessionScope`                               |
 
 `composer.action` 是输入框左侧工具栏里的按钮，建议用 `ui.Button` 的 `variant: "ghost"`、`size: "xs"`，和内置的 plan mode 开关保持一致。`composer.status` 显示在输入框正上方，适合状态条或待处理的卡片，没有内容时返回 `null`。这两个 slot 只在输入框所属的会话加载了这个扩展时才显示，并且只在受信模块里提供，沙箱脚本的 `contributes` 不支持。
 
