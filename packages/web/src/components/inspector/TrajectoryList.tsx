@@ -4,8 +4,8 @@ import {
 	ChevronRight,
 	CircleAlert,
 	Code2,
-	Link2,
 	Loader2,
+	LocateFixed,
 	Maximize2,
 	MessageSquare,
 	MoreHorizontal,
@@ -14,7 +14,7 @@ import {
 	Wrench,
 	X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { VList, type VListHandle } from "virtua";
 import { BranchPill } from "@/components/inspector/BranchPill";
@@ -26,7 +26,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { formatDuration, formatTokens } from "@/lib/format";
+import { formatDuration, formatNumber, formatTokens } from "@/lib/format";
 import {
 	type ActiveTrajectoryRow,
 	buildActiveTrajectory,
@@ -131,7 +131,7 @@ function TurnRequests({
 	const span = useMemo(() => timingSpan([...timings.values()]), [timings]);
 	const rowClass = (selected: boolean) =>
 		cn(
-			"flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-[12px] transition-colors",
+			"group/req flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-[12px] transition-colors",
 			selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
 		);
 
@@ -168,6 +168,7 @@ function TurnRequests({
 						? timing.toolEnd - timing.toolStart
 						: undefined;
 				const timingTitle = [
+					t("inspector.requestStepTooltip"),
 					step.durationMs !== undefined
 						? t("inspector.timingModel", { duration: formatDuration(step.durationMs) })
 						: null,
@@ -178,13 +179,14 @@ function TurnRequests({
 				]
 					.filter(Boolean)
 					.join(" · ");
+				const isStepSelected = selectedStepId === step.entryId && !selectedToolCallId;
 				return (
 					<button
 						key={step.entryId}
 						type="button"
 						title={timingTitle || undefined}
 						onClick={() => onSelectStep(step.entryId)}
-						className={rowClass(selectedStepId === step.entryId && !selectedToolCallId)}
+						className={rowClass(isStepSelected)}
 					>
 						<RequestIcon step={step} script={summary.script} hasText={Boolean(text)} hasCalls={calls.length > 0} />
 						<span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
@@ -213,6 +215,12 @@ function TurnRequests({
 						<span className="w-11 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
 							{total !== undefined && total > 0 ? formatDuration(total) : ""}
 						</span>
+						<ChevronRight
+							className={cn(
+								"size-3 shrink-0 text-muted-foreground/60 transition-opacity",
+								isStepSelected ? "opacity-100" : "opacity-0 group-hover/req:opacity-100",
+							)}
+						/>
 					</button>
 				);
 			})}
@@ -289,6 +297,17 @@ export function TrajectoryList({
 	const list = useRef<VListHandle>(null);
 
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
+	const userOrdinalByNodeId = useMemo(() => {
+		const map = new Map<string, number>();
+		let ordinal = 0;
+		for (const row of activeRows) {
+			if (row.node.userEntryId) {
+				map.set(row.node.id, ordinal);
+				ordinal += 1;
+			}
+		}
+		return map;
+	}, [activeRows]);
 	const outlineRows = useMemo(() => (viewMode === "outline" ? buildOutlineRows(snapshot) : []), [snapshot, viewMode]);
 	const filteredActive = useMemo(() => filterTrajectoryNodes(activeRows, query), [activeRows, query]);
 	const filteredOutline = useMemo(() => filterTrajectoryNodes(outlineRows, query), [outlineRows, query]);
@@ -317,6 +336,30 @@ export function TrajectoryList({
 
 	const mutationsDisabled = session.readOnly || session.status === "running" || session.compacting;
 	const searching = query.trim().length > 0;
+	const [prevSearching, setPrevSearching] = useState(searching);
+	const [searchExpanded, setSearchExpanded] = useState<Record<string, boolean>>({});
+	if (prevSearching !== searching) {
+		setPrevSearching(searching);
+		setSearchExpanded({});
+	}
+
+	// Streaming replaces rows and changes item heights. Neither should undo a manual scroll.
+	const selectedIndex = !wide && selectedNodeId ? rows.findIndex((row) => row.node.id === selectedNodeId) : -1;
+	const viewport = useRef(0);
+	const revealSelection = useCallback(() => {
+		const handle = list.current;
+		if (!handle || selectedIndex < 0 || !handle.viewportSize) return;
+		const offset = handle.getItemOffset(selectedIndex);
+		if (offset < handle.scrollOffset || offset + 32 > handle.scrollOffset + handle.viewportSize) {
+			handle.scrollToIndex(selectedIndex, {
+				align: handle.getItemSize(selectedIndex) > handle.viewportSize ? "start" : "nearest",
+			});
+		}
+	}, [selectedIndex]);
+	useEffect(() => {
+		const frame = window.requestAnimationFrame(revealSelection);
+		return () => window.cancelAnimationFrame(frame);
+	}, [revealSelection]);
 
 	const handleSelect = useCallback(
 		(nodeId: string, stepId?: string, toolCallId?: string) => {
@@ -369,9 +412,19 @@ export function TrajectoryList({
 		const hitRate = node.totalUsage ? cacheHitPercent(node.totalUsage) : undefined;
 		const lowHit = isLowCacheHit(node.totalUsage, hitRate);
 		const hasInner = node.llmCallCount > 0 || node.toolCallCount > 0;
-		// The latest turn starts open; the user's choice wins after that.
+		// Explicit per-node toggle always wins over global expand-all or active-leaf default.
 		const isExpanded =
-			hasInner && (searching || expandCalls || (expandedNodeIds[node.id] ?? Boolean(node.isActiveLeaf)));
+			hasInner &&
+			(searching
+				? (searchExpanded[node.id] ?? true)
+				: (expandedNodeIds[node.id] ?? (expandCalls || Boolean(node.isActiveLeaf))));
+		const toggleExpanded = () => {
+			if (searching) {
+				setSearchExpanded((prev) => ({ ...prev, [node.id]: !isExpanded }));
+			} else {
+				setNodeExpanded(node.id, !isExpanded);
+			}
+		};
 		const continued = isContinuedTurn(node);
 		const metaTitle = [
 			node.toolCallCount > 0 ? t("inspector.toolsShort", { count: node.toolCallCount }) : null,
@@ -386,21 +439,25 @@ export function TrajectoryList({
 
 		return (
 			<div className="relative">
-				{node.isActiveLeaf && (
-					<span aria-hidden="true" className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full bg-primary" />
-				)}
 				<div
 					className={cn(
 						"group flex items-start gap-0.5 rounded-md py-1.5 pr-1.5 pl-1 transition-colors",
-						isSelected ? "bg-accent" : isHighlighted ? "bg-muted/70" : "hover:bg-muted/50",
+						isSelected
+							? "bg-accent ring-1 ring-inset ring-primary/25"
+							: containsSelection
+								? "bg-muted/40"
+								: isHighlighted
+									? "bg-muted/70"
+									: "hover:bg-muted/50",
 					)}
 				>
 					{hasInner ? (
 						<button
 							type="button"
-							onClick={() => setNodeExpanded(node.id, !isExpanded)}
+							onClick={toggleExpanded}
 							aria-expanded={isExpanded}
 							aria-label={isExpanded ? t("inspector.collapseCalls") : t("inspector.expandCalls")}
+							title={isExpanded ? t("inspector.collapseCalls") : t("inspector.expandCalls")}
 							className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded text-muted-foreground/70 hover:bg-muted hover:text-foreground"
 						>
 							<ChevronRight className={cn("size-3.5 transition-transform", isExpanded && "rotate-90")} />
@@ -412,14 +469,14 @@ export function TrajectoryList({
 					<button
 						type="button"
 						title={metaTitle || undefined}
-						onClick={() => {
-							handleSelect(node.id);
-							if (hasInner) setNodeExpanded(node.id, true);
-						}}
+						onClick={() => handleSelect(node.id)}
 						className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
 					>
-						<span className="w-5 shrink-0 pt-px text-right text-[11px] text-muted-foreground tabular-nums">
-							{turnNumber}
+						<span className="flex w-5 shrink-0 items-center justify-end gap-1 pt-px text-[11px] text-muted-foreground tabular-nums">
+							{node.isActiveLeaf && (
+								<span title={t("inspector.currentTurnHint")} className="size-1.5 shrink-0 rounded-full bg-primary" />
+							)}
+							<span>{turnNumber}</span>
 						</span>
 						<span className="min-w-0 flex-1">
 							<span className="flex min-w-0 items-center gap-1.5">
@@ -458,6 +515,18 @@ export function TrajectoryList({
 									</span>
 								)}
 							</span>
+							{!wide && hasInner && (
+								<span className="block truncate text-[10.5px] leading-4 text-muted-foreground/80 tabular-nums">
+									{node.toolCallCount > 0
+										? t("inspector.turnStepMeta", {
+												calls: formatNumber(node.llmCallCount),
+												tools: formatNumber(node.toolCallCount),
+											})
+										: t("inspector.turnStepMetaNoTools", {
+												calls: formatNumber(node.llmCallCount),
+											})}
+								</span>
+							)}
 						</span>
 					</button>
 
@@ -488,12 +557,18 @@ export function TrajectoryList({
 						{node.isOnActivePath && (
 							<button
 								type="button"
-								onClick={() => requestScrollChat(session.sessionId, node.entryIds)}
-								className="flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+								onClick={(e) => {
+									e.stopPropagation();
+									requestScrollChat(session.sessionId, node.entryIds, userOrdinalByNodeId.get(node.id));
+								}}
+								className={cn(
+									"flex size-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
+									isSelected ? "opacity-80" : "opacity-45",
+								)}
 								title={t("inspector.locateInChat")}
 								aria-label={t("inspector.locateInChat")}
 							>
-								<Link2 className="size-3" />
+								<LocateFixed className="size-3" />
 							</button>
 						)}
 						{siblings && siblings.length > 1 && (
@@ -666,6 +741,12 @@ export function TrajectoryList({
 					ref={list}
 					data={rows}
 					className="min-h-0 flex-1"
+					onResize={() => {
+						const height = list.current?.viewportSize ?? 0;
+						if (height === viewport.current) return;
+						viewport.current = height;
+						revealSelection();
+					}}
 					onScroll={(offset) => {
 						const handle = list.current;
 						if (!handle) return;
@@ -684,6 +765,11 @@ export function TrajectoryList({
 						</div>
 					)}
 				</VList>
+			)}
+			{!wide && !selectedNodeId && rows.length > 0 && (
+				<div className="shrink-0 border-t px-3 py-1 text-[10.5px] text-muted-foreground/80">
+					{t("inspector.listHint")}
+				</div>
 			)}
 		</div>
 	);

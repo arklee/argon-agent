@@ -8,17 +8,28 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { currentPage, type MainHistory } from "@/gui/runtime/navigation";
+import { buildActiveTrajectory } from "@/lib/trajectory";
 import { activeLoadedSessionId, getClient, useApp } from "@/stores/app";
 import { useSidePanel } from "@/stores/side-panel";
 
 export type InspectorViewMode = "trajectory" | "outline";
 
 const storageKey = "argon.treeView";
+const DEFAULT_DRAWER_RATIO = 0.55;
+const MIN_DRAWER_RATIO = 0.25;
+const MAX_DRAWER_RATIO = 0.75;
+
+function clampDrawerRatio(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value)
+		? Math.min(MAX_DRAWER_RATIO, Math.max(MIN_DRAWER_RATIO, value))
+		: DEFAULT_DRAWER_RATIO;
+}
 
 interface Stored {
 	syncWithChat: boolean;
 	viewMode: InspectorViewMode;
 	expandCalls: boolean;
+	drawerRatio: number;
 }
 
 function read(): Stored {
@@ -28,12 +39,14 @@ function read(): Stored {
 			syncWithChat: raw.syncWithChat === true,
 			viewMode: raw.viewMode === "outline" ? "outline" : "trajectory",
 			expandCalls: raw.expandCalls === true,
+			drawerRatio: clampDrawerRatio(raw.drawerRatio),
 		};
 	} catch {
 		return {
 			syncWithChat: false,
 			viewMode: "trajectory",
 			expandCalls: false,
+			drawerRatio: DEFAULT_DRAWER_RATIO,
 		};
 	}
 }
@@ -46,6 +59,7 @@ function write(state: Stored): void {
 				syncWithChat: state.syncWithChat,
 				viewMode: state.viewMode,
 				expandCalls: state.expandCalls,
+				drawerRatio: state.drawerRatio,
 			}),
 		);
 	} catch {
@@ -288,7 +302,7 @@ interface TreeViewState extends Stored {
 	/** The user's choices; a turn they have not touched follows the default (the latest turn is open). */
 	expandedNodeIds: Record<string, boolean>;
 	focusRequest?: { sessionId: string; nodeId: string; nonce: number };
-	scrollChatRequest?: { sessionId: string; entryIds: string[]; nonce: number };
+	scrollChatRequest?: { sessionId: string; entryIds: string[]; userOrdinal?: number; nonce: number };
 	/** Node matching the chat scroll position. Highlight only: unlike selection it never opens the inspector. */
 	scrollHighlight?: { sessionId: string; nodeId: string };
 
@@ -302,11 +316,13 @@ interface TreeViewState extends Stored {
 	setNodeExpanded(nodeId: string, open: boolean): void;
 	setViewMode(mode: InspectorViewMode): void;
 	toggleExpandCalls(): void;
+	setDrawerRatio(ratio: number): void;
+	resetDrawerRatio(): void;
 	setSyncWithChat(sync: boolean): void;
 	toggleSyncWithChat(): void;
 	requestFocusNode(sessionId: string, nodeId: string): void;
 	setScrollHighlight(sessionId: string, nodeId: string | undefined): void;
-	requestScrollChat(sessionId: string, entryIds: string[]): void;
+	requestScrollChat(sessionId: string, entryIds: string[], userOrdinal?: number): void;
 	locateEntry(sessionId: string, entryId: string): Promise<void>;
 }
 
@@ -465,7 +481,16 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 		},
 
 		toggleExpandCalls() {
+			set({ expandedNodeIds: {} });
 			updateStored({ expandCalls: !get().expandCalls });
+		},
+
+		setDrawerRatio(ratio) {
+			updateStored({ drawerRatio: clampDrawerRatio(ratio) });
+		},
+
+		resetDrawerRatio() {
+			updateStored({ drawerRatio: DEFAULT_DRAWER_RATIO });
 		},
 
 		setSyncWithChat(syncWithChat) {
@@ -487,13 +512,20 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			set({ focusRequest: { sessionId, nodeId, nonce: requestNonce } });
 		},
 
-		requestScrollChat(sessionId, entryIds) {
+		requestScrollChat(sessionId, entryIds, userOrdinal) {
 			const { activeSessionId, sessionStates } = useApp.getState();
 			const session = sessionStates[sessionId];
 			if (activeSessionId !== sessionId || !session) return;
 			useSidePanel.getState().returnToChat(sessionId, session.cwd);
 			requestNonce += 1;
-			set({ scrollChatRequest: { sessionId, entryIds, nonce: requestNonce } });
+			set({
+				scrollChatRequest: {
+					sessionId,
+					entryIds,
+					...(userOrdinal !== undefined ? { userOrdinal } : {}),
+					nonce: requestNonce,
+				},
+			});
 		},
 
 		async locateEntry(sessionId, entryId) {
@@ -501,7 +533,22 @@ export const useTreeView = create<TreeViewState>((set, get) => {
 			useSidePanel.getState().show("tree");
 			const epoch = ++locationRequest;
 			const snapshot = await get().loadTree(sessionId);
-			const node = findTreeNodeForEntry(snapshot, entryId);
+			let node = findTreeNodeForEntry(snapshot, entryId);
+			if (!node && snapshot) {
+				const items = useApp.getState().sessionStates[sessionId]?.items ?? [];
+				const idx = items.findIndex((item) => item.id === entryId || item.entryId === entryId);
+				if (idx >= 0) {
+					let userCount = 0;
+					for (let i = 0; i <= idx; i += 1) {
+						if (items[i]?.kind === "user") userCount += 1;
+					}
+					const ordinal = userCount - 1;
+					if (ordinal >= 0) {
+						const userRows = buildActiveTrajectory(snapshot).filter((row) => Boolean(row.node.userEntryId));
+						node = userRows[ordinal]?.node;
+					}
+				}
+			}
 			if (!node || epoch !== locationRequest || !panelVisible()) return;
 			get().setQuery("");
 			get().selectNode(node.id);

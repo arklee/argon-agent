@@ -1,7 +1,7 @@
 import { createEmptySessionState, type SessionState, type SessionSummary } from "@argon/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type CacheView, SessionRetention } from "./session-retention";
-import { clearTranscriptCache, transcriptCache } from "./transcript/cache";
+import { clearTranscriptCache, readingPosition, rememberPosition, transcriptCache } from "./transcript/cache";
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -148,4 +148,18 @@ it("bounds transcript views separately and clears confirmed deletions or backend
 	const other = transcriptCache("other");
 	clearTranscriptCache();
 	expect(transcriptCache("other")).not.toBe(other);
+});
+
+it("keeps lightweight reading positions past height eviction, not deletion or a backend switch", () => {
+	const position = { key: "item-u", offset: 23 };
+	rememberPosition("a", transcriptCache("a"), position);
+	for (let i = 0; i < 21; i++) transcriptCache(String(i));
+	expect(readingPosition("a")).toEqual(position);
+	const view = transcriptCache("a");
+	clearTranscriptCache("a");
+	rememberPosition("a", view, position);
+	expect(readingPosition("a")).toBeUndefined();
+	rememberPosition("b", transcriptCache("b"), position);
+	clearTranscriptCache();
+	expect(readingPosition("b")).toBeUndefined();
 });

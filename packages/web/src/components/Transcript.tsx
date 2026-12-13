@@ -34,9 +34,10 @@ import { useScrollAnchor } from "@/lib/scroll-anchor";
 import { useLinger } from "@/lib/steady";
 import { type TranscriptActions, transcriptActions } from "@/lib/transcript/actions";
 import { projectSegments, turnDiffFor } from "@/lib/transcript/build";
-import { transcriptCache } from "@/lib/transcript/cache";
+import { readingPosition, rememberPosition, transcriptCache } from "@/lib/transcript/cache";
 import { resetItems } from "@/lib/transcript/disclosure";
 import { useTurnFoldMode } from "@/lib/transcript/fold-mode";
+import { capturePosition, resolvePosition } from "@/lib/transcript/reading-position";
 import { liveStatus, projectRows } from "@/lib/transcript/rows";
 import { TranscriptSessionContext } from "@/lib/transcript/session-context";
 import type { CallRef, Row, Segment, Tools, Turn } from "@/lib/transcript/types";
@@ -81,25 +82,33 @@ const ItemRow = memo(function ItemRow({
 	return <Notice item={row.item} />;
 });
 
+function itemEntryId(item: TranscriptItem): string {
+	return item.entryId ?? item.id;
+}
+
 /** The entry a row stands for, for syncing the session tree with the scroll position. */
 function rowEntryId(rows: readonly Row[], index: number): string | undefined {
 	for (let i = Math.min(index, rows.length - 1); i >= 0; i -= 1) {
 		const row = rows[i];
 		if (!row || row.kind === "status") continue;
 		if (row.kind === "user" || row.kind === "notice") {
-			if (row.item.id !== "sending") return row.item.id;
+			if (row.item.id !== "sending") return itemEntryId(row.item);
 			continue;
 		}
-		if (row.kind === "turnNotice") return row.item.id;
-		return row.turn.items[0]?.id;
+		if (row.kind === "turnNotice") return itemEntryId(row.item);
+		const first = row.turn.items[0];
+		return first ? itemEntryId(first) : undefined;
 	}
 	return undefined;
 }
 
 function rowHasEntry(row: Row, ids: ReadonlySet<string>): boolean {
-	if (row.kind === "status" || ("folded" in row && row.folded)) return false;
-	if (row.kind === "user" || row.kind === "notice" || row.kind === "turnNotice") return ids.has(row.item.id);
-	return row.turn.items.some((item) => ids.has(item.id));
+	if (row.kind === "status") return false;
+	if (row.kind === "user" || row.kind === "notice" || row.kind === "turnNotice") {
+		return ids.has(itemEntryId(row.item)) || ids.has(row.item.id);
+	}
+	if ("folded" in row && row.folded) return false;
+	return row.turn.items.some((item) => ids.has(itemEntryId(item)) || ids.has(item.id));
 }
 
 /** The nearest row before `index` that is on screen (not shut by its turn's fold). */
@@ -345,24 +354,46 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 	const syncScrollToBottom = useCallback((distance: number) => {
 		setShowScrollToBottom(!pinned.current && distance > SCROLL_TO_BOTTOM_THRESHOLD);
 	}, []);
+	const locatingUntilRef = useRef(0);
+	const [located, setLocated] = useState<{ key: string; smooth: boolean }>();
+	const cancelLocate = useCallback(() => {
+		locatingUntilRef.current = 0;
+	}, []);
 	const unpin = () => {
 		pinned.current = false;
 		clearSmoothScroll();
 	};
+	const cache = useMemo(() => choices.heights, [choices]);
+	useLayoutEffect(() => {
+		const handle = list.current;
+		if (!handle) return;
+		// Only the main conversation owns its position. A compact preview can be open at the same time.
+		const id = compact ? undefined : sessionId;
+		const saved = id && readingPosition(id);
+		const target = saved && resolvePosition(committed.current?.rows.rows ?? [], saved);
+		if (target) {
+			// Set this before follow runs, including the first virtualizer measurements.
+			pinned.current = false;
+			handle.scrollToIndex(target.index, { align: "start", offset: target.offset });
+		}
+		return () => {
+			// StrictMode may tear down the initial mount before the list has measured anything.
+			if (!handle.viewportSize) return;
+			choices.heights = handle.cache;
+			if (id) {
+				const position = pinned.current ? undefined : capturePosition(committed.current?.rows.rows ?? [], handle);
+				rememberPosition(id, choices, position);
+			}
+		};
+	}, [choices, compact, sessionId]);
 	useLayoutEffect(() => {
 		if (sendingItem) {
+			cancelLocate();
 			pinned.current = true;
 			clearSmoothScroll();
 			setShowScrollToBottom(false);
 		}
-	}, [sendingItem, clearSmoothScroll]);
-	const cache = useMemo(() => choices.heights, [choices]);
-	useLayoutEffect(() => {
-		const handle = list.current;
-		return () => {
-			if (handle) choices.heights = handle.cache;
-		};
-	}, [choices]);
+	}, [sendingItem, clearSmoothScroll, cancelLocate]);
 	// When a running turn ends and folds by itself, its answer stays where it is on screen (a view pinned to
 	// the bottom already keeps it: the list follows the end).
 	const runningTurn = useRef<string>(undefined);
@@ -392,6 +423,7 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 	useLayoutEffect(follow, [follow]);
 
 	const scrollToBottom = useCallback(() => {
+		cancelLocate();
 		const handle = list.current;
 		if (!count || !handle) return;
 		pinned.current = true;
@@ -408,13 +440,12 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 			const distance = currentHandle.scrollSize - currentHandle.scrollOffset - currentHandle.viewportSize;
 			if (distance > 2) currentHandle.scrollToIndex(latest - 1, { align: "end" });
 		}, 800);
-	}, [count, clearSmoothScroll]);
+	}, [count, clearSmoothScroll, cancelLocate]);
 
 	// Bidirectional sync between chat transcript and session tree.
 	const scrollChatRequest = useTreeView((s) =>
-		actions?.locate && s.scrollChatRequest?.sessionId === sessionId ? s.scrollChatRequest : undefined,
+		!compact && sessionId && s.scrollChatRequest?.sessionId === sessionId ? s.scrollChatRequest : undefined,
 	);
-	const suppressTreeSyncUntilRef = useRef(0);
 	const scrollSyncTimerRef = useRef<number | undefined>(undefined);
 	const rowsRef = useRef(rows);
 	rowsRef.current = rows;
@@ -429,20 +460,61 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 	}, []);
 
 	useEffect(() => {
-		if (!scrollChatRequest || scrollChatRequest.sessionId !== sessionId) return;
+		const handle = list.current;
+		if (!handle || !scrollChatRequest || scrollChatRequest.sessionId !== sessionId || count === 0) return;
 		const idSet = new Set(scrollChatRequest.entryIds);
-		const targetIndex = rowsRef.current.findIndex((row) => rowHasEntry(row, idSet));
-		if (targetIndex < 0) return;
+		let targetIndex = rows.findIndex((row) => rowHasEntry(row, idSet));
+		if (targetIndex < 0 && scrollChatRequest.userOrdinal !== undefined) {
+			let seen = 0;
+			targetIndex = rows.findIndex((row) => {
+				if (row.kind !== "user" || row.item.id === "sending") return false;
+				return seen++ === scrollChatRequest.userOrdinal;
+			});
+		}
+		const targetRow = rows[targetIndex];
+		if (targetRow?.kind === "turnNotice" && targetRow.folded) {
+			// Subagent results can be hidden inside a settled turn. Wait for its open rows.
+			choices.turns.set(targetRow.turn.id, true);
+			bumpChoices();
+			return;
+		}
 		// Handled once: the list remounts on every session switch, and a request left in the store would scroll
 		// it back to that entry each time. Kept until handled, since it may be made while the list is not
 		// mounted (leaving the expanded inspector).
-		const nonce = scrollChatRequest.nonce;
-		if (useTreeView.getState().scrollChatRequest?.nonce === nonce)
-			useTreeView.setState({ scrollChatRequest: undefined });
+		if (useTreeView.getState().scrollChatRequest?.nonce !== scrollChatRequest.nonce) return;
+		useTreeView.setState({ scrollChatRequest: undefined });
+		if (!targetRow) return;
 		pinned.current = false;
-		suppressTreeSyncUntilRef.current = performance.now() + 500;
-		list.current?.scrollToIndex(targetIndex, { align: "start", smooth: true });
-	}, [scrollChatRequest, sessionId]);
+		clearSmoothScroll();
+		locatingUntilRef.current = performance.now() + 900;
+		const distance = Math.abs(handle.getItemOffset(targetIndex) - handle.scrollOffset);
+		const smooth = distance < handle.viewportSize * 1.5;
+		handle.scrollToIndex(targetIndex, { align: "start", smooth });
+		setLocated({ key: targetRow.key, smooth });
+	}, [scrollChatRequest, sessionId, count, clearSmoothScroll, rows, choices]);
+
+	// Keep the correction and highlight alive after the one-shot store request is consumed.
+	useEffect(() => {
+		if (!located) return;
+		const correct = window.setTimeout(
+			() => {
+				const handle = list.current;
+				if (!handle || performance.now() >= locatingUntilRef.current) return;
+				const index = rowsRef.current.findIndex((row) => row.key === located.key);
+				if (index < 0) return;
+				const offset = handle.getItemOffset(index);
+				if (offset < handle.scrollOffset - 12 || offset > handle.scrollOffset + handle.viewportSize - 32) {
+					handle.scrollToIndex(index, { align: "start" });
+				}
+			},
+			located.smooth ? 420 : 120,
+		);
+		const flash = window.setTimeout(() => setLocated(undefined), 1600);
+		return () => {
+			window.clearTimeout(correct);
+			window.clearTimeout(flash);
+		};
+	}, [located]);
 
 	const lastFooterKey = rows.findLast((row) => row.kind === "footer")?.key;
 	const renderRowContent = (row: Row) => {
@@ -517,6 +589,7 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 				onKeyDown={(event) => {
 					const target = event.target;
 					if (target instanceof HTMLElement && (target.closest("input, textarea") || target.isContentEditable)) return;
+					if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", " ", "Home", "End"].includes(event.key)) cancelLocate();
 					if (event.key === "ArrowUp" || event.key === "PageUp" || (event.key === " " && event.shiftKey)) unpin();
 					if (event.key !== "Home" && event.key !== "End") return;
 					event.preventDefault();
@@ -532,7 +605,9 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 				}}
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can focus and scroll the transcript.
 				tabIndex={0}
+				onPointerDown={cancelLocate}
 				onWheel={(event) => {
+					if (event.deltaY !== 0) cancelLocate();
 					if (event.deltaY < 0) unpin();
 				}}
 				onTouchStart={(event) => {
@@ -563,18 +638,18 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 								// Moving up during the smooth scroll can only be the user (e.g. dragging the scrollbar).
 								if (offset < lastOffset.current && distance > 1) unpin();
 								else if (distance <= 2) clearSmoothScroll();
-							} else if (offset < lastOffset.current && distance > 1) {
-								unpin();
-							} else if (offset > lastOffset.current && distance < SCROLL_TO_BOTTOM_THRESHOLD) {
-								pinned.current = true;
+							} else if (performance.now() >= locatingUntilRef.current) {
+								// Programmatic jumps can move in either direction while rows are measured.
+								if (offset < lastOffset.current && distance > 1) unpin();
+								else if (offset > lastOffset.current && distance < SCROLL_TO_BOTTOM_THRESHOLD) pinned.current = true;
 							}
 							lastOffset.current = offset;
 							syncScrollToBottom(distance);
 
-							if (actions?.locate && sessionId && scrollSyncTimerRef.current === undefined) {
+							if (!compact && sessionId && scrollSyncTimerRef.current === undefined) {
 								scrollSyncTimerRef.current = window.setTimeout(() => {
 									scrollSyncTimerRef.current = undefined;
-									if (performance.now() < suppressTreeSyncUntilRef.current) return;
+									if (performance.now() < locatingUntilRef.current) return;
 									const treeState = useTreeView.getState();
 									if (!treeState.syncWithChat || useApp.getState().activeSessionId !== sessionId) return;
 									const panelState = useSidePanel.getState();
@@ -607,9 +682,10 @@ function TranscriptView({ items, running: active, compact, session, sendingItem,
 									data-kind={row.kind}
 									style={foldable ? undefined : { paddingTop: gap }}
 									className={cn(
-										"mx-auto flow-root w-full max-w-3xl",
+										"mx-auto flow-root w-full max-w-3xl transition-colors duration-500",
 										compact ? "px-3" : "px-6",
 										index === count - 1 && (compact ? "pb-6" : "pb-10"),
+										row.key === located?.key && "rounded-lg bg-primary/8 ring-1 ring-primary/35",
 									)}
 								>
 									{foldable ? (

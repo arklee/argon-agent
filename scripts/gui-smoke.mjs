@@ -500,6 +500,85 @@ async function smoke(page, temp) {
 		const expand = page.locator("[data-expand-main]");
 		const dock = page.getByRole("button", { name: "Dock to panel" });
 		const filter = page.getByRole("textbox", { name: "Filter turns, tools, or labels" });
+		let lastTurnId;
+		const long = await registry.create(cwd, {
+			setup: async (manager) => {
+				for (let i = 0; i < 80; i++) {
+					lastTurnId = manager.appendMessage({ role: "user", content: `Turn ${i}`, timestamp: Date.now() });
+				}
+			},
+		});
+		await select(long.sessionId);
+		const first = panel.locator("[data-inspector-selection]").filter({ hasText: "Turn 0" });
+		const chat = page.getByRole("region", { name: "Transcript" });
+		await text(chat, "Turn 79");
+		// Leave partway through a row, then receive output while looking at another session.
+		// Let virtua finish correcting the initial scroll-to-end as it measures uncached rows.
+		await chat.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
+		await chat.hover();
+		await page.mouse.wheel(0, -1753);
+		await page.getByRole("button", { name: "Scroll to bottom" }).waitFor();
+		const reading = await chat.evaluate((el) => {
+			if (el.scrollTop <= 0 || el.scrollHeight - el.scrollTop - el.clientHeight < 1000) throw Error("Not in history");
+			const top = el.getBoundingClientRect().top;
+			const row = [...el.querySelectorAll("[data-row-key]")].find((r) => r.getBoundingClientRect().bottom > top);
+			return { key: row.dataset.rowKey, offset: top - row.getBoundingClientRect().top };
+		});
+		await select(seeded.sessionId);
+		await text(chat, "Inspect this turn");
+		long.emit({
+			type: "item_added",
+			item: { kind: "user", id: "extra-turn", text: "Background update", timestamp: Date.now(), imageCount: 0 },
+		});
+		await select(long.sessionId);
+		await page.waitForFunction(({ key, offset }) => {
+			const el = document.querySelector(".argon-chat");
+			const row = el?.querySelector(`[data-row-key="${CSS.escape(key)}"]`);
+			return row && Math.abs(el.getBoundingClientRect().top - row.getBoundingClientRect().top - offset) < 2;
+		}, reading);
+		await page.getByRole("button", { name: "Scroll to bottom" }).waitFor();
+		await chat.press("End");
+		await text(chat, "Background update");
+		await select(seeded.sessionId);
+		await text(chat, "Inspect this turn");
+		await select(long.sessionId);
+		await text(chat, "Background update");
+		await page.waitForFunction(() => {
+			const el = document.querySelector(".argon-chat");
+			return el && el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+		});
+		console.log("PASS per-session reading position, background update and resuming bottom follow");
+		await click(first, "Jump to chat");
+		await text(chat, "Turn 0");
+		await page.waitForFunction(() => document.querySelector(".argon-chat")?.scrollTop === 0);
+		await first.getByText("Turn 0", { exact: true }).click();
+		const splitter = panel.getByRole("separator", { name: "Resize detail pane" });
+		await splitter.waitFor();
+		// Refresh from a real session event while reading far away from the selected turn.
+		await first.hover();
+		await page.mouse.wheel(0, 5000);
+		await text(panel, "Turn 79");
+		long.setEntryLabel(lastTurnId, "Refreshed");
+		long.emit({ type: "diagnostics_changed", diagnostics: [] });
+		await text(panel, "Refreshed");
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		assert.equal(await first.count(), 0);
+		await page.setViewportSize({ width: 1280, height: 540 });
+		await click(panel, "Breakdown");
+		await first.waitFor(); // Shrinking the viewport brings the selected turn back into view.
+		const drawer = panel.getByRole("region", { name: "Insights" });
+		await drawer.waitFor();
+		assert.ok(await drawer.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1));
+		await splitter.hover();
+		await page.mouse.down();
+		await page.waitForFunction(() => document.body.style.cursor === "row-resize");
+		// Unmount the splitter before releasing pointer capture.
+		await drawer.getByRole("button", { name: "Close details" }).evaluate((el) => el.click());
+		await splitter.waitFor({ state: "detached" });
+		assert.ok(await page.evaluate(() => !document.body.style.cursor && !document.body.style.userSelect));
+		await page.mouse.up();
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await select(seeded.sessionId);
 		const row = panel.getByRole("button", { name: /Inspect this turn/ });
 		await filter.fill("Inspect");
 		await row.click();
@@ -508,7 +587,7 @@ async function smoke(page, temp) {
 		await page.getByRole("menuitem", { name: "Add label" }).click();
 		const label = panel.getByPlaceholder("Bookmark label…");
 		await label.fill("Draft label");
-		const selection = panel.getByRole("button", { name: "Locate in chat", exact: true });
+		const selection = panel.getByRole("button", { name: "Jump to chat", exact: true });
 		await expand.click();
 		await dock.waitFor();
 		await selection.waitFor();
@@ -532,7 +611,7 @@ async function smoke(page, temp) {
 		await click(page, "Back");
 		await page.getByRole("button", { name: /^Show side panel/ }).click();
 		await expand.click();
-		await page.getByRole("button", { name: "Locate in chat" }).first().click();
+		await page.getByRole("button", { name: "Jump to chat" }).first().click();
 		await page.locator("#argon-composer").waitFor();
 		await files.click();
 		await page.getByRole("treeitem", { name: /sample.txt/ }).click();

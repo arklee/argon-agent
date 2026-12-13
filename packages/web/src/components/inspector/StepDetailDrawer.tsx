@@ -1,8 +1,24 @@
 import type { SessionState, SessionTreeSummary } from "@argon/shared";
-import { ChevronRight, CopyPlus, GitBranch, Link2, MoreHorizontal, Pencil, Play, Tag, X } from "lucide-react";
+import {
+	ArrowLeft,
+	Brain,
+	ChevronRight,
+	CircleAlert,
+	Code2,
+	CopyPlus,
+	GitBranch,
+	LocateFixed,
+	MessageSquare,
+	MoreHorizontal,
+	Pencil,
+	Play,
+	Tag,
+	Wrench,
+	X,
+} from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { nodeTitle, toolCallTitle } from "@/components/inspector/labels";
+import { nodeTitle, requestSummary, toolCallTitle } from "@/components/inspector/labels";
 import { SessionContextCard } from "@/components/inspector/SessionContextCard";
 import { LlmCallDetail, stepKindLabel, ToolCallDetail, UsageSummaryGrid } from "@/components/SessionTreeDetails";
 import { Button } from "@/components/ui/button";
@@ -23,7 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { currentPage } from "@/gui/runtime/navigation";
-import { relativeTime } from "@/lib/format";
+import { formatDuration, relativeTime } from "@/lib/format";
 import { buildActiveTrajectory, buildOutlineRows, computeSessionTrajectoryStats, latestLeafOf } from "@/lib/trajectory";
 import { computePathStats, nodeContextTokens } from "@/lib/tree-stats";
 import { buildTurnTimeline, findToolCall } from "@/lib/tree-steps";
@@ -84,7 +100,7 @@ function Breadcrumb({ crumbs }: { crumbs: Crumb[] }) {
 
 /**
  * Detail of the selected turn, request or tool call.
- * - `mode="drawer"`: replaces the list inside the side panel; the breadcrumb leads back up.
+ * - `mode="drawer"`: opens below the list inside the side panel; the breadcrumb or back button leads back up.
  * - `mode="sidebar"`: the side panel next to the expanded trajectory in the main area.
  * Esc goes up one level.
  */
@@ -151,6 +167,19 @@ export function StepDetailDrawer({
 		[snapshot],
 	);
 	const activeRows = useMemo(() => buildActiveTrajectory(snapshot), [snapshot]);
+	const turnSteps = useMemo(
+		() => turnTimeline.filter((item) => item.type === "llm" || item.step.kind !== "user"),
+		[turnTimeline],
+	);
+	const userOrdinal = useMemo(() => {
+		if (!selectedNode) return undefined;
+		let ordinal = 0;
+		for (const row of activeRows) {
+			if (row.node.id === selectedNode.id) return row.node.userEntryId ? ordinal : undefined;
+			if (row.node.userEntryId) ordinal += 1;
+		}
+		return undefined;
+	}, [activeRows, selectedNode]);
 	const sessionStats = useMemo(() => computeSessionTrajectoryStats(snapshot), [snapshot]);
 	const pathStats = useMemo(
 		() => (snapshot && selectedNode ? computePathStats(snapshot, selectedNode.id) : undefined),
@@ -323,13 +352,24 @@ export function StepDetailDrawer({
 			className="flex min-h-0 flex-1 flex-col bg-background outline-none"
 		>
 			<div className="flex items-center gap-1 border-b px-2 py-1.5">
+				{!atTurnLevel && (
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						onClick={goUp}
+						aria-label={t("inspector.backUp")}
+						title={t("inspector.backUp")}
+					>
+						<ArrowLeft />
+					</Button>
+				)}
 				<Breadcrumb crumbs={crumbs} />
 				<Button
 					variant="ghost"
 					size="icon-xs"
 					onClick={clearSelection}
-					aria-label={t("common.close")}
-					title={t("common.close")}
+					aria-label={t("inspector.closeDetail")}
+					title={t("inspector.closeDetail")}
 				>
 					<X />
 				</Button>
@@ -345,9 +385,9 @@ export function StepDetailDrawer({
 							variant="outline"
 							size="xs"
 							className="h-6 gap-1 px-2 text-[11px]"
-							onClick={() => requestScrollChat(session.sessionId, node.entryIds)}
+							onClick={() => requestScrollChat(session.sessionId, node.entryIds, userOrdinal)}
 						>
-							<Link2 className="size-3" />
+							<LocateFixed className="size-3" />
 							{t("inspector.locateInChat")}
 						</Button>
 					) : (
@@ -454,14 +494,92 @@ export function StepDetailDrawer({
 						</div>
 					</div>
 				) : (
-					// The list beside or above already shows the turn's requests.
-					<UsageSummaryGrid
-						usage={node.totalUsage}
-						contextTokens={contextTokens}
-						contextDelta={contextDelta}
-						llmCallCount={node.llmCallCount}
-						toolCallCount={node.toolCallCount}
-					/>
+					<div className="space-y-3">
+						<UsageSummaryGrid
+							usage={node.totalUsage}
+							contextTokens={contextTokens}
+							contextDelta={contextDelta}
+							llmCallCount={node.llmCallCount}
+							toolCallCount={node.toolCallCount}
+						/>
+						{turnSteps.length > 0 && (
+							<section className="space-y-1">
+								<h3 className="text-[11.5px] font-medium text-muted-foreground">
+									{t("inspector.turnSteps", { count: turnSteps.length })}
+								</h3>
+								<div className="divide-y overflow-hidden rounded-lg bg-muted/30">
+									{turnSteps.map((item) => {
+										if (item.type === "step") {
+											return (
+												<button
+													key={item.step.entryId}
+													type="button"
+													onClick={() => selectNode(node.id, item.step.entryId)}
+													className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/60"
+												>
+													<Wrench className="size-3 shrink-0 text-muted-foreground" />
+													<span className="min-w-0 flex-1 truncate text-muted-foreground">
+														{item.step.preview || t("tree.stepKind.custom")}
+													</span>
+													<ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
+												</button>
+											);
+										}
+										const { step, calls } = item;
+										const summary = requestSummary(calls);
+										const text = step.fullText ? step.preview : undefined;
+										const Icon =
+											step.isError || step.aborted
+												? CircleAlert
+												: text
+													? MessageSquare
+													: summary.script
+														? Code2
+														: calls.length > 0
+															? Wrench
+															: Brain;
+										return (
+											<button
+												key={step.entryId}
+												type="button"
+												onClick={() => selectNode(node.id, step.entryId)}
+												className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/60"
+											>
+												<Icon
+													className={cn(
+														"size-3 shrink-0",
+														step.isError
+															? "text-destructive"
+															: step.aborted
+																? "text-amber-500"
+																: "text-muted-foreground",
+													)}
+												/>
+												<span className="min-w-0 flex-1 truncate">
+													{text ? (
+														<span className="text-foreground/90">{text}</span>
+													) : summary.tools ? (
+														<span className="font-mono text-[11px] text-foreground/90">
+															{summary.tools}
+															{summary.args ? ` ${summary.args}` : ""}
+														</span>
+													) : (
+														<span className="text-muted-foreground italic">{step.preview}</span>
+													)}
+												</span>
+												{step.durationMs !== undefined && step.durationMs > 0 && (
+													<span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+														{formatDuration(step.durationMs)}
+													</span>
+												)}
+												<ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
+											</button>
+										);
+									})}
+								</div>
+							</section>
+						)}
+					</div>
 				)}
 			</div>
 

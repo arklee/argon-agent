@@ -64,6 +64,7 @@ async function loadSession(sessionManager = SessionManager.inMemory(cwd), source
 				getCommandDiagnostics: () => [],
 				getShortcutDiagnostics: () => [],
 				getEntryRenderer: () => undefined,
+				getMessageRenderer: () => undefined,
 				resolveToolRenderers: () => undefined,
 			},
 			getToolDefinition: () => undefined,
@@ -108,6 +109,39 @@ const message = () => ({
 	},
 });
 
+describe("live custom message entry IDs", () => {
+	it("tracks repeated notices flushed together before message_end", async () => {
+		const { managed, sessionManager, emit } = await loadSession();
+		const ids = [1, 2].map((timestamp) => {
+			const custom = { role: "custom" as const, timestamp, customType: "test", content: "same", display: true };
+			const id = sessionManager.appendCustomMessageEntry(custom.customType, custom.content, true);
+			emit({ type: "message_start", message: custom });
+			emit({ type: "message_end", message: custom });
+			return id;
+		});
+		await Promise.resolve();
+		expect(managed.snapshot().state.items.map((item) => item.entryId)).toEqual(ids);
+	});
+
+	it("maps a subagent result appended after message_end even with trailing metadata", async () => {
+		const { managed, sessionManager, emit } = await loadSession();
+		const custom = {
+			role: "custom" as const,
+			timestamp: 1,
+			customType: "argon.subagent_notice",
+			content: "done",
+			display: true,
+			details: { subagent: { event: "results", subagentIds: ["agent"] } },
+		};
+		emit({ type: "message_start", message: custom });
+		emit({ type: "message_end", message: custom });
+		const entryId = sessionManager.appendCustomMessageEntry(custom.customType, custom.content, true, custom.details);
+		sessionManager.appendCustomEntry("other", {});
+		await Promise.resolve();
+		expect(managed.snapshot().state.items[0]).toMatchObject({ variant: "subagent", entryId });
+	});
+});
+
 describe("assistant message timing", () => {
 	it.each(["text_delta", "thinking_delta", "toolcall_start", "toolcall_delta"] as const)(
 		"times from the first %s and persists after pi appends the message",
@@ -140,8 +174,9 @@ describe("assistant message timing", () => {
 			await Promise.resolve();
 			const history = projectHistory(sessionManager.getBranch());
 			const live = managed.snapshot().state.items[0];
-			expect(live).toMatchObject({ timestamp: 10, completedAt: 500, generationMs: 300, streaming: false });
-			expect(history.items).toEqual([{ ...live, id: entryId }]);
+			expect(live).toMatchObject({ timestamp: 10, completedAt: 500, generationMs: 300, streaming: false, entryId });
+			const { entryId: _entryId, ...liveWithoutEntryId } = live!;
+			expect(history.items).toEqual([{ ...liveWithoutEntryId, id: entryId }]);
 			expect(sessionManager.getLeafEntry()).toMatchObject({
 				type: "custom",
 				customType: MESSAGE_TIMING_ENTRY,

@@ -195,7 +195,7 @@ export function SessionContextCard({
 	);
 
 	return (
-		<div className="space-y-2 border-b px-3 pt-2.5 pb-2 text-xs">
+		<div className="flex min-h-24 flex-col gap-2 overflow-y-auto border-b px-3 pt-2.5 pb-2 text-xs">
 			<div className="flex items-center gap-2 tabular-nums">
 				<span className={cn("font-semibold", usageTone(percent))}>
 					{percent !== null
@@ -224,7 +224,7 @@ export function SessionContextCard({
 					type="button"
 					aria-expanded={breakdownOpen}
 					onClick={() => setBreakdownOpen((v) => !v)}
-					className="block w-full rounded-full py-0.5 transition-opacity hover:opacity-80"
+					className="block w-full cursor-pointer rounded-full py-0.5 transition-opacity hover:opacity-80"
 					title={t("inspector.breakdownTitle")}
 				>
 					{bar}
@@ -249,16 +249,16 @@ export function SessionContextCard({
 						type="button"
 						aria-expanded={breakdownOpen}
 						onClick={() => setBreakdownOpen((v) => !v)}
-						className="inline-flex shrink-0 items-center gap-0.5 hover:text-foreground"
+						className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1 py-0.5 transition-colors hover:bg-muted/60 hover:text-foreground"
 					>
-						{t("inspector.showBreakdown")}
+						{breakdownOpen ? t("inspector.hideBreakdown") : t("inspector.showBreakdown")}
 						<ChevronDown className={cn("size-3 transition-transform", !breakdownOpen && "-rotate-90")} />
 					</button>
 				)}
 			</div>
 
 			{breakdownOpen && breakdown && (
-				<div className="space-y-0.5 rounded-lg bg-muted/40 px-2.5 py-2">
+				<div className="min-h-12 max-h-52 space-y-0.5 overflow-y-auto rounded-lg bg-muted/40 px-2.5 py-2">
 					{breakdown.categories.map((cat) => (
 						<BreakdownRow key={cat.key} category={cat} />
 					))}

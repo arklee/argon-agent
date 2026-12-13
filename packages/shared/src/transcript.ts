@@ -242,6 +242,8 @@ export type TranscriptItem =
 	| {
 			kind: "user";
 			id: string;
+			/** Persisted session entry ID; matches `id` for loaded history and is attached once saved for live items. */
+			entryId?: string;
 			text: string;
 			imageCount: number;
 			timestamp: number;
@@ -249,6 +251,8 @@ export type TranscriptItem =
 	| {
 			kind: "assistant";
 			id: string;
+			/** Persisted session entry ID; matches `id` for loaded history and is attached once saved for live items. */
+			entryId?: string;
 			blocks: AssistantBlock[];
 			provider?: string;
 			model?: string;
@@ -270,6 +274,8 @@ export type TranscriptItem =
 			/** Non-chat entries such as compaction summaries, user bash runs, extension messages. */
 			kind: "notice";
 			id: string;
+			/** Persisted session entry ID; matches `id` for loaded history and is attached once saved for live items. */
+			entryId?: string;
 			variant: "compaction" | "branchSummary" | "bash" | "custom" | "error" | "info" | "subagent";
 			/** subagent only. */
 			subagent?: SubagentNoticeInfo;

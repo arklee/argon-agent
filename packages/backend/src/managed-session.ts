@@ -3246,37 +3246,51 @@ export class ManagedSession {
 		return { allow: false, reason };
 	}
 
-	private persistMessageMetadata(
+	private finalizePersistedMessage(
 		message: Extract<AgentSessionEvent, { type: "message_end" }>["message"],
-		metadata: MessageTiming | ToolSources,
+		metadata?: MessageTiming | ToolSources,
+		itemId?: string,
 	): void {
 		const manager = this.session.sessionManager;
-		// pi emits message_end BEFORE synchronously appending its message. A microtask
-		// runs after that append, before the agent loop resumes. Capture the manager and
-		// match the message object, not just the leaf: another listener may append metadata.
-		// Plain custom entries advance the parent chain but never enter model context;
-		// getBranch/fork retain them and compaction preserves the original history.
+		// pi normally appends just after message_end. Non-triggering custom notices are
+		// appended BEFORE it, sometimes several synchronously, so remember each leaf.
+		const atEnd = message.role === "custom" ? manager.getLeafEntry() : undefined;
 		queueMicrotask(() => {
 			try {
+				const matches = (entry: SessionEntry) => {
+					if (entry.type === "message") return entry.message === message;
+					// pi stores the custom fields, not the message object. Identical text
+					// can recur; never take an entry already assigned to another item.
+					return (
+						message.role === "custom" &&
+						entry.type === "custom_message" &&
+						entry.customType === message.customType &&
+						entry.display === message.display &&
+						entry.content === message.content &&
+						entry.details === message.details &&
+						!this.state.items.some((item) => (item.entryId ?? item.id) === entry.id)
+					);
+				};
 				const leaf = manager.getLeafEntry();
 				const entry =
-					leaf?.type === "message" && leaf.message === message
-						? leaf
-						: manager
-								.getBranch()
-								.findLast((candidate) => candidate.type === "message" && candidate.message === message);
+					atEnd && matches(atEnd) ? atEnd : leaf && matches(leaf) ? leaf : manager.getBranch().findLast(matches);
 				if (!entry) {
-					log.warn("could not persist message metadata: message entry not found");
+					if (metadata) log.warn("could not persist message metadata: message entry not found");
 					return;
 				}
-				if ("calls" in metadata) {
+				if (metadata && "calls" in metadata) {
 					manager.appendCustomEntry(TOOL_SOURCES_ENTRY, { messageEntryId: entry.id, ...metadata });
-				} else {
+				} else if (metadata) {
 					this.liveHttp.commitToEntry(entry.id);
 					manager.appendCustomEntry(MESSAGE_TIMING_ENTRY, { messageEntryId: entry.id, ...metadata });
 				}
+				if (!itemId || this.disposed) return;
+				const existing = this.state.items.findLast((i) => i.id === itemId);
+				if (existing && existing.entryId !== entry.id) {
+					this.emit({ type: "item_replaced", item: { ...existing, entryId: entry.id } });
+				}
 			} catch (error) {
-				log.error("could not persist message metadata", error);
+				log.error("could not finalize persisted message", error);
 			}
 		});
 	}
@@ -3405,7 +3419,7 @@ export class ManagedSession {
 							if (child.recordedSource) calls.push({ id, name, source: child.recordedSource });
 						}
 					}
-					if (calls.length) this.persistMessageMetadata(event.message, { toolCallId, toolName, calls });
+					if (calls.length) this.finalizePersistedMessage(event.message, { toolCallId, toolName, calls });
 					return;
 				}
 				const message = event.message as { role: string };
@@ -3421,7 +3435,6 @@ export class ManagedSession {
 							? {}
 							: { generationMs: Math.max(0, completedAt - this.firstAssistantDeltaAt) }),
 					};
-					this.persistMessageMetadata(event.message, timing);
 				}
 				const item = this.decorateMessage(messageToItem(message, id, false, resolveToolSource, timing), event.message);
 				if (item) {
@@ -3431,6 +3444,7 @@ export class ManagedSession {
 					}
 					this.emit({ type: "item_replaced", item });
 				}
+				if (timing || item) this.finalizePersistedMessage(event.message, timing, item?.id);
 				if (message.role === "user") this.emitBranches();
 				if (message.role === "assistant") {
 					this.currentAssistantItemId = undefined;

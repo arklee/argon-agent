@@ -223,7 +223,11 @@ function TurnFooterView({ turn, tools, turnDiff, last, locate, regenerate, conti
 				>
 					{text.trim() !== "" && <CopyButton text={text} />}
 					{locate && lastItem && (
-						<IconAction title={t("chat.locateInTree")} icon={LocateFixed} onClick={() => locate(lastItem.id)} />
+						<IconAction
+							title={t("chat.locateInTree")}
+							icon={LocateFixed}
+							onClick={() => locate(lastItem.entryId ?? lastItem.id)}
+						/>
 					)}
 					{regenerate && !failed && <IconAction title={t("chat.regenerate")} icon={RotateCcw} onClick={regenerate} />}
 				</div>

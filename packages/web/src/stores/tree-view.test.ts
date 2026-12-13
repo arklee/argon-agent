@@ -317,3 +317,45 @@ it("uses the original full tree as detail without new methods on an older backen
 	expect(request).toHaveBeenCalledExactlyOnceWith("sessions.getTree", { sessionId: "s" });
 	expect(view().details.s?.[0]?.steps[0]?.fullText).toBe("full");
 });
+
+it("resets per-node overrides on toggleExpandCalls, clamps drawerRatio, and keeps userOrdinal", () => {
+	view().ensureSession("s");
+	const before = view().expandCalls;
+	view().setNodeExpanded("a", false);
+	expect(view().expandedNodeIds).toEqual({ a: false });
+	view().toggleExpandCalls();
+	expect(view().expandCalls).toBe(!before);
+	expect(view().expandedNodeIds).toEqual({});
+
+	view().setDrawerRatio(0.95);
+	expect(view().drawerRatio).toBe(0.75);
+	view().setDrawerRatio(0.05);
+	expect(view().drawerRatio).toBe(0.25);
+	view().resetDrawerRatio();
+	expect(view().drawerRatio).toBe(0.55);
+
+	useApp.setState({ sessionStates: { s: { sessionId: "s", cwd: "/repo" } as SessionState } });
+	view().requestScrollChat("s", ["e1"], 2);
+	expect(view().scrollChatRequest).toMatchObject({ sessionId: "s", entryIds: ["e1"], userOrdinal: 2 });
+});
+
+it("falls back to user-turn ordinal in locateEntry for live items without entryId", async () => {
+	const t1 = { ...node("t1", ["e1"]), userEntryId: "e1", isActiveLeaf: false };
+	const t2 = { ...node("t2", ["e2"]), parentId: "t1", userEntryId: "e2", isActiveLeaf: true };
+	request.mockResolvedValueOnce(tree(t1, t2));
+	useApp.setState({
+		sessionStates: {
+			s: {
+				sessionId: "s",
+				cwd: "/repo",
+				items: [
+					{ kind: "user", id: "live-1", text: "first", imageCount: 0, timestamp: 1 },
+					{ kind: "user", id: "live-2", text: "second", imageCount: 0, timestamp: 2 },
+				],
+			} as SessionState,
+		},
+	});
+	await view().locateEntry("s", "live-2");
+	expect(view().selectedNodeId).toBe("t2");
+	expect(view().focusRequest?.nodeId).toBe("t2");
+});
