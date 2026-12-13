@@ -20,6 +20,7 @@
 | [sandbox.md](sandbox.md)                                   | 沙箱调研（macOS / Windows）                                        | D15      |
 | [sandbox-v2-review.md](sandbox-v2-review.md)               | 沙箱第二版审查记录与待修清单                                       | D15      |
 | [desktop.md](desktop.md)                                   | 桌面开发与打包                                                     | D14      |
+| [system-notifications.md](system-notifications.md)         | 系统通知：平台能力、内置提醒、扩展 API 与验收状态                  |          |
 | [auto-update.md](auto-update.md)                           | 桌面自动更新与签名                                                 |          |
 | [extensions.md](extensions.md)                             | 全局扩展与包管理                                                   | D24      |
 | [tui-compat.md](tui-compat.md)                             | pi 扩展的 TUI 兼容                                                 | D27      |

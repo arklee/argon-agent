@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SubagentRecord, SystemNotificationEvent } from "@argon/shared";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,6 +130,152 @@ describe("idle session unloading", () => {
 		expect(unloaded).toHaveBeenCalledExactlyOnceWith(session.sessionId);
 		expect(registry.get(blank.sessionId)).toBe(blank);
 		expect(registry.get(child.sessionId)).toBe(child);
+	});
+
+	function listen(registry: SessionRegistry) {
+		const events: SystemNotificationEvent[] = [];
+		registry.onGlobalEvent((event) => {
+			if (event.type === "system_notification") events.push(event);
+		});
+		return events;
+	}
+
+	it("broadcasts concurrent parent interactions once, live only, without their contents", async () => {
+		const { registry, session } = await setup();
+		const first = listen(registry);
+		const second = listen(registry);
+		const { broker } = session as unknown as { broker: InteractionBroker };
+		const seq = session.snapshot().seq;
+		const answers = ["one", "two"].map((id) =>
+			broker.request(
+				{ kind: "confirm", title: "secret", message: "secret", subagent: { id, handle: id } },
+				{ fallback: { confirmed: false } },
+			),
+		);
+		const ids = session.snapshot().state.pendingInteractions.map((i) => i.id);
+		for (const id of [...ids].reverse()) session.respond(id, { confirmed: true });
+		await Promise.all(answers);
+		const target = { sessionId: session.sessionId, sessionPath: session.sessionPath };
+		expect(first.map((e) => e.notice)).toEqual([
+			...ids.map((interactionId) => ({ ...target, kind: "input_requested", interactionId, inputKind: "confirm" })),
+			...[...ids].reverse().map((interactionId) => ({ ...target, kind: "input_resolved", interactionId })),
+		]);
+		expect(new Set(first.map((e) => e.eventId)).size).toBe(4);
+		expect(first).toEqual(second);
+		const reconnect = listen(registry);
+		expect(JSON.stringify([session.snapshot(), session.eventsSince(seq)])).not.toContain("system_notification");
+		expect(reconnect).toEqual([]);
+	});
+
+	it("waits through outbox batching and slow triggerTurn startup without unloading or double reporting", async () => {
+		const { registry, session } = await setup();
+		const events = listen(registry);
+		const driver = session as unknown as {
+			session: AgentSession;
+			handlePiEvent(event: unknown): void;
+			emit(event: unknown): void;
+		};
+		const active = vi.spyOn(session, "hasActiveSubagents", "get");
+		const send = vi.spyOn(driver.session, "sendCustomMessage");
+		driver.handlePiEvent({ type: "agent_start" });
+		for (const id of ["one", "two"]) {
+			active.mockReturnValue(true);
+			driver.handlePiEvent({ type: "agent_settled", aborted: false });
+			const done = Promise.withResolvers<void>();
+			send.mockReturnValueOnce(done.promise);
+			active.mockReturnValue(false);
+			const record = { id, handle: id, agent: "worker", status: "completed" } as SubagentRecord;
+			driver.emit({ type: "subagent_changed", subagent: { ...record } });
+			session.subagentManager!.outbox.enqueue(record, "report");
+			await vi.advanceTimersByTimeAsync(750);
+			expect(registry.get(session.sessionId)).toBe(session);
+			expect(events).toHaveLength(1);
+			driver.handlePiEvent({ type: "agent_start" });
+			done.resolve();
+			await vi.advanceTimersByTimeAsync(0);
+		}
+		driver.handlePiEvent({ type: "agent_settled", aborted: false });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(events.map((e) => e.notice)).toMatchObject([
+			{ kind: "work_started", workId: expect.any(String) },
+			{ kind: "work_ended", result: "completed", workId: expect.any(String) },
+		]);
+		expect(events[0]!.notice).toHaveProperty("workId", (events[1]!.notice as { workId: string }).workId);
+	});
+
+	it("keeps a goal continuation inside one work unit and reports /goal pause as stopped", async () => {
+		const { registry, session, faux } = await setup();
+		const { provider, id } = faux.getModel();
+		await session.setModel({ provider, id }, registry.modelRuntime);
+		const events = listen(registry);
+		const continued = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		faux.setResponses([
+			fauxAssistantMessage("First pass"),
+			async () => {
+				continued.resolve();
+				await release.promise;
+				return fauxAssistantMessage("Second pass");
+			},
+		]);
+		try {
+			await session.prompt({ text: "/goal Keep working", clientMessageId: "goal" });
+			await continued.promise;
+			expect(events.map((e) => e.notice.kind)).toEqual(["work_started"]);
+			const pause = session.prompt({ text: "/goal pause", clientMessageId: "pause" });
+			await vi.advanceTimersByTimeAsync(0);
+			release.resolve();
+			await pause;
+			expect(events.map((e) => e.notice)).toMatchObject([
+				{ kind: "work_started" },
+				{ kind: "work_ended", result: "stopped" },
+			]);
+		} finally {
+			release.resolve();
+		}
+	});
+
+	it.each([true, false])("ends immediately and ignores later held child results (aborted: %s)", async (aborted) => {
+		const { registry, session } = await setup(0);
+		const events = listen(registry);
+		const driver = session as unknown as { handlePiEvent(event: unknown): void; currentRunAssistantError: boolean };
+		const active = vi.spyOn(session, "hasActiveSubagents", "get");
+		driver.handlePiEvent({ type: "agent_start" });
+		active.mockReturnValue(true);
+		driver.currentRunAssistantError = true;
+		driver.handlePiEvent({ type: "agent_settled", aborted });
+		expect(events.map((e) => e.notice)).toMatchObject([
+			{ kind: "work_started" },
+			{ kind: "work_ended", result: aborted ? "stopped" : "error" },
+		]);
+		active.mockReturnValue(false);
+		const record = { id: "one", handle: "one", agent: "worker", status: "completed" } as SubagentRecord;
+		session.subagentManager!.outbox.enqueue(record, "report");
+		session.rename("After stop");
+		await vi.advanceTimersByTimeAsync(500);
+		expect(record.delivery).toBe("held");
+		expect(events).toHaveLength(2);
+	});
+
+	it("distinguishes rapid runs, goal abort, a late stop racing settle, failure and deletion", async () => {
+		const { registry, session } = await setup();
+		const events = listen(registry);
+		const driver = session as unknown as { handlePiEvent(event: unknown): void; currentRunAssistantError: boolean };
+		for (const result of ["completed", "completed", "abort", "race", "error", "delete"]) {
+			driver.handlePiEvent({ type: "agent_start" });
+			if (result === "delete") {
+				await registry.unload(session.sessionId, true);
+				break;
+			}
+			if (result === "race") await session.abort();
+			driver.currentRunAssistantError = result === "error";
+			driver.handlePiEvent({ type: "agent_settled", aborted: result === "abort" });
+		}
+		const starts = events.flatMap(({ notice: n }) => (n.kind === "work_started" ? [n.workId] : []));
+		const ends = events.flatMap(({ notice: n }) => (n.kind === "work_ended" ? [n] : []));
+		expect(new Set(starts).size).toBe(6);
+		expect(ends.map((n) => n.workId)).toEqual(starts);
+		expect(ends.map((n) => n.result)).toEqual(["completed", "completed", "stopped", "stopped", "error", "stopped"]);
 	});
 
 	it("waits for a pending interaction to be answered before counting idle time", async () => {

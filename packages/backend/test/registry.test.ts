@@ -160,6 +160,9 @@ it("leaves blank new sessions out of the list until something happens in them", 
 	sessions.set("asked", fake("asked", [{ kind: "user", text: "hi" }]));
 	const listed = await registry!.list();
 	expect(listed.map((s) => s.sessionId).sort()).toEqual(["asked", "starting"]);
+	expect(await registry!.list(undefined, "blank")).toContainEqual(
+		expect.objectContaining({ sessionId: "blank", loaded: true }),
+	);
 	expect(listed.find((s) => s.sessionId === "asked")?.firstMessage).toBe("hi");
 	sessions.clear();
 });
@@ -311,7 +314,9 @@ it("keeps parents with active subagents loaded and stops them on deletion", asyn
 it("broadcasts session-list changes when subagent activity flips", async () => {
 	await setup();
 	const events = vi.fn();
-	registry!.onGlobalEvent(events);
+	registry!.onGlobalEvent((event) => {
+		if (event.type === "sessions_changed") events(event);
+	});
 	let active = false;
 	let listener!: (event: { event: { type: string } }) => void;
 	const parent = {
@@ -324,6 +329,7 @@ it("broadcasts session-list changes when subagent activity flips", async () => {
 		subscribe: (handler: typeof listener) => {
 			listener = handler;
 		},
+		onIdleStateChanged: vi.fn(),
 		resumeAfterRegister: () => {},
 		snapshot: () => ({ state: { cwd: home } }),
 	};

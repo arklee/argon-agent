@@ -8,7 +8,7 @@
 
 一个带界面的扩展分成两半：
 
-- **后端部分**就是普通的 pi 扩展，运行在 backend 所在的机器上（本机、WSL 或 SSH 服务器）。它通过会话的 `pi.events` 总线和 Argon 交换消息，频道名都以 `argon:ui:` 开头。
+- **后端部分**就是普通的 pi 扩展，运行在 backend 所在的机器上（本机、WSL 或 SSH 服务器）。它通过 `pi.events` 总线和 Argon 交换消息，GUI 频道以 `argon:ui:` 开头，系统通知用 `argon:notifications:`。
 - **前端部分**是一个单独的文件，由 backend 读取后交给 Argon 的界面运行。它有两种形式：
   - **受信模块**（`module`，推荐）：一个 ES 模块，直接在应用的 React 树里运行，使用应用自己的组件，外观和内置功能一致。
   - **沙箱脚本**（`path`）：一个普通浏览器脚本，运行在隔离的 iframe 里，只能通过 `window.argon` 通信。
@@ -16,6 +16,23 @@
 两者可以同时提供。连接开着"在应用内运行扩展界面"时（设置 → 扩展 → 已安装，按连接设置，默认开启），Argon 运行受信模块；关掉时，或者扩展只提供了脚本时，运行沙箱脚本。沙箱脚本不是安全保证，只是退路，也是不想打包 React 时的简单选择。
 
 界面跟着会话走：只有会话加载了这个扩展，入口才会出现；扩展被禁用或会话重载时，入口会被撤掉，等扩展重新声明后再出现。
+
+## 系统通知
+
+会话和全局扩展都可以直接发请求，不必等待 hello、声明前端或打开会话界面。不要用浏览器通知 API。`ctx.ui.notify()`、GUI 的 `notify()` 和 `argon:ui:event` 不会发送系统通知。
+
+~~~ts
+const key = { namespace: "me.build", id: "build-result" };
+pi.events.emit("argon:notifications:show", { ...key, title: "构建完成", body: "测试通过", level: "success" });
+// 需要撤销时：
+pi.events.emit("argon:notifications:close", key);
+~~~
+
+- 同一环境、同一会话（或全局）下用相同的 namespace 和 id 再次 show 会替换；close 必须带 id，可重复。省略 id 只适合一次性提醒。namespace 是自报的路由名，不验证身份，同名可能冲突。
+- namespace、id 各 1–128 字符，title 1–120，body 可选、最多 500。用单行纯文本，不含控制字符，不要包含秘密。level 可选 info / success / warning / error；silent 可选布尔值，只能进一步静音。不要附加其他字段；点击只返回所属会话，全局通知只唤起应用，不能指定目标、URL 或操作。
+- 请求无回执，旧端忽略，断线不补发。用户设置、前台状态、权限和隐私策略决定是否显示及显示哪些内容。每 60 秒每个 namespace 最多 5 次 show，整个环境最多 30 次；close 不限流。
+
+可运行的[命令示例](argon-notifications/index.ts)：安装后依次执行 `/build-notice`、`/build-notice done`、`/build-notice close`。测试前允许 Argon 在前台显示通知。
 
 ## 后端：声明与通信
 

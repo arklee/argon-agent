@@ -1,7 +1,7 @@
 /**
  * The desktop shell's preload bridge (`window.argonDesktop`), shared by packages/desktop (implements
- * it) and packages/web (uses it when present). Not part of the Argon protocol: it never carries
- * session data, only which environment the window shows (docs/remote.md "main 本地入口"). Plain
+ * it) and packages/web (uses it when present). Not part of the Argon protocol. Notification
+ * destinations are opaque routing hints, not authorization to open a path. Plain
  * JSON values and callbacks only; no shell commands, paths for IO, or tokens cross it.
  */
 
@@ -378,7 +378,32 @@ export interface DesktopWindowBridge {
 	onState(listener: (state: DesktopWindowState) => void): () => void;
 }
 
+export interface DesktopNotificationTarget {
+	environmentId: string;
+	instanceId?: string;
+	sessionId: string;
+	sessionPath?: string;
+}
+
+export interface DesktopNotificationInput {
+	/** Opaque UUID. The target stays in memory and is never sent to the OS. */
+	target?: DesktopNotificationTarget;
+	id: string;
+	title: string;
+	body?: string;
+	silent: boolean;
+}
+
+export interface DesktopNotificationsBridge {
+	isSupported(): Promise<boolean>;
+	/** True means submitted, not necessarily displayed by the OS. */
+	show(input: DesktopNotificationInput): Promise<boolean>;
+	close(id: string): Promise<void>;
+	onClick(listener: (id: string, target?: DesktopNotificationTarget) => void): () => void;
+}
+
 export interface ArgonDesktopBridge {
+	notifications?: DesktopNotificationsBridge;
 	setTheme(theme: unknown): void;
 	/** Open the host OS folder picker (only meaningful when the active connection is "local"). */
 	pickDirectory?(defaultPath?: string): Promise<string | null>;

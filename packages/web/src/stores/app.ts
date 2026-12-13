@@ -41,6 +41,7 @@ import {
 import { toast } from "sonner";
 import { create } from "zustand";
 import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
+import { notificationService } from "@/lib/notifications/service";
 import { sessionListRefresh } from "@/lib/session-list-refresh";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { SessionRetention } from "@/lib/session-retention";
@@ -357,6 +358,8 @@ export const useApp = create<AppState>((set, get) => ({
 		const c = client;
 		const m = mirror;
 		let lastInstanceId: string | undefined;
+		let notifications: ReturnType<typeof notificationService> | undefined;
+		disposers.push(() => notifications?.dispose());
 		const cache = new SessionRetention(m, () => {
 			const { activeSessionId, sendingPrompt } = get();
 			return {
@@ -459,6 +462,7 @@ export const useApp = create<AppState>((set, get) => ({
 				if (s.clients !== prev.clients) cache.schedule();
 			}),
 			useApp.subscribe((s, prev) => {
+				if (s.activeSessionId !== prev.activeSessionId) notifications?.viewed();
 				if (s.activeSessionId !== prev.activeSessionId && s.activeSessionId) cache.touch(s.activeSessionId);
 				else if (s.activeSessionId !== prev.activeSessionId || s.sendingPrompt !== prev.sendingPrompt) cache.schedule();
 			}),
@@ -494,6 +498,7 @@ export const useApp = create<AppState>((set, get) => ({
 				show(event.message);
 			}),
 			c.onGlobalEvent((event) => {
+				if (event.type === "system_notification") return notifications?.receive(event);
 				useSettings.getState().onGlobalEvent(event);
 				if (event.type === "backend_error") {
 					const key = event.fatal ? "notifications.backendRestarting" : "notifications.backendError";
@@ -511,6 +516,8 @@ export const useApp = create<AppState>((set, get) => ({
 				if (event.type === "sessions_changed" || event.type === "session_unloaded") listRefresh?.notify();
 			}),
 			c.onConnectionChange((connection) => {
+				notifications?.dispose();
+				notifications = undefined;
 				listRefresh?.dispose();
 				listRefresh =
 					connection.status === "connected"
@@ -522,6 +529,10 @@ export const useApp = create<AppState>((set, get) => ({
 						useSidePanel.getState().forgetViews();
 					lastInstanceId = connection.instanceId;
 					set({ environment: connection.environment });
+					if (typeof document !== "undefined")
+						notifications = notificationService(c, connection, get, () =>
+							toast.error(t("systemNotifications.unavailable")),
+						);
 					void get().refreshSessions();
 					void get().refreshModels();
 					refreshActiveModelScope();
@@ -741,12 +752,15 @@ export const useApp = create<AppState>((set, get) => ({
 
 	async openSession(summary) {
 		if (!mirror) return;
+		const current = mirror;
+		const connection = client?.connection;
 		set({ openingSession: true });
 		try {
 			const state =
 				mirror.isUnloaded(summary.sessionId) || summary.loaded || !summary.sessionPath
 					? await mirror.attach(summary.sessionId, summary.sessionPath)
 					: await mirror.open(summary.sessionPath);
+			if (current !== mirror || client?.connection !== connection) return;
 			set((s) => ({
 				activeSessionId: state.sessionId,
 				unseenSessions: clearUnseenSession(clearUnseenSession(s.unseenSessions, summary.sessionId), state.sessionId),

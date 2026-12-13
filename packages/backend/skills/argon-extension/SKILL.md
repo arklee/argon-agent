@@ -18,7 +18,7 @@ Argon runs pi extensions. An Argon extension is an ordinary pi extension whose G
 ## Decide before writing
 
 1. **Where it goes.** Ask the user: all projects → `~/.argon/agent/extensions/<name>/` (or `$ARGON_HOME/agent/extensions` if set); one project → `<project>/.argon/extensions/<name>/` (loads only in trusted projects). Never write to pi CLI directories (`~/.pi`) unless the user asks.
-2. **Which machine a capability belongs to.** The extension's backend half runs where Argon's backend runs, which may be a remote server. Files, commands and model/API calls belong there. Microphone, camera, clipboard, notifications and anything about the user's own screen belong to the user's computer: do them in the trusted module (browser APIs), and send results to the backend with `call()`.
+2. **Which machine a capability belongs to.** The extension's backend half runs where Argon's backend runs, which may be a remote server. Files, commands and model/API calls belong there. Microphone, camera, clipboard and anything about the user's own screen belong to the user's computer: do them in the trusted module (browser APIs), and send results to the backend with `call()`. For system notifications, emit `argon:notifications:show` / `argon:notifications:close` from the backend instead. No GUI module or handshake needed. See the [contract](references/extension-ui.md#系统通知) and [command example](references/argon-notifications/index.ts).
 3. **Which frontend.** Prefer a trusted module (`module`): it uses the app's own components and can use every slot. Add a sandboxed script (`path`) only if the user wants it to work with UI trust turned off; it supports only `sidePanel.tab` and `settings.section`.
 
 ## Rules that are easy to miss

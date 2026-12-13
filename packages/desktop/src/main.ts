@@ -46,6 +46,7 @@ import {
 	writeWindowPreferences,
 } from "./linux-window.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
+import { registerNotifications } from "./notifications.ts";
 import { syncDesktopProxy } from "./proxy.ts";
 import { diagnose } from "./runtime/diagnose.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
@@ -187,6 +188,10 @@ function checkSender(event: Electron.IpcMainInvokeEvent): void {
 	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)
 		throw new Error("Unauthorized connection request");
 }
+if (process.platform === "win32") app.setAppUserModelId("dev.argon.desktop");
+const notifications = registerNotifications(checkSender, focusWindow, () => window);
+app.on("will-quit", notifications.dispose);
+
 ipcMain.handle("argon:window:get", (event) => {
 	checkSender(event);
 	return windowState();
@@ -650,6 +655,7 @@ async function loadWindowNow(): Promise<void> {
 				window?.hide();
 			}
 		});
+		window.webContents.on("did-navigate", notifications.clear);
 		window.on("maximize", emitWindowState);
 		window.on("unmaximize", emitWindowState);
 		// Windows logoff/shutdown skips before-quit; without this the close handler above would block it.

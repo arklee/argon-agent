@@ -54,7 +54,11 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 				(f): f is Extract<ServerFrame, { kind: "response" }> => f.kind === "response" && f.id === requestId,
 			)!;
 		};
-		return { socket, frames, request };
+		const notices = () =>
+			frames.flatMap((frame) =>
+				frame.kind === "global_event" && frame.event.type === "system_notification" ? [frame.event] : [],
+			);
+		return { socket, frames, request, notices };
 	}
 	try {
 		const managed = await registry.create(home);
@@ -70,6 +74,7 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 		}
 		const tool = session.extensionRunner.getToolDefinition("ask")!;
 		const first = await connect(true);
+		const observer = await connect(true); // No attach, even while another client reconnects and answers.
 		await first.request("sessions.attach", { sessionId: managed.sessionId });
 		const sinceSeq = managed.snapshot().seq;
 		const pending = tool.execute(
@@ -95,6 +100,19 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 			).toBe(true),
 		);
 		const interaction = managed.snapshot().state.pendingInteractions[0]!;
+		await vi.waitFor(() => expect(observer.notices()).toHaveLength(1));
+		expect(observer.notices()).toEqual(first.notices());
+		expect(observer.notices()[0]?.notice).toEqual({
+			kind: "input_requested",
+			sessionId: managed.sessionId,
+			sessionPath: managed.sessionPath,
+			interactionId: interaction.id,
+			inputKind: "ask",
+		});
+		expect(await observer.request("sessions.list", { includeEmptyId: managed.sessionId })).toMatchObject({
+			ok: true,
+			result: { sessions: expect.arrayContaining([expect.objectContaining({ sessionId: managed.sessionId })]) },
+		});
 		first.socket.terminate();
 		const legacy = await connect(false);
 		const replay = await legacy.request("sessions.attach", { sessionId: managed.sessionId, sinceSeq });
@@ -106,6 +124,8 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 		});
 		const modern = await connect(true);
 		const snapshot = await modern.request("sessions.attach", { sessionId: managed.sessionId });
+		expect(legacy.notices()).toEqual([]);
+		expect(modern.notices()).toEqual([]);
 		expect(snapshot).toMatchObject({
 			ok: true,
 			result: { snapshot: { state: { pendingInteractions: [{ id: interaction.id, kind: "ask" }] } } },
@@ -142,6 +162,9 @@ it("registers ask in the SDK and answers over WS after reconnect, including lega
 			}),
 		).toMatchObject({ ok: true, result: { accepted: false } });
 		expect(managed.snapshot().state.pendingInteractions).toEqual([]);
+		await vi.waitFor(() => expect(observer.notices()).toHaveLength(2));
+		expect(observer.notices()[1]?.notice).toMatchObject({ kind: "input_resolved", interactionId: interaction.id });
+		expect(observer.frames.some((frame) => frame.kind === "session_event")).toBe(false);
 	} finally {
 		for (const socket of sockets) socket.terminate();
 		await server.close();

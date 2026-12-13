@@ -39,6 +39,7 @@ import { ExtensionsSection } from "@/components/settings/ExtensionsSection";
 import { FontPicker } from "@/components/settings/FontPicker";
 import { ImageGenSettingsGroup } from "@/components/settings/ImageGenSettingsGroup";
 import { SettingsJsonEditor } from "@/components/settings/ModelsJsonEditor";
+import { NotificationSettingsGroup } from "@/components/settings/NotificationSettingsGroup";
 import { PluginsSection, usePluginUpdateCount } from "@/components/settings/PluginsSection";
 import { PresetsSection } from "@/components/settings/PresetsSection";
 import { Choice, Group, Loading, Row, ScopeSwitch } from "@/components/settings/parts";
@@ -553,6 +554,7 @@ function GeneralSection() {
 			{scope === "project" && cwd && <ProjectAliasGroup cwd={cwd} />}
 			{scope === "project" && <ProjectScopeNote />}
 			<GeneralDefaults />
+			{scope === "global" && <NotificationSettingsGroup />}
 			<SettingsJsonEditor
 				open={jsonOpen}
 				onOpenChange={setJsonOpen}

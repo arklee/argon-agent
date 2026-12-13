@@ -24,6 +24,9 @@ const escapeReportTag = (s: string) => s.replace(/<\/(report|agent|subagent_noti
 export class SubagentOutbox {
 	private pending = new Map<string, Item>();
 	private held = new Map<string, Item>();
+	get hasPending(): boolean {
+		return this.pending.size > 0;
+	}
 	private timer?: ReturnType<typeof setTimeout>;
 	constructor(
 		private parent: OutboxParent,

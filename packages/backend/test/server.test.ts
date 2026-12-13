@@ -90,6 +90,7 @@ it("negotiates ranges after authentication and answers application pings", async
 				"sessions.reloadResources",
 				"heartbeat",
 				"upload.chunked",
+				"system.notifications",
 				"interaction.ask",
 				"editor.text",
 				"audio.transcribe",

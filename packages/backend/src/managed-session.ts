@@ -79,7 +79,11 @@ import { buildContextBreakdown } from "./context-breakdown.ts";
 import { previewDiff, resultDiff } from "./diff-preview.ts";
 import { type ExtensionConfigStore, extensionId } from "./extension-config.ts";
 import { displayHints, ExtensionRenderer } from "./extension-render.ts";
-import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
+import {
+	createExtensionUiBridge,
+	type ExtensionNotificationRequest,
+	type ExtensionUiBridge,
+} from "./extension-ui-bridge.ts";
 import { completeFile, type FileCompletion } from "./file-completion.ts";
 import { createFileLinkPromptExtension } from "./file-link-prompt.ts";
 import { attributedBroker, InteractionBroker } from "./interactions.ts";
@@ -180,6 +184,7 @@ function extractImages(content: unknown): ImageData[] {
 }
 
 export interface ManagedSessionDeps {
+	onNotification?: (notice: ExtensionNotificationRequest, session: ManagedSession) => void;
 	packageBunHost?: PackageBunHost;
 	agentDir: string;
 	modelRuntime: ModelRuntime;
@@ -345,6 +350,8 @@ export class ManagedSession {
 	private planSender?: (text: string) => void;
 	private subagentDeps?: CreateSubagentExtensionDeps;
 	subagentManager?: SubagentManager;
+	private wakingParent = 0;
+	private stoppingRun = false;
 	private readonly subagentSteerIds = new Map<string, Promise<import("@argon/shared").SubagentSteerDisposition>>();
 	steerManagedSubagent(target: string, text: string, id: string) {
 		const existing = this.subagentSteerIds.get(id);
@@ -487,7 +494,11 @@ export class ManagedSession {
 		});
 		const mcp = createMcpBridge();
 		let skills: SessionSkills | undefined;
-		const extensionUi = createExtensionUiBridge();
+		const extensionUi = createExtensionUiBridge({
+			onNotification: (notice) => {
+				if (self && !self.disposed && !self.isReadOnly) deps.onNotification?.(notice, self);
+			},
+		});
 		let projectTrust: ResolvedProjectTrust | undefined;
 		const trust: { extensions?: LoadExtensionsResult; decision?: ResolvedProjectTrust } = {};
 		const trustErrors: string[] = [];
@@ -1110,9 +1121,16 @@ export class ManagedSession {
 					lastRunOutcome: () => (managed.lastRunOutcome === "error" ? "error" : managed.lastRunOutcome),
 					clearHeldNotices: () => managed.clearPendingHeldNotices(),
 					sendNotice: (content, details, opts) => {
+						const wake = opts.triggerTurn && !managed.isRunning;
+						if (wake) managed.wakingParent++;
 						void managed.session
 							.sendCustomMessage({ customType: "argon.subagent_notice", content, display: true, details }, opts)
-							.catch((error) => log.error("Could not send subagent notice", error));
+							.catch((error) => log.error("Could not send subagent notice", error))
+							.finally(() => {
+								if (!wake) return;
+								managed.wakingParent--;
+								managed.notifyIdleStateChanged();
+							});
 					},
 				},
 				(record) => managed.emit({ type: "subagent_changed", subagent: record }),
@@ -1235,6 +1253,15 @@ export class ManagedSession {
 		return this.subagentManager?.hasActive ?? false;
 	}
 
+	/** The outbox batches for 200 ms, then pi may await setup before agent_start. */
+	get hasPendingContinuation(): boolean {
+		return this.wakingParent > 0 || !!this.subagentManager?.outbox.hasPending;
+	}
+
+	get isStoppingWork(): boolean {
+		return this.disposed || this.stoppingRun;
+	}
+
 	get isListedRunning(): boolean {
 		return this.isRunning || this.hasActiveSubagents;
 	}
@@ -1268,6 +1295,7 @@ export class ManagedSession {
 			this.state.queue.followUp.length === 0 &&
 			!this.state.retry &&
 			!this.hasActiveSubagents &&
+			!this.hasPendingContinuation &&
 			!!this.sessionPath &&
 			existsSync(this.sessionPath)
 		);
@@ -2097,6 +2125,8 @@ export class ManagedSession {
 	}
 
 	async abort(): Promise<void> {
+		// pi captures aborted before awaiting extension agent_settled hooks; stop can race that await.
+		if (this.isRunning) this.stoppingRun = true;
 		this.goalStartup?.abort();
 		this.broker.cancelParent();
 		this.abortVmActive?.("Session aborted");
@@ -2495,6 +2525,7 @@ export class ManagedSession {
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
 		this.disposed = true;
+		this.notifyIdleStateChanged();
 		this.goalStartup?.abort();
 		this.commandImages.disable();
 		this.idleStateListeners.clear();
@@ -3328,6 +3359,7 @@ export class ManagedSession {
 				const outcome: SessionRunOutcome = event.aborted || this.currentRunAssistantError ? "error" : "completed";
 				this.currentRunAssistantError = false;
 				this.emit({ type: "run_settled", aborted: event.aborted, outcome });
+				this.stoppingRun = false;
 				this.subagentManager?.outbox.onSettled();
 				this.emitContextUsage();
 				this.emitBranches();

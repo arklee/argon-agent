@@ -9,9 +9,11 @@ import type {
 	DesktopWindowState,
 } from "@argon/shared";
 import { contextBridge, ipcRenderer } from "electron";
+import { notificationBridge } from "./notification-bridge.ts";
 
 // Narrow shell bridge: presentation hints and main-owned environment selection only.
 const bridge: ArgonDesktopBridge = {
+	notifications: notificationBridge(ipcRenderer),
 	setTheme: (theme: unknown) => ipcRenderer.send("argon:set-theme", theme),
 	pickDirectory: (defaultPath?: string) => {
 		if (defaultPath !== undefined && typeof defaultPath !== "string")

@@ -31,6 +31,7 @@ export const MIN_PROTOCOL_VERSION = 4;
  * Optional features a backend announces in `welcome`. Clients enable a feature only when the backend
  * lists it and fall back (or say "remote too old") otherwise; never compare argonVersion.
  * - "heartbeat": answers `ping` frames with `pong`.
+ * - "system.notifications": live notification events and sessions.list.includeEmptyId for click routing.
  * - "upload.chunked": files.uploadBegin / uploadChunk / uploadCommit / uploadAbort.
  * - "interaction.ask": structured questions; also announced by clients in hello. Without it the
  *   backend presents asks as editor interactions with a JSON answer template.
@@ -109,6 +110,7 @@ export type Capability =
 	| "packages.search"
 	| "heartbeat"
 	| "upload.chunked"
+	| "system.notifications"
 	| "interaction.ask"
 	| "fs.tree"
 	| "fs.tree.includeIgnored"
@@ -2060,8 +2062,28 @@ export interface SessionEventEnvelope {
 	event: SessionEvent;
 }
 
+export interface NotificationContent {
+	title: string;
+	body?: string;
+	level?: "info" | "success" | "warning" | "error";
+	silent?: boolean;
+}
+
+type Target = { sessionId: string; sessionPath?: string };
+export type Notice =
+	| (Target & { kind: "work_started"; workId: string })
+	| (Target & { kind: "work_ended"; workId: string; result: "completed" | "error" | "stopped" })
+	| (Target & { kind: "input_requested"; interactionId: string; inputKind: Interaction["kind"] })
+	| (Target & { kind: "input_resolved"; interactionId: string })
+	| ({ kind: "extension"; namespace: string; id: string } & ({ scope: "global" } | ({ scope: "session" } & Target)) &
+			({ op: "show"; content: NotificationContent } | { op: "close" }));
+
+/** Live only: not part of session snapshots or replay. */
+export type SystemNotificationEvent = { type: "system_notification"; eventId: string; notice: Notice };
+
 /** Backend-wide events, not tied to one session. */
 export type GlobalEvent =
+	| SystemNotificationEvent
 	| { type: "extensions_changed" }
 	| { type: "packages_changed" }
 	| { type: "resources_changed" }
@@ -2403,7 +2425,8 @@ export interface Methods {
 			scopeWarnings?: string[];
 		};
 	};
-	"sessions.list": { params: { cwd?: string }; result: { sessions: SessionSummary[] } };
+	/** includeEmptyId also returns this loaded conversation before its first message (e.g. extension login). */
+	"sessions.list": { params: { cwd?: string; includeEmptyId?: string }; result: { sessions: SessionSummary[] } };
 	/** `customize` / `agentsDir` are set by backends with the "subagents.customize" capability. */
 	"subagents.list": {
 		params: { cwd?: string };

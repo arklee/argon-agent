@@ -2,6 +2,7 @@
  * Registry of loaded sessions plus backend-wide pi services (shared ModelRuntime).
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -14,6 +15,7 @@ import type {
 	MethodResult,
 	ModelInfo,
 	ModelRef,
+	Notice,
 	PiSettings,
 	ProjectPiSettings,
 	ProjectPrefs,
@@ -46,6 +48,7 @@ import { createLogger } from "./log.ts";
 import { MODEL_FEATURES, toolFeature } from "./model-features.ts";
 import { hasProviderCredentials, OnboardingStore } from "./onboarding.ts";
 import { BUILTIN_PRESETS } from "./presets.ts";
+import { notificationTarget, SessionNotifications } from "./system-notifications.ts";
 import { supportsNativeWebSearch } from "./web-search/index.ts";
 
 const log = createLogger("registry");
@@ -258,6 +261,7 @@ export class SessionRegistry {
 		);
 		void this.searchTools.start().catch((error) => log.warn("Search tool startup", error));
 		this.globalExtensions = new GlobalExtensionHost({
+			onNotification: (notice) => this.notify({ ...notice, scope: "global" }),
 			agentDir: options.agentDir,
 			modelRuntime,
 			broadcast: (event) => this.broadcast(event),
@@ -1069,7 +1073,7 @@ export class SessionRegistry {
 		}
 	}
 
-	async list(cwd?: string): Promise<SessionSummary[]> {
+	async list(cwd?: string, includeEmptyId?: string): Promise<SessionSummary[]> {
 		const all = await this.sessionIndex.list();
 		const infos = cwd ? all.filter((info) => info.cwd === cwd) : all;
 		const byId = new Map<string, SessionSummary>();
@@ -1102,7 +1106,7 @@ export class SessionRegistry {
 			if (byId.has(session.sessionId)) continue;
 			const state = session.snapshot().state;
 			if (cwd && state.cwd !== cwd) continue;
-			if (state.items.length === 0 && !session.isListedRunning) continue;
+			if (state.items.length === 0 && !session.isListedRunning && session.sessionId !== includeEmptyId) continue;
 			byId.set(session.sessionId, {
 				sessionId: session.sessionId,
 				sessionPath: session.sessionPath ?? "",
@@ -1344,6 +1348,7 @@ export class SessionRegistry {
 		let revision = this.trustRevision;
 		let extensionRevision = this.extensionConfig.revision;
 		const session = await ManagedSession.load(target, {
+			onNotification: (notice, owner) => this.notify({ ...notice, scope: "session", ...notificationTarget(owner) }),
 			packageBunHost: this.magpie,
 			agentDir: this.options.agentDir,
 			modelRuntime: this.modelRuntime,
@@ -1491,6 +1496,8 @@ export class SessionRegistry {
 		const path = session.sessionPath;
 		if (path && !isInside(resolve(sessionsDir()), resolve(path))) void this.prefs.addExternalSession(resolve(path));
 		if (this.idleUnloadMs > 0) session.onIdleStateChanged(() => this.updateIdleUnload(session));
+		const notifications = new SessionNotifications(session, (notice) => this.notify(notice));
+		session.onIdleStateChanged(() => notifications.checkIdle());
 		// Run state and pending interactions affect the session list (status dots, names, message counts).
 		let listedRunning = session.isListedRunning;
 		session.subscribe((envelope) => {
@@ -1501,6 +1508,7 @@ export class SessionRegistry {
 				void this.gitWatcher.turnEnded(state.cwd);
 			}
 			const nextRunning = session.isListedRunning;
+			notifications.onEvent(envelope.event, listedRunning, nextRunning);
 			if (
 				type === "run_started" ||
 				type === "run_settled" ||
@@ -1518,6 +1526,10 @@ export class SessionRegistry {
 		this.broadcast({ type: "sessions_changed" });
 		session.resumeAfterRegister();
 		this.updateIdleUnload(session);
+	}
+
+	private notify(notice: Notice): void {
+		if (!this.disposed) this.broadcast({ type: "system_notification", eventId: randomUUID(), notice });
 	}
 
 	broadcast(event: GlobalEvent): void {

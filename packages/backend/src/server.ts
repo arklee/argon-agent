@@ -492,7 +492,7 @@ export function createHandlers(
 			images: registry.require(params.sessionId).getImages({ toolCallId: params.toolCallId, itemId: params.itemId }),
 		}),
 		"models.list": async (params) => registry.listModels(typeof params?.cwd === "string" ? params.cwd : undefined),
-		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd) }),
+		"sessions.list": async (params) => ({ sessions: await registry.list(params.cwd, params.includeEmptyId) }),
 		"subagents.list": async (params) =>
 			registry.subagentListing(typeof params?.cwd === "string" ? params.cwd : undefined),
 		"subagents.steer": async (p) => ({
@@ -975,6 +975,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 						"packages.manage",
 						"packages.search",
 						"upload.chunked",
+						"system.notifications",
 						"interaction.ask",
 						"interaction.tui",
 						"editor.text",

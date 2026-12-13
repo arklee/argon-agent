@@ -3,8 +3,8 @@
  * Reference only: copy what you need into your extension, or `/// <reference path="…" />` this file.
  * Argon only adds to these; a breaking change bumps `ArgonUiHello.version` / `ExtensionHost.version`.
  *
- * The backend half talks over pi's event bus (`pi.events`); every channel starts with `argon:ui:`.
- * Register only after `argon:ui:hello`: outside Argon nobody sends it, so the extension still works in the pi CLI.
+ * The backend half talks over pi's event bus (`pi.events`). Register GUI channels after `argon:ui:hello`.
+ * System notifications need no GUI handshake; unsupported hosts ignore them.
  */
 
 // ── Backend: pi.events channels ─────────────────────────────────────────────
@@ -56,7 +56,24 @@ export interface ArgonUiClient {
 	contributes?: ContributedSlot[];
 }
 
+/** Live request. Reuse namespace and id to replace; omit id for a one-off. */
+export interface ArgonNotificationShow {
+	namespace: Namespace;
+	id?: string;
+	title: string;
+	body?: string;
+	level?: "info" | "success" | "warning" | "error";
+	silent?: boolean;
+}
+
+export interface ArgonNotificationClose {
+	namespace: Namespace;
+	id: string;
+}
+
 export interface ArgonUiChannels {
+	"argon:notifications:show": ArgonNotificationShow;
+	"argon:notifications:close": ArgonNotificationClose;
 	"argon:ui:hello": ArgonUiHello;
 	"argon:ui:serve": ArgonUiServe;
 	"argon:ui:state": ArgonUiState;

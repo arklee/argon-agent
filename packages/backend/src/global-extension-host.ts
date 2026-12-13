@@ -13,7 +13,11 @@ import {
 	type ModelRuntime,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { createExtensionUiBridge, type ExtensionUiBridge } from "./extension-ui-bridge.ts";
+import {
+	createExtensionUiBridge,
+	type ExtensionNotificationRequest,
+	type ExtensionUiBridge,
+} from "./extension-ui-bridge.ts";
 import { createLogger } from "./log.ts";
 
 const log = createLogger("global-extensions");
@@ -22,6 +26,7 @@ type ClientModule = Methods["extensions.clientModule"]["result"];
 type ClientKind = NonNullable<Methods["extensions.clientModule"]["params"]["kind"]>;
 
 export interface GlobalExtensionHostOptions {
+	onNotification?: (notice: ExtensionNotificationRequest) => void;
 	agentDir: string;
 	modelRuntime: ModelRuntime;
 	broadcast: (event: GlobalEvent) => void;
@@ -102,7 +107,7 @@ export class GlobalExtensionHost {
 	}
 
 	private async load(): Promise<void> {
-		const bridge = createExtensionUiBridge({ scope: "global" });
+		const bridge = createExtensionUiBridge({ scope: "global", onNotification: this.options.onNotification });
 		bridge.onEvent((event) => {
 			if (event.type === "extension_client_changed") {
 				if (event.client) this.clients.set(event.namespace, event.client);

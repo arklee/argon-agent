@@ -1,8 +1,16 @@
 import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { ExtensionClientContribution, ExtensionClientInfo, Methods, SessionEvent } from "@argon/shared";
+import {
+	type ExtensionClientContribution,
+	type ExtensionClientInfo,
+	isNotificationContent,
+	isNotificationKey,
+	type Methods,
+	type NotificationContent,
+	type SessionEvent,
+} from "@argon/shared";
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import { log } from "./log.ts";
 
@@ -82,7 +90,37 @@ export interface ExtensionUiBridge {
 	call(namespace: string, method: string, params: unknown): Promise<unknown>;
 }
 
-export function createExtensionUiBridge(options?: { scope?: "session" | "global" }): ExtensionUiBridge {
+export type ExtensionNotificationRequest = { kind: "extension"; namespace: string; id: string } & (
+	| { op: "show"; content: NotificationContent }
+	| { op: "close" }
+);
+
+// One backend process hosts the whole environment, including global and reloaded extensions.
+const recentShows: { namespace: string; at: number }[] = [];
+function allowShow(namespace: string): boolean {
+	const at = performance.now();
+	while (recentShows[0] && at - recentShows[0].at >= 60_000) recentShows.shift();
+	if (recentShows.length >= 30 || recentShows.filter((show) => show.namespace === namespace).length >= 5) return false;
+	recentShows.push({ namespace, at });
+	return true;
+}
+
+function parseNotification(op: "show" | "close", raw: unknown): ExtensionNotificationRequest | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+	const { namespace, id, ...content } = raw as Record<string, unknown>;
+	if (!isNotificationKey(namespace)) return;
+	if (op === "close") {
+		if (!isNotificationKey(id) || Object.keys(content).length) return;
+		return { kind: "extension", namespace, id, op };
+	}
+	if ((id !== undefined && !isNotificationKey(id)) || !isNotificationContent(content)) return;
+	return { kind: "extension", namespace, id: id ?? randomUUID(), op, content };
+}
+
+export function createExtensionUiBridge(options?: {
+	scope?: "session" | "global";
+	onNotification?: (notice: ExtensionNotificationRequest) => void;
+}): ExtensionUiBridge {
 	const scope = options?.scope ?? "session";
 	const handlers = new Map<string, Handler>();
 	const clients = new Map<string, Partial<Record<ClientKind, ClientModule>>>();
@@ -96,6 +134,17 @@ export function createExtensionUiBridge(options?: { scope?: "session" | "global"
 		name: "argon-ui-bridge",
 		hidden: true,
 		factory: (pi) => {
+			const notify = options?.onNotification;
+			if (notify) {
+				for (const op of ["show", "close"] as const) {
+					pi.events.on(`argon:notifications:${op}`, (raw) => {
+						const notice = parseNotification(op, raw);
+						if (!notice) return log.debug("Ignoring invalid extension notification");
+						if (op === "show" && !allowShow(notice.namespace)) return log.debug("Extension notification rate limited");
+						notify(notice);
+					});
+				}
+			}
 			pi.events.on("argon:ui:client", (raw) => {
 				const data = payload(raw);
 				if (!data || !Array.isArray(data.contributes)) return log.warn("Invalid argon:ui:client payload");
