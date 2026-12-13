@@ -33,4 +33,5 @@ Use `hello.scope ?? "session"` and emit `contributes: []` even for module-only c
 For trusted modules, check each optional feature even on a host with `gui`.
 
 - Use `gui.Conversation` for a read-only transcript backed by the extension's own stable source. Pass the session slot's scope, expose immutable snapshots and unsubscribe on cleanup. Leave approvals to Argon.
+- Use `gui.subagents?.register` to supply a per-session list when the built-in tools are unavailable. Project the extension's state, keep ids stable and omit unsupported actions. Provide a read-only conversation source or just a summary. A session file path grants no access to Argon sessions.
 - Use `gui.renderers.tool` when the exact pi package source (`npm:…` or `git:…`) and tool name are known. Older records and backends without call-time `recordedSource` use the native display. Use `gui.renderers.message` for a custom message whose type is the extension namespace or `namespace:subtype`. Existing pi drawings take precedence. Keep the native text fallback readable if a source is unavailable, the module unloads or UI trust is off.

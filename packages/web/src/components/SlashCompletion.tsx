@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { t as translate } from "@/i18n";
 import { ARGON_COMMANDS } from "@/lib/builtin-commands";
+import { canMention } from "@/lib/subagent-mentions";
 import { isActiveSubagent, useAsyncSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
@@ -184,11 +185,19 @@ export function useSlashCompletion(sessionId: string, text: string, cursor: numb
  */
 function useMentionSuggestions(sessionId: string, text: string, cursor: number): Suggestion[] {
 	const asyncSubagents = useAsyncSubagents();
-	const match = asyncSubagents ? /^@([A-Za-z0-9][\w.-]*)?$/.exec(text.slice(0, cursor)) : null;
+	const eligible = useApp(
+		(s) =>
+			canMention(s.sessionStates[sessionId]) &&
+			s.connection?.status === "connected" &&
+			s.connection.capabilities.includes("subagents.mention") &&
+			!s.syncingSessions[sessionId] &&
+			!s.unloadedSessions[sessionId],
+	);
+	const match = asyncSubagents && eligible ? /^@([A-Za-z0-9][\w.-]*)?$/.exec(text.slice(0, cursor)) : null;
 	const query = match ? (match[1] ?? "").toLowerCase() : undefined;
 	const records = useApp((s) => s.sessionStates[sessionId]?.subagents);
 	const cwd = useApp((s) => s.sessionStates[sessionId]?.cwd);
-	const [types, setTypes] = useState<{ cwd: string | undefined; agents: SubagentInfo[] }>();
+	const [types, setTypes] = useState<{ sessionId: string; agents: SubagentInfo[] }>();
 	const wanted = query !== undefined;
 	useEffect(() => {
 		if (!wanted) return;
@@ -196,15 +205,15 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 		getClient()
 			.request("subagents.list", { cwd })
 			.then(({ agents }) => {
-				if (!cancelled) setTypes({ cwd, agents });
+				if (!cancelled) setTypes({ sessionId, agents });
 			})
 			.catch(() => {
-				if (!cancelled) setTypes({ cwd, agents: [] });
+				if (!cancelled) setTypes({ sessionId, agents: [] });
 			});
 		return () => {
 			cancelled = true;
 		};
-	}, [wanted, cwd]);
+	}, [wanted, cwd, sessionId]);
 	return useMemo(() => {
 		if (query === undefined) return [];
 		const rest = text.slice(cursor).replace(/^\S*/, "");
@@ -231,7 +240,7 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 				...apply(record.handle),
 			});
 		}
-		for (const agent of types && types.cwd === cwd ? types.agents : []) {
+		for (const agent of types && types.sessionId === sessionId ? types.agents : []) {
 			const key = agent.name.toLowerCase();
 			if (seen.has(key) || !matches(agent.name)) continue;
 			seen.add(key);
@@ -245,7 +254,7 @@ function useMentionSuggestions(sessionId: string, text: string, cursor: number):
 			});
 		}
 		return out.slice(0, 20);
-	}, [query, records, types, cwd, text, cursor]);
+	}, [query, records, types, sessionId, text, cursor]);
 }
 
 export function SlashCompletionMenu({

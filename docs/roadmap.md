@@ -64,12 +64,6 @@
 - [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
 - [ ] 内置浏览器 Chrome 扩展模式串联（D37）：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态、经扩展桥接的 CDP 握手实机验证
 
-## GUI 插件迁移
-
-见 [D57](decisions/D57-gui-plugin-sdk.md)、[架构设计](gui-plugins.md)、[协议与实现规范](gui-plugin-protocol.md)。按功能切换，不改 pi 生态兼容路线。
-
-- [ ] [UI5](gui-plugin-migration.md#ui5) 移除聊天和侧栏里的子代理专用分支，用独立测试扩展验证可替换数据源；有实际需求时再适配 pi-subagents
-
 ## 右侧面板与 Git
 
 设计见 D26、D54，细节见 [side-panel.md](side-panel.md)、[git.md](git.md)。

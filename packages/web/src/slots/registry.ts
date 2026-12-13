@@ -13,6 +13,8 @@ import type { WorkspaceCommands } from "@/gui/adapters/workspace-command";
 
 /** What decides whether an entry is shown; every field given must hold. No owner: always shown. */
 export interface SlotOwner {
+	/** Optional extra availability check for bundled adapters. */
+	when?(context: SlotContext): boolean;
 	/** Extension id as in ExtensionInfo.id, e.g. "builtin:subagent". */
 	extension?: string;
 	/** Backend capability the entry needs. */
@@ -138,7 +140,7 @@ export function setGlobalExtensions(items: ExtensionInfo[] | undefined): void {
 export interface SlotContext {
 	capabilities: readonly string[];
 	/** The session in view, if any. */
-	session?: Pick<SessionState, "loadedExtensions" | "extensionClients">;
+	session?: Pick<SessionState, "loadedExtensions" | "extensionClients" | "builtinSubagentTools">;
 	globalClients?: Record<string, ExtensionClientInfo>;
 	globalExtensions?: readonly ExtensionInfo[];
 }
@@ -157,6 +159,7 @@ export function isOwnerAvailable(owner: SlotOwner | undefined, ctx: SlotContext)
 		const clients = owner.target === "global" ? ctx.globalClients : ctx.session?.extensionClients;
 		if (clients?.[owner.client.namespace]?.moduleHash !== owner.client.moduleHash) return false;
 	}
+	if (owner.when && !owner.when(ctx)) return false;
 	if (!owner.extension) return true;
 	const id = owner.extension.toLowerCase();
 	const loaded = owner.target === "global" ? undefined : ctx.session?.loadedExtensions;

@@ -77,7 +77,14 @@ describe("applySessionEvent", () => {
 		const before = run([{ type: "extensions_loaded", ids: ["builtin:mcp"] }]);
 		Object.freeze(before);
 		Object.freeze(before.loadedExtensions);
-		const after = run([{ type: "extensions_loaded", ids: ["builtin:subagent"] }], before);
+		const after = run([{ type: "extensions_loaded", ids: ["builtin:subagent"], builtinSubagentTools: true }], before);
+		expect(after.builtinSubagentTools).toBe(true);
+		const takeover = run(
+			[{ type: "extensions_loaded", ids: ["builtin:subagent"], builtinSubagentTools: false }],
+			after,
+		);
+		expect(takeover.builtinSubagentTools).toBe(false);
+		expect(run([{ type: "extensions_loaded", ids: [] }], takeover).builtinSubagentTools).toBeUndefined();
 		expect(before.loadedExtensions).toEqual(["builtin:mcp"]);
 		expect(after.loadedExtensions).toEqual(["builtin:subagent"]);
 		expect(after).not.toBe(before);

@@ -2474,6 +2474,7 @@ export const zhCN = {
 		unsupported: "{{level}}（此模型不支持）",
 	},
 	subagents: {
+		unavailable: "此子代理已不可用。",
 		status: {
 			queued: "排队中",
 			running: "运行中",

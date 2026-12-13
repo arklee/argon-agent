@@ -142,19 +142,11 @@ function keyData(id: Keybinding, fallback: string): string {
 	return fallback;
 }
 
-interface Live {
-	action(revision: number, action: TuiAction): TuiActionResult;
-}
 export class TuiHost {
-	private readonly live = new Map<string, Live>();
 	constructor(
 		private readonly broker: InteractionBroker,
 		private readonly emit: (event: SessionEvent) => void,
 	) {}
-
-	action(id: string, revision: number, action: TuiAction): TuiActionResult {
-		return this.live.get(id)?.action(revision, action) ?? { ok: false, reason: "gone" };
-	}
 
 	custom: ExtensionUIContext["custom"] = <T>(
 		factory: Parameters<ExtensionUIContext["custom"]>[0],
@@ -179,10 +171,7 @@ export class TuiHost {
 				closed = true;
 				unsubscribeCancel();
 				clearTimeout(timer);
-				if (interaction) {
-					this.live.delete(interaction.id);
-					this.broker.resolveLive(interaction.id);
-				}
+				if (interaction) this.broker.resolveLive(interaction.id);
 				try {
 					root?.dispose?.();
 				} catch (error) {
@@ -420,10 +409,9 @@ export class TuiHost {
 					}
 					const view = snapshot();
 					if (closed) return;
-					const id = this.broker.requestLive({ kind: "tui", revision: 1, view }, () => finish());
+					const id = this.broker.requestLive({ kind: "tui", revision: 1, view }, () => finish(), action);
 					interaction = this.broker.list().find((i) => i.id === id) as Extract<Interaction, { kind: "tui" }>;
 					lastEmission = Date.now();
-					this.live.set(id, { action });
 				} catch (error) {
 					fail(error);
 				}

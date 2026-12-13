@@ -43,7 +43,7 @@ export function watchWorkspaces() {
 		if (from !== undefined) inactive.set(from, snapshot());
 		const saved = to === undefined ? undefined : inactive.get(to);
 		if (to !== undefined) inactive.delete(to);
-		useSidePanel.setState({ mainViews: [], subagentDetailByParent: {} });
+		useSidePanel.setState({ mainViews: [] });
 		useGitWorkspace.setState({ byCwd: saved?.git ?? {} });
 		useTerminalWorkspace.setState({ byCwd: saved?.terminal ?? {} });
 		useReviewComments.setState(saved?.review ?? useReviewComments.getInitialState(), true);

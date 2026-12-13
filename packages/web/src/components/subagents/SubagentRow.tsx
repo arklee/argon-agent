@@ -1,4 +1,5 @@
-import type { SubagentRecord, SubagentStatus } from "@argon/shared";
+import type { SubagentItem } from "@argon/gui-sdk";
+import type { SubagentRecord, SubagentRunItem, SubagentStatus } from "@argon/shared";
 import {
 	AlertCircle,
 	ArrowDownRight,
@@ -13,11 +14,45 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { SteerDraft } from "@/components/SubagentSteer";
 import { Button } from "@/components/ui/button";
 import { agentColor, agentColorText } from "@/lib/agent-color";
 import { formatDuration, formatTokens } from "@/lib/format";
 import { isActiveSubagent, subagentElapsed } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
+
+/** Presentation data only. The adapter resolves native transcripts and binds each action. */
+export interface SubagentViewItem
+	extends Omit<SubagentItem, "stop" | "steer" | "conversation">,
+		Partial<
+			Pick<
+				SubagentRecord,
+				| "mode"
+				| "round"
+				| "delivery"
+				| "waitingApproval"
+				| "agentColor"
+				| "agentDisplayName"
+				| "startedAt"
+				| "endedAt"
+				| "tokens"
+				| "changedFiles"
+			>
+		> {
+	legacy?: SubagentRunItem;
+	stop?(): void;
+	background?(): void;
+	steer?(text: string): Promise<boolean>;
+}
+
+export interface SubagentList {
+	records: readonly SubagentViewItem[];
+	draft(id: string): SteerDraft;
+	open(id?: string): void;
+	stopAll?(): void;
+	deliver?(): void;
+	busy: boolean;
+}
 
 export function SubagentStatusIcon({
 	status,
@@ -55,7 +90,7 @@ export function SubagentLabel({
 	className,
 	hideHandle = false,
 }: {
-	record: SubagentRecord;
+	record: SubagentViewItem;
 	className?: string;
 	hideHandle?: boolean;
 }) {
@@ -91,7 +126,7 @@ export function useNow(active: boolean): number {
 }
 
 /** One-line status text: approval wait, current activity, or the status label. */
-export function useSubagentStatusText(): (record: SubagentRecord) => string {
+export function useSubagentStatusText(): (record: SubagentViewItem) => string {
 	const { t } = useTranslation();
 	return (record) => {
 		if (record.waitingApproval && record.status === "running") return t("tools.waitingApproval");
@@ -101,14 +136,14 @@ export function useSubagentStatusText(): (record: SubagentRecord) => string {
 }
 
 /** Tokens · duration · files, as compact muted facts. */
-export function SubagentFacts({ record, className }: { record: SubagentRecord; className?: string }) {
+export function SubagentFacts({ record, className }: { record: SubagentViewItem; className?: string }) {
 	const { t } = useTranslation();
 	const now = useNow(isActiveSubagent(record.status));
 	const elapsed = subagentElapsed(record, now);
 	const files = record.changedFiles?.length ?? 0;
 	return (
 		<span className={cn("flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground tabular-nums", className)}>
-			{record.round > 1 && <span>{t("subagents.round", { round: record.round })}</span>}
+			{record.round && record.round > 1 && <span>{t("subagents.round", { round: record.round })}</span>}
 			{record.tokens ? <span>{t("context.tokens", { tokens: formatTokens(record.tokens) })}</span> : null}
 			{files > 0 && <span>{t("tools.subagent.filesChanged", { count: files })}</span>}
 			{elapsed !== undefined && elapsed >= 1000 && <span>{formatDuration(elapsed)}</span>}
@@ -128,7 +163,7 @@ export function SubagentRow({
 	compact = false,
 	showFacts = true,
 }: {
-	record: SubagentRecord;
+	record: SubagentViewItem;
 	onOpen?: () => void;
 	onStop?: () => void;
 	onBackground?: () => void;
@@ -144,7 +179,7 @@ export function SubagentRow({
 	const foreground = record.mode === "foreground" && record.status === "running";
 	const waiting = Boolean(record.waitingApproval && record.status === "running");
 	const secondary = active ? statusText(record) : record.error || undefined;
-	const clickable = Boolean(onOpen && record.sessionPath);
+	const clickable = Boolean(onOpen);
 	const actions = (
 		<>
 			{foreground && onBackground && (

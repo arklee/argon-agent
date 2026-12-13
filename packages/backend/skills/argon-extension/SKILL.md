@@ -1,6 +1,6 @@
 ---
 name: argon-extension
-description: Write a pi extension that adds GUI to Argon and talks to it. Use for extensions, plugins, side panel tabs, settings, composer buttons, status bars, read-only conversations, or custom tool and message renderers.
+description: Write a pi extension that adds GUI to Argon and talks to it. Use for extensions, plugins, side panel tabs, settings, composer buttons, status bars, read-only conversations, subagent views, or custom tool and message renderers.
 ---
 
 # Writing an Argon extension
@@ -50,11 +50,12 @@ Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_
 
 The trusted module has no direct access to the composer draft. On backends with `editor.text`, pi's `ctx.ui.getEditorText()` reads the last reported draft, `setEditorText` replaces it and `pasteToEditor` inserts at the caret.
 
-## Conversation and renderers
+## Conversation, subagents and renderers
 
 Check `host.gui?.Conversation` and `host.gui?.renderers` separately. Both are optional on version 1 hosts and available only in trusted modules. Preserve a text fallback.
 
 - To show a read-only conversation, pass the session slot's `scope` and a stable `source` to `gui.Conversation`. Keep snapshots immutable, preserve message ids when streaming, and return a cleanup function from `subscribe`. The host owns approvals and the actual chat session.
+- For a [subagent source](references/extension-ui.md#子代理数据源), register a pure projection with `gui.subagents?.register` during activation. Keep ids stable per session. Offer only supported actions through `scope.extension.call`. Argon uses this source when the built-in subagent tools are unavailable.
 - During activation, use `gui.renderers.tool` for one exact `npm:…` or `git:…` source and tool name. Match the literal installation string, including any version or ref. Bare HTTPS and SSH URLs do not qualify. Argon requires the backend's call-time `recordedSource`. Old records without it use the native display. Use `gui.renderers.message` for a custom message named after your namespace or `namespace:subtype`. Treat message text as untrusted input. The namespace is a routing convention and does not authenticate the sender. Handle missing arguments and output. Existing pi rendering takes precedence. See [the renderer examples](references/extension-ui.md#工具与自定义消息的渲染器).
 
 ## After writing

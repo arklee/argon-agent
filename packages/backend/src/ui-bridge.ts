@@ -112,7 +112,7 @@ function dialogOptions(opts: ExtensionUIDialogOptions | undefined) {
 export function createUIBridge(
 	broker: InteractionBroker,
 	emit: (event: SessionEvent) => void,
-): ExtensionUIContext & { disposeWidgets(): void; tuiHost: TuiHost; setReportedEditorText(text: string): void } {
+): ExtensionUIContext & { disposeWidgets(): void; setReportedEditorText(text: string): void } {
 	let draft = "";
 	const theme = createPlainTheme();
 	const tuiHost = new TuiHost(broker, emit);
@@ -301,7 +301,6 @@ export function createUIBridge(
 		setToolsExpanded() {},
 	} as ExtensionUIContext;
 	return Object.assign(ui, {
-		tuiHost,
 		setReportedEditorText(text: string) {
 			draft = text;
 		},

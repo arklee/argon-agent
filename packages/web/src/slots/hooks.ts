@@ -17,7 +17,7 @@ export function workSessionId(s: ReturnType<typeof useApp.getState>) {
 	const id = s.activeSessionId;
 	if (!id) return undefined;
 	const session = s.sessionStates[id];
-	return session?.readOnly ? (s.subagentParents[id]?.sessionId ?? session.parentSessionId ?? id) : id;
+	return session?.readOnly ? (session.parentSessionId ?? id) : id;
 }
 
 /** Use the same owner checks for composer, tab and settings. Subscribe only to eligibility metadata. */
@@ -36,9 +36,10 @@ export function useSlot<K extends SlotName>(
 	// Native header controls can display a cached snapshot while a session is reattaching.
 	const present = useApp((s) => !!id && !!s.sessionStates[id] && (slot === "header.action" || !s.unloadedSessions[id]));
 	const loadedExtensions = useApp((s) => (id ? s.sessionStates[id]?.loadedExtensions : undefined));
+	const builtinSubagentTools = useApp((s) => (id ? s.sessionStates[id]?.builtinSubagentTools : undefined));
 	const extensionClients = useApp((s) => (id ? s.sessionStates[id]?.extensionClients : undefined));
 	return useMemo(() => {
-		const session = present ? { loadedExtensions, extensionClients } : undefined;
+		const session = present ? { loadedExtensions, extensionClients, builtinSubagentTools } : undefined;
 		return sortedEntries(list).filter(({ owner }) =>
 			isOwnerAvailable(owner, {
 				capabilities,
@@ -47,7 +48,17 @@ export function useSlot<K extends SlotName>(
 				session: scope === "global" && !owner?.target ? undefined : session,
 			}),
 		);
-	}, [list, scope, capabilities, present, loadedExtensions, extensionClients, globalExtensions, globalClients]);
+	}, [
+		list,
+		scope,
+		capabilities,
+		present,
+		loadedExtensions,
+		extensionClients,
+		builtinSubagentTools,
+		globalExtensions,
+		globalClients,
+	]);
 }
 
 /** Keeps the global extension policy current while connected. Mount once. */

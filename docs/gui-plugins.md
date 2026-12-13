@@ -1,15 +1,15 @@
 # Argon GUI 插件架构
 
-**UI0–UI4 已实现，UI2 和 UI3 仅供 Web 内部使用，UI5 为草案**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
+**UI0–UI5 已实现，UI2 和 UI3 仅供 Web 内部使用**。决策见 [D57](decisions/D57-gui-plugin-sdk.md)。[协议与实现规范](gui-plugin-protocol.md)和[迁移与验收](gui-plugin-migration.md)按阶段区分现有能力与计划。现在编写扩展仍以[随 backend 发布的文档](../packages/backend/skills/argon-extension/references/extension-ui.md)为准。
 
 近期的主要收益是让宿主能独立重构。目标：**新增一个能从侧栏展开到主区的功能，不需要修改 ChatView；把这个功能换成第三方实现，也不需要访问 Argon 私有 store。** 默认安装的视觉、交互、数据和远程行为保持不变。
 
 ## 1. 从注册入口到迁移整个功能
 
-今天的 [builtin.tsx](../packages/web/src/slots/builtin.tsx) 已把不少入口放进注册表，但有三处耦合：
+[内置插槽](../packages/web/src/slots/builtin.tsx)与[插件清单](../packages/gui-plugins/src/catalog.ts)共用注册表。迁移后的布局和会话绑定分工如下。
 
-- [ChatView](../packages/web/src/components/ChatView.tsx) 仍知道子代理 tab、返回、停止、插话和审批。会话洞察和文件编辑器已改走[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
-- [side-panel.ts](../packages/web/src/stores/side-panel.ts) 管理布局和主区历史，仍知道子代理详情。文件、终端和 Git 已各自管理工作区状态，跨功能跳转使用[工作区命令](../packages/web/src/gui/adapters/workspace-command.ts)。
+- [ChatView](../packages/web/src/components/ChatView.tsx) 通过通用导航展示主区。会话洞察、文件编辑器和子代理详情使用[主区适配器](../packages/web/src/gui/adapters/main-pane.tsx)，不再有专用布局分支。
+- [side-panel.ts](../packages/web/src/stores/side-panel.ts) 管理布局和主区历史。文件、终端和 Git 已各自管理工作区状态，跨功能跳转使用[工作区命令](../packages/web/src/gui/adapters/workspace-command.ts)。
 - [host.tsx](../packages/web/src/slots/host.tsx) 的旧接口按当前会话或任一已加载会话寻找 namespace。侧栏显示子会话、两个项目加载同名模块、异步操作中途切换项目时，这个推断不能代表用户点击的对象。
 
 新设计把三件事拆开：**插件声明能做什么，宿主在具体位置绑定目标，视图实例持有自己的展示状态。** 例如“文件”是一个插件，“编辑器”是它的一种视图，“在项目 P 打开的编辑器”是实例，“显示在右栏还是主区”只是实例的当前位置。
@@ -77,7 +77,7 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 ## 4. 怎样选扩展点
 
-除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，文件定位、Git 历史和新建终端使用 [UI3 内部命令](gui-plugin-protocol.md#6-ui3服务命令和存储)，都尚未迁出 Web。诊断和 MCP 在同一个内置清单声明，使用 Web 的内部标题栏插槽。受信模块可使用四种公开插槽，并按需使用 [UI4 消息和工具渲染器、只读对话](gui-plugin-protocol.md#7-ui4渲染器与只读对话)。
+除已发布的插槽外，下表是设计方向。会话洞察和文件编辑器使用 [UI2 内部导航](gui-plugin-protocol.md#5-ui2视图与导航)，文件定位、Git 历史和新建终端使用 [UI3 内部命令](gui-plugin-protocol.md#6-ui3服务命令和存储)，都尚未迁出 Web。诊断和 MCP 在同一个内置清单声明，使用 Web 的内部标题栏插槽。受信模块可使用四种公开插槽，并按需使用 [UI4 消息和工具渲染器、只读对话](gui-plugin-protocol.md#7-ui4渲染器与只读对话)以及 [UI5 子代理数据源](gui-plugin-protocol.md#8-ui5子代理数据源)。
 
 | 要做的事                   | 使用的机制                       | Argon 的例子                            |
 | -------------------------- | -------------------------------- | --------------------------------------- |
@@ -115,14 +115,14 @@ SDK 公开入口不导出 `builtin`。React、i18next 和通用组件共用宿�
 
 Git、终端、对话链接、Quick Open、全局搜索和文件评论通过同一份[文件定位契约](../packages/web/src/gui/adapters/file-navigation.ts)请求打开文件。工作区在发起操作前绑定；复用哪个标签、怎么定位评论由提供方决定。文件服务不可用时，定位入口隐藏或禁用，Git 仍能看变更，链接仍可复制，不改用本机文件系统。
 
-### 子代理：用公开 UI 接口完成主区和侧栏联动（草案）
+### 子代理：让内置和外部数据源共用列表、详情和运行条
 
-1. 父 A 的卡片或运行条打开 B 的详情。子代理插件负责列表、兄弟 tab、标题、徽标、停止和插话；宿主负责视图和引用生命周期。
-2. 在侧栏显示 B 的原生对话。展开后把同一详情实例移到主区，侧栏恢复列表并高亮 B；切到兄弟 C 不改变 owner。缩回侧栏显示当前详情，返回则恢复先前页面及焦点。子会话本身不需要加载子代理扩展。
-3. 发消息不是普通 `sessions.prompt(B)`。内置适配器把它映射到 A 上的 `subagents.steer`。审批始终由父会话的 InteractionBroker 持有，宿主根据来源展示且只答一次，插件关闭也能处理。
+1. 父 A 的卡片或运行条打开 B 的详情。[Web 适配器](../packages/web/src/gui/adapters/subagents.tsx)将数据源接入同一套展示组件，宿主管理导航和会话引用。
+2. 在侧栏显示 B 的原生对话。展开后在主区恢复选择和草稿，侧栏恢复列表并高亮 B；切到兄弟 C 不改变 owner。缩回侧栏显示当前详情，返回则恢复先前页面及焦点。子会话本身不需要加载子代理扩展。
+3. 内置适配器将插话和续聊都发往 A 上的 `subagents.steer`。审批始终由父会话的 InteractionBroker 持有，宿主根据来源展示且只答一次，插件关闭也能处理。
 4. 换用独立第三方数据适配器后，列表、详情和可用动作随新数据源更新。没有消息流就只展示摘要；没有续聊就不显示续聊。不能把外部 `sessionFile` 当作已获授权的 Argon 只读子会话。
 
-最终验收不是“内置插件能跑”，而是**同一套展示代码可换用第三方数据适配器，无需修改宿主，也不依赖私有实现或内置特权**。详见[子代理现有语义](subagents.md)和[迁移 UI5](gui-plugin-migration.md#ui5)。
+[独立模块](../scripts/fixtures/gui-smoke/agents.mjs)仅凭公开接口提供数据和动作。原生会话、审批和后端管理操作仍由宿主掌握。详见[子代理现有语义](subagents.md)和[迁移 UI5](gui-plugin-migration.md#ui5)。
 
 ## 7. 参考与范围
 

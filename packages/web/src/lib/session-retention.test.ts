@@ -16,7 +16,7 @@ function setup(view: Partial<CacheView> = {}) {
 	const summaries: SessionSummary[] = [];
 	const opening = new Set<string>();
 	const syncing = new Set<string>();
-	const context = { connected: true, parents: {}, globalClients: {}, ...view };
+	const context = { connected: true, globalClients: {}, ...view };
 	const detach = vi.fn(async (id: string) => {
 		states.delete(id);
 		cache.forget(id);
@@ -82,12 +82,10 @@ it("trims in visit order using the latest state, excluding protected sessions fr
 });
 
 it("preserves visible children and parents, active subagent hosts and the last settings host", () => {
-	const { add, fill, detach, context, cache } = setup({
-		detailId: "child",
-		parents: { child: { sessionId: "parent" } },
-	});
+	const { add, fill, detach, context, cache } = setup();
 	add("parent");
-	add("child", { readOnly: true });
+	add("child", { readOnly: true, parentSessionId: "parent" });
+	const release = cache.hold("child");
 	add("host", {
 		subagents: [
 			{
@@ -115,6 +113,9 @@ it("preserves visible children and parents, active subagent hosts and the last s
 	cache.schedule();
 	vi.runAllTimers();
 	expect(detach).toHaveBeenLastCalledWith("newer");
+	release();
+	vi.runAllTimers();
+	expect(detach.mock.calls.flat()).toEqual(["older", "newer", "parent", "child"]);
 });
 
 it("applies the soft byte budget even to fewer than ten idle states, never during disconnect", () => {

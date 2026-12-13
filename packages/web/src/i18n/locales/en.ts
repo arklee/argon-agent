@@ -2541,6 +2541,7 @@ export const en = {
 		unsupported: "{{level}} (unsupported by this model)",
 	},
 	subagents: {
+		unavailable: "This subagent is no longer available.",
 		status: {
 			queued: "Queued",
 			running: "Running",

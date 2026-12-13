@@ -15,10 +15,12 @@ import { TuiCard } from "./TuiCard";
 
 /** A pending request from the agent (tool approval or an extension dialog). Owned by the backend. */
 export function InteractionCard({
+	sessionId,
 	interaction,
 	toolCall,
 	onRespond,
 }: {
+	sessionId: string;
 	interaction: Interaction;
 	/** For tool approvals: the call's transcript block, which carries its display. */
 	toolCall?: Extract<AssistantBlock, { type: "toolCall" }>;
@@ -30,11 +32,10 @@ export function InteractionCard({
 	const subagentRecord = useApp((s) => {
 		const id = interaction.subagent?.id;
 		if (!id) return undefined;
-		const active = s.activeSessionId ? s.sessionStates[s.activeSessionId] : undefined;
-		return active?.subagents?.find((r) => r.id === id);
+		return s.sessionStates[sessionId]?.subagents?.find((r) => r.id === id);
 	});
 	const badgeBg = agentColor(subagentRecord?.agentColor);
-	const sessionCwd = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.cwd : undefined));
+	const sessionCwd = useApp((s) => s.sessionStates[sessionId]?.cwd);
 
 	const secondsLeft = useCountdown(interaction);
 	const frame = (title: string, body: ReactNode, actions: ReactNode) => (
@@ -101,7 +102,7 @@ export function InteractionCard({
 		case "ask":
 			return <AskCard interaction={interaction} onRespond={onRespond} />;
 		case "tui":
-			return <TuiCard interaction={interaction} />;
+			return <TuiCard sessionId={sessionId} interaction={interaction} />;
 		case "plan_approval":
 			return <PlanApprovalCard interaction={interaction} cwd={sessionCwd} onRespond={onRespond} />;
 		case "tool_approval": {

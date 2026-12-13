@@ -14,7 +14,7 @@ import { useSlots } from "@/slots/registry";
  * per browser, kept in localStorage like the sidebar. Tabs own their workspace state.
  */
 /** Built-in tab ids; extensions add their own through the sidePanel.tab slot (decisions D28). */
-export type SidePanelTabId = "files" | "git" | "terminal" | "subagents" | "tree" | (string & {});
+export type SidePanelTabId = "files" | "git" | "terminal" | "tree" | (string & {});
 
 export const SIDE_PANEL_MIN_WIDTH = 320;
 /** Room the chat keeps beside the panel. */
@@ -71,13 +71,10 @@ function write(state: Stored): void {
 interface SidePanelState extends Stored {
 	bindHost(host: PanelHost): () => void;
 	mainViews: MainHistory;
-	subagentDetailByParent: Record<string, string | undefined>;
 	expandTab(sessionId: string, tab: string): void;
 	leaveMain(page: MainPage, restore?: boolean): boolean;
 	returnToChat(sessionId: string, cwd: string): void;
 	forgetViews(sessionId?: string): void;
-	setSubagentDetail(parentSessionId: string, childSessionId: string | undefined): void;
-	inspectSubagentInPanel(parentSessionId: string, childSessionId: string): void;
 	setOpen(open: boolean): void;
 	toggle(): void;
 	/** Open the panel on `tab`. */
@@ -100,7 +97,6 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			};
 		},
 		mainViews: [],
-		subagentDetailByParent: {},
 		expandTab(sessionId, tab) {
 			const session = host?.activeSession();
 			if (!host || session?.sessionId !== sessionId) return;
@@ -138,16 +134,6 @@ export const useSidePanel = create<SidePanelState>((set, get) => {
 			if (!sessionId) set({ mainViews: [] });
 			else if (currentPage(get().mainViews, sessionId))
 				set((s) => ({ mainViews: withoutSession(s.mainViews, sessionId) }));
-		},
-		setSubagentDetail: (parentSessionId, childSessionId) =>
-			set((s) => ({
-				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
-			})),
-		inspectSubagentInPanel: (parentSessionId, childSessionId) => {
-			set((s) => ({
-				subagentDetailByParent: { ...s.subagentDetailByParent, [parentSessionId]: childSessionId },
-			}));
-			update({ open: true, tab: "subagents" });
 		},
 		setOpen: (open) => update({ open }),
 		toggle: () => update({ open: !get().open }),

@@ -4,13 +4,16 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { Interaction, InteractionResponse } from "@argon/shared";
+import type { Interaction, InteractionResponse, TuiAction, TuiActionResult } from "@argon/shared";
 import { validateAskResponse } from "./ask-response.ts";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type InteractionDraft = DistributiveOmit<Interaction, "id" | "createdAt" | "expiresAt">;
 
+type LiveAction = (revision: number, action: TuiAction) => TuiActionResult;
+
 interface PendingInteraction {
+	liveAction?: LiveAction;
 	interaction: Interaction;
 	resolve: (response: InteractionResponse) => void;
 }
@@ -71,12 +74,17 @@ export class InteractionBroker {
 	}
 
 	/** Backend-owned interaction; cancellation invokes its component's dismiss callback. */
-	requestLive(draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) {
+	requestLive(draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void, liveAction: LiveAction) {
 		const interaction: Interaction = { ...draft, id: randomUUID(), createdAt: Date.now() };
-		this.pending.set(interaction.id, { interaction, resolve: dismiss });
+		this.pending.set(interaction.id, { interaction, resolve: dismiss, liveAction });
 		this.notifyWaiting();
 		this.host.onRequested(interaction);
 		return interaction.id;
+	}
+
+	/** The broker presenting the interaction may host a component created by a child runtime. */
+	tuiAction(id: string, revision: number, action: TuiAction): TuiActionResult {
+		return this.pending.get(id)?.liveAction?.(revision, action) ?? { ok: false, reason: "gone" };
 	}
 
 	updateLive(interaction: Extract<Interaction, { kind: "tui" }>): void {
@@ -172,8 +180,8 @@ export function attributedBroker(
 				return (draft: InteractionDraft, options: Parameters<InteractionBroker["request"]>[1]) =>
 					target.request({ ...draft, subagent }, options);
 			if (property === "requestLive")
-				return (draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void) =>
-					target.requestLive({ ...draft, subagent }, dismiss);
+				return (draft: Extract<InteractionDraft, { kind: "tui" }>, dismiss: () => void, action: LiveAction) =>
+					target.requestLive({ ...draft, subagent }, dismiss, action);
 			if (property === "updateLive")
 				return (interaction: Extract<Interaction, { kind: "tui" }>) => target.updateLive({ ...interaction, subagent });
 			if (property === "onCancel") return (listener: () => void) => target.onCancel(listener, true);

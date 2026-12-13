@@ -5,9 +5,18 @@ import type {
 	Gui as ReferenceGui,
 	MessageRecord as ReferenceMessage,
 	Scope as ReferenceScope,
+	SubagentSource as ReferenceSubagentSource,
 	ToolRecord as ReferenceTool,
 } from "../../backend/skills/argon-extension/references/argon-extension.d.ts";
-import type { ConversationProps, Gui, GuiHost, MessageRecord, Scope, ToolRecord } from "../src/index.ts";
+import type {
+	ConversationProps,
+	Gui,
+	GuiHost,
+	MessageRecord,
+	Scope,
+	SubagentSource,
+	ToolRecord,
+} from "../src/index.ts";
 
 declare const gui: Gui;
 declare const external: ExtensionHost;
@@ -87,3 +96,19 @@ gui.renderers?.message({
 		return null;
 	},
 });
+
+declare const adapter: SubagentSource;
+declare const referenceAdapter: ReferenceSubagentSource;
+adapter satisfies ReferenceSubagentSource;
+referenceAdapter satisfies SubagentSource;
+// @ts-expect-error Older scoped hosts need not implement UI5.
+gui.subagents.register(adapter);
+gui.subagents?.register((_state, owner) => {
+	// @ts-expect-error No access to native transcripts or approvals.
+	owner.openSession("/path");
+	return [{ id: "a", handle: "a", agent: "helper", description: "Read", status: "completed" }];
+});
+gui.subagents?.register(() => [
+	// @ts-expect-error A session file cannot be used as a conversation.
+	{ id: "x", handle: "a", agent: "helper", description: "Read", status: "completed", conversation: "/path" },
+]);

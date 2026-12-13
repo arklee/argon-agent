@@ -1,6 +1,7 @@
-import type { SessionState, SubagentRecord, SubagentRunItem } from "@argon/shared";
+import type { SubagentRunItem } from "@argon/shared";
 import {
 	AlertCircle,
+	ArrowLeft,
 	CheckCircle2,
 	ChevronRight,
 	Clock,
@@ -8,122 +9,27 @@ import {
 	List,
 	Loader2,
 	Maximize2,
+	Minimize2,
 	Square,
 	XCircle,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { VList } from "virtua";
 import { SubagentRunBadge } from "@/components/AgentBadge";
-import { ContextMeter } from "@/components/ContextMeter";
-import { InteractionCard } from "@/components/InteractionCard";
-import { SubagentSteer, useCanSteerSubagent } from "@/components/SubagentSteer";
-import { SubagentLabel, SubagentRow, SubagentStatusIcon } from "@/components/subagents/SubagentRow";
-import { Transcript } from "@/components/Transcript";
+import { SubagentSteer } from "@/components/SubagentSteer";
+import {
+	SubagentFacts,
+	SubagentLabel,
+	type SubagentList,
+	SubagentRow,
+	SubagentStatusIcon,
+	type SubagentViewItem,
+} from "@/components/subagents/SubagentRow";
 import { Button } from "@/components/ui/button";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
-import {
-	backgroundSubagents,
-	deliverHeldSubagents,
-	isActiveSubagent,
-	sortActiveSubagents,
-	stopSubagents,
-	subagentParentOf,
-	useAsyncSubagents,
-	useSubagentInteractions,
-} from "@/lib/subagents";
+import { isActiveSubagent, sortActiveSubagents } from "@/lib/subagents";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
-import { useSidePanel } from "@/stores/side-panel";
-import { findToolCallBlock } from "@/tools";
-
-interface LegacySubagentEntry {
-	key: string;
-	run: SubagentRunItem;
-}
-
-function collectLegacySubagents(session: SessionState | undefined): LegacySubagentEntry[] {
-	if (!session || session.subagents) return [];
-	const entries: LegacySubagentEntry[] = [];
-	const seenToolIds = new Set<string>();
-
-	const pushTool = (toolCallId: string) => {
-		if (seenToolIds.has(toolCallId)) return;
-		seenToolIds.add(toolCallId);
-		const display = session.tools[toolCallId]?.display;
-		if (display?.kind !== "subagent") return;
-		display.runs.forEach((run, index) => {
-			entries.push({ key: run.sessionId ?? `${toolCallId}:${index}`, run });
-		});
-	};
-
-	for (const item of session.items) {
-		if (item.kind !== "assistant") continue;
-		for (const block of item.blocks) {
-			if (block?.type === "toolCall") pushTool(block.toolCallId);
-		}
-	}
-	for (const toolCallId of Object.keys(session.tools)) {
-		pushTool(toolCallId);
-	}
-	return entries;
-}
-
-function sameLegacyEntries(a: LegacySubagentEntry[], b: LegacySubagentEntry[]): boolean {
-	return a.length === b.length && a.every((e, i) => e.key === b[i]?.key && e.run === b[i]?.run);
-}
-
-/**
- * Resolve the owning parent session when the user is currently inspecting a read-only subagent,
- * so the side panel stays populated and lets them jump between sibling subagents.
- */
-function useSubagentOwnerSession(): {
-	ownerId: string | undefined;
-	ownerStatus: SessionState["status"] | undefined;
-	records: SubagentRecord[] | undefined;
-	legacyEntries: LegacySubagentEntry[];
-	viewingChildId?: string;
-} {
-	const activeId = useApp((s) =>
-		s.activeSessionId && s.sessionStates[s.activeSessionId] ? s.activeSessionId : undefined,
-	);
-	const readOnly = useApp((s) => Boolean(activeId && s.sessionStates[activeId]?.readOnly));
-	const parentId = useApp((s) =>
-		activeId && readOnly
-			? (s.subagentParents[activeId]?.sessionId ?? s.sessionStates[activeId]?.parentSessionId)
-			: undefined,
-	);
-	const hasParent = useApp((s) => Boolean(parentId && s.sessionStates[parentId]));
-	const viewingChild = readOnly && hasParent;
-	const ownerId = viewingChild ? parentId : activeId;
-	const ownerStatus = useApp((s) => (ownerId ? s.sessionStates[ownerId]?.status : undefined));
-	const records = useApp((s) => (ownerId ? s.sessionStates[ownerId]?.subagents : undefined));
-	const cachedLegacy = useRef<LegacySubagentEntry[]>([]);
-	const legacyEntries = useApp((s) => {
-		const next = collectLegacySubagents(ownerId ? s.sessionStates[ownerId] : undefined);
-		if (!sameLegacyEntries(cachedLegacy.current, next)) cachedLegacy.current = next;
-		return cachedLegacy.current;
-	});
-	return {
-		ownerId,
-		ownerStatus,
-		records,
-		legacyEntries,
-		viewingChildId: viewingChild ? activeId : undefined,
-	};
-}
-
-export function useSessionSubagentsSummary(): { activeCount: number; totalCount: number } {
-	const { records, legacyEntries } = useSubagentOwnerSession();
-	return useMemo(() => {
-		if (records) {
-			const activeCount = records.filter((r) => isActiveSubagent(r.status)).length;
-			return { activeCount, totalCount: records.length };
-		}
-		const activeCount = legacyEntries.filter((e) => e.run.status === "running" || e.run.status === "queued").length;
-		return { activeCount, totalCount: legacyEntries.length };
-	}, [records, legacyEntries]);
-}
 
 function shortModelName(model: string): string {
 	const slash = model.indexOf("/");
@@ -153,17 +59,8 @@ function LegacyStatusIcon({ status, className }: { status: SubagentRunItem["stat
 	}
 }
 
-function LegacyRunRow({
-	entry,
-	selected,
-	onOpen,
-}: {
-	entry: LegacySubagentEntry;
-	selected: boolean;
-	onOpen: (entry: LegacySubagentEntry) => void;
-}) {
+function LegacyRunRow({ run, selected, onOpen }: { run: SubagentRunItem; selected: boolean; onOpen(): void }) {
 	const { t } = useTranslation();
-	const { run } = entry;
 	const clickable = Boolean(run.sessionPath);
 	const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
 	const statusText = t(`tools.subagent.status.${run.status}`);
@@ -188,7 +85,7 @@ function LegacyRunRow({
 			disabled={!clickable}
 			title={clickable ? t("tools.subagent.openTranscript") : statusText}
 			onClick={() => {
-				if (run.sessionPath) onOpen(entry);
+				if (run.sessionPath) onOpen();
 			}}
 			className={cn(
 				"flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors",
@@ -229,14 +126,14 @@ function LegacyRunRow({
 }
 
 /** Keep both sections in one scroll viewport, including their headings in the first row. */
-function SubagentRows<T extends SubagentRecord | LegacySubagentEntry>({
+function SubagentRows({
 	active,
 	finished,
 	children,
 }: {
-	active: T[];
-	finished: T[];
-	children: (entry: T, running: boolean) => ReactNode;
+	active: SubagentViewItem[];
+	finished: SubagentViewItem[];
+	children: (entry: SubagentViewItem, running: boolean) => ReactNode;
 }) {
 	const { t } = useTranslation();
 	return (
@@ -246,7 +143,7 @@ function SubagentRows<T extends SubagentRecord | LegacySubagentEntry>({
 				const entry = running ? active[index]! : finished[index - active.length]!;
 				const heading = active.length > 0 && (index === 0 || index === active.length);
 				return (
-					<div key={"key" in entry ? entry.key : entry.id} className={cn("px-2 pb-0.5", index === 0 && "pt-2")}>
+					<div key={entry.id} className={cn("px-2 pb-0.5", index === 0 && "pt-2")}>
 						{heading && (
 							<div className={cn("px-2.5 pb-1 text-[11px] font-medium text-muted-foreground", !running && "pt-2.5")}>
 								{t(running ? "tools.subagent.sectionRunning" : "tools.subagent.sectionFinished")}
@@ -260,28 +157,25 @@ function SubagentRows<T extends SubagentRecord | LegacySubagentEntry>({
 	);
 }
 
-function AsyncSubagentList({
-	ownerId,
-	ownerStatus,
+function ListView({
+	list: { records, busy, open, stopAll, deliver },
+	selectedId,
 	active,
 	finished,
-	heldCount,
-	selectedId,
-	selectedSessionId,
-	onOpen,
 }: {
-	ownerId: string;
-	ownerStatus: SessionState["status"] | undefined;
-	active: SubagentRecord[];
-	finished: SubagentRecord[];
-	heldCount: number;
+	list: SubagentList;
 	selectedId?: string;
-	selectedSessionId?: string;
-	onOpen: (record: SubagentRecord) => void;
+	active: SubagentViewItem[];
+	finished: SubagentViewItem[];
 }) {
 	const { t } = useTranslation();
-	const isSelected = (record: SubagentRecord) =>
-		Boolean((selectedSessionId && record.sessionId === selectedSessionId) || (selectedId && record.id === selectedId));
+	const heldCount = records.filter((r) => r.delivery === "held").length;
+	if (!records.length)
+		return (
+			<div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
+				{t("tools.subagent.empty")}
+			</div>
+		);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
@@ -291,13 +185,13 @@ function AsyncSubagentList({
 						? t("tools.subagent.panelSummaryActive", { running: active.length, finished: finished.length })
 						: t("tools.subagent.panelSummaryDone", { count: finished.length })}
 				</span>
-				{active.length > 0 && (
+				{active.length > 0 && stopAll && (
 					<Button
 						type="button"
 						variant="ghost"
 						size="xs"
 						className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
-						onClick={() => void stopSubagents(ownerId)}
+						onClick={stopAll}
 					>
 						<Square className="mr-1 size-2 fill-current" />
 						{t("subagents.dock.stopAll")}
@@ -313,481 +207,30 @@ function AsyncSubagentList({
 						variant="outline"
 						size="xs"
 						className="h-6 px-2 text-[11px]"
-						disabled={ownerStatus !== "idle"}
-						onClick={() => void deliverHeldSubagents(ownerId)}
+						disabled={busy || !deliver}
+						onClick={deliver}
 					>
 						{t("subagents.dock.deliver")}
 					</Button>
 				</div>
 			)}
 			<SubagentRows active={active} finished={finished}>
-				{(record, running) => (
-					<SubagentRow
-						record={record}
-						compact
-						selected={isSelected(record)}
-						onOpen={() => onOpen(record)}
-						onStop={running ? () => void stopSubagents(ownerId, record.id) : undefined}
-						onBackground={running ? () => void backgroundSubagents(ownerId, record.id) : undefined}
-					/>
-				)}
+				{(record) =>
+					record.legacy ? (
+						<LegacyRunRow run={record.legacy} selected={record.id === selectedId} onOpen={() => open(record.id)} />
+					) : (
+						<SubagentRow
+							record={record}
+							compact
+							selected={record.id === selectedId}
+							onOpen={() => open(record.id)}
+							onStop={record.stop}
+							onBackground={record.background}
+						/>
+					)
+				}
 			</SubagentRows>
 		</div>
-	);
-}
-
-function LegacySubagentList({
-	active,
-	finished,
-	selectedKey,
-	selectedSessionId,
-	onOpen,
-}: {
-	active: LegacySubagentEntry[];
-	finished: LegacySubagentEntry[];
-	selectedKey?: string;
-	selectedSessionId?: string;
-	onOpen: (entry: LegacySubagentEntry) => void;
-}) {
-	const { t } = useTranslation();
-	const isSelected = (entry: LegacySubagentEntry) =>
-		Boolean(
-			(selectedSessionId && entry.run.sessionId === selectedSessionId) || (selectedKey && entry.key === selectedKey),
-		);
-
-	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 items-center justify-between border-b px-3 py-2 text-[11px] text-muted-foreground">
-				<span>{t("tools.subagent.panelTitle")}</span>
-				<span>
-					{active.length > 0
-						? t("tools.subagent.panelSummaryActive", { running: active.length, finished: finished.length })
-						: t("tools.subagent.panelSummaryDone", { count: finished.length })}
-				</span>
-			</div>
-			<SubagentRows active={active} finished={finished}>
-				{(entry) => <LegacyRunRow entry={entry} selected={isSelected(entry)} onOpen={onOpen} />}
-			</SubagentRows>
-		</div>
-	);
-}
-
-function SubagentDetailPane({
-	session,
-	record,
-	legacyEntry,
-	loading,
-	onExpand,
-}: {
-	session: SessionState | undefined;
-	record: SubagentRecord | undefined;
-	legacyEntry: LegacySubagentEntry | undefined;
-	loading: boolean;
-	onExpand: () => void;
-}) {
-	const { t } = useTranslation();
-	const abort = useApp((s) => s.abort);
-	const respond = useApp((s) => s.respond);
-	const writable = useApp(
-		(s) => Boolean(session) && s.connection?.status === "connected" && !s.syncingSessions[session?.sessionId ?? ""],
-	);
-	const asyncSubagents = useAsyncSubagents();
-	const subagentInteractions = useSubagentInteractions(session);
-	const bridged = asyncSubagents ? subagentInteractions : undefined;
-
-	const taskTitle = record
-		? record.description
-		: legacyEntry
-			? (legacyEntry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim()
-			: (session?.name ?? t("common.untitledSession"));
-
-	const active = record ? isActiveSubagent(record.status) : session?.status === "running";
-	const foreground = record?.mode === "foreground" && record.status === "running";
-	const allInteractions = [
-		...(session?.pendingInteractions ?? []).map((interaction) => ({
-			interaction,
-			targetSessionId: session!.sessionId,
-		})),
-		...(bridged?.interactions ?? [])
-			.filter((i) => !session?.pendingInteractions.some((existing) => existing.id === i.id))
-			.map((interaction) => ({
-				interaction,
-				targetSessionId: bridged!.parentSessionId,
-			})),
-	];
-	const stop = () => {
-		if (!session) return;
-		const parent = asyncSubagents ? subagentParentOf(session) : undefined;
-		if (parent) void stopSubagents(parent.parentSessionId, parent.id);
-		else void abort(session.sessionId);
-	};
-
-	return (
-		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-2.5">
-				{record ? (
-					<SubagentLabel record={record} hideHandle />
-				) : legacyEntry ? (
-					<SubagentRunBadge run={legacyEntry.run} />
-				) : session?.subagent?.agent ? (
-					<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
-						{session.subagent.agent}
-					</span>
-				) : null}
-				<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={taskTitle}>
-					{taskTitle || t("common.untitledSession")}
-				</span>
-				{record && record.round > 1 && (
-					<span className="shrink-0 rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
-						{t("subagents.round", { round: record.round })}
-					</span>
-				)}
-				<div className="flex shrink-0 items-center gap-0.5">
-					{session?.sessionPath && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-xs"
-							title={t("tools.subagent.expandToMain")}
-							aria-label={t("tools.subagent.expandToMain")}
-							onClick={onExpand}
-						>
-							<Maximize2 className="size-3.5" />
-						</Button>
-					)}
-					{active && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-xs"
-							className="hover:text-destructive"
-							title={t("subagents.stopOne")}
-							aria-label={t("subagents.stopOne")}
-							onClick={stop}
-						>
-							<Square className="size-2.5 fill-current" />
-						</Button>
-					)}
-				</div>
-			</div>
-
-			{!session ? (
-				<div className="flex flex-1 items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
-					{loading && <Loader2 className="size-3.5 animate-spin" />}
-					<span>{t("tools.subagent.loadingSession")}</span>
-				</div>
-			) : (
-				<>
-					<Transcript key={`subagent-transcript:${session.sessionId}`} session={session} compact />
-					{allInteractions.length > 0 && (
-						<fieldset
-							disabled={!writable}
-							aria-busy={!writable}
-							className="w-full min-w-0 space-y-2 px-3 pb-2 disabled:opacity-60"
-						>
-							{allInteractions.map(({ interaction, targetSessionId }) => (
-								<InteractionCard
-									key={interaction.id}
-									interaction={interaction}
-									toolCall={
-										interaction.kind === "tool_approval"
-											? findToolCallBlock(session.items, interaction.toolCallId)
-											: undefined
-									}
-									onRespond={(response) => void respond(interaction.id, response, targetSessionId)}
-								/>
-							))}
-						</fieldset>
-					)}
-					<div className="shrink-0 space-y-1.5 border-t px-2.5 py-2">
-						<div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-							<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-								{session.model && (
-									<span
-										className="max-w-36 truncate font-mono text-foreground/80"
-										title={`${session.model.provider}/${session.model.id}`}
-									>
-										{session.model.id}
-									</span>
-								)}
-								{session.thinkingLevel && session.thinkingLevel !== "off" && (
-									<span className="rounded bg-muted/70 px-1 py-0.5">
-										{thinkingLevelLabel(session.thinkingLevel, t)}
-									</span>
-								)}
-								{session.contextUsage ? (
-									<ContextMeter session={session} />
-								) : session.lastUsage?.totalTokens ? (
-									<span className="tabular-nums">
-										{t("context.tokens", { tokens: formatTokens(session.lastUsage.totalTokens) })}
-									</span>
-								) : null}
-							</div>
-							<div className="flex shrink-0 items-center gap-1.5">
-								{foreground && (
-									<Button
-										type="button"
-										variant="ghost"
-										size="xs"
-										className="shrink-0"
-										title={t("subagents.toBackgroundHint")}
-										onClick={() => {
-											const parent = subagentParentOf(session);
-											if (parent) void backgroundSubagents(parent.parentSessionId, parent.id);
-										}}
-									>
-										{t("subagents.toBackground")}
-									</Button>
-								)}
-							</div>
-						</div>
-						<PanelSteer session={session} />
-					</div>
-				</>
-			)}
-		</div>
-	);
-}
-
-/** Right side-panel tab listing all running and finished subagents in the current session. */
-export function SubagentsTab(_props: { cwd: string }) {
-	const { t } = useTranslation();
-	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
-	const openSubagentSession = useApp((s) => s.openSubagentSession);
-	const { ownerId, ownerStatus, records, legacyEntries, viewingChildId } = useSubagentOwnerSession();
-
-	const inspectedChildId = useSidePanel((s) => (ownerId ? s.subagentDetailByParent[ownerId] : undefined));
-	const setSubagentDetail = useSidePanel((s) => s.setSubagentDetail);
-	const inspectedSession = useApp((s) => (inspectedChildId ? s.sessionStates[inspectedChildId] : undefined));
-
-	const [loadingKey, setLoadingKey] = useState<string>();
-
-	const { asyncActive, asyncFinished, heldCount } = useMemo(() => {
-		const activeList: SubagentRecord[] = [];
-		const finishedList: SubagentRecord[] = [];
-		let held = 0;
-		for (const r of records ?? []) {
-			if (r.delivery === "held") held++;
-			if (isActiveSubagent(r.status)) activeList.push(r);
-			else finishedList.push(r);
-		}
-		return {
-			asyncActive: sortActiveSubagents(activeList),
-			asyncFinished: finishedList.reverse(),
-			heldCount: held,
-		};
-	}, [records]);
-
-	const { legacyActive, legacyFinished } = useMemo(() => {
-		const activeList: LegacySubagentEntry[] = [];
-		const finishedList: LegacySubagentEntry[] = [];
-		for (const entry of legacyEntries) {
-			if (entry.run.status === "running" || entry.run.status === "queued") activeList.push(entry);
-			else finishedList.push(entry);
-		}
-		return { legacyActive: activeList, legacyFinished: finishedList.reverse() };
-	}, [legacyEntries]);
-
-	const total = records ? records.length : legacyEntries.length;
-
-	const inspectedRecord = useMemo(
-		() =>
-			records?.find(
-				(r) =>
-					(inspectedChildId && r.sessionId === inspectedChildId) ||
-					(inspectedSession?.sessionPath && r.sessionPath === inspectedSession.sessionPath) ||
-					(loadingKey && r.id === loadingKey),
-			),
-		[records, inspectedChildId, inspectedSession?.sessionPath, loadingKey],
-	);
-
-	const inspectedLegacy = useMemo(
-		() =>
-			legacyEntries.find(
-				(e) =>
-					(inspectedChildId && e.run.sessionId === inspectedChildId) ||
-					(inspectedSession?.sessionPath && e.run.sessionPath === inspectedSession.sessionPath) ||
-					(loadingKey && e.key === loadingKey),
-			),
-		[legacyEntries, inspectedChildId, inspectedSession?.sessionPath, loadingKey],
-	);
-
-	useEffect(() => {
-		const nextId = inspectedRecord?.sessionId ?? inspectedLegacy?.run.sessionId;
-		const nextPath = inspectedRecord?.sessionPath ?? inspectedLegacy?.run.sessionPath;
-		if (ownerId && inspectedChildId && nextId && nextId !== inspectedChildId && nextPath) {
-			void inspectSubagentSession(nextPath).then((state) => {
-				if (state) setSubagentDetail(ownerId, state.sessionId);
-			});
-		}
-	}, [
-		ownerId,
-		inspectedChildId,
-		inspectedRecord?.sessionId,
-		inspectedRecord?.sessionPath,
-		inspectedLegacy?.run.sessionId,
-		inspectedLegacy?.run.sessionPath,
-		inspectSubagentSession,
-		setSubagentDetail,
-	]);
-
-	const showDetail = !viewingChildId && Boolean((ownerId && inspectedSession) || loadingKey);
-
-	const handleInspect = async (key: string, path: string | undefined) => {
-		if (!path || !ownerId) return;
-		setLoadingKey(key);
-		try {
-			const state = await inspectSubagentSession(path);
-			if (state) setSubagentDetail(ownerId, state.sessionId);
-		} finally {
-			setLoadingKey((current) => (current === key ? undefined : current));
-		}
-	};
-
-	if (total === 0) {
-		return (
-			<div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
-				{t("tools.subagent.empty")}
-			</div>
-		);
-	}
-
-	// Main screen is currently showing an expanded subagent: show only the sibling list in the side panel.
-	if (viewingChildId) {
-		if (records && ownerId) {
-			return (
-				<AsyncSubagentList
-					ownerId={ownerId}
-					ownerStatus={ownerStatus}
-					active={asyncActive}
-					finished={asyncFinished}
-					heldCount={heldCount}
-					selectedSessionId={viewingChildId}
-					onOpen={(record) => {
-						if (record.sessionPath) void openSubagentSession(record.sessionPath);
-					}}
-				/>
-			);
-		}
-		return (
-			<LegacySubagentList
-				active={legacyActive}
-				finished={legacyFinished}
-				selectedSessionId={viewingChildId}
-				onOpen={(entry) => {
-					if (entry.run.sessionPath) void openSubagentSession(entry.run.sessionPath);
-				}}
-			/>
-		);
-	}
-
-	if (!showDetail) {
-		if (records && ownerId) {
-			return (
-				<AsyncSubagentList
-					ownerId={ownerId}
-					ownerStatus={ownerStatus}
-					active={asyncActive}
-					finished={asyncFinished}
-					heldCount={heldCount}
-					selectedSessionId={inspectedChildId}
-					onOpen={(record) => void handleInspect(record.id, record.sessionPath)}
-				/>
-			);
-		}
-		return (
-			<LegacySubagentList
-				active={legacyActive}
-				finished={legacyFinished}
-				selectedSessionId={inspectedChildId}
-				onOpen={(entry) => void handleInspect(entry.key, entry.run.sessionPath)}
-			/>
-		);
-	}
-
-	const selectedKey = loadingKey;
-	const tabs: SubagentTabItem[] = records
-		? [...asyncActive, ...asyncFinished.slice().reverse()].map((record) =>
-				recordTab(
-					record,
-					selectedKey ? record.id === selectedKey : record.sessionId === inspectedChildId,
-					() => void handleInspect(record.id, record.sessionPath),
-				),
-			)
-		: [...legacyActive, ...legacyFinished.slice().reverse()].map((entry) => ({
-				key: entry.key,
-				label: entry.run.runName || entry.run.agent,
-				title: (entry.run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim(),
-				icon: <LegacyStatusIcon status={entry.run.status} className="size-3" />,
-				selected: selectedKey ? entry.key === selectedKey : entry.run.sessionId === inspectedChildId,
-				onSelect: () => void handleInspect(entry.key, entry.run.sessionPath),
-				disabled: !entry.run.sessionPath,
-			}));
-
-	return (
-		<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-			<SubagentTabStrip
-				tabs={tabs}
-				total={total}
-				onShowList={() => {
-					setLoadingKey(undefined);
-					if (ownerId) setSubagentDetail(ownerId, undefined);
-				}}
-			/>
-			<SubagentDetailPane
-				session={inspectedSession}
-				record={inspectedRecord}
-				legacyEntry={inspectedLegacy}
-				loading={Boolean(loadingKey)}
-				onExpand={() => {
-					if (inspectedSession?.sessionPath) void openSubagentSession(inspectedSession.sessionPath);
-				}}
-			/>
-		</div>
-	);
-}
-
-function recordTab(record: SubagentRecord, selected: boolean, onSelect: () => void): SubagentTabItem {
-	return {
-		key: record.id,
-		label: record.handle,
-		title: record.description,
-		icon: <SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} className="size-3" />,
-		selected,
-		onSelect,
-		disabled: !record.sessionPath,
-	};
-}
-
-/**
- * Under the main header while a subagent is expanded into the main area: its siblings as tabs, so switching
- * does not need a trip back through the side panel. The list button opens the side panel's Subagents tab.
- */
-export function MainSubagentTabs({ session }: { session: SessionState }) {
-	const openSubagentSession = useApp((s) => s.openSubagentSession);
-	const showPanel = useSidePanel((s) => s.show);
-	const parentId = useApp((s) => s.subagentParents[session.sessionId]?.sessionId ?? session.parentSessionId);
-	const records = useApp((s) => (parentId ? s.sessionStates[parentId]?.subagents : undefined));
-	const ordered = useMemo(() => {
-		const list = records ?? [];
-		return [
-			...sortActiveSubagents(list.filter((r) => isActiveSubagent(r.status))),
-			...list.filter((r) => !isActiveSubagent(r.status)),
-		];
-	}, [records]);
-	if (ordered.length < 2) return null;
-	const tabs = ordered.map((record) =>
-		recordTab(
-			record,
-			record.sessionId === session.sessionId ||
-				Boolean(session.sessionPath && record.sessionPath === session.sessionPath),
-			() => {
-				if (record.sessionPath) void openSubagentSession(record.sessionPath);
-			},
-		),
-	);
-	return (
-		<SubagentTabStrip tabs={tabs} total={ordered.length} onShowList={() => showPanel("subagents")} className="px-3" />
 	);
 }
 
@@ -797,7 +240,6 @@ interface SubagentTabItem {
 	title: string;
 	icon: ReactNode;
 	selected: boolean;
-	disabled: boolean;
 	onSelect: () => void;
 }
 
@@ -847,7 +289,6 @@ function SubagentTabStrip({
 						type="button"
 						role="tab"
 						aria-selected={tab.selected}
-						disabled={tab.disabled}
 						title={tab.title || tab.label}
 						onClick={tab.onSelect}
 						className={cn(
@@ -855,7 +296,6 @@ function SubagentTabStrip({
 							tab.selected
 								? "bg-foreground/10 text-foreground"
 								: "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
-							tab.disabled && "cursor-default opacity-60",
 						)}
 					>
 						{tab.icon}
@@ -867,7 +307,138 @@ function SubagentTabStrip({
 	);
 }
 
-function PanelSteer({ session }: { session: SessionState }) {
-	const canSteer = useCanSteerSubagent(session);
-	return canSteer ? <SubagentSteer session={session} compact /> : null;
+/** The same list, siblings, details and controls for every source. Only the transcript is provided by the adapter. */
+export function SubagentsPanel({
+	list,
+	selectedId,
+	showList,
+	expand,
+	main,
+	children,
+}: {
+	list: SubagentList;
+	selectedId?: string;
+	showList: boolean;
+	expand(): void;
+	main?: { back(): void; restore(): void };
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const { records, open } = list;
+	const active = sortActiveSubagents(records.filter((r) => isActiveSubagent(r.status)));
+	const finished = records.filter((r) => !isActiveSubagent(r.status));
+	const selected = records.find((r) => r.id === selectedId);
+	if (showList || !selected) {
+		return <ListView list={list} selectedId={selectedId} active={active} finished={finished.reverse()} />;
+	}
+	const tabs = [...active, ...finished].map((record) => ({
+		key: record.id,
+		label: record.handle,
+		title: record.description,
+		icon: <SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} className="size-3" />,
+		selected: selected.id === record.id,
+		onSelect: () => open(record.id),
+	}));
+	return (
+		<div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+			<SubagentTabStrip tabs={tabs} total={tabs.length} onShowList={() => open()} />
+			<div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-2.5">
+				{main && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						title={t("tools.subagent.back")}
+						aria-label={t("tools.subagent.back")}
+						onClick={main.back}
+					>
+						<ArrowLeft />
+					</Button>
+				)}
+				{selected.legacy ? (
+					<SubagentRunBadge run={selected.legacy} />
+				) : (
+					<SubagentLabel record={selected} hideHandle={!main} />
+				)}
+				<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground" title={selected.description}>
+					{selected.description || t("common.untitledSession")}
+				</span>
+				{main ? (
+					<SubagentFacts record={selected} />
+				) : selected.round && selected.round > 1 ? (
+					<span className="shrink-0 rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+						{t("subagents.round", { round: selected.round })}
+					</span>
+				) : null}
+				{selected.background && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						title={t("subagents.toBackgroundHint")}
+						onClick={selected.background}
+					>
+						{t("subagents.toBackground")}
+					</Button>
+				)}
+				{main ? (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						title={t("tools.subagent.restoreToPanel")}
+						aria-label={t("tools.subagent.restoreToPanel")}
+						onClick={main.restore}
+					>
+						<Minimize2 />
+					</Button>
+				) : (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						data-expand-main
+						title={t("tools.subagent.expandToMain")}
+						aria-label={t("tools.subagent.expandToMain")}
+						onClick={expand}
+					>
+						<Maximize2 className="size-3.5" />
+					</Button>
+				)}
+				{selected.stop && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-xs"
+						className="hover:text-destructive"
+						title={t("subagents.stopOne")}
+						aria-label={t("subagents.stopOne")}
+						onClick={selected.stop}
+					>
+						<Square className="size-2.5 fill-current" />
+					</Button>
+				)}
+			</div>
+			{children ?? (
+				<div className="min-h-0 flex-1 space-y-2 overflow-auto p-4 text-sm whitespace-pre-wrap wrap-anywhere">
+					<div className="text-xs text-muted-foreground">
+						{selected.activity || t(`subagents.status.${selected.status}`)}
+					</div>
+					{selected.error && <div className="text-destructive">{selected.error}</div>}
+					<div>{selected.resultPreview || selected.description}</div>
+				</div>
+			)}
+			{selected.steer && (
+				<div className="mx-auto w-full max-w-3xl shrink-0 border-t px-3 py-2">
+					<SubagentSteer
+						key={selected.id}
+						draft={list.draft(selected.id)}
+						compact={!main}
+						running={isActiveSubagent(selected.status)}
+						steer={selected.steer}
+					/>
+				</div>
+			)}
+		</div>
+	);
 }

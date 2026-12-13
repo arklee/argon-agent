@@ -2,9 +2,11 @@
 import type * as React from "react";
 import type { ConversationProps } from "./conversation.ts";
 import type { Renderers } from "./renderers.ts";
+import type { Subagents } from "./subagents.ts";
 
 export type * from "./conversation.ts";
 export type * from "./renderers.ts";
+export type * from "./subagents.ts";
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 export type Dispose = () => void;
@@ -58,6 +60,8 @@ export interface SlotMap {
 	);
 }
 export interface Gui {
+	/** UI5. Only used in sessions without the built-in subagent tools. */
+	readonly subagents?: Subagents;
 	/** Available since UI4. Feature-test independently on older hosts. */
 	readonly Conversation?: React.FunctionComponent<ConversationProps>;
 	readonly renderers?: Renderers;

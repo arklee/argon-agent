@@ -6,6 +6,7 @@ import { Bindings } from "./adapters/bindings";
 import { builtinServices } from "./adapters/builtin";
 import { createGui } from "./adapters/contributions";
 import { registerHeader } from "./adapters/header";
+import { registerNativeSubagents } from "./adapters/subagents";
 import { type Definition, GuiError } from "./runtime/lifecycle";
 import { importClient, readClientCode } from "./runtime/module";
 
@@ -15,6 +16,10 @@ export function builtinDefinitions(client: AgentClient): Definition[] {
 		id: `builtin:${definition.id}`,
 		revision: "bundled",
 		async activate(instance) {
+			if ("subagents" in definition) {
+				registerNativeSubagents(new Bindings(instance, client));
+				return;
+			}
 			if ("renderers" in definition) {
 				registerMediaRenderers(instance);
 				return;

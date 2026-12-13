@@ -132,7 +132,7 @@ import {
 	toolSourceHint,
 	vmWaitingNamespaces,
 } from "./translate.ts";
-import { theme as displayTheme, type TuiHost } from "./tui-host.ts";
+import { theme as displayTheme } from "./tui-host.ts";
 import { createTurnDiffExtension, installTurnDiffHook, TURN_DIFF_ENTRY, TurnDiffTracker } from "./turn-diff.ts";
 import { createUIBridge } from "./ui-bridge.ts";
 import type { VmCodemodeControls, VmCodemodeHooks } from "./vm-codemode/index.ts";
@@ -297,7 +297,6 @@ export class ManagedSession {
 	private updateEditorText: (text: string) => void = () => {};
 	/** When the session was created (its file header), for listing sessions that have no file yet. */
 	readonly createdAt: number;
-	private tuiHost?: TuiHost;
 	private readonly broker: InteractionBroker;
 	private readonly childInteractions = new Map<string, string>();
 	private readonly promptResults = new Map<string, Promise<PromptDisposition>>();
@@ -2458,7 +2457,7 @@ export class ManagedSession {
 	}
 
 	tuiAction(id: string, revision: number, action: TuiAction): TuiActionResult {
-		return this.tuiHost?.action(id, revision, action) ?? { ok: false, reason: "gone" };
+		return this.broker.tuiAction(id, revision, action);
 	}
 
 	respond(interactionId: string, response: InteractionResponse): boolean {
@@ -2508,7 +2507,6 @@ export class ManagedSession {
 		const ui = createUIBridge(this.subagentConfig?.parentBroker ?? this.broker, (event) => this.emit(event));
 		this.disposeWidgets = ui.disposeWidgets;
 		this.updateEditorText = ui.setReportedEditorText;
-		this.tuiHost = ui.tuiHost;
 		await session.bindExtensions({
 			uiContext: ui,
 			// pi tells extensions to guard custom components with `ctx.mode === "tui"`; Argon renders them
@@ -2574,8 +2572,18 @@ export class ManagedSession {
 				}),
 			),
 		].sort();
-		if (JSON.stringify(ids) !== JSON.stringify(this.state.loadedExtensions))
-			this.emit({ type: "extensions_loaded", ids });
+		// A replaceable extension can load but decline registration when another package owns Agent.
+		const builtinSubagentTools = this.session
+			.getAllTools()
+			.some(
+				({ name, sourceInfo }) =>
+					name === "Agent" && sourceInfo?.source === "builtin" && sourceInfo.path === "builtin:subagent",
+			);
+		if (
+			JSON.stringify(ids) !== JSON.stringify(this.state.loadedExtensions) ||
+			builtinSubagentTools !== this.state.builtinSubagentTools
+		)
+			this.emit({ type: "extensions_loaded", ids, builtinSubagentTools });
 	}
 
 	private async reload(): Promise<void> {

@@ -29,7 +29,7 @@ const OFF_VALUES = new Set(["off", "disabled", "disable", "false", "no", "0", "å
  * component and sends snapshots; this card shows settings and select lists as native controls and
  * anything else as a small terminal.
  */
-export function TuiCard({ interaction }: { interaction: TuiInteraction }) {
+export function TuiCard({ interaction, sessionId }: { interaction: TuiInteraction; sessionId: string }) {
 	const { t } = useTranslation();
 	const tuiAction = useApp((s) => s.tuiAction);
 	const [busy, setBusy] = useState(false);
@@ -42,11 +42,11 @@ export function TuiCard({ interaction }: { interaction: TuiInteraction }) {
 		(action) => {
 			const untracked = action.type === "keys" || action.type === "resize";
 			if (!untracked) setBusy(true);
-			void tuiAction(interaction.id, revision.current, action).finally(() => {
+			void tuiAction(interaction.id, revision.current, action, sessionId).finally(() => {
 				if (!untracked) setBusy(false);
 			});
 		},
-		[interaction.id, tuiAction],
+		[interaction.id, sessionId, tuiAction],
 	);
 
 	// Esc first, so the extension runs its own close path; dismiss only if it does not close.

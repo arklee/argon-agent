@@ -22,11 +22,9 @@ import { useToolVerb } from "@/components/ToolSummary";
 import { Button } from "@/components/ui/button";
 import type { Activation } from "@/gui/runtime/lifecycle";
 import { formatTokens, thinkingLevelLabel } from "@/lib/format";
-import { backgroundSubagents, isActiveSubagent, openSubagent, useSubagent } from "@/lib/subagents";
+import { isActiveSubagent, isLegacySubagent, useSubagent, useSubagentLinks } from "@/lib/subagents";
 import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/stores/app";
-import { useSidePanel } from "@/stores/side-panel";
 import {
 	baseRendererFor,
 	publishMedia,
@@ -422,34 +420,28 @@ function SubagentLine({
 	);
 }
 
-function useOpenRun(): (sessionPath: string) => Promise<void> {
-	const activeId = useApp((s) => s.activeSessionId);
-	const activeReadOnly = useApp((s) => (s.activeSessionId ? s.sessionStates[s.activeSessionId]?.readOnly : undefined));
-	const inspectSubagentSession = useApp((s) => s.inspectSubagentSession);
-	const openSubagentSession = useApp((s) => s.openSubagentSession);
-	const inspectSubagentInPanel = useSidePanel((s) => s.inspectSubagentInPanel);
-	return async (sessionPath) => {
-		if (activeId && !activeReadOnly) {
-			const state = await inspectSubagentSession(sessionPath);
-			if (state) inspectSubagentInPanel(activeId, state.sessionId);
-			return;
-		}
-		await openSubagentSession(sessionPath);
-	};
-}
-
-function RunLine({ run, verb, className }: { run: SubagentRunItem; verb?: string; className?: string }) {
+function RunLine({
+	run,
+	id,
+	verb,
+	className,
+}: {
+	run: SubagentRunItem;
+	id?: string;
+	verb?: string;
+	className?: string;
+}) {
 	const { t } = useTranslation();
-	const openRun = useOpenRun();
-	const sessionPath = run.sessionPath;
+	const links = useSubagentLinks();
+	const canOpen = links && run.sessionPath && id;
 	const firstLine = (run.task.trim().split(/\r?\n/, 1)[0] ?? "").trim();
 	const statusText = t(`tools.subagent.status.${run.status}`);
 	const active = run.status === "running" || run.status === "queued";
 	return (
 		<SubagentLine
 			active={active}
-			onOpen={sessionPath ? () => void openRun(sessionPath) : undefined}
-			openTitle={sessionPath ? t("tools.subagent.openTranscript") : statusText}
+			onOpen={canOpen ? () => links.open(canOpen) : undefined}
+			openTitle={canOpen ? t("tools.subagent.openTranscript") : statusText}
 			className={className}
 		>
 			<RunStatusIcon status={run.status} />
@@ -485,7 +477,13 @@ function SubagentRunLine({ view, fallback }: { view: ToolView; fallback: ReactNo
 	const verb = useToolVerb();
 	if (view.display.kind !== "subagent" || view.display.runs.length !== 1) return fallback;
 	const run = view.display.runs[0]!;
-	return <RunLine run={run} verb={verb(view.display, view.name, run.status === "running")} />;
+	return (
+		<RunLine
+			id={isLegacySubagent(view.tool) ? `legacy:${view.toolCallId}:0` : undefined}
+			run={run}
+			verb={verb(view.display, view.name, run.status === "running")}
+		/>
+	);
 }
 
 function SubagentRunsInline({ view }: { view: ToolView }) {
@@ -493,7 +491,11 @@ function SubagentRunsInline({ view }: { view: ToolView }) {
 	return (
 		<div className="ml-1.5 border-l pl-3">
 			{view.display.runs.map((run, idx) => (
-				<RunLine key={run.sessionId ?? `${run.agent}-${idx}`} run={run} />
+				<RunLine
+					id={isLegacySubagent(view.tool) ? `legacy:${view.toolCallId}:${idx}` : undefined}
+					key={run.sessionId ?? `${run.agent}-${idx}`}
+					run={run}
+				/>
 			))}
 		</div>
 	);
@@ -511,9 +513,8 @@ function AgentLine({ view, fallback }: { view: ToolView; fallback: ReactNode }) 
 	const { t } = useTranslation();
 	const verb = useToolVerb();
 	const statusText = useSubagentStatusText();
-	const transcriptSessionId = useTranscriptSessionId();
-	const activeId = useApp((s) => s.activeSessionId);
-	const sessionId = transcriptSessionId ?? activeId;
+	const sessionId = useTranscriptSessionId();
+	const links = useSubagentLinks();
 	const subagentId = view.display.kind === "agent" ? view.display.subagentId : undefined;
 	const record = useSubagent(sessionId, subagentId, view.toolCallId);
 	if (!record || !sessionId) return fallback;
@@ -533,17 +534,17 @@ function AgentLine({ view, fallback }: { view: ToolView; fallback: ReactNode }) 
 	return (
 		<SubagentLine
 			active={active}
-			onOpen={record.sessionPath ? () => void openSubagent(record) : undefined}
-			openTitle={record.sessionPath ? t("tools.subagent.openTranscript") : statusText(record)}
+			onOpen={links ? () => links.open(record.id) : undefined}
+			openTitle={links ? t("tools.subagent.openTranscript") : statusText(record)}
 			actions={
-				foreground ? (
+				foreground && links?.background ? (
 					<Button
 						type="button"
 						variant="ghost"
 						size="xs"
 						className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground"
 						title={t("subagents.toBackgroundHint")}
-						onClick={() => void backgroundSubagents(sessionId, record.id)}
+						onClick={() => links.background?.(record)}
 					>
 						{t("subagents.toBackground")}
 					</Button>

@@ -28,8 +28,6 @@ export interface CacheView {
 	connected: boolean;
 	activeSessionId?: string;
 	sendingId?: string;
-	detailId?: string;
-	parents: Record<string, { sessionId: string }>;
 	globalClients: Record<string, unknown>;
 }
 
@@ -106,7 +104,7 @@ export class SessionRetention {
 		if (!view.connected) return;
 		const keep = new Set<string>();
 		// A session page shows the active session. Hidden navigation history must not pin its mirror.
-		for (const id of [view.activeSessionId, view.sendingId, view.detailId]) if (id) keep.add(id);
+		for (const id of [view.activeSessionId, view.sendingId]) if (id) keep.add(id);
 		const hosts = new Set(Object.keys(view.globalClients));
 		const idle: SessionState[] = [];
 		// Prefer the active host, then the newest available host for each settings namespace.
@@ -148,7 +146,7 @@ export class SessionRetention {
 			} else idle.push(state);
 		}
 		for (const id of keep) {
-			const parent = view.parents[id]?.sessionId ?? this.mirror.get(id)?.parentSessionId;
+			const parent = this.mirror.get(id)?.parentSessionId;
 			if (parent) keep.add(parent);
 		}
 		let count = 0;

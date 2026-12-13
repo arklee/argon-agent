@@ -140,6 +140,34 @@ return gui.Conversation
 - `source.getSnapshot()` 同步返回 `{ messages, running? }`。消息按显示顺序排列，每条包含唯一的非空字符串 `id`、`role`（`"user"`、`"assistant"` 或 `"notice"`）、`text` 和毫秒时间戳 `timestamp`。流式回答保持 id 和时间戳不变，用 `streaming: true` 更新全文。结束时清除回答的 `streaming` 和快照的 `running`。
 - 数据未变时返回同一个快照。更新时替换变动的消息对象、消息列表和快照，再逐个调用监听函数。用 `source.subscribe(listener)` 添加监听并同步返回取消订阅的函数。允许宿主重复挂载和卸载。切换会话、卸载或 `scope.signal` 中止时停止相关监听和定时器。
 
+### 子代理数据源
+
+受信模块可在激活时注册一次 `gui.subagents.register`。当前会话的内置子代理工具未启用或让位时，Argon 用该数据源展示运行条、列表、详情和兄弟标签。缺少接口的宿主保留原有工具文本或 TUI。返回的函数可撤销注册，模块卸载时自动清理。
+
+下面假定扩展后端通过 `argon:ui:state` 发布 `{ jobs: [{ id, name, task, done, result }] }`，通过 `argon:ui:serve` 提供 `stop` 方法。停止后由后端重新发布状态。
+
+```js
+export default function activate({ gui }) {
+  return gui?.subagents?.register((state, scope) =>
+    (state?.jobs ?? []).map((job) => ({
+      id: job.id,
+      handle: job.name,
+      agent: "Reviewer",
+      description: job.task,
+      status: job.done ? "completed" : "running",
+      resultPreview: job.result,
+      stop: job.done ? undefined : async () => {
+        await scope.extension.call("stop", { id: job.id });
+      },
+    })),
+  );
+}
+```
+
+- 投影函数可能多次运行。只根据本会话的状态返回数组，不在投影中请求数据、订阅或调用 Hook。`id` 须为稳定且不重复的非空字符串。`handle`、`agent`、`description` 为字符串。`status` 可用 `queued`、`running`、`completed`、`failed`、`stopped`、`interrupted`。
+- 摘要字段 `activity`、`resultPreview`、`error` 可省略。有实时对话时可传 `conversation`，格式同上面的只读对话源。路径不能用来打开 Argon 会话。审批始终由宿主处理。
+- 仅为支持的操作提供 `stop()` 或 `steer(text)`，都返回 Promise。停止只用于排队或运行中的任务。已结束且不能续聊时省略 `steer`。操作绑定此处的 `scope.extension.call`，不要转发给当前聊天输入框。
+
 ### 工具与自定义消息的渲染器
 
 在受信模块的 `activate(host)` 中检查 `host.gui?.renderers`，在激活期间同步注册。两个注册方法分别返回撤销函数，卸载模块时也会自动撤销。只需一种时只注册那一种。
@@ -199,7 +227,7 @@ export default function activate(host) {
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                           | `1`。以后只做新增，破坏性改动会提升版本号。                                                                                                                                                                                      |
 | `namespace`                         | 当前扩展的 namespace。                                                                                                                                                                                                           |
-| `gui?`                              | 绑定作用域的插槽和生命周期接口。只读对话与渲染器分别检查 `gui.Conversation` 和 `gui.renderers`。 |
+| `gui?`                              | 绑定作用域的插槽和生命周期接口。按需检查 `gui.Conversation`、`gui.renderers` 和 `gui.subagents`。 |
 | `React`                             | 应用使用的 React。                                                                                                                                                                                                               |
 | `ui`                                | 应用的组件：`Button`、`Input`、`Textarea`、`Switch`、`Badge`，以及 `Select`、`SelectTrigger`、`SelectValue`、`SelectContent`、`SelectItem`、`SelectGroup`、`SelectLabel`、`SelectSeparator`。属性和应用里的 shadcn/ui 组件一致。 |
 | `registerSlot(slot, entry)`         | 注册入口，返回撤销函数。模块卸载时会自动撤销。见下文的 slot 表。                                                                                                                                                                 |

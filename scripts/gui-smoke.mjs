@@ -10,6 +10,7 @@ import { createServer } from "vite";
 import scopedCounter from "../packages/backend/skills/argon-extension/references/argon-ui-counter/scoped.mjs";
 import { setStderrLogging } from "../packages/backend/src/log.ts";
 import { smokeConversation } from "./gui-conversation-smoke.mjs";
+import { smokeSubagents } from "./gui-subagents-smoke.mjs";
 
 const fixtures = resolve("scripts/fixtures/gui-smoke");
 const counter = resolve("packages/backend/skills/argon-extension/references/argon-ui-counter");
@@ -862,6 +863,7 @@ async function smoke(page, temp) {
 		await inserted.press("ControlOrMeta+a");
 		await inserted.press("Backspace");
 		console.log("PASS Review inserts once after returning to the original composer without submitting");
+		await smokeSubagents({ page, panel, requests, registry, cwd, select, disconnect, other: seeded.sessionId });
 		await smokeConversation({ page, panel, requests, seeded, select, other: id });
 		await go.click();
 		await query.waitFor();

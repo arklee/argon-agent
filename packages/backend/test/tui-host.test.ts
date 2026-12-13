@@ -2,7 +2,7 @@ import type { Interaction, SessionEvent, TuiAction } from "@argon/shared";
 import { getSelectListTheme, getSettingsListTheme } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, SettingsList, Text } from "@earendil-works/pi-tui";
 import { afterEach, expect, it, vi } from "vitest";
-import { InteractionBroker } from "../src/interactions.ts";
+import { attributedBroker, InteractionBroker } from "../src/interactions.ts";
 import { createUIBridge } from "../src/ui-bridge.ts";
 
 const brokers: InteractionBroker[] = [];
@@ -23,12 +23,32 @@ function setup() {
 	const current = () => broker.list()[0] as Extract<Interaction, { kind: "tui" }>;
 	const act = async (action: TuiAction) => {
 		const i = current();
-		const result = ui.tuiHost.action(i.id, i.revision, action);
+		const result = broker.tuiAction(i.id, i.revision, action);
 		await new Promise((r) => setTimeout(r, 65));
 		return result;
 	};
 	return { broker, ui, events, current, act };
 }
+it("routes a child's live TUI through its parent broker and forgets it when closed", async () => {
+	const { broker, current } = setup();
+	const other = setup().broker;
+	const child = { id: "c", handle: "charlie" };
+	const ui = createUIBridge(attributedBroker(broker, child), () => {});
+	const result = ui.custom((_tui, _theme, _kb, done) => {
+		const list = new SelectList([{ label: "Pick", value: "ok" }], 5, getSelectListTheme());
+		list.onSelect = (item) => done(item.value);
+		return list;
+	});
+	await vi.waitFor(() => expect(current()?.subagent).toEqual(child));
+	const { id, revision } = current();
+	const pick = { type: "pick", index: 0 } as const;
+	expect(other.tuiAction(id, revision, pick)).toEqual({ ok: false, reason: "gone" });
+	expect(broker.tuiAction(id, revision + 1, pick)).toEqual({ ok: false, reason: "stale" });
+	broker.cancelParent();
+	expect(broker.tuiAction(id, revision, pick)).toEqual({ ok: true });
+	await expect(result).resolves.toBe("ok");
+	expect(broker.tuiAction(id, revision, pick)).toEqual({ ok: false, reason: "gone" });
+});
 it("captures nested lists, titles, breadcrumbs and public submenu callbacks", async () => {
 	const { ui, current, act } = setup();
 	const changed = vi.fn();
@@ -92,17 +112,17 @@ it("filters searchable settings, rejects stale actions and normal responses, and
 	expect(broker.respond(first.id, { cancelled: true })).toBe(false);
 	await act({ type: "filter", query: "Beta" });
 	expect(current().view).toMatchObject({ mode: "settings", query: "Beta", items: [{ id: "b" }] });
-	expect(ui.tuiHost.action(first.id, first.revision, { type: "dismiss" })).toEqual({ ok: false, reason: "stale" });
+	expect(broker.tuiAction(first.id, first.revision, { type: "dismiss" })).toEqual({ ok: false, reason: "stale" });
 	await act({ type: "filter", query: "Alpha" });
 	await act({ type: "set", id: "a", value: "off" });
 	expect(current().view).toMatchObject({ items: [{ value: "off" }] });
 	broker.cancelAll();
 	await expect(finished).resolves.toBeUndefined();
 	expect(dispose).toHaveBeenCalledOnce();
-	expect(ui.tuiHost.action(first.id, 1, { type: "keys", data: "x" })).toEqual({ ok: false, reason: "gone" });
+	expect(broker.tuiAction(first.id, 1, { type: "keys", data: "x" })).toEqual({ ok: false, reason: "gone" });
 });
 it("forwards raw keys, clamps widths, preserves ANSI and caps terminal output", async () => {
-	const { ui, current, act } = setup();
+	const { ui, current, act, broker } = setup();
 	const input = vi.fn();
 	const dispose = vi.fn();
 	const finished = ui.custom((tui) => ({
@@ -114,7 +134,7 @@ it("forwards raw keys, clamps widths, preserves ANSI and caps terminal output", 
 	await vi.waitFor(() => expect(current()).toBeDefined());
 	expect(current().view).toMatchObject({ mode: "terminal", columns: 100 });
 	if (current().view.mode === "terminal") expect((current().view as { lines: string[] }).lines).toHaveLength(200);
-	expect(ui.tuiHost.action(current().id, -1, { type: "keys", data: "raw" })).toEqual({ ok: true });
+	expect(broker.tuiAction(current().id, -1, { type: "keys", data: "raw" })).toEqual({ ok: true });
 	expect(input).toHaveBeenCalledWith("raw");
 	await act({ type: "resize", columns: 999 });
 	expect(current().view).toMatchObject({ columns: 200, lines: expect.arrayContaining(["\x1b[31m204:200:200"]) });

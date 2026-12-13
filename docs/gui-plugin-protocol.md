@@ -1,6 +1,6 @@
 # GUI 插件协议与实现规范
 
-**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–6 节仅供 Web 内部使用，第 7 节是可选的公开接口。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
+**D57 实施基线。** 第 1–4 节是 UI0–UI1 规范。当前公开契约见 [gui-sdk](../packages/gui-sdk/src/index.ts)，作者使用[随 backend 发布的声明](../packages/backend/skills/argon-extension/references/argon-extension.d.ts)。第 5–6 节仅供 Web 内部使用，第 7–8 节是可选的公开接口。见[迁移清单](gui-plugin-migration.md)和[架构设计](gui-plugins.md)。
 
 “必须”表示合入条件，“可”表示实现选择。下文的 TypeScript 是同一份工作区契约的节选，非外部模块要导入的运行时代码。
 
@@ -197,7 +197,7 @@ const todo = {
 
 **UI3b 同样仅供 Web 内部使用。** 内置标签在 `commands` 上按 id 声明[工作区命令](../packages/web/src/gui/adapters/workspace-command.ts)。文件树请求 `git.history` 或 `terminal.open`（均为主版本 1），与 `files.open` 共用上面的绑定规则。调用方可附加撤销信号；`open` 返回是否接受，不承诺异步完成。创建终端要求 `terminal` 和 `terminal.startDir`，启动目录不改变终端归属。撤销只阻止后续 UI 动作，不关闭 PTY。
 
-文件、Git 和终端各自持有[按 cwd 的状态](../packages/web/src/stores/workspace.ts)。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)负责按环境切换、移动或删除路径时通知相关功能、最后一个文件关闭时退出工作区页面。编辑器通过 `main.canExpand` 声明可否展开，面板外壳不再读取文件列表。子代理详情留到 UI5。
+文件、Git 和终端各自持有[按 cwd 的状态](../packages/web/src/stores/workspace.ts)。[工作区适配器](../packages/web/src/gui/adapters/workspaces.ts)负责按环境切换、移动或删除路径时通知相关功能、最后一个文件关闭时退出工作区页面。编辑器通过 `main.canExpand` 声明可否展开，面板外壳不再读取文件列表。
 
 **UI3c 仍为内部接口。** [输入框](../packages/web/src/lib/composer-insert.ts)只接收绑定在当前环境、连接、目录和可写会话上的操作。切换、离线、同步、卸载均撤销旧目标。终端和文件菜单使用已挂载的输入框，语音从请求权限到转写完成持有同一实例。Review 从主区返回时可等原目标挂载，成功插入后只删除已交付的评论。所有插入都保留为草稿。
 
@@ -220,6 +220,12 @@ const todo = {
 - 搜索和图片卡片由内置清单激活，使用 [builtin 来源和工具名](../packages/web/src/tools/registry.ts)匹配。保留宿主的过程分组，插件撤销或旧记录无法确认内置来源时，展开通用卡片仍可查看结果和图片。
 - [对话组件](../packages/gui-sdk/src/conversation.ts)接受本次激活签发的会话 scope 和稳定的数据源。宿主先订阅再读不可变快照，按 id 投影带时间的用户、助手和通知文本。替换数据源、撤销 scope 或卸载时停止订阅。无效快照可重试或等待下一次通知。复用原生轮次、虚拟列表和流式显示，不接收外部文件路径、工具或会话操作。可写原生会话的输入、草稿、编辑和分叉仍由宿主管理。
 
-## 8. UI5：子代理数据源（草案）
+## 8. UI5：子代理数据源
 
-用[子代理](gui-plugin-migration.md#ui5)验证同一套展示能换用独立第三方数据适配器。数据源只提供摘要时就显示摘要；不支持发送或停止时不显示对应入口，不退回普通 prompt。外部路径不授予会话访问权，展示只读子会话不改变操作所属的父会话。
+受信模块在激活时最多调用一次 [`gui.subagents?.register(source)`](../packages/gui-sdk/src/subagents.ts)。它返回撤销函数。每个挂载点用当前会话中本模块发布的状态和绑定的 `SessionScope` 调用纯函数 `source(state, scope)`。投影失败时侧栏提示错误。旧宿主缺少此接口时保留原有文本或 TUI。
+
+- 每条提供会话内稳定且唯一的 `id`、`handle`、`agent`、`description` 和 `status`，可附 `activity`、`resultPreview`、`error`、[只读对话源](#7-ui4渲染器与只读对话)、`stop()` 和 `steer(text)`。只提供摘要时就展示摘要，缺少动作时隐藏相应入口。外部动作自行调用 `scope.extension.call`，不转成普通 prompt。
+- [Web 适配器](../packages/web/src/gui/adapters/subagents.tsx)优先使用当前会话的内置工具。除加载声明和能力外，新 backend 用 `extensions_loaded` 和快照的可选 `builtinSubagentTools` 表示内置扩展是否实际注册了 `Agent`。同名工具接管时内置入口与提及让位，旧 backend 缺字段时沿用原加载判断。外部来源按 namespace 和模块 hash 匹配，标签 id 为 `subagents:<namespace>`。
+- 选择和插话草稿按激活实例、父会话和记录隔离。展开和缩回共用选择，父会话始终是工作会话。只读、离线、同步中或失效的目标不能写。卸载撤销入口和导航，不停止后台任务。
+- 只有[内置数据适配器](../packages/web/src/gui/adapters/subagent-source.ts)可将父记录映射到只读子会话和 `subagents.*` 操作。支持 `subagents.async` 时插话和续聊只向父会话发送 `subagents.steer`。外部路径不授予会话访问权，审批始终由宿主处理。验收见 [UI5](gui-plugin-migration.md#ui5)。
+- 旧版同步后端按[原协议](../packages/shared/src/protocol.ts)保留控制。只有父记录、路径和实际运行中的只读子会话匹配，才可向子会话发送 `sessions.abort`。仅在明确声明旧能力 `subagents.steer` 且无 `subagents.async` 时允许 `sessions.prompt` 的 `streamingBehavior: "steer"` 形式。不能续聊、发送普通 prompt 或在失败后改用旧接口。

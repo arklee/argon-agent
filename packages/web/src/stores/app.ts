@@ -44,6 +44,7 @@ import { type ConnectionConfig, clearConnectionConfig } from "@/lib/connection";
 import { sessionListRefresh } from "@/lib/session-list-refresh";
 import { groupByProject, visibleProjects } from "@/lib/session-order";
 import { SessionRetention } from "@/lib/session-retention";
+import { canMention, routeMention } from "@/lib/subagent-mentions";
 import { canSaveMax } from "@/lib/thinking-options";
 import { clearTranscriptCache } from "@/lib/transcript/cache";
 import {
@@ -73,8 +74,6 @@ interface AppState {
 	sessions: SessionSummary[];
 	sessionStates: Record<string, SessionState>;
 	activeSessionId: string | undefined;
-	/** Child subagent session id -> parent session target for the "Back" button. */
-	subagentParents: Record<string, { sessionId: string; sessionPath?: string }>;
 	projects: ProjectPrefs[];
 	search: string;
 	showHidden: boolean;
@@ -132,9 +131,6 @@ interface AppState {
 	updateOnboarding(params: Methods["onboarding.update"]["params"]): Promise<void>;
 	hasCapability(capability: string): boolean;
 	openSession(summary: SessionSummary): Promise<void>;
-	inspectSubagentSession(sessionPath: string): Promise<SessionState | undefined>;
-	openSubagentSession(sessionPath: string): Promise<void>;
-	returnToParent(childSessionId: string): Promise<void>;
 	/** `target`: a project's cwd, or FOLDERLESS for a new folderless session. */
 	createSession(target: string): Promise<void>;
 	clearActiveSession(): void;
@@ -165,7 +161,7 @@ interface AppState {
 		interactionId: string,
 		revision: number,
 		action: TuiAction,
-		sessionId?: string,
+		sessionId: string,
 	): Promise<TuiActionResult | undefined>;
 	setModel(model: ModelRef): Promise<void>;
 	setThinkingLevel(level: ThinkingLevel): Promise<void>;
@@ -181,56 +177,25 @@ let listRefresh: ReturnType<typeof sessionListRefresh> | undefined;
 let retention: SessionRetention | undefined;
 let disposers: Array<() => void> = [];
 
-type MentionRoute = { kind: "mention"; target: string } | { kind: "prompt"; text: string };
-
-/**
- * A leading `@target message` goes straight to that subagent (`subagents.mention`) when target is an
- * agent name or an earlier run's name / session id in this session; `@main ` forces the main model.
- * Anything else (file references like `@src/a.ts`, unknown names, a bare `@name`) is a normal prompt.
- */
-async function routeMention(
-	c: AgentClient,
-	state: SessionState,
-	text: string,
-	streamingBehavior: "steer" | "followUp" | undefined,
-	imageCount: number,
-): Promise<MentionRoute> {
-	const match = /^@([A-Za-z0-9][\w.-]*)\s+(\S[\s\S]*)$/.exec(text);
-	if (!match) return { kind: "prompt", text };
-	const token = match[1]!;
-	if (token.toLowerCase() === "main") return { kind: "prompt", text: match[2]! };
-	const key = token.toLowerCase();
-	if (c.hasCapability("subagents.async")) {
-		// Background subagents: `@handle` reaches one of this session's subagents and `@type` starts one, even
-		// while the main agent runs (nothing waits on the parent).
-		if (imageCount > 0) return { kind: "prompt", text };
-		if (state.subagents?.some((record) => record.handle.toLowerCase() === key || record.id === token)) {
-			return { kind: "mention", target: token };
-		}
-	} else if (streamingBehavior || imageCount > 0 || state.status !== "idle") {
-		return { kind: "prompt", text };
-	}
-	for (const item of state.items) {
-		if (item.kind !== "assistant") continue;
-		for (const block of item.blocks) {
-			if (block.type !== "toolCall" || block.display?.kind !== "subagent") continue;
-			for (const run of block.display.runs) {
-				if (run.runName?.toLowerCase() === key || run.sessionId === token) return { kind: "mention", target: token };
-			}
-		}
-	}
-	try {
-		const { agents } = await c.request("subagents.list", { cwd: state.cwd });
-		if (agents.some((agent) => agent.name.toLowerCase() === key)) return { kind: "mention", target: token };
-	} catch {
-		// Fall back to a normal prompt.
-	}
-	return { kind: "prompt", text };
-}
-
 export function getClient(): AgentClient {
 	if (!client) throw new Error(t("notifications.notConnected"));
 	return client;
+}
+
+/** A secondary transcript never changes focus. Only a mounted view holds a cache reference. */
+export async function openReadOnlyView(path: string, expectedId?: string) {
+	const m = mirror;
+	const cache = retention;
+	if (!m || !cache || client?.connection.status !== "connected") throw new Error(t("notifications.notConnected"));
+	const existing = Object.values(useApp.getState().sessionStates).find(
+		(state) =>
+			state.sessionPath === path && (!expectedId || expectedId === state.sessionId) && !m.isUnloaded(state.sessionId),
+	);
+	const state = existing ?? (await m.open(path));
+	if (m !== mirror || !state.readOnly || state.sessionPath !== path || (expectedId && state.sessionId !== expectedId))
+		throw new Error(t("gui.errors.unavailable"));
+	cache.touch(state.sessionId);
+	return { id: state.sessionId, release: cache.hold(state.sessionId) };
 }
 
 const LAST_SESSION_KEY = (envId: string) => `argon.lastSession.${envId}`;
@@ -359,7 +324,6 @@ export const useApp = create<AppState>((set, get) => ({
 	editorWrites: {},
 	sessionStates: {},
 	activeSessionId: undefined,
-	subagentParents: {},
 	models: [],
 	agentConfig: undefined,
 	presets: [],
@@ -378,17 +342,11 @@ export const useApp = create<AppState>((set, get) => ({
 		const m = mirror;
 		let lastInstanceId: string | undefined;
 		const cache = new SessionRetention(m, () => {
-			const { activeSessionId, sendingPrompt, subagentParents } = get();
-			const panel = useSidePanel.getState();
+			const { activeSessionId, sendingPrompt } = get();
 			return {
 				connected: c.connection.status === "connected",
 				activeSessionId,
 				sendingId: sendingPrompt?.sessionId,
-				detailId:
-					activeSessionId && panel.open && panel.tab === "subagents"
-						? panel.subagentDetailByParent[activeSessionId]
-						: undefined,
-				parents: subagentParents,
 				globalClients: useGlobalExtensionUi.getState().clients,
 			};
 		});
@@ -434,11 +392,6 @@ export const useApp = create<AppState>((set, get) => ({
 				else delete next[sessionId];
 				const activeGone = !state && s.activeSessionId === sessionId;
 				const activeSessionId = activeGone ? undefined : s.activeSessionId;
-				let subagentParents = s.subagentParents;
-				if (!state && subagentParents[sessionId]) {
-					subagentParents = { ...subagentParents };
-					delete subagentParents[sessionId];
-				}
 				const unseenSessions =
 					cache.evicting === sessionId
 						? s.unseenSessions
@@ -451,7 +404,6 @@ export const useApp = create<AppState>((set, get) => ({
 					}
 				}
 				return {
-					subagentParents,
 					unloadedSessions,
 					syncingSessions,
 					unseenSessions,
@@ -493,10 +445,6 @@ export const useApp = create<AppState>((set, get) => ({
 			useApp.subscribe((s, prev) => {
 				if (s.activeSessionId !== prev.activeSessionId && s.activeSessionId) cache.touch(s.activeSessionId);
 				else if (s.activeSessionId !== prev.activeSessionId || s.sendingPrompt !== prev.sendingPrompt) cache.schedule();
-			}),
-			useSidePanel.subscribe((s, prev) => {
-				if (s.open !== prev.open || s.tab !== prev.tab || s.subagentDetailByParent !== prev.subagentDetailByParent)
-					cache.schedule();
 			}),
 			m.subscribe((sessionId, state) => {
 				// A running session can emit dozens of events per frame (tool output, text deltas). The mirror still
@@ -617,7 +565,6 @@ export const useApp = create<AppState>((set, get) => ({
 			addProjectOpen: false,
 			sessionStates: {},
 			activeSessionId: undefined,
-			subagentParents: {},
 			sessions: [],
 			projects: [],
 			search: "",
@@ -791,94 +738,6 @@ export const useApp = create<AppState>((set, get) => ({
 			}));
 			const envId = get().environment?.id;
 			if (envId && state.sessionPath) localStorage.setItem(LAST_SESSION_KEY(envId), state.sessionPath);
-		} catch (error) {
-			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
-		} finally {
-			set({ openingSession: false });
-		}
-	},
-
-	async inspectSubagentSession(sessionPath) {
-		if (!mirror) return undefined;
-		const currentId = get().activeSessionId;
-		const currentState = currentId ? get().sessionStates[currentId] : undefined;
-		// When already inspecting a read-only subagent, keep its parent session rather than pointing child -> child.
-		const parentTarget = currentId
-			? currentState?.readOnly
-				? (get().subagentParents[currentId] ??
-					(currentState.parentSessionId ? { sessionId: currentState.parentSessionId } : undefined))
-				: { sessionId: currentId, sessionPath: currentState?.sessionPath }
-			: undefined;
-		const existing = Object.values(get().sessionStates).find(
-			(s) => s.sessionPath === sessionPath && !mirror?.isUnloaded(s.sessionId),
-		);
-		try {
-			const state = existing ?? (await mirror.open(sessionPath));
-			retention?.touch(state.sessionId);
-			if (parentTarget && parentTarget.sessionId !== state.sessionId) {
-				set((s) => ({
-					subagentParents: { ...s.subagentParents, [state.sessionId]: parentTarget },
-				}));
-			}
-			return state;
-		} catch (error) {
-			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
-			return undefined;
-		}
-	},
-
-	async openSubagentSession(sessionPath) {
-		if (!mirror) return;
-		const currentId = get().activeSessionId;
-		const currentState = currentId ? get().sessionStates[currentId] : undefined;
-		// When already inspecting a read-only subagent, keep its parent session rather than pointing child -> child.
-		const parentTarget = currentId
-			? currentState?.readOnly
-				? (get().subagentParents[currentId] ??
-					(currentState.parentSessionId ? { sessionId: currentState.parentSessionId } : undefined))
-				: { sessionId: currentId, sessionPath: currentState?.sessionPath }
-			: undefined;
-		const existing = Object.values(get().sessionStates).find(
-			(s) => s.sessionPath === sessionPath && !mirror?.isUnloaded(s.sessionId),
-		);
-		set({ openingSession: !existing });
-		try {
-			const state = existing ?? (await mirror.open(sessionPath));
-			useSidePanel.getState().forgetViews(state.sessionId);
-			set((s) => ({
-				activeSessionId: state.sessionId,
-				subagentParents:
-					parentTarget && parentTarget.sessionId !== state.sessionId
-						? { ...s.subagentParents, [state.sessionId]: parentTarget }
-						: s.subagentParents,
-			}));
-		} catch (error) {
-			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
-		} finally {
-			set({ openingSession: false });
-		}
-	},
-
-	async returnToParent(childSessionId) {
-		if (!mirror) return;
-		const remembered = get().subagentParents[childSessionId];
-		const parentId = remembered?.sessionId ?? get().sessionStates[childSessionId]?.parentSessionId;
-		const parentPath = remembered?.sessionPath;
-		if (!parentId && !parentPath) return;
-		set({ openingSession: true });
-		try {
-			let state: SessionState | undefined;
-			if (parentId && get().sessionStates[parentId] && !mirror.isUnloaded(parentId)) {
-				state = await mirror.attach(parentId);
-			} else if (parentPath) {
-				state = await mirror.open(parentPath);
-			} else if (parentId) {
-				state = await mirror.attach(parentId);
-			}
-			if (state) {
-				useSidePanel.getState().forgetViews(childSessionId);
-				set({ activeSessionId: state.sessionId });
-			}
 		} catch (error) {
 			toast.error(t("notifications.openSession", { error: errorMessage(error) }));
 		} finally {
@@ -1137,9 +996,16 @@ export const useApp = create<AppState>((set, get) => ({
 			const clientMessageId = crypto.randomUUID();
 			const state = get().sessionStates[sessionId];
 			if (text.startsWith("@") && c.hasCapability("subagents.mention") && state) {
+				const connection = c.connection;
 				const routed = await routeMention(c, state, text, streamingBehavior, images?.length ?? 0);
-				if (c !== client) throw new Error(t("notifications.connectToSend"));
+				if (c !== client || c.connection !== connection) throw new Error(t("notifications.connectToSend"));
 				if (routed.kind === "mention") {
+					if (
+						!canMention(get().sessionStates[sessionId]) ||
+						get().syncingSessions[sessionId] ||
+						get().unloadedSessions[sessionId]
+					)
+						throw new Error(t("gui.errors.unavailable"));
 					await c.request("subagents.mention", {
 						sessionId,
 						clientMessageId,
@@ -1206,13 +1072,16 @@ export const useApp = create<AppState>((set, get) => ({
 	},
 
 	async tuiAction(interactionId, revision, action, sessionId) {
-		const targetSessionId = sessionId ?? get().activeSessionId;
-		if (!client || !targetSessionId || mirror?.isUnloaded(targetSessionId) || mirror?.isSyncing(targetSessionId)) {
-			return undefined;
-		}
+		if (
+			client?.connection.status !== "connected" ||
+			!client.hasCapability("interaction.tui") ||
+			mirror?.isUnloaded(sessionId) ||
+			mirror?.isSyncing(sessionId)
+		)
+			return;
 		try {
 			const result = await client.request("interactions.tuiAction", {
-				sessionId: targetSessionId,
+				sessionId,
 				interactionId,
 				revision,
 				action,

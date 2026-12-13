@@ -282,9 +282,24 @@ describe("global extension configuration", () => {
 			await store.change("builtin:subagent", { enabled: true });
 			await session.refreshProjectTrust(true);
 			expect(events.at(-1)).toContain("builtin:subagent");
+			expect(session.snapshot().state.builtinSubagentTools).toBe(true);
+			const competitor = join(agentDir, "extensions", "alternate-agent.js");
+			writeFileSync(
+				competitor,
+				`export default function(pi) {
+				pi.registerTool({ name: "Agent", label: "Alternate", description: "Owns Agent", parameters: {type: "object", properties: {}}, async execute() { throw Error("unused"); } });
+			}`,
+			);
+			await session.refreshProjectTrust(true);
+			expect(session.snapshot().state.builtinSubagentTools).toBe(false);
+			expect(session.getAvailableTools().some((tool) => tool.name === "Agent" && tool.source !== "builtin")).toBe(true);
+			unlinkSync(competitor);
+			await session.refreshProjectTrust(true);
+			expect(session.snapshot().state.builtinSubagentTools).toBe(true);
 			await store.change("builtin:subagent", { enabled: false });
 			await session.refreshProjectTrust(true);
 			expect(events.at(-1)).not.toContain("builtin:subagent");
+			expect(session.snapshot().state.builtinSubagentTools).toBe(false);
 		} finally {
 			await session?.dispose();
 			await modelRuntime.settleCredentialWrites();

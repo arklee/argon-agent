@@ -11,6 +11,7 @@ import { GuiError } from "../runtime/lifecycle";
 import type { Bindings } from "./bindings";
 import { createConversation } from "./conversation";
 import { createRenderers } from "./renderers";
+import { createSubagents } from "./subagents";
 
 function useSessionRef(id: string | undefined): SessionRef | undefined {
 	const cwd = useApp((s) => (id ? s.sessionStates[id]?.cwd : undefined));
@@ -100,6 +101,7 @@ export function createGui(bindings: Bindings, owner: SlotOwner): Gui {
 	});
 	const gui: Gui = {
 		Conversation: createConversation(bindings),
+		subagents: createSubagents(bindings, owner),
 		renderers: createRenderers(bindings, owner),
 		signal: instance.signal,
 		onDispose: instance.onDispose,

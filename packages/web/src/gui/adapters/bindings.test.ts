@@ -201,7 +201,7 @@ it("falls back to local titles and an empty description when label callbacks thr
 	instance.dispose();
 });
 
-it("keeps the three composer entries in their old positions, without exposing services to namesakes", async () => {
+it("keeps composer entries in order, without exposing services to namesakes", async () => {
 	const { client, bindings } = setup();
 	const catalog = builtinDefinitions(client);
 	const activations = catalog.map((entry, i) => new Activation(entry.id, entry.revision, i));
@@ -213,6 +213,7 @@ it("keeps the three composer entries in their old positions, without exposing se
 	}
 	const slots = useSlots.getState().entries;
 	expect(sortedEntries(slots["composer.status"]).map((x) => [x.id, x.order])).toEqual([
+		["subagents", 0],
 		["goal", 5],
 		["todo", 10],
 	]);

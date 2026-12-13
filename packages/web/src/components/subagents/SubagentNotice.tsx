@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { PROCESS_ROW, PROCESS_ROW_HOVER } from "@/components/transcript/row";
 import { formatElapsed } from "@/lib/format";
-import { openSubagent } from "@/lib/subagents";
+import { useSubagentLinks } from "@/lib/subagents";
 import { useTranscriptSessionId } from "@/lib/transcript/session-context";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/stores/app";
@@ -23,6 +23,7 @@ function useKnownSubagents(ids: readonly string[]): SubagentRecord[] {
 export function SubagentNotice({ info, fallbackTitle }: { info: SubagentNoticeInfo; fallbackTitle: string }) {
 	const { t } = useTranslation();
 	const known = useKnownSubagents(info.subagentIds);
+	const links = useSubagentLinks();
 	if (known.length === 0) {
 		return (
 			<div className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-[0.93em] text-muted-foreground">
@@ -45,12 +46,12 @@ export function SubagentNotice({ info, fallbackTitle }: { info: SubagentNoticeIn
 				<button
 					key={record.id}
 					type="button"
-					disabled={!record.sessionPath}
+					disabled={!links}
 					title={record.resultPreview || record.description}
-					onClick={() => void openSubagent(record)}
+					onClick={() => links?.open(record.id)}
 					className={cn(
 						"flex h-6 max-w-48 items-center gap-1 rounded-md border bg-background px-1.5 font-mono text-[11px] text-foreground transition-colors",
-						record.sessionPath ? "hover:bg-muted" : "cursor-default opacity-70",
+						links ? "hover:bg-muted" : "cursor-default opacity-70",
 					)}
 				>
 					<SubagentStatusIcon status={record.status} waitingApproval={record.waitingApproval} className="size-3" />
@@ -71,6 +72,7 @@ const MAX_HANDLES = 3;
 export function SubagentNoticeLine({ info }: { info: SubagentNoticeInfo }) {
 	const { t } = useTranslation();
 	const known = useKnownSubagents(info.subagentIds);
+	const links = useSubagentLinks();
 	if (known.length === 0)
 		return (
 			<div className={PROCESS_ROW}>
@@ -96,9 +98,9 @@ export function SubagentNoticeLine({ info }: { info: SubagentNoticeInfo }) {
 						) : (
 							<button
 								type="button"
-								disabled={!record.sessionPath}
+								disabled={!links}
 								title={record.resultPreview || record.description}
-								onClick={() => void openSubagent(record)}
+								onClick={() => links?.open(record.id)}
 								className="truncate rounded font-mono fs-code text-foreground/85 underline-offset-2 enabled:hover:text-foreground enabled:hover:underline"
 							>
 								{record.handle}
@@ -117,13 +119,13 @@ export function SubagentNoticeLine({ info }: { info: SubagentNoticeInfo }) {
 	return (
 		<button
 			type="button"
-			disabled={!single.sessionPath}
+			disabled={!links}
 			title={single.resultPreview || single.description}
-			onClick={() => void openSubagent(single)}
-			className={cn(PROCESS_ROW, single.sessionPath && PROCESS_ROW_HOVER, "group/notice")}
+			onClick={() => links?.open(single.id)}
+			className={cn(PROCESS_ROW, links && PROCESS_ROW_HOVER, "group/notice")}
 		>
 			{content}
-			{single.sessionPath && (
+			{links && (
 				<span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/notice:opacity-100 group-focus-visible/notice:opacity-100">
 					{t("subagents.notice.viewResult")}
 					<ChevronRight className="size-3.5" />

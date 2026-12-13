@@ -26,6 +26,9 @@ export interface NativeHeader {
 }
 export type BuiltinDefinition =
 	| NativeHeader
+	/** Native subagent transcripts, approvals, settings and parent RPCs stay in Web. External sources
+	 * only supply their own summaries, text conversations and actions through Gui.subagents. */
+	| { readonly id: "subagents"; readonly subagents: true }
 	/** Rendering stored images needs a host-owned attachment lookup. Never expose it as a general file service. */
 	| { readonly id: "media"; readonly renderers: true }
 	| {
