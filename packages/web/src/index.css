@@ -695,7 +695,7 @@ body {
 	transition: opacity 150ms;
 }
 .dark .argon-process {
-	opacity: 0.55;
+	opacity: 0.76;
 }
 .argon-process:hover,
 .argon-process:focus-visible,
