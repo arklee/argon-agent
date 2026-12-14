@@ -127,6 +127,8 @@
 
 ## 阶段 2：Electron 桌面壳
 
+- [x] Windows 打包同时生成 NSIS 安装包和 x64 / arm64 ZIP 免安装包，沿用现有 CI、GitHub Release 和 CNB 镜像上传流程；ZIP 完整解压即可运行，配置目录保持不变。Windows 实机解压启动待验证。
+
 - [x] Linux 打包命名回归保护：保留显式 `linux.executableName: "argon"`，避免 scoped npm 包名触发 AppImage 路径校验失败；补齐 `desktopName: "argon.desktop"` 和 `linux.syncDesktopName`，统一 Electron 窗口身份与桌面启动项文件名。
 - [x] 新增 Linux arm64 与 Windows arm64 桌面打包、CI、自动更新清单解析及发布产物 `latest.yml` 合并支持（macOS 仍仅保留 arm64）。
 - [x] 桌面 dev / pack / dist 入口自动运行 Electron 幂等安装器，修复 Electron 45 npm 包不含 postinstall 导致重装依赖后反复缺失二进制的问题。

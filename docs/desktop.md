@@ -85,7 +85,9 @@ npm run pack:desktop
 & ".\packages\desktop\dist\win-unpacked\Argon.exe"
 ```
 
-x64 的安装程序位于 `packages/desktop/dist/*.exe`，未安装的应用位于 `win-unpacked/Argon.exe`。NSIS 安装器默认按用户安装，可选择安装目录。ARM64 输出目录为 `win-arm64-unpacked`，尚待验证。最终用户运行安装包无需另外安装 Node.js；使用 pi 的 bash 工具需要 Git for Windows，外部 MCP 命令需要它们各自的运行环境。
+x64 的安装程序位于 `packages/desktop/dist/*.exe`，同时生成免安装 ZIP `Argon-<版本>-win-x64.zip`（ARM64 为 `Argon-<版本>-win-arm64.zip`）。ZIP 完整解压后直接运行其中的 `Argon.exe`，无需安装；不要只取出 EXE，旁边的资源目录也必须保留。这里使用 electron-builder 的 `zip` 目标，而非生成自解压 EXE 的 `portable` 目标。免安装版仍使用下文的默认配置目录，不会自动把数据放到解压目录。
+
+未压缩的应用位于 `win-unpacked/Argon.exe`。NSIS 安装器默认按用户安装，可选择安装目录。ARM64 输出目录为 `win-arm64-unpacked`，尚待验证。最终用户运行安装包或免安装版无需另外安装 Node.js；使用 pi 的 bash 工具需要 Git for Windows，外部 MCP 命令需要它们各自的运行环境。
 
 Magpie 社区插件不需要用户安装 Node.js、npm 或 Bun：magpie-pi（0.3.0 起）首次安装或启动插件时会下载钉住版本的 Bun（一次性约 25–40 MB，校验 SHA-256），既用来 `bun add` 安装插件，也用来运行插件。backend 启动时按 `HTTP(S)_PROXY` / `NO_PROXY` 设置全局 fetch 代理（与 pi CLI 相同），所以这次下载和模型请求都会走代理。
 
@@ -101,7 +103,7 @@ npm run smoke:desktop
 
 模型命令用哪个 Shell 由设置“命令 Shell”决定（D60）：默认“自动”，找到 Git for Windows 提供的 Bash 就用它，否则用 PowerShell；也可以固定为 Git Bash 或 PowerShell。Git Bash 装在非默认位置、无法自动识别时，可配置“Git Bash 路径”（`shellPath`），例如 `C:\Program Files\Git\bin\bash.exe`。不要把 WSL 项目路径直接当作 Windows backend 的项目路径：本机 backend 运行在原生 Windows；WSL 2 项目请从环境菜单 →“WSL 连接…”选择发行版和 Linux 用户。桌面可安装 Linux runtime、保持后台运行，并提供“停止服务”。Windows 首版仍不支持 SSH 连接。
 
-`.github/workflows/desktop.yml` 在 Windows x64 / arm64、Linux x64 / arm64、macOS arm64 runner 上生成 NSIS / AppImage / deb / pacman / DMG 安装包、运行安全与路径测试以及无凭据的桌面冒烟，再上传安装包。该工作流仅由版本发布流程或 desktop 改动触发；普通分支推送只运行 CI，不打包，也不发布 Release。工作流已配置，仍需 GitHub 实跑及实机验收。
+`.github/workflows/desktop.yml` 在 Windows x64 / arm64、Linux x64 / arm64、macOS arm64 runner 上生成 NSIS / AppImage / deb / pacman / DMG 安装包及 ZIP 免安装包、运行安全与路径测试以及无凭据的桌面冒烟，再上传产物。该工作流仅由版本发布流程或 desktop 改动触发；普通分支推送只运行 CI，不打包，也不发布 Release。工作流已配置，仍需 GitHub 实跑及实机验收。
 
 ## 自动发布 Release
 
@@ -124,7 +126,7 @@ git push origin v0.1.1
 
 安装包文件名包含版本、系统与架构，便于区分各平台产物；macOS 仅发布 Apple Silicon（arm64）版本。当前没有配置开发者证书和 Apple 公证，下载后可能遇到系统安全提示；自动发版不等于应用内自动更新。若发布步骤因网络等原因失败且已创建 Release，先检查并删除该次不完整 Release（保留 tag），再重跑失败 job。
 
-配置了 GitHub Actions 密钥 `CNB_TOKEN`（需具备 CNB 仓库的 `repo-code:rw` 与 `repo-release:rw` 权限）后，`release.yml` 会在 GitHub Release 发布成功后执行 `scripts/cnb-release.mjs`，自动将源码 tag 以及桌面安装包（`.exe` / `.dmg`）、Linux Runtime（`.tar.gz`）和签名清单（`argon-runtime-manifest.json` / `.sig`）同步上传到腾讯 CNB 镜像源 `https://cnb.cool/ark1ee/argon`。
+配置了 GitHub Actions 密钥 `CNB_TOKEN`（需具备 CNB 仓库的 `repo-code:rw` 与 `repo-release:rw` 权限）后，`release.yml` 会在 GitHub Release 发布成功后执行 `scripts/cnb-release.mjs`，自动将源码 tag 以及桌面安装包（`.exe` / `.dmg`）、ZIP 免安装包（`.zip`）、Linux Runtime（`.tar.gz`）和签名清单（`argon-runtime-manifest.json` / `.sig`）同步上传到腾讯 CNB 镜像源 `https://cnb.cool/ark1ee/argon`。
 
 桌面应用在“设置 → 通用 → 应用更新”（以及远程环境缺少 Runtime 时的安装卡片）中提供“更新与 Runtime 下载源”切换（GitHub 官方 / 腾讯 CNB 国内镜像，中文环境默认选腾讯 CNB）、“启动时自动检查更新”开关，以及手动检查、直接下载对应系统的安装包到系统“下载”目录、一键打开安装包或在文件夹中显示的能力。配置保存在 `<userData>/updates.json`。
 
