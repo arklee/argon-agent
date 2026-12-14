@@ -83,7 +83,7 @@ describe("ResourcesStore", () => {
 			JSON.stringify({ extensions: ["-builtin:extension-authoring", "-builtin:subagent"] }),
 		);
 		const global = await env.store.list();
-		expect(global.builtinSkills).toHaveLength(3);
+		expect(global.builtinSkills).toHaveLength(4);
 		expect((await env.store.list(env.projectDir)).builtinSkills).toEqual(global.builtinSkills);
 		expect(global.builtinSkills?.[1]?.disabledReason).toBe("subagent-customize-off");
 		env.subagentSettings.customize = true;
@@ -100,7 +100,7 @@ describe("ResourcesStore", () => {
 		cleanupDirs.push(env.root);
 		process.env.HOME = env.homeDir;
 		const snapshot = await env.store.list();
-		expect(snapshot.builtinSkills).toHaveLength(3);
+		expect(snapshot.builtinSkills).toHaveLength(4);
 		for (const skill of snapshot.builtinSkills!) {
 			for (const cwd of [undefined, env.projectDir]) {
 				const params = { kind: "skill" as const, path: skill.path, cwd };

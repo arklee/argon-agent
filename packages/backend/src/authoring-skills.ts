@@ -10,6 +10,7 @@ const SKILLS = {
 	"extension-authoring": "argon-extension",
 	"subagent-authoring": "argon-subagent",
 	"extension-adapting": "argon-adapt-extension",
+	"pet-authoring": "argon-pet",
 } as const;
 
 const warned = new Set<string>();

@@ -424,6 +424,8 @@
 
 ## 浮动界面与桌宠（设计见 decisions D59、floating-surfaces.md）
 
+- 内置 argon-pet 指导从描述或图片制作 .argonpet 皮肤；浮窗和自定义交互由 argon-extension 指导。
+
 - [x] S0–S2（2026-12-14）：`overlay.window` / `overlay.desktop` 两个接口与宿主（窗口内浮层；桌面版同一 renderer 的透明置顶浮窗、点击穿透、位置记忆）；`gui.activity`；提醒渠道与通知设置里的“提醒方式”（看不见时补发系统通知）；宿主渲染的审批卡片；内置桌宠（默认关闭、原创 SVG 形象、面板内审批、气泡、右键菜单）；“浮动界面”设置
 - [x] S3（2026-12-14）：`.argonpet` 皮肤导入导出（单图、sprite sheet + Aseprite JSON），逐状态试播；勿扰、双击唤起、`gui.openSettings`；托盘“显示浮动界面”、桌面浮窗贴边
 - [x] S4（2026-12-14）：`pet.skin` 注册项与 `gui.petSkins`；扩展文档与示例 `argon-floating`；后端通道与浏览器 PiP 评估后不做

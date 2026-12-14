@@ -11,15 +11,19 @@ import { ExtensionConfigStore } from "./extension-config.ts";
 import { log } from "./log.ts";
 
 it.each([
-	{ disabled: [], customize: true, reasons: [undefined, undefined, undefined] },
-	{ disabled: [], customize: false, reasons: [undefined, "subagent-customize-off", undefined] },
-	{ disabled: [], customize: undefined, reasons: [undefined, "subagent-customize-off", undefined] },
-	{ disabled: ["subagent"], customize: true, reasons: [undefined, "subagent-customize-off", undefined] },
-	{ disabled: ["subagent-authoring"], customize: false, reasons: [undefined, "extension-disabled", undefined] },
+	{ disabled: [], customize: true, reasons: [undefined, undefined, undefined, undefined] },
+	{ disabled: [], customize: false, reasons: [undefined, "subagent-customize-off", undefined, undefined] },
+	{ disabled: [], customize: undefined, reasons: [undefined, "subagent-customize-off", undefined, undefined] },
+	{ disabled: ["subagent"], customize: true, reasons: [undefined, "subagent-customize-off", undefined, undefined] },
 	{
-		disabled: ["extension-authoring", "subagent-authoring", "subagent", "extension-adapting"],
+		disabled: ["subagent-authoring"],
+		customize: false,
+		reasons: [undefined, "extension-disabled", undefined, undefined],
+	},
+	{
+		disabled: ["extension-authoring", "subagent-authoring", "subagent", "extension-adapting", "pet-authoring"],
 		customize: true,
-		reasons: ["extension-disabled", "extension-disabled", "extension-disabled"],
+		reasons: ["extension-disabled", "extension-disabled", "extension-disabled", "extension-disabled"],
 	},
 ])("lists built-in skills using global selection: %j", async ({ disabled, customize, reasons }) => {
 	const agentDir = await mkdtemp(join(tmpdir(), "argon-builtin-skills-"));
@@ -30,7 +34,12 @@ it.each([
 		);
 		const config = new ExtensionConfigStore(agentDir);
 		const skills = listBuiltinSkills((await config.list()).items, { customize });
-		expect(skills.map((skill) => skill.name)).toEqual(["argon-extension", "argon-subagent", "argon-adapt-extension"]);
+		expect(skills.map((skill) => skill.name)).toEqual([
+			"argon-extension",
+			"argon-subagent",
+			"argon-adapt-extension",
+			"argon-pet",
+		]);
 		expect(skills.map((skill) => skill.disabledReason)).toEqual(reasons);
 		expect(skills.map((skill) => skill.enabled)).toEqual(reasons.map((reason) => reason === undefined));
 		for (const skill of skills) {
@@ -61,6 +70,7 @@ it("uses Argon's global policy overrides of pi selection", async () => {
 			undefined,
 			"subagent-customize-off",
 			"extension-disabled",
+			undefined,
 		]);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
@@ -92,7 +102,7 @@ it("parses YAML frontmatter and skips missing built-in skill directories", async
 				enabled: true,
 			},
 		]);
-		expect(warn).toHaveBeenCalledTimes(2);
+		expect(warn).toHaveBeenCalledTimes(3);
 	} finally {
 		warn.mockRestore();
 		await rm(root, { recursive: true, force: true });
@@ -112,12 +122,13 @@ function discover(getSettings: () => SubagentSettings, subagentEnabled = true, s
 	});
 }
 
-it("contributes three existing skills through separate toggleable built-ins", () => {
+it("contributes four existing skills through separate toggleable built-ins", () => {
 	const entries = discover(() => ({ customize: true }));
 	expect(entries.map(({ extension }) => extension.name)).toEqual([
 		"extension-authoring",
 		"subagent-authoring",
 		"extension-adapting",
+		"pet-authoring",
 	]);
 	for (const { extension, run } of entries) {
 		expect(extension).toMatchObject({ builtin: true, replaceable: true });

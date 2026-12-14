@@ -68,6 +68,7 @@ export const BUILTIN_EXTENSION_NAMES = [
 	"extension-authoring",
 	"subagent-authoring",
 	"extension-adapting",
+	"pet-authoring",
 	"apply-patch",
 	...(CODEX_TOOLS_SUPPORTED ? ["codex-tools"] : []),
 	"bash-interceptor",

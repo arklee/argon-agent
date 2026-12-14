@@ -2179,6 +2179,7 @@ export const zhCN = {
 				subagent: "让助手把部分任务交给独立的子代理处理，再汇总结果。",
 				"extension-authoring": "提供编写 Argon 扩展和自定义界面的指南。",
 				"subagent-authoring": "提供创建和修改子代理预设的指南，不影响已有子代理的运行。",
+				"pet-authoring": "指导助手根据描述或参考图片制作桌宠皮肤，打包成可导入的 .argonpet 文件。",
 				"extension-adapting": "提供将现有 pi 扩展适配到 Argon 图形界面的指南。",
 				"apply-patch": "用 Codex 的补丁工具代替 edit 和 write 修改文件。从下一轮开始生效。",
 				"bash-interceptor": "拦截部分读写和搜索文件的 Bash 命令，提示助手改用专用工具。",

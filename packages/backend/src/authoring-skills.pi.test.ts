@@ -60,6 +60,9 @@ it("pi discovers authoring skills, refreshes customization on reload, and honors
 		await registry.changeExtension("builtin:extension-adapting", { enabled: false });
 		expect(skills()).not.toContain("argon-adapt-extension");
 		expect(session.systemPrompt).not.toContain(adaptingDescription);
+		expect(session.systemPrompt).toContain(description("argon-pet"));
+		await registry.changeExtension("builtin:pet-authoring", { enabled: false });
+		expect(skills()).not.toContain("argon-pet");
 	} finally {
 		await registry?.dispose();
 		await rm(home, { recursive: true, force: true });

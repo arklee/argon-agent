@@ -1,6 +1,6 @@
 ---
 name: argon-extension
-description: Write a pi extension that adds GUI to Argon and talks to it. Use for extensions, plugins, side panel tabs, settings, composer buttons, status bars, read-only conversations, subagent views, or custom tool and message renderers.
+description: Write a pi extension that adds GUI to Argon and talks to it. Use for extensions, plugins, floating windows, desktop overlays, custom pet behavior, reminder channels, approval cards, side panel tabs, settings, composer buttons, status bars, read-only conversations, subagent views, or custom tool and message renderers.
 ---
 
 # Writing an Argon extension
@@ -67,7 +67,9 @@ Check `host.gui?.Conversation` and `host.gui?.renderers` separately. Both are op
 
 ## Floating UI
 
-For a pet, timer, radar or anything that floats outside the panels, read [floating UI](references/extension-ui.md#浮动界面) and start from [argon-floating/](references/argon-floating/). `overlay.window` and `overlay.desktop` are two separate interfaces: pick one or register both with the same `id` and let `useEnabled` choose; the desktop one exists only when `gui.desktopWindows` is present. Register them from the global host only. Inside, use `gui.useOverlay()` (its `document`, not the global one), mark clickable parts `data-overlay-hit` and the drag handle `data-overlay-drag`. Optional: `gui.activity`, `gui.reminders.useChannel` (become a reminder channel), `gui.ApprovalCard` (the host answers approvals), and `pet.skin` with data-URL images.
+For artwork or an importable .argonpet skin alone, use argon-pet instead. Use `pet.skin` to distribute a skin as part of an extension.
+
+For a custom interactive pet, timer, radar or anything that floats outside the panels, read [floating UI](references/extension-ui.md#浮动界面) and start from [argon-floating/](references/argon-floating/). `overlay.window` and `overlay.desktop` are two separate interfaces: pick one or register both with the same `id` and let `useEnabled` choose; the desktop one exists only when `gui.desktopWindows` is present. Register them from the global host only. Inside, use `gui.useOverlay()` (its `document`, not the global one), mark clickable parts `data-overlay-hit` and the drag handle `data-overlay-drag`. Optional: `gui.activity`, `gui.reminders.useChannel` (become a reminder channel), `gui.ApprovalCard` (the host answers approvals), and `pet.skin` with data-URL images.
 
 ## Replacing built-in features
 

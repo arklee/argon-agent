@@ -2239,6 +2239,7 @@ export const en = {
 				"extension-authoring": "Give the assistant a guide to building Argon extensions and custom interfaces.",
 				"subagent-authoring":
 					"Guide the assistant in creating and editing subagent presets. Existing subagents work without it.",
+				"pet-authoring": "Create desktop pet skins from descriptions or images and package them as .argonpet files.",
 				"extension-adapting": "Give the assistant a guide to adapting existing pi extensions to the Argon interface.",
 				"apply-patch":
 					"Edit files with the Codex patch tool instead of edit and write. Takes effect from the next turn.",
