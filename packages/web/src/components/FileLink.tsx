@@ -88,12 +88,12 @@ export function OpenFileButton({
  * Shared context-menu items for a single file: add to chat, copy paths / name, and (local desktop only) open in
  * the system app or reveal it. Callers put their own leading items (Open, Close) before these.
  */
-export function FilePathMenuItems({ target, cwd }: { target: string; cwd?: string }) {
+export function FilePathMenuItems({ target, cwd, markdown }: { target: string; cwd?: string; markdown?: boolean }) {
 	const { t } = useTranslation();
 	const isLocalDesktop = useDesktop((s) => s.available && (!s.connections.length || s.activeId === "local"));
 	const openLocalPath = useDesktop((s) => s.openLocalPath);
 	const revealLocalPath = useDesktop((s) => s.revealLocalPath);
-	const { absolutePath, relativePath, fileName } = resolveFileLinkPaths(target, cwd);
+	const { absolutePath, relativePath, fileName } = resolveFileLinkPaths(target, cwd, markdown);
 	const composer = useComposer();
 
 	const copy = (text: string) =>
@@ -153,14 +153,14 @@ export function MarkdownFileLink({ target, cwd, children }: { target: string; cw
 					</ContextMenuTrigger>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-md break-all border border-border bg-popover font-mono text-popover-foreground shadow-md [&>svg]:bg-popover [&>svg]:fill-popover">
-					{target}
+					{iconName}
 				</TooltipContent>
 			</Tooltip>
 			<ContextMenuContent>
 				<ContextMenuItem disabled={!files} onSelect={open}>
 					{t("files.open")}
 				</ContextMenuItem>
-				<FilePathMenuItems target={target} cwd={effectiveCwd} />
+				<FilePathMenuItems target={target} cwd={effectiveCwd} markdown />
 			</ContextMenuContent>
 		</ContextMenu>
 	);

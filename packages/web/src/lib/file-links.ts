@@ -101,22 +101,23 @@ export function fileLinkTarget(href: string): string | undefined {
 }
 
 /** Strips `file://`, `#...` anchors, and trailing `:line[:col]` so `FileIcon` can resolve the extension. */
-export function fileLinkIconName(target: string): string {
+export function fileLinkIconName(target: string, markdown = true): string {
 	let path = target.trim();
 	const isFileUrl = /^file:\/\//i.test(path);
 	if (isFileUrl) path = path.slice("file://".length);
 	const hash = path.indexOf("#");
 	if (hash !== -1) path = path.slice(0, hash);
 	path = path.replace(/:\d+(?::\d+)?$/, "");
-	if (isFileUrl) {
+	// Decode after stripping anchors so an encoded # remains part of the file name.
+	if (markdown || isFileUrl) {
 		try {
 			path = decodeURIComponent(path);
 		} catch {
 			// Malformed escapes: keep the raw path.
 		}
-		// file:///C:/x → C:/x
-		if (/^\/[a-zA-Z]:[\\/]/.test(path)) path = path.slice(1);
 	}
+	// file:///C:/x → C:/x
+	if (isFileUrl && /^\/[a-zA-Z]:[\\/]/.test(path)) path = path.slice(1);
 	return path;
 }
 
@@ -140,8 +141,8 @@ export interface ResolvedFileLinkPaths {
 }
 
 /** Resolves clean, absolute, relative paths and file name from a Markdown file link target and optional session `cwd`. */
-export function resolveFileLinkPaths(target: string, cwd?: string): ResolvedFileLinkPaths {
-	const cleanPath = fileLinkIconName(target);
+export function resolveFileLinkPaths(target: string, cwd?: string, markdown = false): ResolvedFileLinkPaths {
+	const cleanPath = fileLinkIconName(target, markdown);
 	// `~/…` belongs to the backend machine's home; the client can't expand it, so it stays as written.
 	const isHome = cleanPath === "~" || /^~[\\/]/.test(cleanPath);
 	const isAbsolute = isHome || cleanPath.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(cleanPath);

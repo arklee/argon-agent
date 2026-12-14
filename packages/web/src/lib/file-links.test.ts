@@ -92,6 +92,19 @@ describe("fileLinkIconName", () => {
 });
 
 describe("resolveFileLinkPaths", () => {
+	it("decodes Markdown paths once for Windows menu actions, not resolved disk paths", () => {
+		const target = `${encodeURIComponent("培训")}/%E8%A1%A8%20%231.docx#L3`;
+		expect(resolveFileLinkPaths(target, "C:\\项目", true)).toEqual({
+			cleanPath: "培训/表 #1.docx",
+			absolutePath: "C:\\项目\\培训\\表 #1.docx",
+			relativePath: "培训\\表 #1.docx",
+			fileName: "表 #1.docx",
+		});
+		expect(resolveFileLinkPaths("a%2520b", "/tmp", true).fileName).toBe("a%20b");
+		expect(resolveFileLinkPaths("a%20b", "/tmp").fileName).toBe("a%20b");
+		expect(resolveFileLinkPaths("100%.pdf", "/tmp", true).fileName).toBe("100%.pdf");
+	});
+
 	it("resolves relative paths against cwd", () => {
 		expect(resolveFileLinkPaths("packages/web/src/App.tsx", "/Users/me/repo")).toEqual({
 			cleanPath: "packages/web/src/App.tsx",
