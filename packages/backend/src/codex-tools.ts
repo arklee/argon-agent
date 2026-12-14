@@ -83,6 +83,7 @@ export function createCodexToolsExtension(
 				promptSnippet: "Run commands, search and read files",
 				promptGuidelines: [
 					"Use exec_command with rg, rg --files or cat for search and text files. Limit large output at the source.",
+					"Quote shell arguments for the target shell. JSON.stringify is not shell escaping; beware of backticks and $() in interpolated text.",
 					"Check exit_code even if the tool succeeded. For interactive input, set tty: true and send chars with write_stdin.",
 					...(automatic ? [completionHint] : []),
 				],

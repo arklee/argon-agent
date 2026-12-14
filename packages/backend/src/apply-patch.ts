@@ -184,7 +184,7 @@ export const applyPatchExtension: ExtensionFactory = (pi) => {
 			"Apply a patch to add, update, move, or delete files. Supply the patch text directly in input: *** Begin Patch, file hunks, *** End Patch. Add-file lines start with +; update lines start with space (context), - (remove), or + (add).",
 		promptSnippet: "Edit files with apply_patch",
 		promptGuidelines: [
-			"Use apply_patch for file changes. Include enough context to uniquely identify each change; use @@ context headers to locate sections. Paths may be relative to the working directory or absolute. Do not wrap patches in Markdown fences.",
+			"Prefer apply_patch for focused edits and scripts or formatters for bulk or generated changes. Include enough context to uniquely identify each change; use @@ context headers to locate sections. Paths may be relative to the working directory or absolute. Do not wrap patches in Markdown fences.",
 		],
 		defaultActive: false,
 		parameters: Type.Object({ input: Type.String() }, { additionalProperties: false }),

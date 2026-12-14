@@ -40,6 +40,7 @@ const codexInstructions = (stateMode: VmStateMode) =>
 		"Globals:",
 		"- `ALL_TOOLS` lists { name, description, signature, guidelines }, including deferred tools omitted here. Availability can change between cells.",
 		"- Call `await tools.<name>(args)` or `await tools.mcp__<server>__<tool>(args)` using normalized JavaScript identifiers.",
+		"- Batch independent searches and reads with Promise.allSettled and inspect each result. Run dependent operations in order.",
 		'- Use `await tools.tool_search({query: "...", limit: 8})` for BM25-ranked discovery (default 8). It returns `{tools: [{name, description, signature}]}` with full TypeScript declarations. Print results with `text()` and inspect unfamiliar declarations before calling `tools[result.name](args)` in a later cell.',
 		"- `tools.mcp__<server>(req?)` waits for connection. Use `()` to list, `({ tool })` for schema, `({ tool, args })` to invoke.",
 		"- `text(value)` / `image(value)` / `content(blocks)` / `console.log(...)` — emit output.",

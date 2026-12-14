@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildRulesSection, buildToolsSection, createPresetExtension, ModeRegistry } from "./preset-extension.ts";
-import { DEFAULT_PREAMBLE_TEXT, PI_CLOSING_RULES } from "./presets.ts";
+import { BUILTIN_PRESETS, CODEX_PREAMBLE_TEXT, DEFAULT_PREAMBLE_TEXT, PI_CLOSING_RULES } from "./presets.ts";
 import type { ResolvedAgentConfig } from "./tool-presets.ts";
 
 function setup(config: Omit<ResolvedAgentConfig, "owner">, enabled = true, modes = new ModeRegistry()) {
@@ -54,6 +54,14 @@ function makeEvent(overrides?: Partial<Record<string, unknown>>) {
 }
 
 describe("createPresetExtension", () => {
+	it("keeps tool guidelines without duplicate closing rules in the Codex preset", () => {
+		const preset = BUILTIN_PRESETS.find((p) => p.id === "codex")!;
+		const event = makeEvent();
+		setup(preset.defaults)(event, {});
+		expect(event.systemPromptOptions).toMatchObject({ customPrompt: CODEX_PREAMBLE_TEXT });
+		expect(event.systemPromptOptions.sections.rules).toBe(buildRulesSection(event.systemPromptOptions as never, []));
+	});
+
 	it("uses default preamble and closing rules when prompt slots are absent", () => {
 		const event = makeEvent();
 		setup({ mode: "classic" })(event, {});
