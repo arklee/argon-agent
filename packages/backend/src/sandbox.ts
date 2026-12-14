@@ -3,8 +3,11 @@ import type { PermissionMode } from "@argon/shared";
 import {
 	type BashOperations,
 	createBashToolDefinition,
+	createPowerShellToolDefinition,
+	getPowerShellConfig,
 	getShellConfig,
 	type InlineExtension,
+	type ShellConfig,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { InteractionBroker } from "./interactions.ts";
@@ -17,6 +20,7 @@ import { SandboxPolicy } from "./sandbox-policy.ts";
 import { SandboxProxy } from "./sandbox-proxy.ts";
 import { WINDOWS_DENIAL_SIGNATURES, WINDOWS_RUNNER_FAILURE_RULES, WindowsAclHost } from "./sandbox-windows.ts";
 import type { ArgonSettingsStore } from "./settings.ts";
+import { type ModelShell, powerShellCommand, shellSpawnSpec } from "./shell-spawn.ts";
 
 export interface SandboxSession {
 	id: string;
@@ -150,15 +154,14 @@ export class ArgonSandbox {
 		return decision === "allow" || decision === "allow_session" || decision === "allow_always";
 	}
 
-	operations(call: Invocation, shellPath?: string, mode: SandboxMode = "workspace-write"): BashOperations {
+	operations(call: Invocation, config?: ShellConfig, mode: SandboxMode = "workspace-write"): BashOperations {
 		return {
 			exec: async (command, cwd, options) => {
 				if (this.proxyDirty && !this.attribution.hasActive()) await this.dispose();
 				await this.initialize();
 				if (options.signal?.aborted) throw new Error("aborted");
 
-				const shellConfig = getShellConfig(shellPath);
-				const commandArgv = [shellConfig.shell, ...shellConfig.args, command];
+				const { argv: commandArgv, env: extraEnv } = shellSpawnSpec(config ?? getShellConfig(), command);
 				// A command's workdir must not grant a new writable root.
 				const policy = new SandboxPolicy(
 					call.session.cwd,
@@ -170,7 +173,7 @@ export class ArgonSandbox {
 				const { token, finish } = this.attribution.start({ ...call, signal: options.signal });
 
 				try {
-					const env = { ...(options.env ?? process.env) };
+					const env = { ...(options.env ?? process.env), ...extraEnv };
 					delete env.BASH_ENV;
 					delete env.ENV;
 
@@ -180,6 +183,7 @@ export class ArgonSandbox {
 							onData: options.onData,
 							signal: options.signal,
 							timeout: options.timeout,
+							extraEnv,
 							env,
 						});
 						const outcome = classifySandboxOutcome(
@@ -305,7 +309,8 @@ export interface ShellHost {
 	session(): SandboxSession;
 	settings: ArgonSettingsStore;
 	cwd: string;
-	shellPath?: string;
+	modelShell?: ModelShell;
+	resetShell?(): void;
 	commandPrefix?: string;
 }
 
@@ -314,7 +319,12 @@ export function createSandboxExtension(host: ShellHost): InlineExtension {
 		name: "argon-sandbox",
 		hidden: true,
 		factory(pi) {
-			const base = createBashToolDefinition(host.cwd, { shellPath: host.shellPath, commandPrefix: host.commandPrefix });
+			const selected = host.modelShell;
+			const bashOptions = {
+				shellPath: selected?.shellPath,
+				commandPrefix: host.commandPrefix,
+			};
+			const base = createBashToolDefinition(host.cwd, bashOptions);
 			const parameters = Type.Object({
 				...base.parameters.properties,
 				sandboxPermissions: Type.Optional(
@@ -349,46 +359,63 @@ export function createSandboxExtension(host: ShellHost): InlineExtension {
 				sections.sandbox = note;
 				return undefined;
 			});
-			pi.registerTool({
-				...base,
-				parameters,
-				async execute(id, input, signal, onUpdate, ctx) {
-					const sessionMode = host.mode();
-					const support = host.settings.support;
-					if (sessionMode === "full-access" || !support.supported) {
-						return base.execute(id, input, signal, onUpdate, ctx);
-					}
-					const rawInput = input as {
-						sandboxPermissions?: "workspace-write" | "full-access";
-						dangerouslyDisableSandbox?: boolean;
-					};
-					const escalated =
-						rawInput.sandboxPermissions ?? (rawInput.dangerouslyDisableSandbox === true ? "full-access" : undefined);
-
-					let execMode: SandboxMode;
-					if (escalated === "full-access") {
-						if (support.mechanism === "windows-acl") {
-							return base.execute(id, input, signal, onUpdate, ctx);
+			// Both tools must enforce the sandbox even if a preset or extension activates the other one.
+			const definitions = [base];
+			if (process.platform === "win32" || selected?.kind === "powershell")
+				definitions.push(createPowerShellToolDefinition(host.cwd));
+			for (const toolBase of definitions) {
+				const powershell = toolBase.name === "powershell";
+				pi.registerTool({
+					...toolBase,
+					...(powershell ? { defaultActive: false } : {}),
+					parameters,
+					async execute(id, input, signal, onUpdate, ctx) {
+						const sessionMode = host.mode();
+						const support = host.settings.support;
+						if (sessionMode === "full-access" || !support.supported) {
+							return toolBase.execute(id, input, signal, onUpdate, ctx);
 						}
-						execMode = "full-write-keep-read-deny";
-					} else if (escalated === "workspace-write") {
-						execMode = "workspace-write";
-					} else {
-						execMode = sessionMode;
-					}
+						const rawInput = input as {
+							sandboxPermissions?: "workspace-write" | "full-access";
+							dangerouslyDisableSandbox?: boolean;
+						};
+						const escalated =
+							rawInput.sandboxPermissions ?? (rawInput.dangerouslyDisableSandbox === true ? "full-access" : undefined);
 
-					const tool = createBashToolDefinition(host.cwd, {
-						shellPath: host.shellPath,
-						commandPrefix: host.commandPrefix,
-						operations: sandboxFor(host.settings).operations(
+						let execMode: SandboxMode;
+						if (escalated === "full-access") {
+							if (support.mechanism === "windows-acl") {
+								return toolBase.execute(id, input, signal, onUpdate, ctx);
+							}
+							execMode = "full-write-keep-read-deny";
+						} else if (escalated === "workspace-write") {
+							execMode = "workspace-write";
+						} else {
+							execMode = sessionMode;
+						}
+
+						const config =
+							selected && selected.kind === toolBase.name
+								? selected.config()
+								: powershell
+									? getPowerShellConfig()
+									: getShellConfig();
+						const operations = sandboxFor(host.settings).operations(
 							{ session: host.session(), toolCallId: id, signal },
-							host.shellPath,
+							config,
 							execMode,
-						),
-					});
-					return tool.execute(id, input, signal, onUpdate, ctx);
-				},
-			});
+						);
+						const tool = powershell
+							? createPowerShellToolDefinition(host.cwd, {
+									operations: {
+										exec: (command, cwd, options) => operations.exec(powerShellCommand(config, command), cwd, options),
+									},
+								})
+							: createBashToolDefinition(host.cwd, { ...bashOptions, operations });
+						return tool.execute(id, input, signal, onUpdate, ctx);
+					},
+				});
+			}
 		},
 	};
 }

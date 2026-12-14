@@ -153,13 +153,15 @@ describe("evaluateToolCall", () => {
 				op === "Delete" ? "deny" : "allow",
 			);
 		}
-		expect(evaluateToolCall({ ...base, check: check("bash", { sandboxPermissions: "full-access" }) }).kind).toBe(
-			"deny",
-		);
-		expect(evaluateToolCall({ ...base, sandboxSupported: false, check: check("bash", {}) })).toEqual({
-			kind: "ask",
-			unsandboxed: true,
-		});
+		for (const shell of ["bash", "powershell"]) {
+			expect(evaluateToolCall({ ...base, check: check(shell, { sandboxPermissions: "full-access" }) }).kind).toBe(
+				"deny",
+			);
+			expect(evaluateToolCall({ ...base, sandboxSupported: false, check: check(shell, {}) })).toEqual({
+				kind: "ask",
+				unsandboxed: true,
+			});
+		}
 		expect(evaluateToolCall({ ...base, check: check("mcp_test", {}) })).toEqual({ kind: "ask" });
 		for (const name of [
 			"ask",
@@ -188,7 +190,7 @@ describe("evaluateToolCall", () => {
 		expect(evaluateToolCall({ ...base, check: check("update_plan", {}) }).kind).toBe("deny");
 		expect(new SandboxPolicy(cwd, argonHome).canRead(planPath)).toBe(true);
 	});
-	it("enforces read-only mode for writes and bash escalation while allowing safe reads", () => {
+	it("enforces read-only mode for writes and shell escalation while allowing safe reads", () => {
 		const { cwd, argonHome } = makeEnv();
 		const base = {
 			permissionMode: "read-only" as const,
@@ -211,27 +213,28 @@ describe("evaluateToolCall", () => {
 			sessionGrant: { kind: "writable_dir", dir: join(cwd, "src") },
 		});
 
-		// Sandboxed bash without escalation is allowed (runs under read-only OS sandbox).
-		expect(evaluateToolCall({ ...base, check: check("bash", { command: "ls" }) })).toEqual({ kind: "allow" });
+		for (const shell of ["bash", "powershell"]) {
+			// Sandboxed commands without escalation is allowed (runs under read-only OS sandbox).
+			expect(evaluateToolCall({ ...base, check: check(shell, { command: "ls" }) })).toEqual({ kind: "allow" });
 
-		// Escalated bash asks with requestedMode and justification.
-		const bashEscalation = evaluateToolCall({
-			...base,
-			check: check("bash", {
-				command: "npm install",
-				sandboxPermissions: "workspace-write",
+			// Escalated shell asks with requestedMode and justification.
+			const shellEscalation = evaluateToolCall({
+				...base,
+				check: check(shell, {
+					command: "npm install",
+					sandboxPermissions: "workspace-write",
+					justification: "Install dependencies",
+				}),
+			});
+			expect(shellEscalation).toMatchObject({
+				kind: "ask",
+				requestedMode: "workspace-write",
 				justification: "Install dependencies",
-			}),
-		});
-		expect(bashEscalation).toMatchObject({
-			kind: "ask",
-			requestedMode: "workspace-write",
-			justification: "Install dependencies",
-			unsandboxed: false,
-			sessionGrant: { kind: "escalation", mode: "workspace-write" },
-		});
+				unsandboxed: false,
+				sessionGrant: { kind: "escalation", mode: "workspace-write" },
+			});
+		}
 	});
-
 	it("auto-allows in-workspace writes and sandboxed bash in workspace-write mode", () => {
 		const { cwd, argonHome } = makeEnv();
 		const outside = canonicalPath("/etc/argon-outside-test");

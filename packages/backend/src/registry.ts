@@ -461,9 +461,10 @@ export class SessionRegistry {
 	}
 
 	readSettings(cwd: string | undefined): MethodResult<"settings.get"> {
+		const settings = readPiSettings(this.options.agentDir, cwd);
 		return {
-			...readPiSettings(this.options.agentDir, cwd),
-			argon: this.options.settings.get(),
+			...settings,
+			argon: this.options.settings.get(settings.pi.shellPath),
 			proxyStatus: getProxyStatus(),
 			...(cwd
 				? {
@@ -656,9 +657,15 @@ export class SessionRegistry {
 					),
 				}))
 			: rawModes;
+		const fallbackShell =
+			!session && process.platform === "win32" ? this.readSettings(undefined).argon.windowsShellResolved : undefined;
 		const tools = session
 			? session.getAvailableTools()
-			: FALLBACK_TOOLS.map((tool) => ({ ...tool, feature: toolFeature(tool.name) }));
+			: FALLBACK_TOOLS.map((tool) => ({
+					...tool,
+					name: tool.name === "bash" && fallbackShell ? fallbackShell : tool.name,
+					feature: toolFeature(tool.name),
+				}));
 		return {
 			config: this.agentConfig.getInfo(modes),
 			presets: structuredClone([...BUILTIN_PRESETS]),

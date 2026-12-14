@@ -1,12 +1,13 @@
 import { stat } from "node:fs/promises";
 import { delimiter } from "node:path";
-import { createReadToolDefinition, getShellConfig, type InlineExtension } from "@earendil-works/pi-coding-agent";
+import { createReadToolDefinition, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { supportsCodexTools } from "./codex-support.ts";
 import type { ExecResult, ExecSessionManager } from "./exec-session-manager.ts";
 import { type ShellHost, sandboxFor } from "./sandbox.ts";
 import { spawnSandboxedArgv } from "./sandbox-driver.ts";
 import { resolveExecWorkdir, resolveToolPath } from "./sandbox-policy.ts";
+import { powerShellCommand, resolveModelShell, shellSpawnSpec } from "./shell-spawn.ts";
 
 const waitOptions = {
 	yield_time_ms: Type.Optional(
@@ -54,6 +55,8 @@ export function createCodexToolsExtension(
 		builtin: true,
 		replaceable: true,
 		factory(pi) {
+			const shell = host.modelShell ?? resolveModelShell({});
+			const powershell = shell.kind === "powershell";
 			function manager() {
 				const current = getManager();
 				if (!current) throw new Error("Session unavailable");
@@ -82,6 +85,11 @@ export function createCodexToolsExtension(
 					: "Run a shell command. Poll a running session_id with write_stdin before ending your turn.",
 				promptSnippet: "Run commands, search and read files",
 				promptGuidelines: [
+					...(powershell
+						? [
+								"The shell is PowerShell. Use single quotes or single-quoted here-strings (@'...'@) for literal text instead of <<'EOF'. Check native exit codes with $LASTEXITCODE and use curl.exe instead of the curl alias.",
+							]
+						: []),
 					"Use exec_command with rg, rg --files or cat for search and text files. Limit large output at the source.",
 					"Quote shell arguments for the target shell. JSON.stringify is not shell escaping; beware of backticks and $() in interpolated text.",
 					"Check exit_code even if the tool succeeded. For interactive input, set tty: true and send chars with write_stdin.",
@@ -121,7 +129,12 @@ export function createCodexToolsExtension(
 					const mode = host.mode();
 					const escalated = input.sandbox_permissions === "require_escalated";
 					if (escalated && host.inPlanMode?.()) throw new Error("Plan Mode does not allow escalation");
-					const command = host.commandPrefix ? `${host.commandPrefix}\n${input.cmd}` : input.cmd;
+					const config = shell.config();
+					const command = powershell
+						? powerShellCommand(config, input.cmd)
+						: host.commandPrefix
+							? `${host.commandPrefix}\n${input.cmd}`
+							: input.cmd;
 					const path = process.env.PATH ?? "";
 					const env = {
 						...process.env,
@@ -144,13 +157,13 @@ export function createCodexToolsExtension(
 							const ptyInput = input.tty ? setInput : undefined;
 							const options = { ptyInput, onData, signal: processSignal, env, cleanupGroup: true };
 							if (mode === "full-access") {
-								const shell = getShellConfig(host.shellPath);
-								return spawnSandboxedArgv([shell.shell, ...shell.args, command], cwd, options);
+								const spec = shellSpawnSpec(config, command);
+								return spawnSandboxedArgv(spec.argv, cwd, { ...options, env: { ...env, ...spec.env } });
 							}
 							return sandboxFor(host.settings)
 								.operations(
 									{ session, toolCallId: id, codex: true, ptyInput },
-									host.shellPath,
+									config,
 									escalated ? "full-write-keep-read-deny" : mode,
 								)
 								.exec(command, cwd, options);

@@ -74,3 +74,4 @@
 | [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                            | UI0–UI5 已实施                      | 修订 D28 第 1 条                          |
 | [D58](D58-gui-primitives-and-yielding.md)    | GUI 交互原语、内置让位与 Goal 去特权                     | 已实施                              | 补充 D57                                  |
 | [D59](D59-floating-surfaces.md)              | 浮动界面：窗口内浮层与桌面浮窗两个接口，内置桌宠不用特权 | 已实施，待 macOS / Windows 实机验收 | 补充 D57、D58                             |
+| [D60](D60-windows-shell.md)                  | Windows 上模型命令的 Shell：自动 / Git Bash / PowerShell | 已实施，待 Windows 实机验证         |                                           |

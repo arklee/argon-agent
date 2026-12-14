@@ -309,3 +309,20 @@ it("sanitizes and persists webSearch settings across load while preserving selec
 		rmSync(settings.argonHome, { recursive: true, force: true });
 	}
 });
+
+it("persists only the requested Windows shell and rejects invalid updates", async () => {
+	const settings = await store();
+	try {
+		expect(settings.get().windowsShell).toBe("auto");
+		await settings.update({ windowsShell: "powershell", windowsShellResolved: "bash" });
+		const saved = JSON.parse(readFileSync(join(settings.argonHome, "settings.json"), "utf8"));
+		expect(saved.windowsShell).toBe("powershell");
+		expect(saved).not.toHaveProperty("windowsShellResolved");
+		await settings.load();
+		expect(settings.get().windowsShell).toBe("powershell");
+		if (process.platform !== "win32") expect(settings.get()).not.toHaveProperty("windowsShellResolved");
+		await expect(settings.update({ windowsShell: "other" as never })).rejects.toMatchObject({ code: "bad_request" });
+	} finally {
+		rmSync(settings.argonHome, { recursive: true, force: true });
+	}
+});

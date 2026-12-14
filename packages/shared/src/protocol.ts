@@ -1619,7 +1619,22 @@ export interface ArgonSettings {
 	 * default (`EnvironmentInfo.folderlessDefaultRoot`). Validated by `settings.update`.
 	 */
 	folderlessRoot?: string;
+	/**
+	 * Shell that runs the model's commands on a Windows backend (the `bash` / `powershell` tool slot and
+	 * `exec_command`); ignored on other platforms. `auto` (the default): Git Bash when pi finds one (or
+	 * `shellPath` is set), else PowerShell. With `powershell`, `shellPath` does not apply to model commands.
+	 * Read when a session's tools are set up; running sessions keep their shell until reloaded. Absent from
+	 * older backends, which always use bash.
+	 */
+	windowsShell?: WindowsShellSetting;
+	/**
+	 * Output only (ignored by `settings.update`): the shell `windowsShell` currently resolves to on a Windows
+	 * backend. Absent on other platforms.
+	 */
+	windowsShellResolved?: "bash" | "powershell";
 }
+
+export type WindowsShellSetting = "auto" | "bash" | "powershell";
 
 export interface PlanModeSettings {
 	/** Whether new sessions get Plan Mode. Default true. */

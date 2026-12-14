@@ -163,6 +163,7 @@ const FULL_SIGNATURE_TOOLS = new Set([
 	"update_plan",
 	"read",
 	"bash",
+	"powershell",
 ]);
 const MAX_INLINE_SIGNATURE_CHARS = 400;
 

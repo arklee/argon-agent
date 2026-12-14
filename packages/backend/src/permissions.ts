@@ -48,7 +48,7 @@ export function shellCommand(toolName: string, input: unknown): string | undefin
 export function isEscalatedBash(check: Pick<ToolCallCheck, "toolName" | "input">): boolean {
 	if (check.toolName === "exec_command")
 		return (check.input as { sandbox_permissions?: unknown } | undefined)?.sandbox_permissions === "require_escalated";
-	if (check.toolName !== "bash") return false;
+	if (check.toolName !== "bash" && check.toolName !== "powershell") return false;
 	const input = check.input as { sandboxPermissions?: unknown; dangerouslyDisableSandbox?: unknown } | undefined;
 	return (
 		input?.sandboxPermissions === "workspace-write" ||

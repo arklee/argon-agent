@@ -239,7 +239,7 @@ export function checkBashInterception(command: string, availableTools: readonly 
 export function createBashInterceptorExtension(): ExtensionFactory {
 	return (pi) => {
 		pi.on("tool_call", (event) => {
-			if (event.toolName !== "bash" && event.toolName !== "exec_command") return;
+			if (event.toolName !== "bash" && event.toolName !== "powershell" && event.toolName !== "exec_command") return;
 			if (
 				event.toolName === "exec_command" &&
 				!pi

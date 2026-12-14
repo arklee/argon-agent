@@ -72,6 +72,7 @@ export function subagentBoundaryViolation(
 		policy.allowedTools &&
 		!CODEMODE_WRAPPER_TOOLS.has(toolName) &&
 		!policy.allowedTools.includes(toolName) &&
+		!(toolName === "powershell" && policy.allowedTools.includes("bash")) &&
 		!(
 			["edit", "write", "apply_patch"].includes(toolName) &&
 			policy.allowedTools.some((name) => ["edit", "write", "apply_patch"].includes(name))
@@ -83,9 +84,11 @@ export function subagentBoundaryViolation(
 	// Carry forward restrictions, never grants: a bash allowlist entry does not enable Unified Exec.
 	const denied = policy.deny.find((pattern) => {
 		if (matchesDenyPattern(pattern, toolName, text)) return true;
-		if (toolName !== "exec_command") return false;
+		if (toolName !== "exec_command" && toolName !== "powershell") return false;
 		const trimmed = text?.trim() ?? null;
 		return (
+			matchesDenyPattern(pattern, "powershell", text) ||
+			matchesDenyPattern(pattern, "powershell", trimmed) ||
 			matchesDenyPattern(pattern, "bash", text) ||
 			matchesDenyPattern(pattern, "bash", trimmed) ||
 			matchesDenyPattern(pattern, toolName, trimmed)

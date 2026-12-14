@@ -196,6 +196,7 @@ export function buildCodexExecDescription(
 			processHint,
 			'text(await Promise.all(["pwd", "git status --short"].map(cmd => tools.exec_command({ cmd }))));',
 		);
+	else if (directTools.has("powershell")) examples.push('text(await tools.powershell({ command: "Get-Location" }));');
 	else if (directTools.has("bash")) examples.push('text(await tools.bash({ command: "pwd" }));');
 	else if (directTools.has("read")) examples.push('text(await tools.read({ path: "README.md" }));');
 	if (patch) examples.push("text(await tools.apply_patch(patch)); // patch is a multiline string");

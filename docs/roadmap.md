@@ -88,7 +88,7 @@
 - [ ] 按路径放开写权限（目前写工作区外只能单次批准 write / edit，或让命令在沙箱外运行）
 - [ ] 已知限制写进用户文档：MCP 服务器和扩展自启的子进程不受约束、domain fronting、Unix socket
 - [ ] Windows：可用性探测和分档（MXC → srt Windows 后端 → 不隔离），首次安装 srt 后端的 UAC 引导，UI 显示当前隔离级别
-- [ ] Windows 实机验证：MXC 的系统 build 要求、Git Bash 与 powershell 工具、Schannel 工具（`Invoke-WebRequest`）在沙箱内失败
+- [ ] Windows 实机验证：MXC 的系统 build 要求、Git Bash 与 powershell 工具、Schannel 工具（`Invoke-WebRequest`）在沙箱内失败；D60 的命令 Shell 设置（自动选择、Git Bash 经 `PI_BASH_COMMAND` 传命令、PowerShell 5.1 / 7 在 ACL 沙箱内执行、`exec_command`）
 - [ ] Linux（bubblewrap + seccomp，sandbox-runtime 已支持）：暂缓
 
 ## 桌面
@@ -144,6 +144,7 @@
 - [ ] 大量会话：`sessions.list` 热刷新仍要检查所有文件的元数据并传输全量摘要。评估远程连接下的实际传输成本，再决定是否按版本增量返回。索引仍只放内存。
 - [ ] 洞察面板靠 backend 写给模型的 `<subagent_notification>` 文字识别子代理结果（`inspector/labels.ts` 的 `subagentResultHandles`），对话里用的是结构化的 `SubagentNoticeInfo`。改成 session tree 的步骤带上结构化字段（可选字段，不升协议版本），前端就不依赖这段文字
 - [ ] 子代理续跑并入一轮后（D55），同一文件在几段里都改过时页脚是各段 diff 拼接，增删行数可能偏大；要准确的净 diff，需要 backend 不在续跑通知处切断 `TurnDiff`
+- [ ] Windows ACL 沙箱不转发命令的环境变量：`AclSandbox.spawn` 没有 env 参数，子进程继承 `process.env`，`sandbox-windows.ts` 只临时设置 TMP/TEMP 和 shell 传命令用的变量；`options.env` 里的其他变量（会话变量、代理、PATH 补充）在这条路径上丢失
 - [ ] 发版前依赖审计：`npm audit` 报告 23 项漏洞（7 low / 15 moderate / 1 high）；高危项为 electron-builder / node-gyp 间接依赖的 `tar@7.5.23`（仅开发依赖，0.1.40 已存在），需升级构建工具链并回归各平台打包
 
 - [ ] PTC 在 MCP 服务器连接期间无法发现真实工具名：提示只有 `tools.mcp__<server>__<tool>`，`ALL_TOOLS` 在运行开始时冻结，同一轮内只能猜名字或等下一轮。可选方案：等待命名空间后刷新 `ALL_TOOLS`，或新增按服务器列工具的入口（会改变 PTC 的扁平接口，需先定设计）

@@ -118,6 +118,7 @@ import { effectiveMode } from "./sandbox-policy.ts";
 import { SessionSkills } from "./session-skills.ts";
 import { projectSessionTree } from "./session-tree.ts";
 import { type ArgonSettingsStore, globalModelDefaults } from "./settings.ts";
+import { type ModelShell, resolveModelShell } from "./shell-spawn.ts";
 import { discoverAgents, effectiveSubagentSettings, findAgent, isAgentDisabled } from "./subagent/agents.ts";
 import { completedForkBranch, forkPrompt } from "./subagent/fork.ts";
 import type { ChildSessionHandle, SpawnChildSessionOptions } from "./subagent/index.ts";
@@ -316,6 +317,7 @@ export class ManagedSession {
 	private readonly editFallbackWarnings = new Set<string>();
 	private resolvedEditTools: string[] = [];
 	private presetsEnabled?: boolean;
+	private shellHost?: ShellHost;
 	private readonly presetAddedTools = new Set<string>();
 	private readonly presetRemovedTools = new Set<string>();
 	private readonly modeRegistry: ModeRegistry;
@@ -505,7 +507,7 @@ export class ManagedSession {
 				this.sessionWritableRoots.add(data.writableDir);
 			} else if (data?.escalationMode === "workspace-write" || data?.escalationMode === "full-access") {
 				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, data.escalationMode);
-			} else if (data?.tool === "bash" && data.unsandboxed === true) {
+			} else if ((data?.tool === "bash" || data?.tool === "powershell") && data.unsandboxed === true) {
 				this.sessionEscalationMode = mergeEscalationMode(this.sessionEscalationMode, "full-access");
 			} else if (typeof data?.tool === "string") {
 				this.sessionAllowedTools.add(data.tool);
@@ -556,6 +558,7 @@ export class ManagedSession {
 		const modeRegistry = new ModeRegistry();
 		// The permission extension is created before the ManagedSession exists; it calls through this ref.
 		let self: ManagedSession | undefined;
+		let shellHost: ShellHost | undefined;
 		const turnDiffTracker = new TurnDiffTracker(
 			(diff) => self?.emit({ type: "turn_diff", diff }),
 			(diff) => self?.session.sessionManager.appendCustomEntry(TURN_DIFF_ENTRY, diff),
@@ -844,13 +847,26 @@ export class ManagedSession {
 						})
 					: undefined;
 
-			const shellHost: ShellHost = {
+			// Pin the choice and custom path until reload. Tool execution looks up the executable.
+			let modelShell: ModelShell | undefined;
+			shellHost = {
+				get modelShell() {
+					modelShell ??= resolveModelShell({
+						windowsShell: deps.settings.get().windowsShell,
+						shellPath: settingsManager.getShellPath(),
+					});
+					return modelShell;
+				},
+				resetShell() {
+					modelShell = undefined;
+				},
 				cwd,
 				usesCodexTools: () => self?.session.getActiveToolNames().includes("exec_command") ?? false,
 				inPlanMode: () => Boolean(self?.currentPlanMode()?.active),
 				settings: deps.settings,
-				shellPath: settingsManager.getShellPath(),
-				commandPrefix: settingsManager.getShellCommandPrefix(),
+				get commandPrefix() {
+					return settingsManager.getShellCommandPrefix();
+				},
 				mode: () => (self ? self.effectivePermissionMode() : deps.settings.permissionModeFor(cwd)),
 				promptMode: () => self?.promptPermissionMode() ?? deps.settings.permissionModeFor(cwd),
 				session: () => {
@@ -1183,6 +1199,7 @@ export class ManagedSession {
 				planPath: join(deps.settings.argonHome, "plans", `${managed.state.sessionId}.md`),
 			};
 		self = managed;
+		managed.shellHost = shellHost;
 		managed.detachParentPolicy = subagentConfig?.onParentPolicyChange?.(() => managed.revokeExecSessions());
 		if (!isReadOnlyTarget) managed.skills = skills;
 		managed.turnDiffTracker = turnDiffTracker;
@@ -1310,6 +1327,7 @@ export class ManagedSession {
 		if (subagentConfig && !fork) {
 			if (subagentConfig.agent.tools) {
 				const allowed = new Set(subagentConfig.agent.tools);
+				if (shellHost?.modelShell?.kind === "powershell" && allowed.delete("bash")) allowed.add("powershell");
 				const reconciled = new Set(managed.session.getActiveToolNames());
 				if (EDIT_TOOLS.some((name) => allowed.has(name))) {
 					for (const name of EDIT_TOOLS) allowed.delete(name);
@@ -2316,7 +2334,7 @@ export class ManagedSession {
 		});
 		this.featureState = features.state;
 		const managed = enabled && !owned;
-		// A non-forked role can require the original bash contract (e.g. Explore).
+		// A non-forked role can require the standard shell contract (e.g. Explore).
 		// Do not translate that allowlist into a grant for a different tool.
 		const roleTools = !this.subagentConfig?.fork && this.subagentConfig?.agent.tools;
 		const unified =
@@ -2353,10 +2371,24 @@ export class ManagedSession {
 		if (managed && config.shellTool !== undefined && !["bash", "none", "exec_command"].includes(config.shellTool))
 			log.warn(`Unknown shell tool "${config.shellTool}"; using bash`);
 
+		const shellKind = this.shellHost?.modelShell?.kind ?? "bash";
 		const resolvedShellTool =
-			config.shellTool === "none" ? "none" : config.shellTool === "exec_command" && unified ? "exec_command" : "bash";
+			config.shellTool === "none"
+				? "none"
+				: config.shellTool === "exec_command" && unified
+					? "exec_command"
+					: shellKind;
 
 		const baselineActive = presetBaseline(active, registered, this.presetAddedTools, this.presetRemovedTools);
+		// Restore the logical shell slot before applying preset includes and exclusions.
+		if (process.platform === "win32" && baselineActive.delete("powershell")) baselineActive.add("bash");
+		if (
+			(!managed || config.shellTool === undefined) &&
+			shellKind === "powershell" &&
+			baselineActive.delete("bash") &&
+			registered.includes(shellKind)
+		)
+			baselineActive.add(shellKind);
 
 		const next = managed
 			? activeToolNames(baselineActive, {
@@ -2818,6 +2850,7 @@ export class ManagedSession {
 				this.emit({ type: "extension_state_changed", namespace });
 			for (const { key } of this.state.widgets) this.emit({ type: "widget_changed", key });
 			this.clearDisplayCache();
+			this.shellHost?.resetShell?.();
 			await this.session.reload();
 			this.clearDisplayCache();
 			const previousState = this.state;

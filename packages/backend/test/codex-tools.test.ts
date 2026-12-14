@@ -13,6 +13,7 @@ import { SessionRegistry } from "../src/registry.ts";
 import { sandboxFor } from "../src/sandbox.ts";
 import { loadExecPty, ORPHANS_STOPPED, spawnSandboxedArgv } from "../src/sandbox-driver.ts";
 import { ArgonSettingsStore } from "../src/settings.ts";
+import * as shells from "../src/shell-spawn.ts";
 
 vi.mock("../src/magpie-host.ts", () => ({
 	MagpieHost: class {
@@ -285,5 +286,44 @@ it.skipIf(!ptyAvailable)("kills PTY groups on timeout and abort", async () => {
 			},
 		});
 		await expect(result).rejects.toThrow(abort ? "aborted" : "timeout:0.1");
+	}
+});
+
+it("keeps the model shell across setting changes until the session reloads", async () => {
+	const root = await mkdtemp(join(tmpdir(), "argon-shell-"));
+	const settings = new ArgonSettingsStore(root);
+	const registry = await SessionRegistry.create({ agentDir: join(root, "agent"), argonHome: root, settings });
+	const resolve = shells.resolveModelShell;
+	const missing = vi.fn(() => {
+		throw new Error("Missing executable");
+	});
+	const spy = vi.spyOn(shells, "resolveModelShell").mockImplementation((options) =>
+		resolve({
+			...options,
+			platform: "win32",
+			bash: missing,
+			powershell: missing,
+		}),
+	);
+	try {
+		await settings.update({ windowsShell: "powershell" });
+		await registry.applyPreset({ presetId: "traditional" });
+		const managed = await registry.create(root);
+		const session = managed as unknown as { session: AgentSession; reload(): Promise<void>; applyToolSet(): void };
+		const active = () =>
+			session.session.getActiveToolNames().filter((name) => name === "powershell" || name === "bash");
+		expect(active()).toEqual(["powershell"]);
+		await settings.update({ windowsShell: "bash" });
+		session.applyToolSet();
+		expect(active()).toEqual(["powershell"]);
+		expect(spy).toHaveBeenCalledTimes(1);
+		await session.reload();
+		expect(active()).toEqual(["bash"]);
+		expect(spy).toHaveBeenCalledTimes(2);
+		expect(missing).not.toHaveBeenCalled();
+	} finally {
+		spy.mockRestore();
+		await registry.dispose();
+		await rm(root, { recursive: true, force: true });
 	}
 });

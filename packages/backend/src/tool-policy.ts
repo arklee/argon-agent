@@ -217,9 +217,9 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 						reason: `Plan Mode: the working tree is read-only. Only the plan file ${planMode.planPath} can be written.`,
 					};
 		}
-		if (name === "bash") {
+		if (name === "bash" || name === "powershell") {
 			if (parseBashEscalation(check.input).requestedMode)
-				return { kind: "deny", reason: "Plan Mode: bash escalation is not allowed." };
+				return { kind: "deny", reason: `Plan Mode: ${name} escalation is not allowed.` };
 			return sandboxSupported ? { kind: "allow" } : { kind: "ask", unsandboxed: true };
 		}
 		if (name === "exit_plan_mode" && subagentPolicy)
@@ -332,8 +332,8 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 		};
 	}
 
-	// 7. Shell execution (bash).
-	if (check.toolName === "bash") {
+	// 7. Shell execution.
+	if (check.toolName === "bash" || check.toolName === "powershell") {
 		const { requestedMode, justification } = parseBashEscalation(check.input);
 
 		if (!sandboxSupported) {
@@ -349,7 +349,7 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 				requestedMode: "full-access",
 				justification,
 				sessionGrant: { kind: "escalation", mode: "full-access" },
-				sessionGrantLabel: "Allow unsandboxed bash for this session",
+				sessionGrantLabel: `Allow unsandboxed ${check.toolName} for this session`,
 				suggestedRule: suggestRule(check.toolName, check.input),
 			};
 		}
@@ -370,8 +370,8 @@ export function evaluateToolCall(params: EvaluateToolCallParams): ToolPolicyDeci
 			sessionGrant: { kind: "escalation", mode: requestedMode },
 			sessionGrantLabel:
 				requestedMode === "workspace-write"
-					? "Allow workspace-write bash for this session"
-					: "Allow escalated bash for this session",
+					? `Allow workspace-write ${check.toolName} for this session`
+					: `Allow escalated ${check.toolName} for this session`,
 			// Saved rules never cover full-access escalation.
 			suggestedRule: requestedMode === "workspace-write" ? suggestRule(check.toolName, check.input) : undefined,
 		};

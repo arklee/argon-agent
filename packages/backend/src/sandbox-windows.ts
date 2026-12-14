@@ -114,7 +114,7 @@ export class WindowsAclHost {
 		cwd: string,
 		sessionId: string,
 		mode: SandboxMode,
-		options: SpawnSandboxedOptions,
+		options: SpawnSandboxedOptions & { extraEnv?: Record<string, string> },
 	): Promise<SpawnSandboxedResult> {
 		return this.runSerialized(sessionId, options.signal, () =>
 			this.execSerialized(argv, cwd, sessionId, mode, options),
@@ -126,7 +126,7 @@ export class WindowsAclHost {
 		cwd: string,
 		sessionId: string,
 		mode: SandboxMode,
-		options: SpawnSandboxedOptions,
+		options: SpawnSandboxedOptions & { extraEnv?: Record<string, string> },
 	): Promise<SpawnSandboxedResult> {
 		const [command, ...args] = argv;
 		if (!command) throw new Error("Empty command argv");
@@ -134,23 +134,25 @@ export class WindowsAclHost {
 
 		const entry = await this.ensureSessionSandbox(sessionId, cwd, mode);
 
-		const prevTmp = process.env.TMP;
-		const prevTemp = process.env.TEMP;
-		if (mode === "workspace-write") {
-			process.env.TMP = entry.tempDir;
-			process.env.TEMP = entry.tempDir;
-		}
-
+		// ACL spawn inherits process.env. The rest of options.env is still not forwarded.
+		const overrides = {
+			...options.extraEnv,
+			...(mode === "workspace-write" ? { TMP: entry.tempDir, TEMP: entry.tempDir } : {}),
+		};
+		const previous = new Map<string, string | undefined>();
 		let child: ReturnType<AclSandboxInstance["spawn"]>;
 		try {
+			for (const [key, value] of Object.entries(overrides)) {
+				previous.set(key, process.env[key]);
+				process.env[key] = value;
+			}
 			child = entry.sandbox.spawn({ command, args, cwd: entry.cwd, stdio: "pipe" });
 		} finally {
-			if (prevTmp === undefined) delete process.env.TMP;
-			else process.env.TMP = prevTmp;
-			if (prevTemp === undefined) delete process.env.TEMP;
-			else process.env.TEMP = prevTemp;
+			for (const [key, value] of previous) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
 		}
-
 		let timedOut = false;
 		let timer: NodeJS.Timeout | undefined;
 		const killChild = () => {

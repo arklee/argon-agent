@@ -67,6 +67,8 @@ export function activeToolNames(
 	if (options.shellTool === "none" || unified) {
 		active.delete("bash");
 		active.delete("powershell");
+	} else if (options.shellTool === "powershell" && active.delete("bash")) {
+		if (registered.has("powershell") && !exclude.has("powershell")) active.add("powershell");
 	}
 
 	return [...active];

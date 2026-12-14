@@ -14,7 +14,7 @@ export function buildSubagentCore(readOnly: boolean): string {
 	} else {
 		lines.push(
 			"- Own the task end to end: read what you need, perform the required work, and verify with the project's own checks (tests, typecheck, build) when you make changes. Do not report success on unverified edits.",
-			"- Prefer edit or apply_patch for targeted changes; use write only for new files or complete rewrites; never use bash to rewrite file contents.",
+			"- Prefer edit or apply_patch for targeted changes; use write only for new files or complete rewrites; never use shell commands to rewrite file contents.",
 			"- The user or another subagent may be editing the same repository concurrently. If an edit fails because the target text changed, re-read the file and redo the change against current content.",
 			"- Avoid git commits, branch changes, and Argon configuration changes unless explicitly assigned.",
 		);

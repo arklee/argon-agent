@@ -41,6 +41,7 @@ import { RequestError } from "./request-error.ts";
 import { validateAllowedDomains } from "./sandbox.ts";
 import { effectiveMode, sandboxSupport } from "./sandbox-policy.ts";
 import { parseShellEnvironmentSetting } from "./shell-environment-setting.ts";
+import { resolveModelShell } from "./shell-spawn.ts";
 import { isValidHttpUrl } from "./transcription-services.ts";
 
 type TrustArg = Parameters<SettingsManager["setDefaultProjectTrust"]>[0];
@@ -386,7 +387,11 @@ export function writeAuthText(agentDir: string, text: string, version: string): 
 // Argon settings
 // ---------------------------------------------------------------------------
 
+function validWindowsShell(value: unknown): value is NonNullable<ArgonSettings["windowsShell"]> {
+	return value === "auto" || value === "bash" || value === "powershell";
+}
 const DEFAULT_ARGON: ArgonSettings = {
+	windowsShell: "auto",
 	planMode: { enabled: true },
 	shellEnvironment: { mode: "login" },
 	proxy: { ...DEFAULT_PROXY_SETTING },
@@ -567,6 +572,7 @@ export class ArgonSettingsStore {
 					? data.defaultToolPreset.trim()
 					: undefined;
 			this.current = {
+				windowsShell: validWindowsShell(data.windowsShell) ? data.windowsShell : "auto",
 				planMode: { enabled: typeof data.planMode?.enabled === "boolean" ? data.planMode.enabled : true },
 				shellEnvironment: parseShellEnvironmentSetting(data.shellEnvironment) ?? { mode: "login" },
 				proxy: parseProxySetting(data.proxy) ?? { ...DEFAULT_PROXY_SETTING },
@@ -621,8 +627,16 @@ export class ArgonSettingsStore {
 		}
 	}
 
-	get(): ArgonSettings {
-		return { ...this.current };
+	get(shellPath?: string): ArgonSettings {
+		if (process.platform !== "win32") return { ...this.current };
+		// Internal readers of unrelated settings shouldn't search PATH on every call.
+		const { windowsShell } = this.current;
+		return {
+			...this.current,
+			get windowsShellResolved() {
+				return resolveModelShell({ windowsShell, shellPath }).kind;
+			},
+		};
 	}
 
 	get defaultPermissionMode(): PermissionMode {
@@ -630,6 +644,9 @@ export class ArgonSettingsStore {
 	}
 
 	async update(patch: Partial<ArgonSettings>): Promise<void> {
+		if (patch.windowsShell !== undefined && !validWindowsShell(patch.windowsShell))
+			throw new RequestError("bad_request", "Invalid windowsShell");
+		const { windowsShellResolved: _ignored, ...input } = patch;
 		if (patch.planMode !== undefined && (!patch.planMode || typeof patch.planMode.enabled !== "boolean"))
 			throw new RequestError("bad_request", "Invalid planMode setting");
 		if (
@@ -701,7 +718,8 @@ export class ArgonSettingsStore {
 		}
 		this.current = {
 			...this.current,
-			...patch,
+			...input,
+			windowsShell: patch.windowsShell ?? this.current.windowsShell,
 			shellEnvironment,
 			proxy,
 			presetsEnabled: patch.presetsEnabled ?? this.current.presetsEnabled ?? true,

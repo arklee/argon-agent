@@ -5,6 +5,7 @@ import type {
 	ProxySetting,
 	ProxyStatus,
 	SettingsConfigTarget,
+	WindowsShellSetting,
 } from "@argon/shared";
 import {
 	Archive,
@@ -327,10 +328,12 @@ function TextSetting({
 	value,
 	placeholder,
 	onSave,
+	disabled,
 }: {
 	value: string | undefined;
 	placeholder?: string;
 	onSave: (value: string) => void;
+	disabled?: boolean;
 }) {
 	const [draft, setDraft] = useState(value ?? "");
 	useEffect(() => setDraft(value ?? ""), [value]);
@@ -341,6 +344,7 @@ function TextSetting({
 		<Input
 			value={draft}
 			placeholder={placeholder}
+			disabled={disabled}
 			onChange={(e) => setDraft(e.target.value)}
 			onBlur={commit}
 			onKeyDown={(e) => {
@@ -372,6 +376,39 @@ function FolderlessRootRow() {
 				placeholder={defaultRoot}
 				onSave={(folderlessRoot) => void updateArgon({ folderlessRoot })}
 			/>
+		</Row>
+	);
+}
+
+/** The backend's Windows shell choice, or undefined when the backend is not Windows or predates the setting. */
+function useWindowsShell() {
+	const windows = useApp((s) => s.environment?.platform === "win32");
+	const argon = useSettings((s) => s.settings?.argon);
+	if (!windows || argon?.windowsShell === undefined) return undefined;
+	return { choice: argon.windowsShell, resolved: argon.windowsShellResolved };
+}
+
+/** Which shell runs the model's commands on a Windows backend (global only). */
+function WindowsShellRow() {
+	const { t } = useTranslation();
+	const shell = useWindowsShell();
+	const updateArgon = useSettings((s) => s.updateArgon);
+	if (!shell) return null;
+	const name = (kind: "bash" | "powershell") =>
+		kind === "bash" ? t("settings.general.windowsShellBash") : t("settings.general.windowsShellPowerShell");
+	const options: { value: WindowsShellSetting; label: string }[] = [
+		{
+			value: "auto",
+			label: shell.resolved
+				? t("settings.general.windowsShellAutoResolved", { shell: name(shell.resolved) })
+				: t("settings.general.windowsShellAuto"),
+		},
+		{ value: "bash", label: name("bash") },
+		{ value: "powershell", label: name("powershell") },
+	];
+	return (
+		<Row label={t("settings.general.windowsShell")} description={t("settings.general.windowsShellDescription")}>
+			<Choice value={shell.choice} options={options} onChange={(windowsShell) => void updateArgon({ windowsShell })} />
 		</Row>
 	);
 }
@@ -680,6 +717,7 @@ function GeneralDefaults() {
 	const { project, values: pi, update } = useScopedPi();
 	const updatePi = useSettings((s) => s.updatePi);
 	const argon = useSettings((s) => s.settings?.argon);
+	const windowsShell = useWindowsShell();
 	if (!pi || !argon) return <Loading />;
 	const global = project === undefined;
 	const thinking = thinkingOptions(models, pi.defaultModel, pi.defaultThinkingLevel, { global: true, supportsMax });
@@ -784,14 +822,22 @@ function GeneralDefaults() {
 				</ScopedRow>
 			</Group>
 			<Group title={t("settings.general.shell")}>
+				{global && <WindowsShellRow />}
 				<ScopedRow
 					settingKey="shellPath"
-					label={t("settings.general.shell")}
-					description={t("settings.general.shellDescription")}
+					label={windowsShell ? t("settings.general.gitBashPath") : t("settings.general.shell")}
+					description={
+						windowsShell?.choice === "powershell"
+							? t("settings.general.gitBashPathUnused")
+							: windowsShell
+								? t("settings.general.gitBashPathDescription")
+								: t("settings.general.shellDescription")
+					}
 				>
 					<TextSetting
 						value={pi.shellPath}
-						placeholder="/bin/bash"
+						placeholder={windowsShell ? "C:\\Program Files\\Git\\bin\\bash.exe" : "/bin/bash"}
+						disabled={windowsShell?.choice === "powershell"}
 						onSave={(shellPath) => void update({ shellPath })}
 					/>
 				</ScopedRow>
