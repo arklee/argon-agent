@@ -20,8 +20,10 @@ describe("pet mood", () => {
 	});
 
 	it("parses stored preferences defensively", () => {
-		expect(parsePrefs(null)).toEqual({ enabled: false, scale: 1, placement: "desktop" });
-		expect(parsePrefs('{"enabled":true,"scale":9}')).toEqual({ enabled: true, scale: 2, placement: "desktop" });
-		expect(parsePrefs("not json")).toEqual({ enabled: false, scale: 1, placement: "desktop" });
+		const defaults = { enabled: false, scale: 1, placement: "desktop", dnd: false, skin: "argon" };
+		expect(parsePrefs(null)).toEqual(defaults);
+		expect(parsePrefs('{"enabled":true,"scale":9}')).toEqual({ ...defaults, enabled: true, scale: 2 });
+		expect(parsePrefs("not json")).toEqual(defaults);
+		expect(parsePrefs('{"dnd":true,"skin":""}')).toEqual({ ...defaults, dnd: true });
 	});
 });

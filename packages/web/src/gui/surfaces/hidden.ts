@@ -52,3 +52,43 @@ export function setOverlayHidden(id: string, hidden: boolean) {
 	}
 	for (const listener of listeners) listener();
 }
+
+/** All overlays at once, from the tray or Settings. Kept apart from the per-item list so that list survives. */
+const SUSPENDED = "argon.overlays.suspended";
+const suspendListeners = new Set<() => void>();
+
+function readSuspended(): boolean {
+	try {
+		return localStorage.getItem(SUSPENDED) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function subscribeSuspended(listener: () => void) {
+	suspendListeners.add(listener);
+	const storage = (event: StorageEvent) => event.key === SUSPENDED && listener();
+	window.addEventListener("storage", storage);
+	return () => {
+		suspendListeners.delete(listener);
+		window.removeEventListener("storage", storage);
+	};
+}
+
+export function useOverlaysSuspended(): boolean {
+	return useSyncExternalStore(subscribeSuspended, readSuspended, readSuspended);
+}
+
+export function setOverlaysSuspended(suspended: boolean) {
+	try {
+		if (suspended) localStorage.setItem(SUSPENDED, "1");
+		else localStorage.removeItem(SUSPENDED);
+	} catch {
+		return;
+	}
+	for (const listener of suspendListeners) listener();
+}
+
+export function toggleOverlaysSuspended() {
+	setOverlaysSuspended(!readSuspended());
+}

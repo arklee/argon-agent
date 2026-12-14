@@ -5,7 +5,7 @@ import { useSlot } from "@/slots/hooks";
 import type { SlotEntry, SlotLabel } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 import { GuiError } from "../runtime/lifecycle";
-import { useHiddenOverlays } from "./hidden";
+import { useHiddenOverlays, useOverlaysSuspended } from "./hidden";
 
 /** Window overlays (D59): a layer above the chat and below dialogs; the host owns position and dragging. */
 
@@ -106,8 +106,9 @@ export function openListedSession(sessionId: string) {
 
 export function OverlayHost() {
 	const hidden = useHiddenOverlays();
+	const suspended = useOverlaysSuspended();
 	const entries = useSlot("overlay.window", "global").filter((entry) => !hidden.has(entry.id));
-	if (!entries.length) return null;
+	if (suspended || !entries.length) return null;
 	return (
 		<div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
 			{entries.map((entry) => (

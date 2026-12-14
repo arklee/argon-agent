@@ -480,6 +480,11 @@ export interface Gui {
 	readonly activity?: GuiActivity;
 	/** Present where "overlay.desktop" is available. */
 	readonly desktopWindows?: { readonly maxOpen: number };
+	/**
+	 * Bring the main window forward and open Settings at one of this extension's own "settings.section" items
+	 * (by its id); any other id opens the general page.
+	 */
+	openSettings?(sectionId?: string): void;
 	/** Offer an overlay as the reminder channel. */
 	readonly reminders?: GuiReminders;
 	/**

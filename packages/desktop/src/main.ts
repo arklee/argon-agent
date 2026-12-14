@@ -190,6 +190,38 @@ function checkSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent)
 		throw new Error("Unauthorized connection request");
 }
 if (process.platform === "win32") app.setAppUserModelId("dev.argon.desktop");
+function updateTrayMenu({ available, shown } = { available: false, shown: false }) {
+	if (!tray || tray.isDestroyed()) return;
+	const labels = (app.getLocale().startsWith("zh") ? zhCN : en).desktop.tray;
+	tray.setContextMenu(
+		Menu.buildFromTemplate([
+			{ label: labels.show, click: focusWindow },
+			{
+				label: labels.reload,
+				click: () => {
+					focusWindow();
+					void loadWindow().catch(() => console.error("Could not reload environment window"));
+				},
+			},
+			...(available
+				? [
+						{
+							label: labels.overlays,
+							type: "checkbox" as const,
+							checked: shown,
+							click: () => {
+								if (window && !window.isDestroyed() && !window.webContents.isDestroyed())
+									window.webContents.send("argon:overlays:tray-toggle");
+							},
+						},
+					]
+				: []),
+			{ type: "separator" },
+			{ label: labels.quit, click: () => app.quit() },
+		]),
+	);
+}
+
 const notifications = registerNotifications(checkSender, focusWindow, () => window);
 let overlays: ReturnType<typeof registerOverlays>;
 app.on("will-quit", notifications.dispose);
@@ -998,7 +1030,7 @@ void app
 	.whenReady()
 	.then(async () => {
 		if (!primary) return;
-		overlays = registerOverlays({ app, ipcMain, screen }, checkSender, focusWindow, log);
+		overlays = registerOverlays({ app, ipcMain, screen }, checkSender, focusWindow, log, updateTrayMenu);
 		if (process.platform === "linux") {
 			linuxPreferences = await readWindowPreferences(join(app.getPath("userData"), "window-preferences.json"));
 			trayAvailable = await detectTrayHost();
@@ -1013,21 +1045,7 @@ void app
 			if (process.platform === "darwin") icon.setTemplateImage(true);
 			tray = new Tray(icon);
 			tray.setToolTip("Argon");
-			const labels = (app.getLocale().startsWith("zh") ? zhCN : en).desktop.tray;
-			tray.setContextMenu(
-				Menu.buildFromTemplate([
-					{ label: labels.show, click: focusWindow },
-					{
-						label: labels.reload,
-						click: () => {
-							focusWindow();
-							void loadWindow().catch(() => console.error("Could not reload environment window"));
-						},
-					},
-					{ type: "separator" },
-					{ label: labels.quit, click: () => app.quit() },
-				]),
-			);
+			updateTrayMenu();
 			if (process.platform === "win32" || process.platform === "linux") {
 				tray.on("click", () => {
 					if (window && !window.isDestroyed() && window.isVisible() && window.isFocused()) window.hide();

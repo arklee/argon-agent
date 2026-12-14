@@ -42,7 +42,16 @@ export function overlayIgnore(value: unknown) {
 	return value;
 }
 
-export function overlayBridge(ipc: Pick<Electron.IpcRenderer, "send" | "invoke">): DesktopOverlaysBridge {
+export function overlayTrayState(value: unknown) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Invalid overlay tray state");
+	const { available, shown } = value as Record<string, unknown>;
+	if (typeof available !== "boolean" || typeof shown !== "boolean") throw new TypeError("Invalid overlay tray state");
+	return { available, shown };
+}
+
+export function overlayBridge(
+	ipc: Pick<Electron.IpcRenderer, "send" | "invoke" | "on" | "removeListener">,
+): DesktopOverlaysBridge {
 	return {
 		capabilities: () => ipc.invoke("argon:overlays:capabilities"),
 		place: async (id, size) => ipc.invoke("argon:overlays:place", overlayId(id), overlaySize(size)),
@@ -50,6 +59,14 @@ export function overlayBridge(ipc: Pick<Electron.IpcRenderer, "send" | "invoke">
 		moveTo: (id, point) => ipc.send("argon:overlays:moveTo", overlayId(id), overlayPoint(point)),
 		commit: (id) => ipc.send("argon:overlays:commit", overlayId(id)),
 		setIgnoreMouse: (id, ignore) => ipc.send("argon:overlays:setIgnoreMouse", overlayId(id), overlayIgnore(ignore)),
+		setTrayState: (state) => ipc.send("argon:overlays:setTrayState", overlayTrayState(state)),
+		onTrayToggle: (listener) => {
+			const toggle = () => listener();
+			ipc.on("argon:overlays:tray-toggle", toggle);
+			return () => {
+				ipc.removeListener("argon:overlays:tray-toggle", toggle);
+			};
+		},
 		showMain: () => ipc.send("argon:overlays:showMain"),
 	};
 }

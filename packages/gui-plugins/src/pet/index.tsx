@@ -1,10 +1,11 @@
-import type { ActivitySession, GuiHost, OverlayApi, Reminder, Text } from "@argon/gui-sdk";
+import type { ActivitySession, GuiHost, GuiReminders, OverlayApi, Reminder, Text } from "@argon/gui-sdk";
 import { cn } from "cn";
-import { Bell, CheckCircle2, CircleAlert, EyeOff, Loader2, X, XCircle } from "lucide-react";
+import { Bell, CheckCircle2, CircleAlert, EyeOff, Loader2, Moon, X, XCircle } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePetMood } from "./mood.ts";
 import { scales, updatePrefs, usePrefs } from "./prefs.ts";
-import { defaultSkin } from "./skin.ts";
+import { builtinSkin, type LoadedSkin, SkinView, useSkin } from "./skin-view.tsx";
+import { SkinSettings } from "./skins-settings.tsx";
 
 /**
  * The built-in pet (D59). Uses only the public SDK: both overlay entries (one shown at a time, chosen by
@@ -21,7 +22,7 @@ export default function activate(host: GuiHost) {
 		id: "pet",
 		title: (t: Text) => t("pet.title"),
 		icon: "sparkles",
-		size: collapsedSize(1),
+		size: collapsedSize(petBox(builtinSkin, 1)),
 		component,
 	};
 	const disposeWindow = host.gui.add("overlay.window", {
@@ -58,15 +59,21 @@ export default function activate(host: GuiHost) {
 const PANEL_WIDTH = 300;
 const BUBBLE_WIDTH = 240;
 const MENU_WIDTH = 200;
-const petSize = (scale: number) => Math.round(96 * scale);
-const collapsedSize = (scale: number) => ({ width: petSize(scale) + 24, height: petSize(scale) + 8 });
+/** The pet's box at a scale: the skin's own size, 96 px for the built-in one. */
+const petBox = (skin: LoadedSkin, scale: number) => ({
+	width: Math.round(skin.manifest.size.width * scale),
+	height: Math.round(skin.manifest.size.height * scale),
+});
+const collapsedSize = (box: { width: number; height: number }) => ({
+	width: Math.max(box.width + 24, 80),
+	height: box.height + 8,
+});
 
 function basename(path: string) {
 	const parts = path.split(/[\\/]+/).filter(Boolean);
 	return parts.at(-1) ?? path;
 }
 
-const noChannel = () => {};
 /** Non-blocking reminders fold away after this long; ones that need the user stay. */
 const BUBBLE_MS = 8000;
 
@@ -80,7 +87,9 @@ function Pet({
 	overlay: OverlayApi;
 }) {
 	const t = host.gui.useT();
-	const { scale, placement } = usePrefs();
+	const { scale, placement, dnd, skin: skinId } = usePrefs();
+	const skin = useSkin(skinId);
+	const box = petBox(skin, scale);
 	const mood = usePetMood(sessions);
 	// What sits above the pet: its panel, its context menu, or (when neither) the latest reminder.
 	const [view, setView] = useState<"panel" | "menu">();
@@ -89,7 +98,6 @@ function Pet({
 		setView((was) => ((typeof next === "function" ? next(was === "panel") : next) ? "panel" : undefined));
 	const root = useRef<HTMLDivElement>(null);
 	const above = useRef<HTMLDivElement>(null);
-	const size = petSize(scale);
 	const awaiting = sessions.filter((x) => x.status === "awaiting").length;
 	const running = sessions.filter((x) => x.status === "running").length;
 	const { ApprovalCard } = host.gui;
@@ -97,19 +105,20 @@ function Pet({
 	// Reminders the user routed to the pet (D59). The host decides what and when; we only show them.
 	const [reminders, setReminders] = useState<readonly Reminder[]>([]);
 	const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-	const useChannel = host.gui.reminders?.useChannel ?? noChannel;
-	useChannel({
-		show: (reminder) => {
-			setReminders((list) => [...list.filter((x) => x.key !== reminder.key), reminder].slice(-8));
-			setFolded((set) => {
-				if (!set.has(reminder.key)) return set;
-				const next = new Set(set);
-				next.delete(reminder.key);
-				return next;
-			});
-		},
-		close: (key) => setReminders((list) => list.filter((x) => x.key !== key)),
-	});
+	const onReminder = useCallback((reminder: Reminder) => {
+		setReminders((list) => [...list.filter((x) => x.key !== reminder.key), reminder].slice(-8));
+		setFolded((set) => {
+			if (!set.has(reminder.key)) return set;
+			const next = new Set(set);
+			next.delete(reminder.key);
+			return next;
+		});
+	}, []);
+	const onClose = useCallback((key: string) => setReminders((list) => list.filter((x) => x.key !== key)), []);
+	// Do not disturb withdraws the channel: the host then sends what is still open as system notifications.
+	useEffect(() => {
+		if (dnd) setReminders([]);
+	}, [dnd]);
 	const bubble = [...reminders].reverse().find((x) => !folded.has(x.key));
 	const fold = useCallback((key: string) => setFolded((set) => new Set(set).add(key)), []);
 	useEffect(() => {
@@ -117,11 +126,20 @@ function Pet({
 		const timer = setTimeout(() => fold(bubble.key), BUBBLE_MS);
 		return () => clearTimeout(timer);
 	}, [bubble, fold]);
-	const showBubble = !view && !!bubble;
+	const showBubble = !view && !!bubble && !dnd;
+	const openBest = () => {
+		setView(undefined);
+		const target =
+			sessions.find((x) => x.status === "awaiting") ??
+			sessions.find((x) => x.status === "completed" || x.status === "error");
+		if (target) overlay.openSession(target.id);
+		else overlay.showMain?.();
+	};
 
 	// Grow the frame to fit what sits above the pet; the host keeps the bottom centre in place.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: box is a fresh object each render; its sides are the inputs.
 	useLayoutEffect(() => {
-		const collapsed = collapsedSize(scale);
+		const collapsed = collapsedSize(box);
 		if ((!view && !showBubble) || !above.current) {
 			overlay.resize(collapsed);
 			return;
@@ -135,7 +153,7 @@ function Pet({
 		const observer = new ResizeObserver(measure);
 		observer.observe(above.current);
 		return () => observer.disconnect();
-	}, [view, showBubble, scale, overlay]);
+	}, [view, showBubble, box.width, box.height, overlay]);
 
 	useEffect(() => {
 		if (!view) return;
@@ -169,6 +187,9 @@ function Pet({
 
 	return (
 		<div ref={root} className="flex h-full w-full flex-col items-center justify-end px-1">
+			{!dnd && host.gui.reminders && (
+				<ReminderChannel reminders={host.gui.reminders} onShow={onReminder} onClose={onClose} />
+			)}
 			{open && (
 				<div
 					ref={above}
@@ -233,6 +254,24 @@ function Pet({
 					<MenuItem onSelect={() => updatePrefs({ scale: scales.find((x) => x > scale) ?? scales[0] })}>
 						{t("pet.sizeIs", { size: t(sizeLabels[scales.find((x) => x === scale) ?? 1]) })}
 					</MenuItem>
+					<MenuItem
+						onSelect={() => {
+							setView(undefined);
+							updatePrefs({ dnd: !dnd });
+						}}
+					>
+						{dnd ? t("pet.dndOff") : t("pet.dndOn")}
+					</MenuItem>
+					{host.gui.openSettings && (
+						<MenuItem
+							onSelect={() => {
+								setView(undefined);
+								host.gui.openSettings?.("pet");
+							}}
+						>
+							{t("pet.settings")}
+						</MenuItem>
+					)}
 					{reminders.length > 0 && (
 						<MenuItem
 							onSelect={() => {
@@ -294,6 +333,7 @@ function Pet({
 				data-overlay-hit
 				data-overlay-drag
 				onClick={() => setOpen((v) => !v)}
+				onDoubleClick={openBest}
 				onContextMenu={(event) => {
 					event.preventDefault();
 					setView((was) => (was === "menu" ? undefined : "menu"));
@@ -302,14 +342,20 @@ function Pet({
 				aria-label={`${t("pet.title")}: ${status}`}
 				title={status}
 				className="relative shrink-0 cursor-grab rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-				style={{ width: size, height: size }}
+				style={box}
 			>
-				<img
-					src={defaultSkin.states[mood] ?? defaultSkin.states.idle}
-					alt=""
-					draggable={false}
-					className="pointer-events-none size-full drop-shadow-sm"
+				<SkinView
+					skin={skin}
+					state={dnd ? "sleep" : mood}
+					width={box.width}
+					height={box.height}
+					className={cn("pointer-events-none drop-shadow-sm", dnd && "opacity-60")}
 				/>
+				{dnd && (
+					<span className="absolute bottom-1 left-1 flex size-5 items-center justify-center rounded-full bg-popover text-muted-foreground shadow">
+						<Moon className="size-3" />
+					</span>
+				)}
 				{badge > 0 && (
 					<span
 						className={cn(
@@ -323,6 +369,20 @@ function Pet({
 			</button>
 		</div>
 	);
+}
+
+/** Mounted while the pet takes reminders; unmounting hands them back to system notifications. */
+function ReminderChannel({
+	reminders,
+	onShow,
+	onClose,
+}: {
+	reminders: GuiReminders;
+	onShow(reminder: Reminder): void;
+	onClose(key: string): void;
+}) {
+	reminders.useChannel({ show: onShow, close: onClose });
+	return null;
 }
 
 function MenuItem({ onSelect, children }: { onSelect(): void; children: ReactNode }) {
@@ -414,6 +474,10 @@ function PetSettings({ host }: { host: GuiHost }) {
 					</SelectContent>
 				</Select>
 			</Row>
+			<Row label={t("pet.dnd")} description={t("pet.dndDescription")}>
+				<Switch checked={prefs.dnd} onCheckedChange={(dnd) => updatePrefs({ dnd })} aria-label={t("pet.dnd")} />
+			</Row>
+			<SkinSettings host={host} />
 		</div>
 	);
 }

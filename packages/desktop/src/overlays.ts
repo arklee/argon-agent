@@ -9,6 +9,7 @@ import {
 	overlayPoint,
 	overlaySize,
 	overlaysSupported,
+	overlayTrayState,
 } from "./overlay-bridge.ts";
 import { displayWorkAreas } from "./window-state.ts";
 
@@ -70,6 +71,20 @@ export function clampOverlay(bounds: Rectangle, area: Rectangle): Rectangle {
 	};
 }
 
+export function snapOverlay(bounds: Rectangle, area: Rectangle, threshold = 24): Rectangle {
+	function snap(position: number, start: number, end: number) {
+		if (end <= start || position <= start) return start;
+		if (position >= end) return end;
+		const nearest = position - start <= end - position ? start : end;
+		return Math.abs(position - nearest) <= threshold ? nearest : position;
+	}
+	return {
+		...bounds,
+		x: snap(bounds.x, area.x, area.x + area.width - bounds.width),
+		y: snap(bounds.y, area.y, area.y + area.height - bounds.height),
+	};
+}
+
 export function placeOverlay(size: Size, saved: Point | undefined, areas: readonly Rectangle[]) {
 	const primary = areas[0];
 	if (!primary) throw new Error("No display work area available");
@@ -112,6 +127,7 @@ export function registerOverlays(
 	checkSender: (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => void,
 	focusWindow: () => void,
 	log: { warn(message: string, error: unknown): void },
+	updateTray: (state: ReturnType<typeof overlayTrayState>) => void,
 ) {
 	if (!overlaysSupported()) return;
 	const children = new Map<string, BrowserWindow>();
@@ -160,6 +176,13 @@ export function registerOverlays(
 			}
 		});
 	}
+	let trayState = { available: false, shown: false };
+	function setTrayState(state: typeof trayState) {
+		if (trayState.available === state.available && trayState.shown === state.shown) return;
+		trayState = state;
+		updateTray(state);
+	}
+	listen("setTrayState", (value) => setTrayState(overlayTrayState(value)));
 	listen("showMain", focusWindow);
 	listen("moveTo", (id, value) => {
 		const child = lookup(id);
@@ -172,7 +195,11 @@ export function registerOverlays(
 	});
 	listen("commit", (id) => {
 		const key = overlayId(id);
-		const { x, y } = lookup(key).getBounds();
+		const child = lookup(key);
+		const bounds = child.getBounds();
+		const snapped = snapOverlay(bounds, overlayArea(bounds, areas()));
+		const { x, y } = snapped;
+		if (x !== bounds.x || y !== bounds.y) child.setBounds(snapped);
 		positions.set(key, { x, y });
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(`${path}.tmp`, `${JSON.stringify(Object.fromEntries(positions))}\n`, { mode: 0o600 });
@@ -185,6 +212,7 @@ export function registerOverlays(
 	});
 
 	function closeAll() {
+		setTrayState({ available: false, shown: false });
 		for (const child of children.values()) if (!child.isDestroyed()) child.destroy();
 	}
 	function available(id: string | undefined) {

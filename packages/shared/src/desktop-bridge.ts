@@ -435,12 +435,22 @@ export interface DesktopOverlaysBridge {
 	resize(id: string, size: { width: number; height: number }): Promise<DesktopOverlayBounds>;
 	/** During a drag: move the top-left corner (clamped to the work area under it). Not saved. */
 	moveTo(id: string, point: { x: number; y: number }): void;
-	/** End of a drag: save the current position for the next place(). */
+	/**
+	 * End of a drag: snap to a work-area edge within a few pixels, then save the position for the next
+	 * place().
+	 */
 	commit(id: string): void;
 	/** Let clicks pass through transparent areas; mouse moves are still forwarded. No-op without clickThrough. */
 	setIgnoreMouse(id: string, ignore: boolean): void;
 	/** Restore and focus the main window. */
 	showMain(): void;
+	/**
+	 * Tray entry "Show floating UI": the renderer reports whether any overlay is registered (the item is
+	 * hidden otherwise) and whether they are shown (the item's check mark). Optional for older shells.
+	 */
+	setTrayState?(state: { available: boolean; shown: boolean }): void;
+	/** The user picked the tray entry: the renderer flips "shown" and reports back with setTrayState. */
+	onTrayToggle?(listener: () => void): () => void;
 }
 
 export interface ArgonDesktopBridge {

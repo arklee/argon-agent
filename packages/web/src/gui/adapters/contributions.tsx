@@ -18,6 +18,7 @@ import { useGlobalExtensionUi } from "@/slots/global-ui";
 import { workSessionId } from "@/slots/hooks";
 import { publishSlots, type Registration, removeSlot, type SlotLabel, type SlotOwner } from "@/slots/registry";
 import { useApp } from "@/stores/app";
+import { openSettings } from "@/stores/settings";
 import { GuiError } from "../runtime/lifecycle";
 import { DESKTOP_MAX_OPEN, desktopOverlays } from "../surfaces/desktop";
 import { useOverlay } from "../surfaces/overlay";
@@ -131,6 +132,18 @@ export function createGui(
 		useOverlay,
 		reminders,
 		ApprovalCard,
+		openSettings(id) {
+			if (instance.signal.aborted) return;
+			// Only the plugin's own settings sections; anything else falls back to the general page.
+			const section =
+				typeof id === "string" && pending.has(`settings.section:${id}`)
+					? instance.id === `builtin:${id}`
+						? id
+						: `${instance.id}:${id}`
+					: "general";
+			window.argonDesktop?.overlays?.showMain();
+			openSettings(section);
+		},
 		...(desktopOverlays() ? { desktopWindows: Object.freeze({ maxOpen: DESKTOP_MAX_OPEN }) } : {}),
 		Conversation: createConversation(bindings),
 		subagents: createSubagents(bindings, owner),

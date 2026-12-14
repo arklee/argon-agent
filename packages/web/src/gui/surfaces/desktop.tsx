@@ -6,7 +6,7 @@ import { RenderBoundary } from "@/components/RenderBoundary";
 import { useSlot } from "@/slots/hooks";
 import type { SlotEntry } from "@/slots/registry";
 import { GuiError } from "../runtime/lifecycle";
-import { useHiddenOverlays } from "./hidden";
+import { toggleOverlaysSuspended, useHiddenOverlays, useOverlaysSuspended } from "./hidden";
 import {
 	clampSize,
 	DRAG_SLOP,
@@ -88,7 +88,14 @@ body{${transparent ? "" : "background:var(--background);"}user-select:none;-webk
 export function DesktopOverlayHost() {
 	const bridge = desktopOverlays();
 	const hidden = useHiddenOverlays();
-	const entries = useSlot("overlay.desktop", "global").filter((entry) => !hidden.has(entry.id));
+	const suspended = useOverlaysSuspended();
+	const registered = useSlot("overlay.desktop", "global");
+	const inWindow = useSlot("overlay.window", "global");
+	const entries = suspended ? [] : registered.filter((entry) => !hidden.has(entry.id));
+	// Tray entry "Show floating UI" (S3): present while anything is registered, checked while not suspended.
+	const available = registered.length + inWindow.length > 0;
+	useEffect(() => bridge?.setTrayState?.({ available, shown: !suspended }), [bridge, available, suspended]);
+	useEffect(() => bridge?.onTrayToggle?.(toggleOverlaysSuspended), [bridge]);
 	const [caps, setCaps] = useState<DesktopOverlayCapabilities>();
 	useEffect(() => {
 		if (!bridge || !entries.length || caps) return;

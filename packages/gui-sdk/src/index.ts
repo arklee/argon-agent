@@ -156,6 +156,11 @@ export interface GuiActivity {
 export interface Gui {
 	/** D59. Present on hosts that support floating overlays. */
 	readonly activity?: GuiActivity;
+	/**
+	 * Bring the main window forward and open Settings at one of this plugin's own "settings.section" items
+	 * (by its id); any other id opens the general page.
+	 */
+	openSettings?(sectionId?: string): void;
 	/** D59. Offer an overlay as the reminder channel. */
 	readonly reminders?: GuiReminders;
 	/**
