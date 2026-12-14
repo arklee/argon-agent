@@ -1547,6 +1547,14 @@ export interface BrowserSettings {
 	executablePath?: string;
 }
 
+/** A Chromium-based browser executable detected on the backend machine. */
+export interface DetectedBrowser {
+	/** Human-readable browser name (e.g. "Google Chrome", "Microsoft Edge"). */
+	name: string;
+	/** Executable path on the backend machine. */
+	path: string;
+}
+
 /** Result of `browser.status` / `browser.launch` (capability "browser.modes"). Paths belong to the backend machine. */
 export interface BrowserStatus {
 	/** Effective mode after migrating legacy settings. */
@@ -1564,6 +1572,8 @@ export interface BrowserStatus {
 	autoLaunch?: boolean;
 	/** Chrome executable Argon would launch (explicit `executablePath` or auto-detected). */
 	executablePath?: string;
+	/** Chromium-based browsers detected on the backend machine ("chrome" and "headless" modes). */
+	detectedBrowsers?: DetectedBrowser[];
 	/** Profile directory used by "chrome" and "headless". */
 	profileDir?: string;
 	/**

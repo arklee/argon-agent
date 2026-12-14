@@ -1,17 +1,22 @@
-import type { BrowserMode, BrowserSettings, BrowserStatus } from "@argon/shared";
-import { Check, CircleAlert, CircleCheck, Copy, Loader2, RefreshCw } from "lucide-react";
+import type { BrowserMode, BrowserSettings, BrowserStatus, DetectedBrowser } from "@argon/shared";
+import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, Loader2, RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Choice, Group, Row } from "@/components/settings/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import { getClient, useApp } from "@/stores/app";
 import { useSettings } from "@/stores/settings";
 
 /** Re-probe the browser while the settings page shows it, so a window the user opens or closes shows up. */
 const STATUS_POLL_MS = 5000;
+const AUTO_CHOICE = "__auto__";
+const CUSTOM_CHOICE = "__custom__";
 
 export function BrowserSettingsGroup() {
 	const modes = useApp((s) => s.hasCapability("browser.modes"));
@@ -30,18 +35,21 @@ function SettingInput({
 	value,
 	placeholder,
 	onSave,
+	className,
 }: {
 	value: string | undefined;
 	placeholder: string;
 	onSave: (value: string) => void;
+	className?: string;
 }) {
 	const [draft, setDraft] = useState(value ?? "");
 	useEffect(() => setDraft(value ?? ""), [value]);
 	return (
 		<Input
-			className="h-8 w-56 font-mono text-xs"
+			className={cn("h-8 w-56 font-mono text-xs", className)}
 			value={draft}
 			placeholder={placeholder}
+			spellCheck={false}
 			onChange={(e) => setDraft(e.target.value)}
 			onBlur={() => {
 				if (draft !== (value ?? "")) onSave(draft);
@@ -53,6 +61,28 @@ function SettingInput({
 	);
 }
 
+function CopyIconButton({ text, label }: { text: string; label: string }) {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), 1500);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<Button
+			variant="outline"
+			size="icon-sm"
+			aria-label={label}
+			title={label}
+			onClick={() => {
+				void navigator.clipboard.writeText(text).then(() => setCopied(true));
+			}}
+		>
+			{copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+		</Button>
+	);
+}
+
 function BrowserModesGroup() {
 	const { t } = useTranslation();
 	const { browser, patch } = usePatchBrowser();
@@ -60,6 +90,8 @@ function BrowserModesGroup() {
 	const [loading, setLoading] = useState(false);
 	const [launching, setLaunching] = useState(false);
 	const [launchError, setLaunchError] = useState<string | null>(null);
+	const [advancedOpen, setAdvancedOpen] = useState(false);
+	const autoOpenedMissingRef = useRef(false);
 	// Ignore responses that arrive after a newer request (settings changed or the user refreshed).
 	const requestId = useRef(0);
 
@@ -94,6 +126,14 @@ function BrowserModesGroup() {
 		}, STATUS_POLL_MS);
 		return () => clearInterval(timer);
 	}, [mode, refresh]);
+
+	useEffect(() => {
+		if (autoOpenedMissingRef.current || loading || !status) return;
+		if (status.mode !== "extension" && !status.executablePath) {
+			autoOpenedMissingRef.current = true;
+			setAdvancedOpen(true);
+		}
+	}, [loading, status]);
 
 	const launch = async () => {
 		setLaunching(true);
@@ -146,6 +186,9 @@ function BrowserModesGroup() {
 			{mode === "chrome" && (
 				<>
 					<StatusRow status={status} loading={loading && !status}>
+						{status?.launchCommand && !status.connected && (
+							<CopyIconButton text={status.launchCommand} label={t("settings.browser.copyCommand")} />
+						)}
 						{status && !status.connected && status.canLaunch && (
 							<Button size="sm" variant="outline" disabled={launching} onClick={() => void launch()}>
 								{launching && <Loader2 className="size-3.5 animate-spin" />}
@@ -154,14 +197,6 @@ function BrowserModesGroup() {
 						)}
 					</StatusRow>
 					{launchError && <ErrorNote text={launchError} />}
-					{status?.launchCommand && <CommandRow command={status.launchCommand} />}
-					<Row label={t("settings.browser.endpoint")} description={t("settings.browser.endpointDescription")}>
-						<SettingInput
-							value={browser.cdpEndpoint}
-							placeholder="http://127.0.0.1:9222"
-							onSave={(cdpEndpoint) => void patch({ cdpEndpoint })}
-						/>
-					</Row>
 					<Row label={t("settings.browser.autoLaunch")} description={t("settings.browser.autoLaunchDescription")}>
 						<Switch checked={autoLaunch} onCheckedChange={(next) => void patch({ autoLaunch: next })} />
 					</Row>
@@ -171,30 +206,127 @@ function BrowserModesGroup() {
 			{mode === "extension" && <StatusRow status={status} loading={loading && !status} />}
 
 			{mode !== "extension" && (
-				<Row
-					label={t("settings.general.browserExecutable")}
-					description={
-						status?.executablePath && !browser.executablePath
-							? t("settings.browser.executableDetected", { path: status.executablePath })
-							: t("settings.general.browserExecutableDescription")
-					}
-				>
-					<SettingInput
-						value={browser.executablePath}
-						placeholder={t("settings.browser.executableAuto")}
-						onSave={(executablePath) => void patch({ executablePath })}
-					/>
-				</Row>
-			)}
-
-			{mode !== "extension" && status?.profileDir && (
-				<Row label={t("settings.browser.profile")} description={t("settings.browser.profileDescription")}>
-					<span className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={status.profileDir}>
-						{status.profileDir}
-					</span>
-				</Row>
+				<Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+					<CollapsibleTrigger className="group flex w-full items-center gap-1.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+						<ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+						{t("settings.browser.advanced")}
+					</CollapsibleTrigger>
+					<CollapsibleContent className="divide-y border-t">
+						<BrowserExecutableRow
+							executablePath={browser.executablePath}
+							resolvedPath={status?.executablePath}
+							statusLoaded={!!status}
+							detectedBrowsers={status?.detectedBrowsers ?? []}
+							onSave={(executablePath) => void patch({ executablePath })}
+						/>
+						{mode === "chrome" && (
+							<Row label={t("settings.browser.endpoint")} description={t("settings.browser.endpointDescription")}>
+								<SettingInput
+									value={browser.cdpEndpoint}
+									placeholder="http://127.0.0.1:9222"
+									onSave={(cdpEndpoint) => void patch({ cdpEndpoint })}
+								/>
+							</Row>
+						)}
+						{status?.profileDir && (
+							<Row label={t("settings.browser.profile")} description={t("settings.browser.profileDescription")}>
+								<div className="flex items-center gap-1.5">
+									<span className="max-w-48 truncate font-mono text-xs text-muted-foreground" title={status.profileDir}>
+										{status.profileDir}
+									</span>
+									<CopyIconButton text={status.profileDir} label={t("settings.browser.copyProfile")} />
+								</div>
+							</Row>
+						)}
+					</CollapsibleContent>
+				</Collapsible>
 			)}
 		</Group>
+	);
+}
+
+function BrowserExecutableRow({
+	executablePath,
+	resolvedPath,
+	statusLoaded,
+	detectedBrowsers,
+	onSave,
+}: {
+	executablePath: string | undefined;
+	resolvedPath: string | undefined;
+	statusLoaded: boolean;
+	detectedBrowsers: DetectedBrowser[];
+	onSave: (value: string) => void;
+}) {
+	const { t } = useTranslation();
+	const trimmed = executablePath?.trim() ?? "";
+	const isDetected = Boolean(trimmed && detectedBrowsers.some((b) => b.path === trimmed));
+	const [customSelected, setCustomSelected] = useState(() => Boolean(trimmed && !isDetected));
+
+	useEffect(() => {
+		if (trimmed && !isDetected) setCustomSelected(true);
+		else if (!trimmed || isDetected) setCustomSelected(false);
+	}, [trimmed, isDetected]);
+
+	const choice = customSelected || (trimmed && !isDetected) ? CUSTOM_CHOICE : trimmed || AUTO_CHOICE;
+	const autoLabel = detectedBrowsers[0]
+		? t("settings.browser.executableAutoNamed", { name: detectedBrowsers[0].name })
+		: t("settings.browser.executableAuto");
+	// Only warn once the backend has answered; before that `resolvedPath` is simply unknown.
+	const missing = statusLoaded && !resolvedPath;
+	const description = trimmed
+		? missing
+			? t("settings.browser.executableNotFound")
+			: t("settings.general.browserExecutableDescription")
+		: resolvedPath
+			? t("settings.browser.executableDetected", { path: resolvedPath })
+			: missing
+				? t("settings.browser.executableNoneFound")
+				: t("settings.general.browserExecutableDescription");
+
+	return (
+		<div className="py-3">
+			<div className="flex items-center justify-between gap-6">
+				<div className="min-w-0">
+					<div className="text-sm">{t("settings.general.browserExecutable")}</div>
+					<div className={cn("mt-0.5 text-xs break-words", missing ? "text-destructive" : "text-muted-foreground")}>
+						{description}
+					</div>
+				</div>
+				<Select
+					value={choice}
+					onValueChange={(next) => {
+						if (next === CUSTOM_CHOICE) {
+							setCustomSelected(true);
+							return;
+						}
+						setCustomSelected(false);
+						onSave(next === AUTO_CHOICE ? "" : next);
+					}}
+				>
+					<SelectTrigger size="sm" className="min-w-40 shrink-0" aria-label={t("settings.general.browserExecutable")}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent position="popper" align="end">
+						<SelectItem value={AUTO_CHOICE}>{autoLabel}</SelectItem>
+						{detectedBrowsers.map((browser) => (
+							<SelectItem key={browser.path} value={browser.path}>
+								{browser.name}
+							</SelectItem>
+						))}
+						<SelectItem value={CUSTOM_CHOICE}>{t("settings.browser.executableCustom")}</SelectItem>
+					</SelectContent>
+				</Select>
+			</div>
+			{choice === CUSTOM_CHOICE && (
+				<SettingInput
+					className="mt-2 w-full"
+					value={executablePath}
+					placeholder={t("settings.browser.executableCustomPlaceholder")}
+					onSave={onSave}
+				/>
+			)}
+		</div>
 	);
 }
 
@@ -251,37 +383,6 @@ function StatusRow({
 			<div className="flex shrink-0 items-center gap-2">
 				{children}
 				{badge}
-			</div>
-		</div>
-	);
-}
-
-function CommandRow({ command }: { command: string }) {
-	const { t } = useTranslation();
-	const [copied, setCopied] = useState(false);
-	useEffect(() => {
-		if (!copied) return;
-		const timer = setTimeout(() => setCopied(false), 1500);
-		return () => clearTimeout(timer);
-	}, [copied]);
-	return (
-		<div className="py-3">
-			<div className="text-sm">{t("settings.browser.command")}</div>
-			<div className="mt-0.5 text-xs text-muted-foreground">{t("settings.browser.commandDescription")}</div>
-			<div className="mt-2 flex items-start gap-1 rounded-md bg-muted p-2">
-				<code className="min-w-0 flex-1 font-mono text-xs break-all whitespace-pre-wrap select-all">{command}</code>
-				<Button
-					variant="ghost"
-					size="icon"
-					className="size-6 shrink-0"
-					aria-label={t("settings.browser.copyCommand")}
-					title={t("settings.browser.copyCommand")}
-					onClick={() => {
-						void navigator.clipboard.writeText(command).then(() => setCopied(true));
-					}}
-				>
-					{copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-				</Button>
 			</div>
 		</div>
 	);

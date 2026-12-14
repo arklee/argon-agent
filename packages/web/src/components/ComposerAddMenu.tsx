@@ -1,7 +1,8 @@
-import type { SessionState } from "@argon/shared";
-import { BookOpen, Paperclip, Plus, Slash } from "lucide-react";
-import { useMemo } from "react";
+import type { BrowserStatus, SessionState } from "@argon/shared";
+import { BookOpen, CircleCheck, Globe, Loader2, Paperclip, Plus, Slash } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
@@ -18,7 +19,7 @@ import {
 import { ComposerMenuContext, type ComposerMenuHost, MenuRowText } from "@/gui/adapters/composer-menu";
 import { shortcutLabels } from "@/lib/shortcuts";
 import { useSlot } from "@/slots/hooks";
-import { useApp } from "@/stores/app";
+import { getClient, useApp } from "@/stores/app";
 
 export interface ComposerAddMenuProps {
 	session: SessionState;
@@ -28,23 +29,99 @@ export interface ComposerAddMenuProps {
 	onFocusEditor: () => void;
 }
 
+export function BrowserMenuRow({
+	status,
+	launching,
+	onLaunch,
+}: {
+	status: BrowserStatus | null;
+	launching: boolean;
+	onLaunch: () => void;
+}) {
+	const { t } = useTranslation();
+	if (status?.mode !== "chrome" || (!status.connected && !status.canLaunch)) return null;
+	if (status.connected) {
+		return (
+			<DropdownMenuItem disabled>
+				<Globe />
+				<MenuRowText label={t("composer.menu.browserConnected")} />
+				<CircleCheck className="ml-auto size-3.5 text-emerald-600 dark:text-emerald-400" />
+			</DropdownMenuItem>
+		);
+	}
+	return (
+		<DropdownMenuItem disabled={launching} onSelect={onLaunch}>
+			{launching ? <Loader2 className="animate-spin" /> : <Globe />}
+			<MenuRowText label={t("composer.menu.openBrowser")} />
+		</DropdownMenuItem>
+	);
+}
+
 /**
  * The composer's "+" menu: the host's rows (attach, skills, slash commands), then rows plugins add
- * through the `composer.menu` slot (Goal, Plan mode, third-party extensions).
+ * through the `composer.menu` slot (Goal, Plan mode, third-party extensions), plus Chrome launch when available.
  */
 export function ComposerAddMenu({ session, onAttachFiles, onInsertCommand, onFocusEditor }: ComposerAddMenuProps) {
 	const { t } = useTranslation();
 	const hasSkills = useApp(
 		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("sessions.skills"),
 	);
+	const hasBrowserModes = useApp(
+		(s) => s.connection?.status === "connected" && s.connection.capabilities.includes("browser.modes"),
+	);
+	const [browserStatus, setBrowserStatus] = useState<BrowserStatus | null>(null);
+	const [launching, setLaunching] = useState(false);
+	const statusReqId = useRef(0);
 	const pluginRows = useSlot("composer.menu", "session", session.sessionId);
 	const host = useMemo<ComposerMenuHost>(() => ({ insertCommand: onInsertCommand }), [onInsertCommand]);
 
+	const refreshBrowserStatus = useCallback(async () => {
+		if (!hasBrowserModes) return;
+		const id = ++statusReqId.current;
+		try {
+			const next = await getClient().request("browser.status", {});
+			if (id === statusReqId.current) setBrowserStatus(next);
+		} catch {
+			// Ignore transient probe errors in the quick-action menu.
+		}
+	}, [hasBrowserModes]);
+
+	useEffect(() => {
+		if (!hasBrowserModes) {
+			statusReqId.current++;
+			setBrowserStatus(null);
+			return;
+		}
+		void refreshBrowserStatus();
+	}, [hasBrowserModes, refreshBrowserStatus]);
+
+	const launchBrowser = async () => {
+		setLaunching(true);
+		// The menu closes on select, so the row's spinner is never seen: show progress as a toast.
+		const toastId = toast.loading(t("composer.menu.openingBrowser"));
+		try {
+			const next = await getClient().request("browser.launch", {});
+			statusReqId.current++;
+			setBrowserStatus(next);
+			toast.success(t("composer.menu.browserOpened"), { id: toastId });
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : String(err), { id: toastId });
+		} finally {
+			setLaunching(false);
+		}
+	};
+
 	const enabledSkills = (session.skills ?? []).filter((skill) => skill.enabled);
 	const showSkills = hasSkills && enabledSkills.length > 0;
+	const showBrowser =
+		hasBrowserModes && browserStatus?.mode === "chrome" && (browserStatus.connected || browserStatus.canLaunch);
 
 	return (
-		<DropdownMenu>
+		<DropdownMenu
+			onOpenChange={(open) => {
+				if (open) void refreshBrowserStatus();
+			}}
+		>
 			<DropdownMenuTrigger asChild>
 				<Button
 					variant="ghost"
@@ -110,6 +187,14 @@ export function ComposerAddMenu({ session, onAttachFiles, onInsertCommand, onFoc
 									const Component = entry.component;
 									return <Component key={entry.id} session={session} />;
 								})}
+							</DropdownMenuGroup>
+						</>
+					)}
+					{showBrowser && (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuGroup>
+								<BrowserMenuRow status={browserStatus} launching={launching} onLaunch={() => void launchBrowser()} />
 							</DropdownMenuGroup>
 						</>
 					)}

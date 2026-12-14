@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserSettings, BrowserStatus } from "@argon/shared";
-import { chromeArgs, findChrome, launchCommand } from "./chrome-path.ts";
+import { chromeArgs, launchCommand, resolveChrome } from "./chrome-path.ts";
 
 export function resolveBrowserSettings(settings: BrowserSettings = {}, env: NodeJS.ProcessEnv = {}) {
 	const { provider } = settings;
@@ -80,7 +80,7 @@ export async function chromeStatus(options: ChromeOptions, launch = false): Prom
 	const target = parseEndpoint(cdpEndpoint);
 	const { endpoint, port, local } = target;
 	const { profileDir } = options;
-	const executablePath = findChrome(explicit);
+	const { executablePath, detectedBrowsers } = resolveChrome(explicit);
 	const command = local && executablePath ? launchCommand(executablePath, port, profileDir) : undefined;
 	let browserVersion = await probe(target.probeUrl);
 	const reason = !local
@@ -103,6 +103,7 @@ export async function chromeStatus(options: ChromeOptions, launch = false): Prom
 		autoLaunch,
 		profileDir,
 		executablePath,
+		detectedBrowsers,
 		browserVersion,
 		connected: !!browserVersion,
 		canLaunch: !!command,

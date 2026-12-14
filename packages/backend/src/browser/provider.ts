@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { BrowserSettings, BrowserStatus } from "@argon/shared";
 import { type Browser, type BrowserContext, chromium } from "playwright-core";
 import { chromeStatus, parseEndpoint, resolveBrowserSettings } from "./chrome.ts";
-import { findChrome } from "./chrome-path.ts";
+import { findChrome, resolveChrome } from "./chrome-path.ts";
 
 export type BrowserProviderKind = "profile" | "cdp" | "extension";
 
@@ -258,7 +258,7 @@ export async function browserStatus(
 			profileDir,
 			connected: sharedPool.get(`profile:${profileDir}`)?.connected === true,
 			canLaunch: false,
-			executablePath: findChrome(cfg.executablePath),
+			...resolveChrome(cfg.executablePath),
 		};
 	return chromeStatus({ ...cfg, profileDir }, launch);
 }

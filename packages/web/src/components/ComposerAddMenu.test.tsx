@@ -1,10 +1,10 @@
 import type { ComposerMenuEntry, GuiUi, SessionScope } from "@argon/gui-sdk";
-import { createEmptySessionState, type SessionSkill, type SessionState } from "@argon/shared";
+import { type BrowserStatus, createEmptySessionState, type SessionSkill, type SessionState } from "@argon/shared";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ComposerMenuItem } from "@/gui/adapters/composer-menu";
-import { ComposerAddMenu } from "./ComposerAddMenu";
+import { BrowserMenuRow, ComposerAddMenu } from "./ComposerAddMenu";
 
 type Row = { label: string; checked?: boolean; disabled?: boolean; onSelect?: () => void };
 
@@ -21,6 +21,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/stores/app", () => ({
 	useApp: (selector: (state: { connection: typeof captured.connection }) => unknown) =>
 		selector({ connection: captured.connection }),
+	getClient: () => ({ request: vi.fn().mockResolvedValue(null) }),
 }));
 
 vi.mock("@/lib/shortcuts", () => ({ shortcutLabels: { attach: "⌘U" } }));
@@ -136,4 +137,26 @@ it("plugin rows: command rows go through the host, others call onSelect", () => 
 	plan?.onSelect?.();
 	expect(onSelect).toHaveBeenCalledTimes(1);
 	expect(captured.selects.filter((s) => s.label.includes("hidden"))).toEqual([]);
+});
+
+it("browser menu row: hidden unless chrome mode is connected or launchable, and toggles between open and connected", () => {
+	const renderBrowser = (status: BrowserStatus | null, onLaunch = vi.fn()) => {
+		captured.selects = [];
+		const html = renderToStaticMarkup(<BrowserMenuRow status={status} launching={false} onLaunch={onLaunch} />);
+		return { html, item: captured.selects[0], onLaunch };
+	};
+
+	expect(renderBrowser(null).html).toBe("");
+	expect(renderBrowser({ mode: "headless", connected: false, canLaunch: false }).html).toBe("");
+	expect(renderBrowser({ mode: "chrome", connected: false, canLaunch: false }).html).toBe("");
+
+	const launchable = renderBrowser({ mode: "chrome", connected: false, canLaunch: true });
+	expect(launchable.html).toContain("composer.menu.openBrowser");
+	expect(launchable.item?.disabled).toBe(false);
+	launchable.item?.onSelect?.();
+	expect(launchable.onLaunch).toHaveBeenCalledTimes(1);
+
+	const connected = renderBrowser({ mode: "chrome", connected: true, canLaunch: true });
+	expect(connected.html).toContain("composer.menu.browserConnected");
+	expect(connected.item?.disabled).toBe(true);
 });
