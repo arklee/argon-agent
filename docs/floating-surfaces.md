@@ -65,7 +65,7 @@
 | `place(id, size)`            | 新开的窗口：恢复保存的位置（默认主显示器工作区右下角），限制在工作区内，不抢焦点地显示 |
 | `resize(id, size)`           | 保持底边中点不动改变尺寸，再限制在工作区内                                             |
 | `moveTo(id, point)`          | 拖动中每次移动调用，不保存。不用 `-webkit-app-region: drag`，它会吞掉点击和右键        |
-| `commit(id)`                 | 拖动结束，吸附并保存位置（`userData/overlays.json`）；下次从浮窗实际坐标起拖                                         |
+| `commit(id)`                 | 拖动结束，吸附并保存位置（`userData/overlays.json`）；下次从浮窗实际坐标起拖           |
 | `setIgnoreMouse(id, ignore)` | 点击穿透透明区域（`setIgnoreMouseEvents(ignore, { forward: true })`）                  |
 | `showMain()`                 | 唤起主窗口                                                                             |
 
@@ -73,12 +73,12 @@
 
 ### 平台差异
 
-| 平台                 | 透明       | 点击穿透（forward） | 置顶     | 自由定位        | 处理                                                               |
-| -------------------- | ---------- | ------------------- | -------- | --------------- | ------------------------------------------------------------------ |
+| 平台                 | 透明       | 点击穿透（forward） | 置顶     | 自由定位        | 处理                                                                         |
+| -------------------- | ---------- | ------------------- | -------- | --------------- | ---------------------------------------------------------------------------- |
 | macOS                | ✓          | ✓                   | ✓        | ✓               | 跨空间开启 `skipTransformProcessType` 保留 Dock 图标；不保证覆盖其他全屏 App |
-| Windows              | ✓          | ✓                   | ✓        | ✓               |                                                                    |
-| Linux X11            | 需要合成器 | 无 forward          | 大多可以 | ✓               | 暂不提供，`gui.desktopWindows` 不存在                              |
-| Linux Wayland / WSLg | 需要合成器 | 无 forward          | 不可靠   | ✗（混成器决定） | 暂不提供                                                           |
+| Windows              | ✓          | ✓                   | ✓        | ✓               |                                                                              |
+| Linux X11            | 需要合成器 | 无 forward          | 大多可以 | ✓               | 暂不提供，`gui.desktopWindows` 不存在                                        |
+| Linux Wayland / WSLg | 需要合成器 | 无 forward          | 不可靠   | ✗（混成器决定） | 暂不提供                                                                     |
 
 preload 只在 macOS / Windows 暴露 `overlays`，与现有 `window` 字段只在 Linux 暴露的做法一致。开发时可以用 `ARGON_EXPERIMENTAL_DESKTOP_OVERLAYS=1` 在 Linux 上打开，效果不保证。
 
@@ -97,75 +97,72 @@ preload 只在 macOS / Windows 暴露 `overlays`，与现有 `window` 字段只�
 
 ```ts
 interface FloatingItem {
-  id: string;
-  order?: number;
-  title: Label; // 设置和托盘菜单里的名字
-  icon?: IconName;
-  /** 初始尺寸（CSS 像素）；宿主限制在 480×560 以内，之后用 useOverlay().resize 改。 */
-  size: { width: number; height: number };
-  /** 宿主当作钩子调用；返回 false 时不显示（插件自己的开关、二选一）。 */
-  useEnabled?(): boolean;
-  /** 标了 data-overlay-drag 的元素可以拖动整个浮层，短按仍是点击。 */
-  component: React.ComponentType<SlotProps<GlobalScope>>;
+	id: string;
+	order?: number;
+	title: Label; // 设置和托盘菜单里的名字
+	icon?: IconName;
+	/** 初始尺寸（CSS 像素）；宿主限制在 480×560 以内，之后用 useOverlay().resize 改。 */
+	size: { width: number; height: number };
+	/** 宿主当作钩子调用；返回 false 时不显示（插件自己的开关、二选一）。 */
+	useEnabled?(): boolean;
+	/** 标了 data-overlay-drag 的元素可以拖动整个浮层，短按仍是点击。 */
+	component: React.ComponentType<SlotProps<GlobalScope>>;
 }
 interface SlotMap {
-  /** 窗口内浮层：Web 和所有 Electron 平台。 */
-  "overlay.window": FloatingItem;
-  /** 桌面浮窗：仅在 gui.desktopWindows 存在时可用，否则 add 抛 unavailable。 */
-  "overlay.desktop": FloatingItem & {
-    clickThrough?: boolean; /* 透明区域穿透，默认 true */
-  };
+	/** 窗口内浮层：Web 和所有 Electron 平台。 */
+	"overlay.window": FloatingItem;
+	/** 桌面浮窗：仅在 gui.desktopWindows 存在时可用，否则 add 抛 unavailable。 */
+	"overlay.desktop": FloatingItem & {
+		clickThrough?: boolean /* 透明区域穿透，默认 true */;
+	};
 }
 interface Gui {
-  /** 桌面浮窗能力；Web、Linux 上不存在。 */
-  readonly desktopWindows?: { readonly maxOpen: number };
-  /** 只能在浮层 / 浮窗的组件里调用；不存在说明宿主不支持浮动界面。 */
-  readonly useOverlay?: () => OverlayApi;
+	/** 桌面浮窗能力；Web、Linux 上不存在。 */
+	readonly desktopWindows?: { readonly maxOpen: number };
+	/** 只能在浮层 / 浮窗的组件里调用；不存在说明宿主不支持浮动界面。 */
+	readonly useOverlay?: () => OverlayApi;
 }
 interface OverlayApi {
-  readonly kind: "window" | "desktop";
-  readonly window: Window; // 渲染所在的 window / document，用来代替全局对象
-  readonly document: Document;
-  /** 改变尺寸，例如展开面板；宿主保持底边中点不动。 */
-  resize(size: { width: number; height: number }): void;
-  /** 唤起主窗口并打开某个会话；只能指向当前连接列出的会话。 */
-  openSession(sessionId: string): void;
-  /** 仅桌面浮窗：唤起主窗口。 */
-  showMain?(): void;
+	readonly kind: "window" | "desktop";
+	readonly window: Window; // 渲染所在的 window / document，用来代替全局对象
+	readonly document: Document;
+	/** 改变尺寸，例如展开面板；宿主保持底边中点不动。 */
+	resize(size: { width: number; height: number }): void;
+	/** 唤起主窗口并打开某个会话；只能指向当前连接列出的会话。 */
+	openSession(sessionId: string): void;
+	/** 仅桌面浮窗：唤起主窗口。 */
+	showMain?(): void;
 }
 
 interface Gui {
-  /** 当前环境里会话的只读活动投影（第 7 节“状态来源”）。 */
-  readonly activity?: {
-    useSessions(): readonly ActivitySession[]; // 运行中、等待操作、最近结束的会话
-  };
-  /** 提醒渠道（第 7 节“与系统通知的组合”）。只能在浮动界面组件里注册。 */
-  readonly reminders?: {
-    useChannel(handlers: {
-      show(r: Reminder): void;
-      close(key: string): void;
-    }): void;
-  };
-  /** 宿主渲染的审批卡片（第 7 节“在桌宠里审批”）。插件只决定放在哪里。 */
-  readonly ApprovalCard?: React.FunctionComponent<{
-    sessionId: string;
-    onDone?(): void;
-  }>;
+	/** 当前环境里会话的只读活动投影（第 7 节“状态来源”）。 */
+	readonly activity?: {
+		useSessions(): readonly ActivitySession[]; // 运行中、等待操作、最近结束的会话
+	};
+	/** 提醒渠道（第 7 节“与系统通知的组合”）。只能在浮动界面组件里注册。 */
+	readonly reminders?: {
+		useChannel(handlers: { show(r: Reminder): void; close(key: string): void }): void;
+	};
+	/** 宿主渲染的审批卡片（第 7 节“在桌宠里审批”）。插件只决定放在哪里。 */
+	readonly ApprovalCard?: React.FunctionComponent<{
+		sessionId: string;
+		onDone?(): void;
+	}>;
 }
 interface ActivitySession {
-  id: string;
-  title: string;
-  /** awaiting：等用户操作；completed / error：已结束且用户还没打开过。其他会话不出现。 */
-  status: "awaiting" | "running" | "completed" | "error";
-  cwd: string; // 不透明路径，只用于显示
+	id: string;
+	title: string;
+	/** awaiting：等用户操作；completed / error：已结束且用户还没打开过。其他会话不出现。 */
+	status: "awaiting" | "running" | "completed" | "error";
+	cwd: string; // 不透明路径，只用于显示
 }
 interface Reminder {
-  key: string; // 与系统通知相同的展示键
-  sessionId?: string;
-  kind: "completed" | "input" | "error" | "extension";
-  title: string; // 已按“内容预览”级别处理
-  body?: string;
-  source?: string; // 扩展提醒的来源扩展名
+	key: string; // 与系统通知相同的展示键
+	sessionId?: string;
+	kind: "completed" | "input" | "error" | "extension";
+	title: string; // 已按“内容预览”级别处理
+	body?: string;
+	source?: string; // 扩展提醒的来源扩展名
 }
 ```
 
@@ -305,14 +302,14 @@ system_notification 事件 → 通知服务（policy：要不要提醒、提醒�
 
 ```json
 {
-  "name": "My Pet",
-  "size": { "width": 128, "height": 128 },
-  "anchor": "bottom",
-  "states": {
-    "idle": "idle.gif",
-    "working": { "sheet": "pet.png", "aseprite": "pet.json", "tag": "working" },
-    "attention": { "sheet": "pet.png", "frames": 6, "fps": 12, "columns": 6 }
-  }
+	"name": "My Pet",
+	"size": { "width": 128, "height": 128 },
+	"anchor": "bottom",
+	"states": {
+		"idle": "idle.gif",
+		"working": { "sheet": "pet.png", "aseprite": "pet.json", "tag": "working" },
+		"attention": { "sheet": "pet.png", "frames": 6, "fps": 12, "columns": 6 }
+	}
 }
 ```
 
