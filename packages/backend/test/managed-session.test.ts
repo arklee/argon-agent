@@ -33,6 +33,7 @@ const cwd = "/project";
 async function loadSession(
 	options: {
 		modelFallbackMessage?: string;
+		titleRuntime?: ModelRuntime;
 		subagent?: SubagentRuntimeOptions;
 		sessionHost?: ExtensionSessionHost;
 		shutdownDuringBind?: boolean;
@@ -58,7 +59,7 @@ async function loadSession(
 	const diagnostics: ResourceDiagnostic[] = [];
 	const reload = vi.fn(async () => undefined);
 	const bindExtensions = vi.fn(async (_bindings: Parameters<AgentSession["bindExtensions"]>[0]) => {
-		emit({ type: "session_info_changed", name: "Set during bind" });
+		if (!options.titleRuntime) emit({ type: "session_info_changed", name: "Set during bind" });
 		if (options.shutdownDuringBind) _bindings.shutdownHandler?.();
 	});
 	let activeTools = options.activeTools ?? ["read", "custom"];
@@ -129,7 +130,7 @@ async function loadSession(
 		{
 			agentDir: "/agent",
 			sessionHost: options.sessionHost,
-			modelRuntime: {} as ModelRuntime,
+			modelRuntime: options.titleRuntime ?? ({} as ModelRuntime),
 			settings,
 			agentConfigStore,
 			resolveProjectTrust: async () => ({ trusted: trustStatus === "trusted", info: { status: trustStatus } }),
@@ -156,6 +157,36 @@ async function loadSession(
 		},
 	};
 }
+
+it("titles the first real user input, excluding image hints and template expansion", async () => {
+	const completeSimple = vi
+		.fn()
+		.mockResolvedValue({ stopReason: "stop", content: [{ type: "text", text: "Sidebar" }] });
+	const { managed, session, emit, sessionManager } = await loadSession({
+		titleRuntime: { completeSimple } as unknown as ModelRuntime,
+	});
+	const model = { provider: "test", id: "main" } as NonNullable<ReturnType<ModelRuntime["getModel"]>>;
+	session.setSessionName = vi.fn();
+	session.prompt = async (text: string) => {
+		const message = {
+			role: "user" as const,
+			content: text ? "expanded template" : "image resize hints",
+			timestamp: Date.now(),
+		};
+		emit({ type: "message_start", message });
+		emit({ type: "message_end", message });
+		sessionManager.appendMessage(message);
+		managed.onMainRequestRoute(model);
+	};
+	await managed.prompt({ clientMessageId: "image", text: "", images: [{ mimeType: "image/png", data: "AAAA" }] });
+	expect(completeSimple).not.toHaveBeenCalled();
+	await managed.prompt({ clientMessageId: "text", text: "Fix sidebar" });
+	await vi.waitFor(() => expect(session.setSessionName).toHaveBeenCalledWith("Sidebar"));
+	expect(completeSimple).toHaveBeenCalledTimes(1);
+	expect(completeSimple.mock.calls[0]?.[1].messages[0].content[0].text).toBe(
+		"<user_request>\nFix sidebar\n</user_request>",
+	);
+});
 
 describe("ManagedSession trust and diagnostics", () => {
 	it("defers reload until the run settles and applies the latest decision", async () => {

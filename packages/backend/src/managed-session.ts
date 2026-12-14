@@ -68,7 +68,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { patchFileDiffs, planPatch } from "./apply-patch.ts";
 import { createAskExtension } from "./ask.ts";
-import { generateTitle, titleModel } from "./auto-title.ts";
+import { AutoTitleController, type TitleModel } from "./auto-title.ts";
 import {
 	createBuiltinExtensions,
 	createPreApprovalExtensions,
@@ -478,6 +478,19 @@ export class ManagedSession {
 		this.readOnly = Boolean(options.readOnly || options.subagent);
 		const created = Date.parse(session.sessionManager.getHeader()?.timestamp ?? "");
 		this.createdAt = Number.isNaN(created) ? Date.now() : created;
+		this.autoTitle = this.modelRuntime
+			? new AutoTitleController({
+					runtime: this.modelRuntime,
+					sessionId: session.sessionId,
+					onTitle: (title, entryId, generation) => {
+						if (this.disposed || this.state.name) return false;
+						if (this.autoTitle?.getGeneration() !== generation) return false;
+						if (this.firstValidUserEntry()?.entryId !== entryId) return false;
+						this.session.setSessionName(title);
+						return true;
+					},
+				})
+			: undefined;
 		const allEntries = session.sessionManager.getEntries();
 		const forkMarkerIndex = options.subagent
 			? allEntries.findLastIndex((entry) => entry.type === "custom" && entry.customType === "argon.subagent_fork")
@@ -1036,8 +1049,9 @@ export class ManagedSession {
 							name: "argon-live-http",
 							hidden: true,
 							factory(pi: import("@earendil-works/pi-coding-agent").ExtensionAPI) {
-								pi.on("before_provider_request", (event) => {
+								pi.on("before_provider_request", (event, ctx) => {
 									self?.liveHttp.recordRequest(event.payload);
+									self?.onMainRequestRoute(ctx.model ?? self.session.model);
 									return undefined;
 								});
 								pi.on("after_provider_response", (event) => {
@@ -1708,12 +1722,14 @@ export class ManagedSession {
 
 		return this.startPromptRun(params.clientMessageId, (preflightResult) => {
 			const send = () =>
-				this.session.prompt(params.text, {
-					source: "rpc",
-					images: params.images?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
-					streamingBehavior: this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined,
-					preflightResult,
-				});
+				this.titleInput.run({ text: params.text }, () =>
+					this.session.prompt(params.text, {
+						source: "rpc",
+						images: params.images?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
+						streamingBehavior: this.session.isStreaming ? (params.streamingBehavior ?? "followUp") : undefined,
+						preflightResult,
+					}),
+				);
 			return params.images?.length && params.text.startsWith("/")
 				? this.commandImages.run(params.images, send)
 				: send();
@@ -2156,38 +2172,32 @@ export class ManagedSession {
 		this.emit({ type: "reset", state: this.state });
 	}
 
-	private titleInFlight = false;
-	private titleAttempts = 0;
+	private readonly autoTitle: AutoTitleController | undefined;
+	private readonly titleInput = new AsyncLocalStorage<{ text?: string }>();
+	private readonly originalTitleInputs = new WeakMap<object, string>();
 
-	/** Retry unnamed sessions on subsequent completed turns, at most three times per load. */
-	private async maybeNameSession(): Promise<void> {
-		if (this.titleInFlight || this.titleAttempts >= 3 || this.state.name || this.disposed || !this.modelRuntime) return;
-		const firstUser = this.state.items.find((item) => item.kind === "user");
-		const firstReply = this.state.items.find((item) => item.kind === "assistant" && !item.errorMessage);
-		if (firstUser?.kind !== "user" || firstReply?.kind !== "assistant" || !firstUser.text.trim()) return;
-		const model = titleModel(this.modelRuntime, this.session.model);
-		if (!model) return;
-		this.titleInFlight = true;
-		this.titleAttempts++;
-		try {
-			const replyText = firstReply.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
-			const title = await generateTitle(
-				this.modelRuntime,
-				model,
-				firstUser.text,
-				replyText,
-				AbortSignal.timeout(30_000),
-			);
-			// The user may have named it meanwhile.
-			if (title && !this.state.name && !this.disposed) this.session.setSessionName(title);
-			if (!title) log.warn(`auto title attempt ${this.titleAttempts}/3 returned no usable title`);
-		} catch (error) {
-			log.warn(
-				`auto title attempt ${this.titleAttempts}/3 failed: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		} finally {
-			this.titleInFlight = false;
+	private firstValidUserEntry(): { entryId: string; text: string } | undefined {
+		for (const entry of this.session.sessionManager.getBranch()) {
+			if (entry.type !== "message" || entry.message.role !== "user") continue;
+			const content = entry.message.content;
+			const text =
+				typeof content === "string"
+					? content
+					: Array.isArray(content)
+						? content
+								.flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+								.join("\n")
+						: "";
+			const trimmed = (this.originalTitleInputs.get(entry.message) ?? text).trim();
+			if (trimmed) return { entryId: entry.id, text: trimmed };
 		}
+		return undefined;
+	}
+
+	onMainRequestRoute(model: TitleModel | undefined): void {
+		if (!this.autoTitle || this.state.name) return;
+		const first = this.firstValidUserEntry();
+		if (first) this.autoTitle.onMainRequestModel(first.entryId, model);
 	}
 
 	private requireHost(): ExtensionSessionHost {
@@ -2220,6 +2230,7 @@ export class ManagedSession {
 	async abort(): Promise<void> {
 		// pi captures aborted before awaiting extension agent_settled hooks; stop can race that await.
 		if (this.isRunning) this.stoppingRun = true;
+		this.autoTitle?.cancel("disposed");
 		this.goalStartup?.abort();
 		this.broker.cancelParent();
 		this.abortVmActive?.("Session aborted");
@@ -2233,6 +2244,7 @@ export class ManagedSession {
 		this.refreshToolSet();
 		this.emit({ type: "model_changed", model: { provider: ref.provider, id: ref.id }, pool });
 		this.emitThinkingState();
+		this.autoTitle?.syncBranch(this.firstValidUserEntry()?.entryId, Boolean(this.state.name));
 		this.emitContextUsage();
 	}
 
@@ -2535,6 +2547,7 @@ export class ManagedSession {
 	}
 
 	rename(name: string): void {
+		this.autoTitle?.cancel("manual_rename");
 		this.session.setSessionName(name);
 	}
 
@@ -2644,6 +2657,7 @@ export class ManagedSession {
 		if (this.disposed) return;
 		this.disposed = true;
 		this.notifyIdleStateChanged();
+		this.autoTitle?.cancel("disposed");
 		this.goalStartup?.abort();
 		this.commandImages.disable();
 		this.idleStateListeners.clear();
@@ -3484,6 +3498,12 @@ export class ManagedSession {
 				if (existing && existing.entryId !== entry.id) {
 					this.emit({ type: "item_replaced", item: { ...existing, entryId: entry.id } });
 				}
+				if (message.role === "user" && !this.state.name) {
+					const first = this.firstValidUserEntry();
+					if (first && first.entryId === entry.id) {
+						this.autoTitle?.onFirstUserMessage(first.entryId, first.text);
+					}
+				}
 			} catch (error) {
 				log.error("could not finalize persisted message", error);
 			}
@@ -3529,14 +3549,21 @@ export class ManagedSession {
 				this.stoppingRun = false;
 				this.subagentManager?.outbox.onSettled();
 				this.scheduleExecNotice();
+				this.autoTitle?.syncBranch(this.firstValidUserEntry()?.entryId, Boolean(this.state.name));
 				this.emitContextUsage();
 				this.emitBranches();
 				this.resumePendingChanges();
-				if (!event.aborted) void this.maybeNameSession();
 				return;
 			}
 			case "message_start": {
 				const message = event.message as { role: string; timestamp?: number };
+				// pi can expand templates and append image hints. Only the starting message
+				// belongs to this prompt; later queued messages must not inherit its text.
+				const input = this.titleInput.getStore();
+				if (message.role === "user" && input?.text !== undefined) {
+					this.originalTitleInputs.set(message, input.text);
+					delete input.text;
+				}
 				if (message.role === "user" && this.activeRunFirstUserTimestamp === undefined)
 					this.activeRunFirstUserTimestamp = message.timestamp;
 				if (message.role === "toolResult") return;
@@ -3662,6 +3689,7 @@ export class ManagedSession {
 				if (message.role === "assistant") {
 					this.currentAssistantItemId = undefined;
 					this.firstAssistantDeltaAt = undefined;
+					this.autoTitle?.syncBranch(this.firstValidUserEntry()?.entryId, Boolean(this.state.name));
 					this.emitContextUsage();
 				}
 				return;
@@ -3776,6 +3804,7 @@ export class ManagedSession {
 				if (event.errorMessage && !event.aborted) {
 					this.emit({ type: "notification", level: "error", message: event.errorMessage });
 				}
+				this.autoTitle?.syncBranch(this.firstValidUserEntry()?.entryId, Boolean(this.state.name));
 				this.emitContextUsage();
 				this.resumePendingChanges();
 				return;
