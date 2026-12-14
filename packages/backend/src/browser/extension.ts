@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { BrowserSettings } from "@argon/shared";
 import type { AgentToolResult, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { type ChromeOptions, chromeStatus, resolveBrowserSettings } from "./chrome.ts";
 import { BrowserController } from "./controller.ts";
 import { createBrowserProvider, defaultProfileDir } from "./provider.ts";
 
@@ -75,6 +76,42 @@ const BrowserAction = Type.Union([
 	Type.Literal("close"),
 ]);
 
+interface BrowserUI {
+	hasUI: boolean;
+	ui: { select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined> };
+}
+
+export async function ensureChrome(
+	options: ChromeOptions,
+	ctx: BrowserUI,
+	signal?: AbortSignal,
+	status = chromeStatus,
+) {
+	let state = await status(options);
+	let launch = state.autoLaunch && state.canLaunch;
+	let failure = "";
+	while (!state.connected) {
+		signal?.throwIfAborted();
+		if (launch) {
+			try {
+				await status(options, true);
+				return;
+			} catch (error) {
+				failure = String(error);
+			}
+		}
+		const message = [state.error, failure, state.launchCommand].filter(Boolean).join("\n");
+		if (!ctx?.hasUI) throw new Error(message);
+		const choices = ["I started it, retry", "Cancel"];
+		if (state.canLaunch) choices.unshift("Launch it for me");
+		const answer = await ctx.ui.select(message, choices, { signal });
+		launch = answer === "Launch it for me" && state.canLaunch;
+		if (!launch && answer !== "I started it, retry")
+			throw new Error("The user declined to start the browser. Do not retry until asked.");
+		if (!launch) state = await status(options);
+	}
+}
+
 export function createBrowserExtension(
 	agentDir: string,
 	getBrowserSettings?: () => BrowserSettings | undefined,
@@ -101,21 +138,19 @@ export function createBrowserExtension(
 				connectionKey = null;
 				await old?.close();
 			};
-			const getController = async () => {
-				const cfg = getBrowserSettings?.();
-				const provider = cfg?.provider ?? "profile";
-				const connectOptions = {
-					profileDir: defaultProfileDir(agentDir),
-					headless: cfg?.headless ?? process.env.ARGON_BROWSER_HEADLESS === "1",
-					cdpEndpoint: cfg?.cdpEndpoint,
-					executablePath: cfg?.executablePath,
-				};
-				const key = JSON.stringify([provider, connectOptions]);
+			// The controller is reused, but each queued execution has its own UI and abort signal.
+			let prepareChrome: () => Promise<void>;
+			const getController = async (ctx: BrowserUI, signal?: AbortSignal) => {
+				const cfg = resolveBrowserSettings(getBrowserSettings?.(), process.env);
+				const provider = cfg.mode === "chrome" ? "cdp" : cfg.mode === "headless" ? "profile" : "extension";
+				const connectOptions = { ...cfg, profileDir: defaultProfileDir(agentDir), headless: cfg.mode === "headless" };
+				prepareChrome = () => ensureChrome(connectOptions, ctx, signal);
+				const key = JSON.stringify(cfg);
 				if (controller && connectionKey !== key) await closeController();
 				if (!controller) {
 					controller = new BrowserController({
 						provider: createBrowserProvider(provider),
-						connectOptions,
+						connectOptions: { ...connectOptions, prepareChrome: () => prepareChrome() },
 						snapshotDir: join(agentDir, "tmp"),
 					});
 					connectionKey = key;
@@ -145,7 +180,7 @@ export function createBrowserExtension(
 					"webmcp_list(), webmcp_call(toolName, toolArgs?), close(). " +
 					"Any snapshot node works with click, screenshot, evaluate and snapshot; [cursor=pointer] marks clickable non-semantic elements. " +
 					"Handle native alert/confirm/prompt dialogs with dialog_accept or dialog_dismiss. " +
-					"In CDP mode the active tab follows the browser's foreground tab until select_tab(index) pins one; select_tab(-1) unpins. " +
+					"In Chrome mode the active tab follows the browser's foreground tab until select_tab(index) pins one; select_tab(-1) unpins. " +
 					"Downloads are saved automatically and reported in events.",
 				promptSnippet: "Control a browser using ARIA snapshots and element refs",
 				promptGuidelines: [
@@ -205,10 +240,10 @@ export function createBrowserExtension(
 					},
 					{ additionalProperties: false },
 				),
-				async execute(_toolCallId, params): Promise<AgentToolResult<Record<string, unknown>>> {
+				async execute(_toolCallId, params, signal, _onUpdate, ctx): Promise<AgentToolResult<Record<string, unknown>>> {
 					return exclusive(async () => {
 						if (stopped) throw new Error("Browser session has shut down");
-						const ctrl = await getController();
+						const ctrl = await getController(ctx, signal);
 						const result: AgentToolResult<Record<string, unknown>> = await (async () => {
 							switch (params.action) {
 								case "navigate": {

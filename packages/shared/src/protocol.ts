@@ -105,6 +105,8 @@ export const MIN_PROTOCOL_VERSION = 4;
  *   and `WebSearchSettings.mode === "service"`. Without it clients offer only the model-backed modes.
  * - "webSearch.codex": `WebSearchSettings.mode === "codex"` (Codex `web_run` with the ChatGPT sign-in, any session
  *   model; decisions D20 2026-12-09). Without it clients do not offer that source.
+ * - "browser.modes": `BrowserSettings.mode` / `autoLaunch` and the `browser.status` / `browser.launch` methods
+ *   (decisions D61). Without it the client shows the legacy `provider` / `headless` settings.
  * - "resources.manage": inspecting, creating, editing, deleting, and toggling pi resources
  *   (`AGENTS.md`, skills, prompt templates) across global and project scopes (`resources.*`).
  */
@@ -162,6 +164,7 @@ export type Capability =
 	| "webSearch.services"
 	| "webSearch.codex"
 	| "onboarding"
+	| "browser.modes"
 	/** Folderless sessions: `sessions.create { folderless }`, `sessions.folderlessInfo` (decisions D53). */
 	| "sessions.folderless";
 
@@ -1516,16 +1519,62 @@ export interface SubagentPresetInput {
 	skills?: boolean | string[];
 }
 
+/**
+ * How the built-in `browser` extension reaches a browser (decisions D61):
+ * - "chrome": a visible Chrome with a debugging port at `cdpEndpoint`, using Argon's own profile. Argon launches it
+ *   when unreachable (if `autoLaunch` and the endpoint is local), otherwise asks the user to start it.
+ * - "headless": a headless Chrome launched in the background, sharing the "chrome" mode profile.
+ * - "extension": the user's own Chrome through the Argon Chrome extension.
+ */
+export type BrowserMode = "chrome" | "headless" | "extension";
+
 /** Browser automation settings for the built-in `browser` extension. */
 export interface BrowserSettings {
-	/** How Argon attaches to a browser: dedicated persistent profile, Chrome extension bridge, or CDP URL. */
+	/**
+	 * Browser mode (capability "browser.modes"). Takes precedence over the legacy `provider` / `headless`;
+	 * without it the backend derives one from them. Defaults to "chrome".
+	 */
+	mode?: BrowserMode;
+	/** "chrome" mode: launch Chrome when the local endpoint is unreachable (default true). */
+	autoLaunch?: boolean;
+	/** @deprecated Legacy mode, kept for backends and clients without "browser.modes". */
 	provider?: "profile" | "cdp" | "extension";
-	/** Launch Chromium headless when using the `profile` provider (default false). */
+	/** @deprecated Legacy headless switch for `provider: "profile"`. */
 	headless?: boolean;
-	/** CDP endpoint URL when using the `cdp` provider (e.g. http://127.0.0.1:9222). */
+	/** "chrome" mode: debugging endpoint (default http://127.0.0.1:9222). Also the legacy `cdp` provider's URL. */
 	cdpEndpoint?: string;
 	/** Optional explicit Chrome/Chromium executable path. */
 	executablePath?: string;
+}
+
+/** Result of `browser.status` / `browser.launch` (capability "browser.modes"). Paths belong to the backend machine. */
+export interface BrowserStatus {
+	/** Effective mode after migrating legacy settings. */
+	mode: BrowserMode;
+	/**
+	 * Whether a browser is ready: "chrome", the endpoint answers; "extension", the extension is connected;
+	 * "headless", a headless browser is currently running (it launches on demand, so false is normal).
+	 */
+	connected: boolean;
+	/** "chrome": the normalized endpoint, e.g. http://127.0.0.1:9222. */
+	endpoint?: string;
+	/** "chrome": browser product/version reported by the endpoint, e.g. "Chrome/143.0.7499.40". */
+	browserVersion?: string;
+	/** Effective `autoLaunch` for "chrome" mode. */
+	autoLaunch?: boolean;
+	/** Chrome executable Argon would launch (explicit `executablePath` or auto-detected). */
+	executablePath?: string;
+	/** Profile directory used by "chrome" and "headless". */
+	profileDir?: string;
+	/**
+	 * "chrome": a shell command for the backend machine's platform that starts Chrome on the endpoint's port with
+	 * Argon's profile. Absent when the endpoint is not local or no Chrome was found.
+	 */
+	launchCommand?: string;
+	/** "chrome": `browser.launch` can start Chrome (endpoint is local and an executable was found). */
+	canLaunch: boolean;
+	/** Human-readable reason when not connected or not launchable (backend text, not localized). */
+	error?: string;
 }
 
 /** Web search settings for the built-in `web-search` extension. */
@@ -3059,6 +3108,13 @@ export interface Methods {
 		params: { action: "install" | "remove"; spec: string; confirmed: boolean };
 		result: { message: string };
 	};
+	/** Capability "browser.modes". Probe the configured browser without launching it. */
+	"browser.status": { params: Record<string, never>; result: BrowserStatus };
+	/**
+	 * Capability "browser.modes". "chrome" mode: launch Chrome (detached) when the endpoint is unreachable and wait
+	 * until it answers; a no-op when already connected. Fails when `canLaunch` is false or in other modes.
+	 */
+	"browser.launch": { params: Record<string, never>; result: BrowserStatus };
 	/** `pi` is the global scope; with `cwd`, `project` holds what the project's settings file sets. */
 	"settings.get": {
 		params: { cwd?: string };

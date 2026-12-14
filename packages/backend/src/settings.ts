@@ -481,10 +481,27 @@ function projectValues(value: ArgonProjectSettings | null): ArgonProjectSettings
 	if (validateAllowedDomains(value?.allowedDomains)) result.allowedDomains = value.allowedDomains;
 	return result;
 }
+/**
+ * Clients send the whole merged browser object. An older client (without "browser.modes") only edits the legacy
+ * `provider` / `headless`: when one of those changes and `mode` does not, drop the stored `mode` / `autoLaunch` so
+ * the legacy edit takes effect (decisions D61).
+ */
+function mergeBrowserSettings(current: BrowserSettings | undefined, patch: BrowserSettings) {
+	const merged = { ...current, ...patch };
+	const changed = (key: keyof BrowserSettings) => Object.hasOwn(patch, key) && patch[key] !== current?.[key];
+	if ((changed("provider") || changed("headless")) && !changed("mode")) {
+		delete merged.mode;
+		delete merged.autoLaunch;
+	}
+	return sanitizeBrowserSettings(merged);
+}
+
 function sanitizeBrowserSettings(raw: unknown): BrowserSettings | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	const data = raw as Record<string, unknown>;
 	const out: BrowserSettings = {};
+	if (data.mode === "chrome" || data.mode === "headless" || data.mode === "extension") out.mode = data.mode;
+	if (typeof data.autoLaunch === "boolean") out.autoLaunch = data.autoLaunch;
 	if (data.provider === "profile" || data.provider === "cdp" || data.provider === "extension") {
 		out.provider = data.provider;
 	}
@@ -729,9 +746,7 @@ export class ArgonSettingsStore {
 					? this.current.subagents
 					: sanitizeSubagentSettings({ ...this.current.subagents, ...patch.subagents }),
 			browser:
-				patch.browser === undefined
-					? this.current.browser
-					: sanitizeBrowserSettings({ ...this.current.browser, ...patch.browser }),
+				patch.browser === undefined ? this.current.browser : mergeBrowserSettings(this.current.browser, patch.browser),
 			webSearch:
 				patch.webSearch === undefined
 					? this.current.webSearch

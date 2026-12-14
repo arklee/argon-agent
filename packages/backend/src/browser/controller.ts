@@ -385,7 +385,17 @@ export class BrowserController {
 	private async ensurePage(): Promise<Page> {
 		if (!this.connection) {
 			this.closed = false;
-			this.connection = await acquireSharedBrowser(this.provider, this.connectOptions);
+			const connection = await acquireSharedBrowser(this.provider, this.connectOptions);
+			this.connection = connection;
+			const disconnected = () => {
+				if (this.connection === connection) void this.close();
+			};
+			connection.browser?.once?.("disconnected", disconnected);
+			this.cleanups.push(() => connection.browser?.off?.("disconnected", disconnected));
+			if (connection.browser?.isConnected?.() === false) {
+				await this.close();
+				throw new Error("Browser disconnected during connection");
+			}
 			for (const p of this.getAllPages()) this.trackPage(p);
 			const contexts = this.connection.browser ? this.connection.browser.contexts() : [this.connection.context];
 			for (const ctx of contexts) {

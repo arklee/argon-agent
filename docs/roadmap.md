@@ -62,7 +62,8 @@
 - [ ] 自动发现从 Argon 外部新增、修改或删除的技能：先支持仅刷新技能，避免保存文件时连带重启扩展和 MCP。当前可用顶栏“技能 → 重载会话资源”。
 - [ ] 扩展编写 skill 验收冒烟：计数器侧栏 tab；给用 SettingsList 的示例扩展加设置页；只读审查子代理；给语音输入扩展加输入框按钮（含远程 backend）；桌面打包和远程容器里能找到 skills 目录
 - [ ] CLAUDE.md 加规则：改 `argon:ui:*` / 宿主 API / slot 时同步更新 skill、`.d.ts` 和文档
-- [ ] 内置浏览器 Chrome 扩展模式串联（D37）：backend 启动时自动拉起 `ExtensionBridgeServer`、设置页展示桥接端口/Token 与连接状态、经扩展桥接的 CDP 握手实机验证
+- [ ] 外置浏览器三种模式（D61）E1：Chrome 模式（自动 / 手动启动同一条命令、断线重连、连不上时在对话里询问）、无头模式共用 Profile、配置迁移、`browser.status` / `browser.launch` 与设置页
+- [ ] 外置浏览器 E2：Chrome 扩展模式（D61 第 3 条）：vendor playwright-mcp 的 CDP relay、扩展配对与自动重连、“Argon”标签组、bridge 按需启动、设置页连接状态、桌面打包扩展目录，经扩展的实机验证
 
 ## 后台任务与自动化
 

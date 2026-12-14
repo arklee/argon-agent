@@ -1,16 +1,9 @@
-/**
- * Browser connection providers.
- *
- * Decouples "how we attach to a browser" from "how the LLM interacts with a page".
- * Currently implements:
- *   - `profile`: launches system Chrome with a dedicated persistent profile under $ARGON_HOME.
- *   - `cdp`: attaches to an existing Chromium instance over CDP (e.g. http://127.0.0.1:9222).
- *   - `extension`: reserved placeholder for a future Chrome Extension bridge (Native Messaging / WS).
- */
-
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { BrowserSettings, BrowserStatus } from "@argon/shared";
 import { type Browser, type BrowserContext, chromium } from "playwright-core";
+import { chromeStatus, parseEndpoint, resolveBrowserSettings } from "./chrome.ts";
+import { findChrome } from "./chrome-path.ts";
 
 export type BrowserProviderKind = "profile" | "cdp" | "extension";
 
@@ -26,8 +19,10 @@ export interface BrowserConnection {
 export interface BrowserConnectOptions {
 	/** Directory for Argon's persistent browser profile (used by `profile` provider). */
 	profileDir: string;
-	/** Run headless when launching a browser (default: false so the user can see and take over). */
+	/** Legacy option for callers selecting a persistent headless profile. */
 	headless?: boolean;
+	autoLaunch?: boolean;
+	prepareChrome?: () => Promise<void>;
 	/** Optional explicit browser executable path. */
 	executablePath?: string;
 	/** Optional CDP HTTP/WS endpoint; defaults to ARGON_BROWSER_CDP_URL or http://127.0.0.1:9222. */
@@ -50,39 +45,25 @@ export class ProfileBrowserProvider implements BrowserProvider {
 
 	async connect(options: BrowserConnectOptions): Promise<BrowserConnection> {
 		mkdirSync(options.profileDir, { recursive: true });
-		const headless = options.headless ?? false;
-		const executablePath = options.executablePath ?? process.env.ARGON_BROWSER_EXECUTABLE;
-
-		const launchBase = {
-			headless,
-			viewport: null,
-			args: ["--no-first-run", "--no-default-browser-check"],
-		};
-
+		const executablePath = options.executablePath ?? process.env.ARGON_BROWSER_EXECUTABLE ?? findChrome();
 		let context: BrowserContext;
-		if (executablePath) {
+		try {
 			context = await chromium.launchPersistentContext(options.profileDir, {
-				...launchBase,
-				executablePath,
+				headless: true,
+				viewport: null,
+				args: ["--no-first-run", "--no-default-browser-check"],
+				...(executablePath ? { executablePath } : { channel: "chrome" }),
 			});
-		} else {
-			try {
-				context = await chromium.launchPersistentContext(options.profileDir, {
-					...launchBase,
-					channel: "chrome",
-				});
-			} catch {
-				// Fall back to Edge if Chrome is not installed on the machine.
-				context = await chromium.launchPersistentContext(options.profileDir, {
-					...launchBase,
-					channel: "msedge",
-				});
+		} catch (error) {
+			if (/SingletonLock|ProcessSingleton|user data directory is already in use|profile.*in use/i.test(String(error))) {
+				throw new Error("Browser profile is in use. Close the visible Argon Chrome window first.", { cause: error });
 			}
+			throw error;
 		}
-
 		return {
 			kind: this.kind,
 			context,
+			browser: context.browser() ?? undefined,
 			description: `Persistent browser profile (${options.profileDir})`,
 			async close() {
 				await context.close();
@@ -92,7 +73,7 @@ export class ProfileBrowserProvider implements BrowserProvider {
 }
 
 function resolveCdpEndpoint(options: BrowserConnectOptions): string {
-	return options.cdpEndpoint?.trim() || process.env.ARGON_BROWSER_CDP_URL?.trim() || "http://127.0.0.1:9222";
+	return parseEndpoint(resolveBrowserSettings(options, process.env).cdpEndpoint).endpoint;
 }
 
 /**
@@ -103,6 +84,10 @@ export class CdpBrowserProvider implements BrowserProvider {
 	readonly kind = "cdp" as const;
 
 	async connect(options: BrowserConnectOptions): Promise<BrowserConnection> {
+		if (!options.prepareChrome) {
+			const status = await chromeStatus(options, options.autoLaunch ?? false);
+			if (!status.connected) throw new Error(status.error);
+		}
 		const endpoint = resolveCdpEndpoint(options);
 		const browser: Browser = await chromium.connectOverCDP(endpoint);
 		const context = browser.contexts()[0] ?? (await browser.newContext());
@@ -143,8 +128,7 @@ export class ChromeExtensionBrowserProvider implements BrowserProvider {
 	async connect(_options: BrowserConnectOptions): Promise<BrowserConnection> {
 		if (!this.bridge?.connected) {
 			throw new Error(
-				"Chrome extension browser provider is not implemented yet. " +
-					"Use the default persistent profile provider or set ARGON_BROWSER_CDP_URL to attach via CDP.",
+				"Chrome extension browser provider is not implemented yet. " + "Use Chrome or headless mode instead.",
 			);
 		}
 		const wsUrl = await this.bridge.getCdpWebSocketUrl();
@@ -169,6 +153,7 @@ export function defaultProfileDir(agentDir: string): string {
 interface SharedPoolEntry {
 	connectionPromise: Promise<BrowserConnection>;
 	refCount: number;
+	connected?: boolean;
 }
 
 const sharedPool = new Map<string, SharedPoolEntry>();
@@ -186,16 +171,32 @@ export async function acquireSharedBrowser(
 			? `cdp:${resolveCdpEndpoint(options)}`
 			: provider.kind === "extension"
 				? "extension"
-				: `profile:${options.profileDir}:${options.headless ? "1" : "0"}`;
+				: `profile:${options.profileDir}`;
 
+	// Keep interactive prompts local to the requesting session, outside the shared promise.
+	if (provider.kind === "cdp") await options.prepareChrome?.();
 	let entry = sharedPool.get(key);
 	if (!entry) {
-		const connectionPromise = provider.connect(options).catch((err) => {
-			if (sharedPool.get(key)?.connectionPromise === connectionPromise) {
-				sharedPool.delete(key);
-			}
-			throw err;
-		});
+		const connectionPromise = provider
+			.connect(options)
+			.then((conn) => {
+				const remove = () => {
+					if (sharedPool.get(key) === entry) sharedPool.delete(key);
+				};
+				conn.browser?.once?.("disconnected", remove);
+				if (conn.browser?.isConnected?.() === false) {
+					remove();
+					throw new Error("Browser disconnected during connection");
+				}
+				if (entry) entry.connected = true;
+				return conn;
+			})
+			.catch((err) => {
+				if (sharedPool.get(key)?.connectionPromise === connectionPromise) {
+					sharedPool.delete(key);
+				}
+				throw err;
+			});
 		entry = { connectionPromise, refCount: 0 };
 		sharedPool.set(key, entry);
 	}
@@ -214,7 +215,7 @@ export async function acquireSharedBrowser(
 			if (released) return;
 			released = true;
 			const current = sharedPool.get(key);
-			if (!current) return;
+			if (current !== entry) return;
 			current.refCount -= 1;
 			if (current.refCount <= 0) {
 				sharedPool.delete(key);
@@ -238,4 +239,26 @@ export function createBrowserProvider(kind?: BrowserProviderKind): BrowserProvid
 		default:
 			return new ProfileBrowserProvider();
 	}
+}
+
+export async function browserStatus(
+	agentDir: string,
+	settings?: BrowserSettings,
+	launch = false,
+): Promise<BrowserStatus> {
+	const cfg = resolveBrowserSettings(settings, process.env);
+	const { mode } = cfg;
+	if (launch && mode !== "chrome") throw new Error("Only Chrome mode supports launching a browser.");
+	const profileDir = defaultProfileDir(agentDir);
+	if (mode === "extension")
+		return { mode, connected: false, canLaunch: false, error: "Chrome extension mode is not implemented yet." };
+	if (mode === "headless")
+		return {
+			mode,
+			profileDir,
+			connected: sharedPool.get(`profile:${profileDir}`)?.connected === true,
+			canLaunch: false,
+			executablePath: findChrome(cfg.executablePath),
+		};
+	return chromeStatus({ ...cfg, profileDir }, launch);
 }

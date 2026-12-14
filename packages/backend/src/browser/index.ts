@@ -1,3 +1,5 @@
+export { parseEndpoint, resolveBrowserSettings } from "./chrome.ts";
+export { findChrome, launchCommand } from "./chrome-path.ts";
 export {
 	BrowserController,
 	type BrowserControllerOptions,
@@ -15,6 +17,7 @@ export {
 	type BrowserConnectOptions,
 	type BrowserProvider,
 	type BrowserProviderKind,
+	browserStatus,
 	CdpBrowserProvider,
 	type ChromeExtensionBridge,
 	ChromeExtensionBrowserProvider,

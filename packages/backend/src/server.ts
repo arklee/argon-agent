@@ -50,6 +50,7 @@ import type { ManagedSession } from "./managed-session.ts";
 
 const log = createLogger("server");
 
+import { browserStatus } from "./browser/provider.ts";
 import { getPackageDetail, searchPackages } from "./package-gallery.ts";
 import { canonicalProjectPath, projectTrustParent } from "./project-trust.ts";
 import { NotFoundError, type SessionRegistry } from "./registry.ts";
@@ -198,6 +199,8 @@ export const PACKAGE_LOCK: Record<MethodName, "exclusive" | "free"> = {
 	"plugins.detail": "free",
 	"plugins.checkUpdates": "free",
 	"plugins.change": "free",
+	"browser.status": "free",
+	"browser.launch": "free",
 	"settings.get": "free",
 	"webSearch.services": "free",
 	"webSearch.setKey": "exclusive",
@@ -772,6 +775,8 @@ export function createHandlers(
 			}
 			return empty;
 		},
+		"browser.status": async () => browserStatus(config.agentDir, registry.readSettings(undefined).argon.browser),
+		"browser.launch": async () => browserStatus(config.agentDir, registry.readSettings(undefined).argon.browser, true),
 		"settings.get": async (params) => registry.readSettings(params.cwd),
 		"packages.list": async () => registry.packages.status(),
 		"packages.search": async (params) => searchPackages(params),
@@ -974,6 +979,7 @@ export async function startServer(registry: SessionRegistry, config: BackendConf
 					minProtocolVersion: MIN_PROTOCOL_VERSION,
 					instanceId,
 					capabilities: [
+						"browser.modes",
 						"models.catalogRefresh",
 						"models.maxThinking",
 						"providers.builtinModels",

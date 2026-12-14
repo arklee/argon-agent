@@ -84,6 +84,7 @@ describe("CdpBrowserProvider", () => {
 		["http://localhost:9444", "http://localhost:9333", "http://localhost:9444"],
 	])("resolves endpoint %j with environment %j to %s", async (cdpEndpoint, env, expected) => {
 		vi.stubEnv("ARGON_BROWSER_CDP_URL", env);
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ Browser: "Chrome/123" }));
 		const connect = vi.spyOn(chromium, "connectOverCDP").mockResolvedValue({
 			contexts: () => [{}],
 			close: async () => {},
