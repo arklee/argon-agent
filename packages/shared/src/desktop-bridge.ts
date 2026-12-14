@@ -402,7 +402,50 @@ export interface DesktopNotificationsBridge {
 	onClick(listener: (id: string, target?: DesktopNotificationTarget) => void): () => void;
 }
 
+/**
+ * Desktop floating windows (decisions D59). The renderer opens each one itself with
+ * `window.open("about:blank", "argon-overlay:<id>")` and renders into it with a React portal; main only
+ * accepts such windows from the main window, fixes their native options and positions them. Coordinates
+ * are screen DIPs. Every method takes the overlay id from the frame name and rejects unknown ids.
+ */
+export interface DesktopOverlayBounds {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+export interface DesktopOverlayCapabilities {
+	/** Per-pixel transparency; false: the renderer paints its own opaque, rounded background. */
+	transparent: boolean;
+	/** setIgnoreMouseEvents with forwarding (macOS / Windows). */
+	clickThrough: boolean;
+	/** Overlay windows open at once; window.open beyond it is denied. */
+	maxOpen: number;
+	/** Largest width / height main accepts. */
+	maxSize: { width: number; height: number };
+}
+export interface DesktopOverlaysBridge {
+	capabilities(): Promise<DesktopOverlayCapabilities>;
+	/**
+	 * Size the freshly opened window, restore its saved position (or put it at the bottom right of the
+	 * primary work area), keep it inside a work area and show it without taking focus.
+	 */
+	place(id: string, size: { width: number; height: number }): Promise<DesktopOverlayBounds>;
+	/** Resize keeping the bottom centre in place, then clamp to the work area. */
+	resize(id: string, size: { width: number; height: number }): Promise<DesktopOverlayBounds>;
+	/** During a drag: move the top-left corner (clamped to the work area under it). Not saved. */
+	moveTo(id: string, point: { x: number; y: number }): void;
+	/** End of a drag: save the current position for the next place(). */
+	commit(id: string): void;
+	/** Let clicks pass through transparent areas; mouse moves are still forwarded. No-op without clickThrough. */
+	setIgnoreMouse(id: string, ignore: boolean): void;
+	/** Restore and focus the main window. */
+	showMain(): void;
+}
+
 export interface ArgonDesktopBridge {
+	/** D59. macOS / Windows only (Linux with ARGON_EXPERIMENTAL_DESKTOP_OVERLAYS=1, for development). */
+	overlays?: DesktopOverlaysBridge;
 	notifications?: DesktopNotificationsBridge;
 	setTheme(theme: unknown): void;
 	/** Open the host OS folder picker (only meaningful when the active connection is "local"). */

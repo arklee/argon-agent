@@ -19,6 +19,10 @@ import { workSessionId } from "@/slots/hooks";
 import { publishSlots, type Registration, removeSlot, type SlotLabel, type SlotOwner } from "@/slots/registry";
 import { useApp } from "@/stores/app";
 import { GuiError } from "../runtime/lifecycle";
+import { DESKTOP_MAX_OPEN, desktopOverlays } from "../surfaces/desktop";
+import { useOverlay } from "../surfaces/overlay";
+import { activity } from "./activity";
+import { ApprovalCard } from "./approval-card";
 import type { Bindings } from "./bindings";
 import { createComposer } from "./composer";
 import { ComposerMenuItem } from "./composer-menu";
@@ -27,6 +31,7 @@ import { createDialogs } from "./dialogs";
 import { createFiles } from "./files";
 import { createIcons, type IconRegistry } from "./icons";
 import { PillView } from "./pills";
+import { reminders } from "./reminders";
 import { createRenderers } from "./renderers";
 import { createStyles } from "./styles";
 import { createSubagents } from "./subagents";
@@ -122,6 +127,11 @@ export function createGui(
 		publishSlots([...pending.values()]);
 	});
 	const gui: Gui = {
+		activity,
+		useOverlay,
+		reminders,
+		ApprovalCard,
+		...(desktopOverlays() ? { desktopWindows: Object.freeze({ maxOpen: DESKTOP_MAX_OPEN }) } : {}),
 		Conversation: createConversation(bindings),
 		subagents: createSubagents(bindings, owner),
 		renderers: createRenderers(bindings, owner),
@@ -158,7 +168,12 @@ export function createGui(
 				}
 			}
 
-			const target = slot === "settings.section" && "scope" in item ? item.scope : "session";
+			const target =
+				slot === "settings.section" && "scope" in item
+					? item.scope
+					: slot === "overlay.window" || slot === "overlay.desktop"
+						? "global"
+						: "session";
 			if (slot === "settings.section" && (!("scope" in item) || (target !== "global" && target !== "session")))
 				throw new GuiError("invalid");
 			const policy: SlotOwner = { ...owner, target };
@@ -219,6 +234,32 @@ export function createGui(
 							component: () => <Mount {...props} />,
 						},
 					};
+				} else if ((slot === "overlay.window" || slot === "overlay.desktop") && "size" in slotItem) {
+					const { size, useEnabled } = slotItem;
+					if (slot === "overlay.desktop" && !desktopOverlays()) throw new GuiError("unavailable");
+					const clickThrough = "clickThrough" in slotItem ? slotItem.clickThrough : undefined;
+					if (
+						!size ||
+						!Number.isFinite(size.width) ||
+						!Number.isFinite(size.height) ||
+						size.width <= 0 ||
+						size.height <= 0 ||
+						(useEnabled !== undefined && typeof useEnabled !== "function") ||
+						(clickThrough !== undefined && typeof clickThrough !== "boolean")
+					)
+						throw new GuiError("invalid");
+					const entry = {
+						...common,
+						icon: icons.resolve(slotItem.icon, Puzzle),
+						title: label(slotItem.title, slotItem.id),
+						size: { width: size.width, height: size.height },
+						...(useEnabled ? { useEnabled } : {}),
+						component: () => <Mount {...props} />,
+					};
+					registration =
+						slot === "overlay.desktop"
+							? { slot, entry: { ...entry, clickThrough: clickThrough ?? true } }
+							: { slot, entry };
 				} else if (slot === "settings.section" && "scope" in slotItem) {
 					registration = {
 						slot,

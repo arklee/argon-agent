@@ -2,6 +2,8 @@ import { create } from "zustand";
 
 export interface Preferences {
 	enabled: boolean;
+	channel: string | null;
+	channelMode: "first" | "both";
 	timing: "background" | "unviewed" | "always";
 	preview: "hidden" | "name" | "full";
 	completed: boolean;
@@ -15,6 +17,8 @@ const storageKey = "argon.systemNotifications";
 export function parsePreferences(raw: string | null, desktop: boolean): Preferences {
 	const prefs: Preferences = {
 		enabled: desktop,
+		channel: "pet",
+		channelMode: "first",
 		timing: "background",
 		preview: "name",
 		completed: true,
@@ -29,6 +33,9 @@ export function parsePreferences(raw: string | null, desktop: boolean): Preferen
 		for (const key of ["enabled", "completed", "input", "error", "extension", "sound"] as const) {
 			if (typeof v[key] === "boolean") prefs[key] = v[key];
 		}
+		if (v.channel === null || (typeof v.channel === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(v.channel)))
+			prefs.channel = v.channel;
+		if (v.channelMode === "both") prefs.channelMode = v.channelMode;
 		if (v.timing === "always" || v.timing === "unviewed") prefs.timing = v.timing;
 		if (v.preview === "full" || v.preview === "hidden") prefs.preview = v.preview;
 	} catch {

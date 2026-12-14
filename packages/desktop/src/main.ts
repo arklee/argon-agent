@@ -47,6 +47,7 @@ import {
 } from "./linux-window.ts";
 import { createLocalService, type LocalDecision } from "./local-service.ts";
 import { registerNotifications } from "./notifications.ts";
+import { registerOverlays } from "./overlays.ts";
 import { syncDesktopProxy } from "./proxy.ts";
 import { diagnose } from "./runtime/diagnose.ts";
 import { createRuntimeManager } from "./runtime/manager.ts";
@@ -184,12 +185,13 @@ function workerPath(name: "backend" | "bridge" | "askpass"): string {
 	const base = name === "askpass" ? `${app.getAppPath()}.unpacked` : app.getAppPath();
 	return resolve(base, `out/main/${name}.js`);
 }
-function checkSender(event: Electron.IpcMainInvokeEvent): void {
+function checkSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
 	if (!window || window.isDestroyed() || event.senderFrame !== window.webContents.mainFrame)
 		throw new Error("Unauthorized connection request");
 }
 if (process.platform === "win32") app.setAppUserModelId("dev.argon.desktop");
 const notifications = registerNotifications(checkSender, focusWindow, () => window);
+let overlays: ReturnType<typeof registerOverlays>;
 app.on("will-quit", notifications.dispose);
 
 ipcMain.handle("argon:window:get", (event) => {
@@ -673,7 +675,9 @@ async function loadWindowNow(): Promise<void> {
 			}
 			if (discardDraftsDialog(window, true) === 0) event.preventDefault();
 		});
-		window.webContents.setWindowOpenHandler(({ url }) => {
+		overlays?.attach(window);
+		window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+			if (url === "about:blank") return overlays?.open(frameName) ?? { action: "deny" };
 			external(url);
 			return { action: "deny" };
 		});
@@ -801,6 +805,7 @@ let cleanupPromise: Promise<void> | undefined;
 
 function prepareForQuit(): Promise<void> {
 	quitRequested = true;
+	overlays?.quit();
 	const needsGatewayClose = Boolean(gateway && !gatewayClosed);
 	const needsChildStop = Boolean(child && !stopped);
 	const needsSshCleanup = Boolean((sshAskpass || catalog) && !sshCleanupDone);
@@ -971,6 +976,7 @@ app.on("before-quit", (event) => {
 		return;
 	}
 	quitRequested = true;
+	overlays?.quit();
 	stopUpdateChecks?.();
 	stopUpdateChecks = undefined;
 	const needsGatewayClose = Boolean(gateway && !gatewayClosed);
@@ -992,6 +998,7 @@ void app
 	.whenReady()
 	.then(async () => {
 		if (!primary) return;
+		overlays = registerOverlays({ app, ipcMain, screen }, checkSender, focusWindow, log);
 		if (process.platform === "linux") {
 			linuxPreferences = await readWindowPreferences(join(app.getPath("userData"), "window-preferences.json"));
 			trayAvailable = await detectTrayHost();

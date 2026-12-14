@@ -73,8 +73,100 @@ export interface SlotMap {
 		| ({ scope: "global" } & Item<GlobalScope>)
 		| ({ scope: "session" } & Item<SessionScope>)
 	);
+	/** D59. A floating overlay inside the main window (Web and desktop). */
+	"overlay.window": FloatingEntry;
+	/**
+	 * D59. A native floating window over the desktop; only where `gui.desktopWindows` exists (macOS /
+	 * Windows), otherwise add() throws "unavailable". Never falls back to the window overlay.
+	 */
+	"overlay.desktop": FloatingEntry & {
+		/** Let clicks pass through areas outside `data-overlay-hit` / `data-overlay-drag` elements. Default true. */
+		clickThrough?: boolean;
+	};
 }
+/** A floating overlay (D59). The host owns placement, dragging and the user's hide switch. */
+export interface FloatingEntry {
+	id: string;
+	order?: number;
+	title: Label;
+	icon?: IconName;
+	/** Initial size in CSS pixels; the host caps it, and `useOverlay().resize` changes it later. */
+	size: { width: number; height: number };
+	/** Called as a hook by the host; return false to keep the overlay closed (e.g. a plugin's own on/off switch). */
+	useEnabled?(): boolean;
+	component: React.ComponentType<SlotProps<GlobalScope>>;
+}
+/** Available only inside a floating overlay's component. */
+export interface OverlayApi {
+	/** "window": inside the main window; "desktop": a native floating window (D59). */
+	readonly kind: "window" | "desktop";
+	/** The window and document the overlay renders into; use them instead of the globals. */
+	readonly window: Window;
+	readonly document: Document;
+	/** Resize within the host's cap. The host keeps the bottom centre in place. */
+	resize(size: { width: number; height: number }): void;
+	/** Open a session of the current environment in the main window. Ignores unknown ids. */
+	openSession(sessionId: string): void;
+	/** Desktop only: restore and focus the main window. */
+	showMain?(): void;
+}
+/** Read-only activity of the current environment's sessions that need the user's eye (D59). */
+export interface ActivitySession {
+	readonly id: string;
+	readonly title: string;
+	/** awaiting: waiting for the user; completed / error: finished and not yet viewed. */
+	readonly status: "awaiting" | "running" | "completed" | "error";
+	readonly cwd: string;
+}
+/** A reminder routed to an overlay instead of (or besides) a system notification (D59). */
+export interface Reminder {
+	/** Same key as the system notification it stands for; close(key) withdraws it. */
+	readonly key: string;
+	readonly sessionId?: string;
+	readonly kind: "completed" | "input" | "error" | "extension";
+	/** Already reduced to the user's content-preview level. */
+	readonly title: string;
+	readonly body?: string;
+	/** For extension reminders: the extension's namespace. */
+	readonly source?: string;
+}
+export interface ReminderHandlers {
+	show(reminder: Reminder): void;
+	close(key: string): void;
+}
+export interface GuiReminders {
+	/**
+	 * Hook, only inside an overlay component: offer this overlay as a reminder channel while mounted. The
+	 * user picks at most one channel in the notification settings; only that one receives reminders.
+	 */
+	useChannel(handlers: ReminderHandlers): void;
+}
+/** Host-rendered approval for a session's pending tool or network request (D59). */
+export interface ApprovalCardProps {
+	sessionId: string;
+	/** Called once nothing answerable is left (answered here or elsewhere). */
+	onDone?(): void;
+}
+
+export interface GuiActivity {
+	/** Sessions that are awaiting input, running or finished unseen, most urgent first. */
+	useSessions(): readonly ActivitySession[];
+}
+
 export interface Gui {
+	/** D59. Present on hosts that support floating overlays. */
+	readonly activity?: GuiActivity;
+	/** D59. Offer an overlay as the reminder channel. */
+	readonly reminders?: GuiReminders;
+	/**
+	 * D59. Answers ordinary tool approvals and network access in place; anything riskier or of another kind
+	 * shows a button that opens the session. Plugins place it but never answer for the user.
+	 */
+	readonly ApprovalCard?: React.FunctionComponent<ApprovalCardProps>;
+	/** D59. Present where "overlay.desktop" is available. */
+	readonly desktopWindows?: { readonly maxOpen: number };
+	/** D59. Call only inside an overlay's component. */
+	readonly useOverlay?: () => OverlayApi;
 	/** UI5. Only used in sessions without the built-in subagent tools. */
 	readonly subagents?: Subagents;
 	/** Available since UI4. Feature-test independently on older hosts. */

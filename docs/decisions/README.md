@@ -73,3 +73,4 @@
 | [D56](D56-idle-session-unload.md)            | 无人查看的空闲会话由 backend 定时卸载                | 已实施                             | 补充边界 6、D47                           |
 | [D57](D57-gui-plugin-sdk.md)                 | 用统一的 GUI SDK 迁移内置功能                        | UI0–UI5 已实施                     | 修订 D28 第 1 条                          |
 | [D58](D58-gui-primitives-and-yielding.md)    | GUI 交互原语、内置让位与 Goal 去特权                 | 已实施                             | 补充 D57                                  |
+| [D59](D59-floating-surfaces.md)              | 浮动界面：窗口内浮层与桌面浮窗两个接口，内置桌宠不用特权 | 已定，未实施                       | 补充 D57、D58                             |

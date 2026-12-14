@@ -10,9 +10,11 @@ import type {
 } from "@argon/shared";
 import { contextBridge, ipcRenderer } from "electron";
 import { notificationBridge } from "./notification-bridge.ts";
+import { overlayBridge, overlaysSupported } from "./overlay-bridge.ts";
 
 // Narrow shell bridge: presentation hints and main-owned environment selection only.
 const bridge: ArgonDesktopBridge = {
+	...(overlaysSupported() ? { overlays: overlayBridge(ipcRenderer) } : {}),
 	notifications: notificationBridge(ipcRenderer),
 	setTheme: (theme: unknown) => ipcRenderer.send("argon:set-theme", theme),
 	pickDirectory: (defaultPath?: string) => {
@@ -173,4 +175,6 @@ const bridge: ArgonDesktopBridge = {
 		},
 	},
 };
-contextBridge.exposeInMainWorld("argonDesktop", bridge);
+// Defense in depth if Electron ever runs the opener preload for an about:blank popup.
+declare const location: { href: string };
+if (location.href !== "about:blank") contextBridge.exposeInMainWorld("argonDesktop", bridge);

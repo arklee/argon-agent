@@ -7,6 +7,7 @@ import {
 	type SessionSummary,
 	type SystemNotificationEvent,
 } from "@argon/shared";
+import { channelVisible, getChannel, onChannelsChanged, type ReminderChannel } from "./channels";
 import { platform } from "./platform";
 import { type Category, presentation, shouldShow } from "./policy";
 import { useNotificationPreferences } from "./preferences";
@@ -18,7 +19,11 @@ interface Host {
 	openSession(summary: SessionSummary): Promise<void>;
 }
 interface Slot {
-	id: string;
+	id?: string;
+	channel?: ReminderChannel;
+	fallback: boolean;
+	content: ReturnType<typeof presentation>;
+	target?: DesktopNotificationTarget;
 	sessionId?: string;
 	category: Category;
 }
@@ -43,12 +48,58 @@ export function notificationService(
 	const seen = new Set<string>();
 	const slots = new Map<string, Slot>();
 	const foreground = () => document.visibilityState === "visible" && document.hasFocus();
+	const view = () => ({ foreground: foreground(), activeSessionId: get().activeSessionId });
+	function closeBubble(key: string, slot: Slot) {
+		const channel = slot.channel;
+		slot.channel = undefined;
+		try {
+			channel?.close(key);
+		} catch {
+			/* A plugin cannot prevent cleanup. */
+		}
+	}
+	function closeSystem(slot: Slot) {
+		if (slot.id) void platform.close(slot.id);
+		slot.id = undefined;
+	}
 	function close(key: string) {
 		const slot = slots.get(key);
 		if (!slot) return;
 		slots.delete(key);
-		void platform.close(slot.id);
+		closeSystem(slot);
+		closeBubble(key, slot);
 	}
+	function prune(key: string, slot: Slot) {
+		if (!slot.channel && !slot.id && slots.get(key) === slot) slots.delete(key);
+	}
+	function showSystem(key: string, slot: Slot) {
+		if (!globalThis.crypto?.randomUUID) return;
+		// Mark delivery before awaiting the platform so repeated visibility events cannot duplicate it.
+		slot.fallback = false;
+		const id = crypto.randomUUID();
+		slot.id = id;
+		void platform
+			.show({ id, target: slot.target, ...slot.content }, JSON.stringify([environmentId, key]))
+			.then((ok) => {
+				if (slots.get(key)?.id !== id) {
+					if (ok) void platform.close(id);
+				} else if (!ok) {
+					slot.id = undefined;
+					prune(key, slot);
+				}
+			});
+	}
+	const offChannels = onChannelsChanged(() => {
+		const prefs = useNotificationPreferences.getState();
+		for (const [key, slot] of slots) {
+			const channel = slot.channel;
+			if (!channel) continue;
+			if (getChannel(channel.id) !== channel) slot.channel = undefined;
+			else if (channelVisible(channel)) continue;
+			if (slot.fallback && shouldShow(prefs, slot.category, slot.sessionId, view())) showSystem(key, slot);
+			prune(key, slot);
+		}
+	});
 	function viewed() {
 		if (!foreground()) return;
 		for (const [key, { sessionId }] of slots) if (!sessionId || sessionId === get().activeSessionId) close(key);
@@ -77,14 +128,17 @@ export function notificationService(
 	const offPreferences = useNotificationPreferences.subscribe((prefs, old) => {
 		const rank = { hidden: 0, name: 1, full: 2 };
 		for (const [key, slot] of slots) {
-			if (
-				rank[prefs.preview] < rank[old.preview] ||
-				!shouldShow(prefs, slot.category, slot.sessionId, {
-					foreground: foreground(),
-					activeSessionId: get().activeSessionId,
-				})
-			)
+			if (rank[prefs.preview] < rank[old.preview] || !prefs[slot.category]) {
 				close(key);
+				continue;
+			}
+			if (prefs.channel !== old.channel || prefs.channelMode !== old.channelMode) closeBubble(key, slot);
+			if (
+				(prefs.enabled !== old.enabled || prefs.timing !== old.timing) &&
+				!shouldShow(prefs, slot.category, slot.sessionId, view())
+			)
+				closeSystem(slot);
+			prune(key, slot);
 		}
 	});
 	window.addEventListener("focus", viewed);
@@ -125,27 +179,38 @@ export function notificationService(
 				return;
 		}
 		const prefs = useNotificationPreferences.getState();
-		const { activeSessionId, sessions } = get();
-		if (
-			!shouldShow(prefs, category, sessionId, { foreground: foreground(), activeSessionId }) ||
-			!globalThis.crypto?.randomUUID
-		)
-			return;
-		const name = sessions.find((s) => s.sessionId === sessionId)?.name;
+		if (!prefs[category]) return;
+		const current = view();
+		const channel = getChannel(prefs.channel);
+		const bubble = channel && !(current.foreground && sessionId === current.activeSessionId) && channelVisible(channel);
+		const system = shouldShow(prefs, category, sessionId, current);
+		if (!bubble && !system) return;
+		const name = get().sessions.find((s) => s.sessionId === sessionId)?.name;
+		const content = presentation(notice, category, prefs, name);
 		const target = session
 			? { environmentId, instanceId, sessionId: session.sessionId, sessionPath: session.sessionPath }
 			: undefined;
-		// Each delivery has a fresh physical ID. An old async completion can't close its replacement.
-		const id = crypto.randomUUID();
+		const slot: Slot = { category, sessionId, content, target, fallback: prefs.channelMode === "first" };
 		if (slots.size >= 64) close(slots.keys().next().value!);
-		slots.set(key, { id, category, sessionId });
-		void platform
-			.show({ id, target, ...presentation(notice, category, prefs, name) }, JSON.stringify([environmentId, key]))
-			.then((ok) => {
-				if (slots.get(key)?.id !== id) {
-					if (ok) void platform.close(id);
-				} else if (!ok) slots.delete(key);
-			});
+		slots.set(key, slot);
+		if (bubble) {
+			slot.channel = channel;
+			try {
+				channel.show({
+					key,
+					sessionId,
+					kind: category,
+					title: content.title,
+					body: content.body,
+					source: notice.kind === "extension" && prefs.preview !== "hidden" ? notice.namespace : undefined,
+				});
+			} catch {
+				slot.channel = undefined;
+			}
+		}
+		if (slots.get(key) !== slot) return;
+		if (system && !slot.id && !(slot.channel && slot.fallback)) showSystem(key, slot);
+		prune(key, slot);
 	}
 	return {
 		receive,
@@ -155,6 +220,7 @@ export function notificationService(
 			disposed = true;
 			offClick();
 			offPreferences();
+			offChannels();
 			window.removeEventListener("focus", viewed);
 			document.removeEventListener("visibilitychange", viewed);
 			for (const key of slots.keys()) close(key);

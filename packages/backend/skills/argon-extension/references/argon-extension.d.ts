@@ -318,6 +318,93 @@ export interface SlotMap {
 		| ({ scope: "global" } & Item<GlobalScope>)
 		| ({ scope: "session" } & Item<SessionScope>)
 	);
+	/** A floating overlay inside the main window (Web and desktop). Feature-test with `"useOverlay" in host.gui`. */
+	"overlay.window": FloatingEntry;
+	/**
+	 * A native floating window over the desktop (macOS / Windows). Only where `gui.desktopWindows`
+	 * exists; otherwise add() throws "unavailable". Never falls back to the window overlay: register both
+	 * and pick one with `useEnabled` if you want either.
+	 */
+	"overlay.desktop": FloatingEntry & {
+		/** Let clicks pass through areas outside `data-overlay-hit` / `data-overlay-drag` elements. Default true. */
+		clickThrough?: boolean;
+	};
+}
+
+/** The host owns placement, dragging and the user's hide switch; the whole frame receives pointer events. */
+export interface FloatingEntry {
+	id: string;
+	order?: number;
+	title: Label;
+	icon?: IconName;
+	/** Initial size in CSS pixels (capped at 480×560); `useOverlay().resize` changes it later. */
+	size: { width: number; height: number };
+	/** Called as a hook by the host; return false to keep the overlay closed. */
+	useEnabled?(): boolean;
+	/** Elements marked `data-overlay-drag` move the overlay when dragged; a short press still clicks. */
+	component: Component<SlotProps<GlobalScope>>;
+}
+
+/** Only inside an overlay's component. */
+export interface OverlayApi {
+	/** "window": inside the main window; "desktop": a native floating window. */
+	readonly kind: "window" | "desktop";
+	/** Render into these instead of the globals. */
+	readonly window: Window;
+	readonly document: Document;
+	/** Resize within the cap; the bottom centre stays in place. */
+	resize(size: { width: number; height: number }): void;
+	/** Open a session of the current environment in the main window. Unknown ids are ignored. */
+	openSession(sessionId: string): void;
+	/** Desktop only: restore and focus the main window. */
+	showMain?(): void;
+}
+
+/** Sessions of the current environment that need the user's eye. */
+export interface ActivitySession {
+	readonly id: string;
+	readonly title: string;
+	/** awaiting: waiting for the user; completed / error: finished and not yet viewed. */
+	readonly status: "awaiting" | "running" | "completed" | "error";
+	readonly cwd: string;
+}
+
+/** A reminder routed to an overlay instead of (or besides) a system notification. */
+export interface Reminder {
+	/** Same key as the system notification it stands for; close(key) withdraws it. */
+	readonly key: string;
+	readonly sessionId?: string;
+	readonly kind: "completed" | "input" | "error" | "extension";
+	/** Already reduced to the user's content-preview level. */
+	readonly title: string;
+	readonly body?: string;
+	/** For extension reminders: the extension's namespace. */
+	readonly source?: string;
+}
+
+export interface ReminderHandlers {
+	show(reminder: Reminder): void;
+	close(key: string): void;
+}
+
+export interface GuiReminders {
+	/**
+	 * Hook, only inside an overlay component: offer this overlay as a reminder channel while mounted. The user
+	 * picks at most one channel in the notification settings; only that one receives reminders.
+	 */
+	useChannel(handlers: ReminderHandlers): void;
+}
+
+/** Host-rendered approval for a session's pending request. Place it; the host answers. */
+export interface ApprovalCardProps {
+	sessionId: string;
+	/** Called once nothing answerable is left (answered here or elsewhere). */
+	onDone?(): void;
+}
+
+export interface GuiActivity {
+	/** Most urgent first: awaiting, running, error, completed. */
+	useSessions(): readonly ActivitySession[];
 }
 
 /** Read-only conversation supplied by a trusted module. Times are Unix milliseconds. */
@@ -390,6 +477,17 @@ export interface Subagents {
 }
 
 export interface Gui {
+	readonly activity?: GuiActivity;
+	/** Present where "overlay.desktop" is available. */
+	readonly desktopWindows?: { readonly maxOpen: number };
+	/** Offer an overlay as the reminder channel. */
+	readonly reminders?: GuiReminders;
+	/**
+	 * Answers ordinary tool approvals and network access in place (one at a time, real clicks only, after a
+	 * short delay); asks, plans, dialogs, sandbox escapes and escalation show a button that opens the session.
+	 */
+	readonly ApprovalCard?: Component<ApprovalCardProps>;
+	readonly useOverlay?: () => OverlayApi;
 	/** UI5. Only used in sessions without the built-in subagent tools. */
 	readonly subagents?: Subagents;
 	readonly signal: AbortSignal;

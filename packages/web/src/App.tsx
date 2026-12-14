@@ -23,6 +23,8 @@ import { Welcome } from "@/components/Welcome";
 import { WindowControls } from "@/components/WindowControls";
 import { WslConnectionsDialog } from "@/components/WslConnectionsDialog";
 import { GuiDialogHost } from "@/gui/adapters/dialogs";
+import { DesktopOverlayHost } from "@/gui/surfaces/desktop";
+import { OverlayHost } from "@/gui/surfaces/overlay";
 import { type ConnectionConfig, readConnectionConfig, saveConnectionConfig } from "@/lib/connection";
 import { shortcutLabels, useGlobalShortcuts } from "@/lib/shortcuts";
 import { useResolvedTheme } from "@/lib/theme";
@@ -144,6 +146,8 @@ function Shell() {
 			<Onboarding />
 			<SettingsDialog />
 			<GuiDialogHost />
+			<OverlayHost />
+			<DesktopOverlayHost />
 			<AddProjectDialog />
 			{desktopConnections && (
 				<>

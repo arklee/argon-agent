@@ -97,6 +97,8 @@
 
 - [ ] 原生能力：全局快捷键、在 Finder / 编辑器中打开
 - [ ] 多窗口
+- [ ] 浮动界面与桌宠（D59，设计见 [floating-surfaces.md](floating-surfaces.md)）：S0–S2 已完成（S1 待 macOS / Windows 实机验收）→ S3 皮肤导入，以及托盘入口、勿扰、双击唤起 → S4 对外发布
+- [ ] 未来：Linux 桌面浮窗（X11 / Wayland 分别实机测试后决定，D59）
 - [ ] 自动更新、代码签名和公证（macOS / Windows）
 - [ ] Linux 桌面第一版（D40）：AppImage / deb / pacman 打包与 CI、deb / pacman 声明系统依赖、AppImage 自动更新、"使用系统标题栏"设置与应用内窗口按钮、SNI 托盘检测与"关闭窗口后保留在后台"、Wayland 输入法
 - [ ] Linux 实机验收：Ubuntu 24.04 GNOME（含 AppImage 的 userns 问题）、KDE Plasma（X11 / Wayland）、Arch；fcitx5 中文输入、麦克风、SSH 密码存储（无 keyring 时）

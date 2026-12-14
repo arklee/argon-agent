@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Choice, Group, Row } from "@/components/settings/parts";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { listChannels, subscribeChannels } from "@/lib/notifications/channels";
 import { type Availability, availability, platform } from "@/lib/notifications/platform";
 import { updateNotifications, useNotificationPreferences } from "@/lib/notifications/preferences";
 import { useApp } from "@/stores/app";
@@ -23,6 +24,12 @@ export function NotificationSettingsGroup() {
 		return () => window.removeEventListener("focus", refresh);
 	}, []);
 	const blocked = !status || status === "unsupported" || status === "upgrade";
+	// Overlays that can show reminders (D59): only listed while they are on.
+	const channels = useSyncExternalStore(subscribeChannels, listChannels, listChannels);
+	const system = !blocked && prefs.enabled;
+	const routed = channels.some((c) => c.id === prefs.channel);
+	const delivery = routed ? `${prefs.channel}\n${prefs.channelMode}` : "system";
+	const switches = ["completed", "input", "error", "extension", ...(system ? ["sound" as const] : [])] as const;
 	async function authorize() {
 		const result = await availability(true);
 		setStatus(result);
@@ -71,20 +78,42 @@ export function NotificationSettingsGroup() {
 					onCheckedChange={toggle}
 				/>
 			</Row>
-			{!blocked && prefs.enabled && (
+			{channels.length > 0 && (
+				<Row label={t("systemNotifications.delivery")} description={t("systemNotifications.deliveryDescription")}>
+					<Choice
+						value={delivery}
+						ariaLabel={t("systemNotifications.delivery")}
+						options={[
+							...channels.flatMap((c) => [
+								{ value: `${c.id}\nfirst`, label: t("systemNotifications.channelFirst", { name: c.title() }) },
+								{ value: `${c.id}\nboth`, label: t("systemNotifications.channelBoth", { name: c.title() }) },
+							]),
+							{ value: "system", label: t("systemNotifications.systemOnly") },
+						]}
+						onChange={(value) => {
+							if (value === "system") return updateNotifications({ channel: null });
+							const [channel, mode] = value.split("\n");
+							if (channel) updateNotifications({ channel, channelMode: mode === "both" ? "both" : "first" });
+						}}
+					/>
+				</Row>
+			)}
+			{system && (
+				<Row label={t("systemNotifications.timing")}>
+					<Choice
+						value={prefs.timing}
+						ariaLabel={t("systemNotifications.timing")}
+						options={(["background", "unviewed", "always"] as const).map((value) => ({
+							value,
+							label: t(`systemNotifications.${value}`),
+						}))}
+						onChange={(timing) => updateNotifications({ timing })}
+					/>
+				</Row>
+			)}
+			{(system || routed) && (
 				<>
-					<Row label={t("systemNotifications.timing")}>
-						<Choice
-							value={prefs.timing}
-							ariaLabel={t("systemNotifications.timing")}
-							options={(["background", "unviewed", "always"] as const).map((value) => ({
-								value,
-								label: t(`systemNotifications.${value}`),
-							}))}
-							onChange={(timing) => updateNotifications({ timing })}
-						/>
-					</Row>
-					{(["completed", "input", "error", "extension", "sound"] as const).map((key) => (
+					{switches.map((key) => (
 						<Row key={key} label={t(`systemNotifications.${key}`)}>
 							<Switch
 								aria-label={t(`systemNotifications.${key}`)}

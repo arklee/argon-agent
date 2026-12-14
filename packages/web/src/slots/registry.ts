@@ -89,6 +89,17 @@ export interface SlotMap {
 	"composer.menu": {
 		component: ComponentType<{ session: SessionState }>;
 	};
+	/** A floating overlay inside the main window (D59). */
+	"overlay.window": {
+		icon: SlotIcon;
+		title: SlotLabel;
+		size: { width: number; height: number };
+		/** Hook: false keeps the overlay closed. */
+		useEnabled?: () => boolean;
+		component: ComponentType;
+	};
+	/** A native floating window (D59); only registered where the desktop bridge offers overlays. */
+	"overlay.desktop": SlotMap["overlay.window"] & { clickThrough: boolean };
 }
 
 export type SlotName = keyof SlotMap;
@@ -116,6 +127,8 @@ export const useSlots = create<Registry>(() => ({
 		"composer.status": [],
 		"composer.action": [],
 		"composer.menu": [],
+		"overlay.window": [],
+		"overlay.desktop": [],
 	},
 }));
 

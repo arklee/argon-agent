@@ -202,6 +202,29 @@ export async function openReadOnlyView(path: string, expectedId?: string) {
 	return { id: state.sessionId, release: cache.hold(state.sessionId) };
 }
 
+/**
+ * Attach a listed session without making it active, so an overlay can read its pending interactions
+ * (D59). The mirror stays the only owner of the state; the hold keeps it attached until released.
+ */
+export async function holdSessionView(sessionId: string): Promise<() => void> {
+	const m = mirror;
+	const cache = retention;
+	if (!m || !cache || client?.connection.status !== "connected") throw new Error(t("notifications.notConnected"));
+	const summary = useApp.getState().sessions.find((s) => s.sessionId === sessionId);
+	if (!summary) throw new Error(t("gui.errors.unavailable"));
+	const release = cache.hold(sessionId);
+	try {
+		const live = useApp.getState().sessionStates[sessionId];
+		if (!live || m.isUnloaded(sessionId)) await m.attach(sessionId, summary.sessionPath);
+		if (m !== mirror) throw new Error(t("gui.errors.unavailable"));
+		cache.touch(sessionId);
+		return release;
+	} catch (error) {
+		release();
+		throw error;
+	}
+}
+
 const LAST_SESSION_KEY = (envId: string) => `argon.lastSession.${envId}`;
 
 function errorMessage(error: unknown): string {
