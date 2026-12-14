@@ -2709,6 +2709,7 @@ export const en = {
 			too_many_frames: "An animation has too many frames (at most 512). {{detail}}",
 			unknown: "Could not import this skin.",
 		},
+		fromExtension: "From an extension",
 		hide: "Hide pet",
 		empty: "All quiet. Nothing is running.",
 		untitled: "Untitled session",

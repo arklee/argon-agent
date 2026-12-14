@@ -1,3 +1,4 @@
+import type { PetSkinInfo } from "@argon/gui-sdk";
 import type { Capability, ExtensionClientInfo, ExtensionInfo, SessionState } from "@argon/shared";
 import type { TFunction } from "i18next";
 import type { ComponentType } from "react";
@@ -98,6 +99,12 @@ export interface SlotMap {
 		useEnabled?: () => boolean;
 		component: ComponentType;
 	};
+	/** A pet look (D59), validated by the host: images are data URLs. */
+	"pet.skin": {
+		title: SlotLabel;
+		size: { width: number; height: number };
+		states: PetSkinInfo["states"];
+	};
 	/** A native floating window (D59); only registered where the desktop bridge offers overlays. */
 	"overlay.desktop": SlotMap["overlay.window"] & { clickThrough: boolean };
 }
@@ -128,6 +135,7 @@ export const useSlots = create<Registry>(() => ({
 		"composer.action": [],
 		"composer.menu": [],
 		"overlay.window": [],
+		"pet.skin": [],
 		"overlay.desktop": [],
 	},
 }));

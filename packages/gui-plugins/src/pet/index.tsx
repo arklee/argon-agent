@@ -4,7 +4,7 @@ import { Bell, CheckCircle2, CircleAlert, EyeOff, Loader2, Moon, X, XCircle } fr
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePetMood } from "./mood.ts";
 import { scales, updatePrefs, usePrefs } from "./prefs.ts";
-import { builtinSkin, type LoadedSkin, SkinView, useSkin } from "./skin-view.tsx";
+import { builtinSkin, type LoadedSkin, SkinView, useRegisteredSkins, useSkin } from "./skin-view.tsx";
 import { SkinSettings } from "./skins-settings.tsx";
 
 /**
@@ -88,7 +88,7 @@ function Pet({
 }) {
 	const t = host.gui.useT();
 	const { scale, placement, dnd, skin: skinId } = usePrefs();
-	const skin = useSkin(skinId);
+	const skin = useSkin(skinId, useRegisteredSkins(host));
 	const box = petBox(skin, scale);
 	const mood = usePetMood(sessions);
 	// What sits above the pet: its panel, its context menu, or (when neither) the latest reminder.

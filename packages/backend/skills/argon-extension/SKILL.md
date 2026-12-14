@@ -49,6 +49,9 @@ Native codemode now returns `[]` from `reachesTools`. Do not wait for its `tool_
 | `composer.status`  | bar above the composer         | yes            | no               |
 | `composer.pill`    | status pill with optional menu | yes (GUI SDK)  | no               |
 | `composer.menu`    | row in the composer "+" menu   | yes (GUI SDK)  | no               |
+| `overlay.window`   | floating overlay in the window | yes (GUI SDK)  | no               |
+| `overlay.desktop`  | floating window on the desktop | yes (GUI SDK)  | no               |
+| `pet.skin`         | a look for the pet (data only) | yes (GUI SDK)  | no               |
 
 Check `host.gui?.composer` before using the pill or composer APIs. A session scope can read or edit its mounted draft with `getText(scope)`, `setText(scope, text)` and `insertText(scope, text)`, not send it. Register `@` sources during activation with `registerMention`. Check `gui.dialogs`, `gui.files` and `gui.icons` independently. See [interaction primitives](references/extension-ui.md#宿主交互原语).
 
@@ -61,6 +64,10 @@ Check `host.gui?.Conversation` and `host.gui?.renderers` separately. Both are op
 - To show a read-only conversation, pass the session slot's `scope` and a stable `source` to `gui.Conversation`. Keep snapshots immutable, preserve message ids when streaming, and return a cleanup function from `subscribe`. The host owns approvals and the actual chat session.
 - For a [subagent source](references/extension-ui.md#子代理数据源), register a pure projection with `gui.subagents?.register` during activation. Keep ids stable per session. Offer only supported actions through `scope.extension.call`. Argon uses this source when the built-in subagent tools are unavailable.
 - During activation, use `gui.renderers.tool` for one exact `npm:…` or `git:…` source and tool name. Match the literal installation string, including any version or ref. Bare HTTPS and SSH URLs do not qualify. Argon requires the backend's call-time `recordedSource`. Old records without it use the native display. Use `gui.renderers.message` for a custom message named after your namespace or `namespace:subtype`. Treat message text as untrusted input. The namespace is a routing convention and does not authenticate the sender. Handle missing arguments and output. Existing pi rendering takes precedence. See [the renderer examples](references/extension-ui.md#工具与自定义消息的渲染器).
+
+## Floating UI
+
+For a pet, timer, radar or anything that floats outside the panels, read [floating UI](references/extension-ui.md#浮动界面) and start from [argon-floating/](references/argon-floating/). `overlay.window` and `overlay.desktop` are two separate interfaces: pick one or register both with the same `id` and let `useEnabled` choose; the desktop one exists only when `gui.desktopWindows` is present. Register them from the global host only. Inside, use `gui.useOverlay()` (its `document`, not the global one), mark clickable parts `data-overlay-hit` and the drag handle `data-overlay-drag`. Optional: `gui.activity`, `gui.reminders.useChannel` (become a reminder channel), `gui.ApprovalCard` (the host answers approvals), and `pet.skin` with data-URL images.
 
 ## Replacing built-in features
 

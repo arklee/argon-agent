@@ -1,9 +1,11 @@
+import type { GuiHost, PetSkinInfo } from "@argon/gui-sdk";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
 	animationFor,
 	indexedDbSkinStore,
 	type PetPackage,
 	type PetState,
+	type SkinAnimation,
 	type SkinFrame,
 	type SkinManifest,
 	type SkinStore,
@@ -72,13 +74,43 @@ export function loadPackage(id: string, pkg: PetPackage): LoadedSkin & { revoke(
 	};
 }
 
+/** Skins other plugins register ("pet.skin") are chosen by this prefixed id. */
+export const PLUGIN_SKIN = "plugin:";
+const noSkins: readonly PetSkinInfo[] = [];
+const useNoSkins = () => noSkins;
+/** Registered skins, or none on hosts without `gui.petSkins`. */
+export function useRegisteredSkins(host: GuiHost): readonly PetSkinInfo[] {
+	return (host.gui.petSkins?.useSkins ?? useNoSkins)();
+}
+
+export function fromInfo(info: PetSkinInfo): LoadedSkin {
+	const states: Partial<Record<PetState, SkinAnimation>> = {};
+	const urls: Record<string, string> = {};
+	for (const [state, animation] of Object.entries(info.states) as [PetState, (typeof info.states)[PetState]][]) {
+		if (!animation) continue;
+		urls[state] = animation.url;
+		states[state] =
+			animation.kind === "image"
+				? { kind: "image", file: state }
+				: { kind: "sheet", file: state, frames: [...animation.frames], direction: animation.direction };
+	}
+	const idle = states.idle ?? { kind: "image" as const, file: "idle" };
+	return {
+		id: PLUGIN_SKIN + info.id,
+		manifest: { version: 1, name: info.title, size: { ...info.size }, states: { ...states, idle } },
+		urls,
+	};
+}
+
 /** The chosen skin; the built-in one while loading, and when the chosen one is gone or unreadable. */
-export function useSkin(id: string): LoadedSkin {
+export function useSkin(id: string, registered: readonly PetSkinInfo[] = noSkins): LoadedSkin {
 	const version = useSkinsRevision();
 	const [skin, setSkin] = useState<LoadedSkin>(builtinSkin);
+	const info = id.startsWith(PLUGIN_SKIN) ? registered.find((x) => PLUGIN_SKIN + x.id === id) : undefined;
+	const plugin = useMemo(() => (info ? fromInfo(info) : undefined), [info]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: version reloads the skin after an import or delete.
 	useEffect(() => {
-		if (id === BUILTIN_SKIN) {
+		if (id === BUILTIN_SKIN || id.startsWith(PLUGIN_SKIN)) {
 			setSkin(builtinSkin);
 			return;
 		}
@@ -102,7 +134,7 @@ export function useSkin(id: string): LoadedSkin {
 			if (old) setTimeout(() => old.revoke(), 1000);
 		};
 	}, [id, version]);
-	return skin;
+	return plugin ?? skin;
 }
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;

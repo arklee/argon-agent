@@ -79,6 +79,18 @@ export interface SlotMap {
 	 * D59. A native floating window over the desktop; only where `gui.desktopWindows` exists (macOS /
 	 * Windows), otherwise add() throws "unavailable". Never falls back to the window overlay.
 	 */
+	/**
+	 * D59. A look for pets (the built-in one lists them next to imported skins). Data only, no component.
+	 * At most 16 MB of images per skin, 512 frames per state.
+	 */
+	"pet.skin": {
+		id: string;
+		order?: number;
+		title: Label;
+		/** Display box at 100 %, CSS px, 16–512. Default 128 × 128. */
+		size?: { width: number; height: number };
+		states: Partial<Record<PetSkinState, PetSkinAnimation>> & { idle: PetSkinAnimation };
+	};
 	"overlay.desktop": FloatingEntry & {
 		/** Let clicks pass through areas outside `data-overlay-hit` / `data-overlay-drag` elements. Default true. */
 		clickThrough?: boolean;
@@ -118,6 +130,39 @@ export interface ActivitySession {
 	readonly status: "awaiting" | "running" | "completed" | "error";
 	readonly cwd: string;
 }
+/** D59. States a pet skin can draw; only `idle` is required, the rest fall back to it. */
+export type PetSkinState = "idle" | "sleep" | "working" | "attention" | "done" | "error" | "drag" | "poke";
+/** One frame of a sprite sheet, in sheet pixels; `duration` in ms. */
+export interface PetSkinFrame {
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+	duration: number;
+}
+/**
+ * An image as a `data:image/png|gif|webp|svg+xml` URL (no remote URLs), or a sprite sheet with its frames.
+ * SVG is shown through <img>, so it cannot run script.
+ */
+export type PetSkinAnimation =
+	| string
+	| { sheet: string; frames: readonly PetSkinFrame[]; direction?: "forward" | "reverse" | "pingpong" };
+/** A skin as the host passes it on: validated, title resolved, images as data URLs. */
+export interface PetSkinInfo {
+	readonly id: string;
+	readonly title: string;
+	readonly size: { readonly width: number; readonly height: number };
+	readonly states: Readonly<
+		Partial<
+			Record<
+				PetSkinState,
+				| { kind: "image"; url: string }
+				| { kind: "sheet"; url: string; frames: readonly PetSkinFrame[]; direction: "forward" | "reverse" | "pingpong" }
+			>
+		>
+	>;
+}
+
 /** A reminder routed to an overlay instead of (or besides) a system notification (D59). */
 export interface Reminder {
 	/** Same key as the system notification it stands for; close(key) withdraws it. */
@@ -161,6 +206,8 @@ export interface Gui {
 	 * (by its id); any other id opens the general page.
 	 */
 	openSettings?(sectionId?: string): void;
+	/** D59. Skins registered with "pet.skin" by any plugin, for a pet to offer. */
+	readonly petSkins?: { useSkins(): readonly PetSkinInfo[] };
 	/** D59. Offer an overlay as the reminder channel. */
 	readonly reminders?: GuiReminders;
 	/**

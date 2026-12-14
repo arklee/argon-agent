@@ -97,7 +97,7 @@
 
 - [ ] 原生能力：全局快捷键、在 Finder / 编辑器中打开
 - [ ] 多窗口
-- [ ] 浮动界面与桌宠（D59，设计见 [floating-surfaces.md](floating-surfaces.md)）：S0–S3 已完成（S1、S3 的托盘和贴边待 macOS / Windows 实机验收）→ S4 对外发布（扩展文档、示例扩展、`pet.skin` 注册项）
+- [ ] 浮动界面与桌宠：macOS / Windows 实机验收（桌面浮窗的透明与点击穿透、托盘“显示浮动界面”、贴边、主窗口隐藏后的节流、多显示器；清单见 [floating-surfaces.md](floating-surfaces.md) 第 10 节，D59）
 - [ ] 未来：Linux 桌面浮窗（X11 / Wayland 分别实机测试后决定，D59）
 - [ ] 自动更新、代码签名和公证（macOS / Windows）
 - [ ] Linux 桌面第一版（D40）：AppImage / deb / pacman 打包与 CI、deb / pacman 声明系统依赖、AppImage 自动更新、"使用系统标题栏"设置与应用内窗口按钮、SNI 托盘检测与"关闭窗口后保留在后台"、Wayland 输入法

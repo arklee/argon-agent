@@ -1,6 +1,6 @@
 # D59. 浮动界面：窗口内浮层与桌面浮窗两个接口，内置桌宠不用特权
 
-**状态**：2026-12-14，已定，未实施。补充 [D57](D57-gui-plugin-sdk.md)、[D58](D58-gui-primitives-and-yielding.md)。设计与实施顺序见 [floating-surfaces.md](../floating-surfaces.md)。
+**状态**：2026-12-14，已实施（S0–S4）；桌面浮窗的 macOS / Windows 实机验收未完成。补充 [D57](D57-gui-plugin-sdk.md)、[D58](D58-gui-primitives-and-yielding.md)。设计与实施顺序见 [floating-surfaces.md](../floating-surfaces.md)。
 
 **背景**：要做一个能离开主窗口、浮在桌面上的“桌宠”，随时显示 agent 的状态和待办。现有 GUI SDK 只能往主窗口里的固定位置加内容；Web 版和 Linux 又做不出可靠的透明置顶窗口。
 

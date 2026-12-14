@@ -26,7 +26,7 @@ export function parsePrefs(raw: string | null): PetPrefs {
 		if (Number.isFinite(value.scale)) prefs.scale = Math.min(2, Math.max(0.5, value.scale));
 		if (value.placement === "window" || value.placement === "desktop") prefs.placement = value.placement;
 		if (typeof value.dnd === "boolean") prefs.dnd = value.dnd;
-		if (typeof value.skin === "string" && value.skin.length > 0 && value.skin.length <= 64) prefs.skin = value.skin;
+		if (typeof value.skin === "string" && value.skin.length > 0 && value.skin.length <= 256) prefs.skin = value.skin;
 	} catch {
 		/* Invalid stored preferences. */
 	}

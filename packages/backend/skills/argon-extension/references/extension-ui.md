@@ -283,6 +283,42 @@ export default function activate(host) {
 }
 ```
 
+### 浮动界面
+
+浮动界面（D59）是不属于任何面板的小窗口，比如桌宠、计时器、状态雷达。有两个接口，由扩展自己选，可以只做一个，也可以两个都做；宿主不会把一个回退成另一个。完整示例见 [argon-floating/](argon-floating/)。
+
+| slot             | 显示在哪                                     | 可用环境                                 |
+| ---------------- | -------------------------------------------- | ---------------------------------------- |
+| `overlay.window` | 主窗口内的浮层                               | Web 和桌面版                             |
+| `overlay.desktop` | 主窗口之外的透明置顶小窗（可选点击穿透）     | 只有 `gui.desktopWindows` 存在时（macOS / Windows 桌面版）；否则 `add` 抛 `unavailable` |
+
+- 条目字段：`id`、`title`、`size`（初始尺寸，最大 480 × 560）、`component`、`useEnabled?`、`icon?`、`order?`；`overlay.desktop` 另有 `clickThrough?`（默认 true）。两个接口用同一个 `id` 时，宿主把它们当成同一个界面的两种形态（设置里只列一次，提醒渠道也是同一个）。
+- 注册只能在激活时进行，所以“显示在哪”由 `useEnabled` 决定：它是组件外的 hook，返回 false 时不打开。两个都注册的扩展让两边的 `useEnabled` 互斥。
+- 只在全局宿主上注册：后端只响应 `scope: "global"` 的 hello，浮动界面不依赖打开的会话。
+- 组件里用 `gui.useOverlay()` 拿到 `{ kind, window, document, resize(size), openSession(id), showMain? }`。桌面浮窗是另一个 window，监听事件要用 `overlay.document`，不要用全局 `document`。
+- 可点击的元素加 `data-overlay-hit`；能拖动窗口的区域加 `data-overlay-drag`（宿主负责拖动、记住位置、拖到屏幕边缘时贴边）。开了点击穿透时，没有这两个标记的区域点击会落到下面的应用。不要自己改窗口坐标。
+- 尺寸变化用 `overlay.resize`，宿主保持底边中点不动。
+- 桌面浮窗最多同时 3 个。用户可以在“设置 → 通用 → 浮动界面”里逐个关掉，或用托盘一次关掉全部；用户关掉的界面，扩展重新注册也不会显示。
+- 子窗口里的 Radix 弹出层（Select、Popover）会挂到主窗口上：浮窗里需要菜单时自己在组件内画。
+
+**读取活动。** `gui.activity.useSessions()` 返回运行中、等待操作和刚结束（用户还没看过）的会话：`{ id, title, status, cwd }`，`status` 是 `awaiting | running | completed | error`。它只告诉你哪些会话在等，不含命令或路径。
+
+**提醒渠道。** 在浮动界面组件里调用 `gui.reminders.useChannel({ show(reminder), close(key) })`，就能出现在“设置 → 通用 → 通知 → 提醒方式”里。用户选中后，宿主按通知规则把提醒交给你；看不见你的界面时（浮层所在的主窗口失去焦点、组件卸载）自动改发系统通知。`Reminder` 是 `{ key, sessionId?, kind, title, body?, source? }`，已经按用户的内容预览级别裁剪过。`close(key)` 表示这条提醒已经处理或撤销。组件卸载即退出渠道，用来实现“勿扰”。
+
+**审批卡片。** 把 `h(gui.ApprovalCard, { sessionId })` 放进界面里，宿主会显示这个会话的第一项待处理请求并负责回答：普通工具调用和网络访问可以允许一次、本会话允许或拒绝；沙箱外执行、提权、提问、计划审批只给“在 Argon 中查看”。卡片只响应用户真实的点击，出现后约 0.5 秒内点击无效；扩展拿不到回答的函数，也不能替用户点。
+
+**桌宠皮肤。** `gui.add("pet.skin", { id, title, size?, states })` 给内置桌宠（和任何读 `gui.petSkins` 的界面）提供一套形象，用户在“设置 → 桌宠”里选。`states` 至少要有 `idle`，其余状态（`sleep`、`working`、`attention`、`done`、`error`、`drag`、`poke`）缺失时用 `idle`。每个状态是一张图，或 `{ sheet, frames: [{ x, y, w, h, duration }], direction? }` 的 sprite sheet。图片只能是 `data:image/png|gif|webp|svg+xml` URL，不能是远程地址；每套最多 16 MB、每个状态最多 512 帧。
+
+```js
+gui.add("overlay.window", { id: "radar", title: "Radar", size: { width: 260, height: 120 }, component: Radar,
+	useEnabled: () => usePlacement() === "window" || !gui.desktopWindows });
+if (gui.desktopWindows)
+	gui.add("overlay.desktop", { id: "radar", title: "Radar", size: { width: 260, height: 120 }, component: Radar,
+		useEnabled: () => usePlacement() === "desktop" });
+```
+
+后端扩展不需要专门的通道：`argon:notifications:show` 发出的通知走同一套提醒规则，用户选了浮动界面当提醒渠道时自然会显示在那里（见[系统通知](#系统通知)）。
+
 ### 替换内置功能
 
 Todo、Goal、子代理等可替换的内置功能在“设置 → 扩展”里被用户禁用，或被同名扩展顶替时，backend 会通过 `yieldedBuiltins` 报告让位，宿主自动隐藏对应的内置 GUI。
@@ -344,6 +380,8 @@ export default function activate(host) {
 | `composer.status`  | `id`、`component`、`order?`                                               | `gui.add` 传 `{ scope }`；旧 `registerSlot` 传 `{ sessionId }` |
 | `composer.pill`    | `id`、`order?`、`usePill(scope)`（仅 `host.gui.add` 可用）                 | `usePill` 接收 `SessionScope`；`popover` 接收 `{ scope, close }` |
 | `composer.menu`    | `id`、`order?`、`useMenuItem(scope)`（仅 `host.gui.add` 可用）             | `useMenuItem` 接收 `SessionScope`                               |
+| `overlay.window` / `overlay.desktop` | `id`、`title`、`size`、`component`、`useEnabled?`、`order?`、`icon?`；桌面另有 `clickThrough?`（仅 `host.gui.add`） | 无 props，用 `gui.useOverlay()`；见[浮动界面](#浮动界面) |
+| `pet.skin`         | `id`、`title`、`states`、`size?`、`order?`（只有数据，没有组件）            | —                                                               |
 
 `composer.action` 是输入框左侧工具栏里的按钮，建议用 `ui.Button` 的 `variant: "ghost"`、`size: "xs"`，和内置的 plan mode 开关保持一致。`composer.status` 显示在输入框正上方，适合状态条或待处理的卡片，没有内容时返回 `null`。这两个 slot 只在输入框所属的会话加载了这个扩展时才显示，并且只在受信模块里提供，沙箱脚本的 `contributes` 不支持。
 

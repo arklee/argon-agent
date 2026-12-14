@@ -350,9 +350,14 @@ system_notification 事件 → 通知服务（policy：要不要提醒、提醒�
 | S1 ✅ | Electron（macOS / Windows）：`window.open` 放行与窗口属性、`overlays` 桥、拖动、位置持久化、后台节流；DesktopOverlayHost、`overlay.desktop`、点击穿透；桌宠的桌面形态和切换（2026-12-14，仅在 WSLg 用实验开关验证，macOS / Windows 待实机验收）                 | main / preload：Codex；Web：Claude           |
 | S2 ✅ | `gui.reminders` 与“提醒方式”路由（通知设置里，渠道注册时才显示）、桌宠气泡；`gui.ApprovalCard` 与面板内审批；右键菜单（切换位置、大小、清除提醒、隐藏）；“设置 → 通用 → 浮动界面”（逐项隐藏，宿主保存）（2026-12-14，Web 端到端验证：面板内拒绝审批、完成气泡） | 通知路由：Codex；其余 Claude                 |
 | S3 ✅ | `.argonpet` 导入导出（单图、sprite sheet + Aseprite JSON、网格 sheet）、逐状态试播、桌面浮窗贴边；托盘“显示浮动界面”（全部浮动界面一起开关，设置里同一个开关）、勿扰、双击唤起、右键“打开设置”（新增 `gui.openSettings`）（2026-12-14）                         | 包解析和校验、托盘与贴边：Codex；其余 Claude |
-| S4    | 对外发布：扩展文档、`argon-extension.d.ts`、示例扩展（两种浮动界面 + 提醒渠道 + 审批卡片）、`pet.skin`；按需评估后端扩展通道、浏览器 PiP                                                                                                                        | 契约 Claude，实现 Codex                      |
+| S4 ✅ | 对外发布：扩展文档（extension-ui.md“浮动界面”、SKILL.md）、`argon-extension.d.ts`、示例扩展 `argon-floating`（两种浮动界面 + 提醒渠道 + 审批卡片 + 皮肤）、`pet.skin` 注册项与 `gui.petSkins`；后端通道与 PiP 评估后不做（见下）（2026-12-14）                  | Claude                                       |
 
 SDK 接口从 S0 起就按公开接口写，内置桌宠只用公开部分，以此检验第三方能做出同样的东西。Linux 桌面浮窗不在这几个阶段里，见 roadmap。
+
+**S4 评估结论（2026-12-14）**：
+
+- 后端扩展通道：不新增。后端扩展发 `argon:notifications:show`，提醒已经走同一套路由，用户选了浮动界面当提醒渠道时自然显示在那里；要画界面仍需要受信模块。
+- 浏览器画中画（Document Picture-in-Picture）：不做。只有 Chromium 支持，必须由用户手势打开、关掉后不能自动恢复，也不能透明或点击穿透，做不成常驻的桌面浮窗；Web 版继续只用窗口内浮层。
 
 ## 9. 已定事项
 

@@ -11,7 +11,16 @@ import {
 	writePetPackage,
 } from "./package/index.ts";
 import { updatePrefs, usePrefs } from "./prefs.ts";
-import { BUILTIN_SKIN, SkinView, skinStore, skinsChanged, useSkin, useSkinsRevision } from "./skin-view.tsx";
+import {
+	BUILTIN_SKIN,
+	PLUGIN_SKIN,
+	SkinView,
+	skinStore,
+	skinsChanged,
+	useRegisteredSkins,
+	useSkin,
+	useSkinsRevision,
+} from "./skin-view.tsx";
 
 const PREVIEW_STATES: PetState[] = ["idle", "working", "attention", "done", "error", "sleep"];
 const PACKAGE = /\.(argonpet|zip)$/i;
@@ -25,6 +34,7 @@ export function SkinSettings({ host }: { host: GuiHost }) {
 	const t: Text = host.gui.useT();
 	const { skin: selected } = usePrefs();
 	const revision = useSkinsRevision();
+	const registered = useRegisteredSkins(host);
 	const [skins, setSkins] = useState<{ id: string; name: string }[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [dragging, setDragging] = useState(false);
@@ -150,6 +160,16 @@ export function SkinSettings({ host }: { host: GuiHost }) {
 						onRemove={() => void remove(skin.id).catch(explain)}
 					/>
 				))}
+				{registered.map((skin) => (
+					<SkinCard
+						key={skin.id}
+						host={host}
+						id={PLUGIN_SKIN + skin.id}
+						name={skin.title}
+						badge={t("pet.fromExtension")}
+						selected={selected === PLUGIN_SKIN + skin.id}
+					/>
+				))}
 			</div>
 			<Preview host={host} id={selected} />
 		</fieldset>
@@ -160,6 +180,7 @@ function SkinCard({
 	host,
 	id,
 	name,
+	badge,
 	selected,
 	onExport,
 	onRemove,
@@ -167,12 +188,13 @@ function SkinCard({
 	host: GuiHost;
 	id: string;
 	name: string;
+	badge?: string;
 	selected: boolean;
 	onExport?(): void;
 	onRemove?(): void;
 }) {
 	const t: Text = host.gui.useT();
-	const skin = useSkin(id);
+	const skin = useSkin(id, useRegisteredSkins(host));
 	return (
 		<div
 			className={cn(
@@ -188,6 +210,7 @@ function SkinCard({
 			>
 				<SkinView skin={skin} state="idle" width={56} height={56} />
 				<span className="w-full truncate text-center text-xs">{name}</span>
+				{badge && <span className="w-full truncate text-center text-[10px] text-muted-foreground">{badge}</span>}
 			</button>
 			{(onExport || onRemove) && (
 				<div className="absolute top-1 right-1 flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
@@ -222,7 +245,7 @@ function SkinCard({
 /** Play the chosen skin's states one by one. */
 function Preview({ host, id }: { host: GuiHost; id: string }) {
 	const t: Text = host.gui.useT();
-	const skin = useSkin(id);
+	const skin = useSkin(id, useRegisteredSkins(host));
 	const [state, setState] = useState<PetState>("idle");
 	return (
 		<div className="flex items-center gap-4 rounded-lg bg-muted/50 p-3">

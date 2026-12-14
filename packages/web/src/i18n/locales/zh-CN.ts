@@ -2639,6 +2639,7 @@ export const zhCN = {
 			too_many_frames: "动画帧数太多（最多 512 帧）。{{detail}}",
 			unknown: "无法导入这个形象。",
 		},
+		fromExtension: "来自扩展",
 		hide: "隐藏桌宠",
 		empty: "一切安静，没有在运行的任务。",
 		untitled: "未命名会话",

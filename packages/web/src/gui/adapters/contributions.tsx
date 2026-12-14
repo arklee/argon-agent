@@ -31,6 +31,7 @@ import { createConversation } from "./conversation";
 import { createDialogs } from "./dialogs";
 import { createFiles } from "./files";
 import { createIcons, type IconRegistry } from "./icons";
+import { normalizePetSkin, petSkins } from "./pet-skins";
 import { PillView } from "./pills";
 import { reminders } from "./reminders";
 import { createRenderers } from "./renderers";
@@ -132,6 +133,7 @@ export function createGui(
 		useOverlay,
 		reminders,
 		ApprovalCard,
+		petSkins,
 		openSettings(id) {
 			if (instance.signal.aborted) return;
 			// Only the plugin's own settings sections; anything else falls back to the general page.
@@ -168,13 +170,14 @@ export function createGui(
 			)
 				throw new GuiError("invalid");
 
+			const isSkin = slot === "pet.skin";
 			const isPill = slot === "composer.pill";
 			const isMenu = slot === "composer.menu";
 			if (isPill) {
 				if (typeof (item as ComposerPillEntry).usePill !== "function") throw new GuiError("invalid");
 			} else if (isMenu) {
 				if (typeof (item as ComposerMenuEntry).useMenuItem !== "function") throw new GuiError("invalid");
-			} else {
+			} else if (!isSkin) {
 				const comp = "component" in item ? item.component : undefined;
 				if (!(typeof comp === "function" || (comp && typeof comp === "object" && "$$typeof" in comp))) {
 					throw new GuiError("invalid");
@@ -184,7 +187,7 @@ export function createGui(
 			const target =
 				slot === "settings.section" && "scope" in item
 					? item.scope
-					: slot === "overlay.window" || slot === "overlay.desktop"
+					: slot === "overlay.window" || slot === "overlay.desktop" || isSkin
 						? "global"
 						: "session";
 			if (slot === "settings.section" && (!("scope" in item) || (target !== "global" && target !== "session")))
@@ -224,8 +227,17 @@ export function createGui(
 					slot: "composer.menu",
 					entry: { ...common, component: ({ session }) => <Mount {...props} sessionId={session.sessionId} /> },
 				};
+			} else if (isSkin) {
+				const skin = item as SlotMap["pet.skin"];
+				registration = {
+					slot: "pet.skin",
+					entry: { ...common, title: label(skin.title, skin.id), ...normalizePetSkin(skin) },
+				};
 			} else {
-				const slotItem = item as Exclude<SlotMap[keyof SlotMap], ComposerPillEntry | ComposerMenuEntry>;
+				const slotItem = item as Exclude<
+					SlotMap[keyof SlotMap],
+					ComposerPillEntry | ComposerMenuEntry | SlotMap["pet.skin"]
+				>;
 				const props = {
 					id: item.id,
 					policy,

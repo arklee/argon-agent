@@ -420,6 +420,12 @@
 - [x] 新增内置预设 `deepseek`（2026-12-08）：默认 Codemode（不限制模式），额外开启 `grep` / `find`，提示词要求用专用的 read / find / grep 而不是 shell 命令（背景见 oh-my-pi-comparison.md）；`codex` 预设的提示词改为分节写法（自主执行、编辑与 git 安全、验证、审查、汇报），版本升到 3
 - [x] 修复套用预设时选别的模式报错（D44 引入）：没写 `modeChoices` 的预设，`defaults.mode` 只是默认选中，可以改选任意已注册模式；只有写了 `modeChoices`（目前只有 `codex`）才限制。`presets.apply` 仍拒绝未知模式。协议注释同步改为“缺省 = 不限制”，前端本来就按这个理解，不升协议版本
 
+## 浮动界面与桌宠（设计见 decisions D59、floating-surfaces.md）
+
+- [x] S0–S2（2026-12-14）：`overlay.window` / `overlay.desktop` 两个接口与宿主（窗口内浮层；桌面版同一 renderer 的透明置顶浮窗、点击穿透、位置记忆）；`gui.activity`；提醒渠道与通知设置里的“提醒方式”（看不见时补发系统通知）；宿主渲染的审批卡片；内置桌宠（默认关闭、原创 SVG 形象、面板内审批、气泡、右键菜单）；“浮动界面”设置
+- [x] S3（2026-12-14）：`.argonpet` 皮肤导入导出（单图、sprite sheet + Aseprite JSON），逐状态试播；勿扰、双击唤起、`gui.openSettings`；托盘“显示浮动界面”、桌面浮窗贴边
+- [x] S4（2026-12-14）：`pet.skin` 注册项与 `gui.petSkins`；扩展文档与示例 `argon-floating`；后端通道与浏览器 PiP 评估后不做
+
 ## 技术债与已知问题
 
 - [x] 新增 `models.maxThinking` 能力：连接未声明该能力的 backend 时，不允许新选 `max`，已保存的偏好保留并提示升级。
