@@ -497,6 +497,12 @@ body {
 }
 
 /* Desktop window controls overlay the app's existing 48px header row. */
+/* Streamdown portals the fullscreen table outside .argon-markdown. Keep its
+ * toolbar below both the Electron drag region and native window buttons. */
+:root[data-window-chrome] [data-streamdown="table-fullscreen"] {
+	padding-top: 48px;
+}
+
 /* Keep Linux window buttons usable while trying window chrome in onboarding. */
 :root:has(.window-onboarding-drag) .window-controls {
 	z-index: 60;

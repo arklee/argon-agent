@@ -51,6 +51,10 @@ packages/web      React 19 + Vite + Tailwind v4 + shadcn/ui（radix-nova）+ zus
 
 backend 能执行 shell 命令，所以：默认只监听 127.0.0.1；WebSocket upgrade 时校验 Host（防 DNS rebinding）和 Origin 白名单（`ARGON_ALLOWED_ORIGINS`）；第一帧必须带 token，校验用 timingSafeEqual。这几项检查都不要放宽。日志写 stderr，stdout 留给将来的 stdio 传输。
 
+## 测试数据隔离
+
+临时冒烟脚本（包括子代理测试）必须使用独立的临时 `ARGON_HOME`，不要连接日常使用的 backend 创建测试项目。直接调用 SDK 时，在导入 pi 前同步指定临时的 `PI_CODING_AGENT_DIR` 和 `PI_CODING_AGENT_SESSION_DIR`（参照 scripts/gui-smoke.mjs）。结束后先关闭 backend，再清理临时目录。
+
 ## 常用命令
 
 ```bash

@@ -44,9 +44,7 @@ it("captures the current model when forking immediately after an idle model swit
 			cwd: home,
 			setup: async (manager: SessionManager) => manager.setSessionFile(join(home, "parent.jsonl")),
 		});
-		vi.spyOn(parent as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
-			undefined,
-		);
+		parent.rename("Integration test");
 		const session = (parent as unknown as { session: AgentSession }).session;
 		const requests: { id: string; prompt?: string | null }[] = [];
 		const respond: FauxResponseFactory = (context, _options, _state, model) => {
@@ -107,9 +105,7 @@ it("keeps parent system, tools and completed messages in the fork request", asyn
 			cwd: home,
 			setup: async (manager: SessionManager) => manager.setSessionFile(join(home, "parent.jsonl")),
 		});
-		vi.spyOn(parent as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
-			undefined,
-		);
+		parent.rename("Integration test");
 		parent.setPermissionMode("full-access");
 		parent.setPlanMode(true);
 		await parent.setModel({ provider: "fork-test", id: faux.getModel().id }, registry.modelRuntime);
@@ -213,9 +209,7 @@ it.each([
 			cwd: home,
 			setup: async (manager: SessionManager) => manager.setSessionFile(join(home, "parent.jsonl")),
 		});
-		vi.spyOn(parent as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
-			undefined,
-		);
+		parent.rename("Integration test");
 		parent.setPermissionMode("full-access");
 		await parent.setModel({ provider: "fork-block", id: faux.getModel().id }, registry.modelRuntime);
 		const session = (parent as unknown as { session: AgentSession }).session;
@@ -270,9 +264,7 @@ it("does not inherit parent session_allow grants in a fork and dynamically caps 
 				manager.appendCustomEntry("argon.session_allow", { writableDir: home });
 			},
 		});
-		vi.spyOn(parent as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
-			undefined,
-		);
+		parent.rename("Integration test");
 		parent.setPermissionMode("workspace-write");
 		await parent.setModel({ provider: "fork-sb", id: faux.getModel().id }, registry.modelRuntime);
 		const session = (parent as unknown as { session: AgentSession }).session;

@@ -97,9 +97,8 @@ it.skipIf(!CODEX_TOOLS_SUPPORTED)(
 			registry.modelRuntime.registerNativeProvider(faux.provider);
 			await registry.applyPreset({ presetId: "codex" });
 			const managed = await registry.create(cwd);
-			vi.spyOn(managed as unknown as { maybeNameSession(): Promise<void> }, "maybeNameSession").mockResolvedValue(
-				undefined,
-			);
+			managed.rename("Integration test");
+			expect(managed.sessionPath).toContain(join(globalThis.process.env.ARGON_HOME!, "agent", "sessions"));
 			await managed.setModel({ provider: "codex-test", id: faux.getModel().id }, registry.modelRuntime);
 			const session = (managed as unknown as { session: AgentSession }).session;
 			const tools = session.getActiveToolNames();

@@ -18,8 +18,14 @@ vi.mock("./magpie-host.ts", () => ({
 async function setup() {
 	const home = await mkdtemp(join(tmpdir(), "argon-goal-"));
 	onTestFinished(() => rm(home, { recursive: true, force: true }));
+	const agentDir = join(home, "agent");
+	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+	vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", join(agentDir, "sessions"));
+	onTestFinished(() => {
+		vi.unstubAllEnvs();
+	});
 	const registry = await SessionRegistry.create({
-		agentDir: join(home, "agent"),
+		agentDir,
 		argonHome: home,
 		settings: new ArgonSettingsStore(home),
 	});
@@ -27,6 +33,7 @@ async function setup() {
 	const faux = fauxProvider();
 	registry.modelRuntime.registerNativeProvider(faux.provider);
 	const managed = await registry.create(home);
+	expect(managed.sessionPath).toContain(join(agentDir, "sessions"));
 	managed.rename("Goal test");
 	await managed.setModel(faux.getModel(), registry.modelRuntime);
 	const session = (managed as unknown as { session: AgentSession }).session;
