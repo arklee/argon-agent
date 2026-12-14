@@ -1,6 +1,6 @@
 import type { OverlayApi } from "@argon/gui-sdk";
-import type { DesktopOverlayBounds, DesktopOverlayCapabilities, DesktopOverlaysBridge } from "@argon/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { DesktopOverlayCapabilities, DesktopOverlaysBridge } from "@argon/shared";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { RenderBoundary } from "@/components/RenderBoundary";
 import { useSlot } from "@/slots/hooks";
@@ -110,7 +110,7 @@ export function DesktopOverlayHost() {
 		};
 	}, [bridge, entries.length, caps]);
 	if (!bridge || !caps) return null;
-	return entries.slice(0, caps.maxOpen).map((entry) => (
+	return entries.map((entry) => (
 		<RenderBoundary key={entry.id} fallback={() => null} onError={() => console.warn("[GUI] overlay failed", entry.id)}>
 			<DesktopGate entry={entry} bridge={bridge} caps={caps} />
 		</RenderBoundary>
@@ -134,7 +134,6 @@ function DesktopGate(props: {
 interface Popup {
 	popup: Window;
 	root: HTMLElement;
-	placed: Promise<DesktopOverlayBounds | undefined>;
 	stop(): void;
 	timer?: ReturnType<typeof setTimeout>;
 }
@@ -153,6 +152,7 @@ function acquire(
 		existing.timer = undefined;
 		return existing;
 	}
+	if (popups.size >= caps.maxOpen) return;
 	const popup = window.open("about:blank", `argon-overlay:${id}`, "popup");
 	if (!popup) {
 		console.warn("[GUI] could not open overlay window", id);
@@ -163,15 +163,8 @@ function acquire(
 	const root = doc.createElement("div");
 	root.id = "overlay-root";
 	doc.body.append(root);
-	const entry: Popup = {
-		popup,
-		root,
-		placed: bridge.place(id, clampSize(size)).catch(() => {
-			console.warn("[GUI] could not place overlay window", id);
-			return undefined;
-		}),
-		stop: stopMirror,
-	};
+	void bridge.place(id, clampSize(size)).catch(() => console.warn("[GUI] could not place overlay window", id));
+	const entry: Popup = { popup, root, stop: stopMirror };
 	popup.addEventListener("pagehide", () => {
 		stopMirror();
 		if (popups.get(id) === entry) popups.delete(id);
@@ -200,25 +193,29 @@ function DesktopFrame({
 	caps: DesktopOverlayCapabilities;
 }) {
 	const [target, setTarget] = useState<{ popup: Window; root: HTMLElement }>();
-	const bounds = useRef<DesktopOverlayBounds>(undefined);
 	const id = entry.id;
 
 	// The initial size only matters when the window opens; later sizes go through resize().
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reopening on a size change would flicker.
 	useEffect(() => {
-		const held = acquire(id, bridge, caps, entry.size);
-		if (!held) return;
-		let live = true;
-		const { popup, root } = held;
-		const closed = () => live && setTarget(undefined);
-		popup.addEventListener("pagehide", closed);
-		setTarget({ popup, root });
-		void held.placed.then((placed) => {
-			if (live && placed) bounds.current ??= placed;
-		});
+		// Only enabled entries reach this point. A released popup still occupies a native
+		// slot during the StrictMode grace period; retry only once main confirms a close.
+		let held: Popup | undefined;
+		let unsubscribe: (() => void) | undefined;
+		const closed = () => setTarget(undefined);
+		const open = () => {
+			held = acquire(id, bridge, caps, entry.size);
+			if (!held) return;
+			unsubscribe?.();
+			held.popup.addEventListener("pagehide", closed);
+			setTarget({ popup: held.popup, root: held.root });
+		};
+		open();
+		if (!held) unsubscribe = bridge.onVacancy?.(open);
 		return () => {
-			live = false;
-			popup.removeEventListener("pagehide", closed);
+			unsubscribe?.();
+			if (!held) return;
+			held.popup.removeEventListener("pagehide", closed);
 			setTarget(undefined);
 			release(id, held);
 		};
@@ -233,12 +230,7 @@ function DesktopFrame({
 				document: target.popup.document,
 				resize(size: { width: number; height: number }) {
 					if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height)) throw new GuiError("invalid");
-					void bridge.resize(id, clampSize(size)).then(
-						(next) => {
-							bounds.current = next;
-						},
-						() => {},
-					);
+					void bridge.resize(id, clampSize(size)).catch(() => {});
 				},
 				openSession(sessionId: string) {
 					bridge.showMain();
@@ -261,11 +253,18 @@ function DesktopFrame({
 			ignoring = ignore;
 			bridge.setIgnoreMouse(id, ignore);
 		};
-		let drag: { x: number; y: number; from: DesktopOverlayBounds; moved: boolean; pointer: number } | undefined;
+		let drag: { x: number; y: number; from: { x: number; y: number }; moved: boolean; pointer: number } | undefined;
 
 		const onDown = (event: PointerEvent) => {
-			if (event.button !== 0 || !(event.target as Element).closest?.("[data-overlay-drag]") || !bounds.current) return;
-			drag = { x: event.screenX, y: event.screenY, from: bounds.current, moved: false, pointer: event.pointerId };
+			if (event.button !== 0 || !(event.target as Element).closest?.("[data-overlay-drag]")) return;
+			// Sample the actual frameless window after any snap, clamp or display change.
+			drag = {
+				x: event.screenX,
+				y: event.screenY,
+				from: { x: popup.screenX, y: popup.screenY },
+				moved: false,
+				pointer: event.pointerId,
+			};
 		};
 		const onMove = (event: PointerEvent) => {
 			if (drag && drag.pointer === event.pointerId) {
@@ -286,15 +285,9 @@ function DesktopFrame({
 		};
 		const onUp = (event: PointerEvent) => {
 			if (!drag || drag.pointer !== event.pointerId) return;
-			const { moved, from, x, y } = drag;
+			const { moved } = drag;
 			drag = undefined;
 			if (!moved) return;
-			// Where it was asked to go; main may have clamped it, which the next resize() reports back.
-			bounds.current = {
-				...from,
-				x: Math.round(from.x + event.screenX - x),
-				y: Math.round(from.y + event.screenY - y),
-			};
 			bridge.commit(id);
 			swallowClick(popup);
 		};

@@ -440,6 +440,8 @@ export interface DesktopOverlaysBridge {
 	 * place().
 	 */
 	commit(id: string): void;
+	/** A native overlay finished closing; enabled overlays waiting for capacity can retry. */
+	onVacancy?(listener: () => void): () => void;
 	/** Let clicks pass through transparent areas; mouse moves are still forwarded. No-op without clickThrough. */
 	setIgnoreMouse(id: string, ignore: boolean): void;
 	/** Restore and focus the main window. */

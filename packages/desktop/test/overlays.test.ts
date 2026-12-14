@@ -123,6 +123,7 @@ describe("overlay bridge", () => {
 
 function fakeWindow() {
 	const webContents = Object.assign(new EventEmitter(), {
+		send: vi.fn(),
 		setWindowOpenHandler: vi.fn(),
 		setBackgroundThrottling: vi.fn(),
 		isDestroyed: () => false,
@@ -196,6 +197,12 @@ it("enforces owner, capacity and lifetime and persists only valid committed posi
 		const child = fakeWindow();
 		parent.webContents.emit("did-create-window", child, { url: "about:blank", frameName });
 		expect(registry?.open(frameName).action).toBe("deny");
+		if (process.platform === "darwin")
+			expect(child.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+				visibleOnFullScreen: true,
+				skipTransformProcessType: true,
+			});
+		else expect(child.setVisibleOnAllWorkspaces).not.toHaveBeenCalled();
 		return child;
 	});
 	expect(registry?.open("argon-overlay:d").action).toBe("deny");
@@ -219,6 +226,9 @@ it("enforces owner, capacity and lifetime and persists only valid committed posi
 	parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
 	expect(updateTray).toHaveBeenLastCalledWith(state);
 	expect(children[0]?.destroy).not.toHaveBeenCalled();
+	children[2]?.destroy();
+	expect(parent.webContents.send).toHaveBeenCalledWith("argon:overlays:vacancy");
+	expect(registry?.open("argon-overlay:d").action).toBe("allow");
 	parent.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
 	expect(updateTray).toHaveBeenLastCalledWith({ available: false, shown: false });
 	for (const child of children) expect(child.destroy).toHaveBeenCalledOnce();

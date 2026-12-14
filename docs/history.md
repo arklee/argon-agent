@@ -424,6 +424,7 @@
 
 ## 浮动界面与桌宠（设计见 decisions D59、floating-surfaces.md）
 
+- [x] 桌面浮窗按实际窗口数限额，贴边后按实际坐标起拖，macOS 保留 Dock 图标；大皮肤等比缩放并预留面板空间，普通气泡不再挤掉待处理提醒。
 - 内置 argon-pet 指导从描述或图片制作 .argonpet 皮肤；浮窗和自定义交互由 argon-extension 指导。
 
 - [x] S0–S2（2026-12-14）：`overlay.window` / `overlay.desktop` 两个接口与宿主（窗口内浮层；桌面版同一 renderer 的透明置顶浮窗、点击穿透、位置记忆）；`gui.activity`；提醒渠道与通知设置里的“提醒方式”（看不见时补发系统通知）；宿主渲染的审批卡片；内置桌宠（默认关闭、原创 SVG 形象、面板内审批、气泡、右键菜单）；“浮动界面”设置

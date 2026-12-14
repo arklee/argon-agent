@@ -229,12 +229,16 @@ export function registerOverlays(
 			children.set(id, child);
 			child.once("closed", () => {
 				children.delete(id);
-				if (!children.size && !contents.isDestroyed()) contents.setBackgroundThrottling(true);
+				if (contents.isDestroyed()) return;
+				if (!children.size) contents.setBackgroundThrottling(true);
+				if (!quitting) contents.send("argon:overlays:vacancy");
 			});
 			child.webContents.on("will-navigate", (event) => event.preventDefault());
 			child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 			child.setAlwaysOnTop(true, "floating");
-			if (process.platform === "darwin") child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+			// Electron otherwise calls DockHide for the entire app, not just this window.
+			if (process.platform === "darwin")
+				child.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 			if (children.size === 1) contents.setBackgroundThrottling(false);
 		});
 		contents.on("did-start-navigation", (event) => {

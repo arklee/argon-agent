@@ -60,6 +60,11 @@ export function overlayBridge(
 		commit: (id) => ipc.send("argon:overlays:commit", overlayId(id)),
 		setIgnoreMouse: (id, ignore) => ipc.send("argon:overlays:setIgnoreMouse", overlayId(id), overlayIgnore(ignore)),
 		setTrayState: (state) => ipc.send("argon:overlays:setTrayState", overlayTrayState(state)),
+		onVacancy: (listener) => {
+			const notify = () => listener();
+			ipc.on("argon:overlays:vacancy", notify);
+			return () => ipc.removeListener("argon:overlays:vacancy", notify);
+		},
 		onTrayToggle: (listener) => {
 			const toggle = () => listener();
 			ipc.on("argon:overlays:tray-toggle", toggle);

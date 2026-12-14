@@ -2,9 +2,11 @@ import type { ActivitySession, GuiHost, GuiReminders, OverlayApi, Reminder, Text
 import { cn } from "cn";
 import { Bell, CheckCircle2, CircleAlert, EyeOff, Loader2, Moon, X, XCircle } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { petLayout } from "./layout.ts";
 import { usePetMood } from "./mood.ts";
 import { scales, updatePrefs, usePrefs } from "./prefs.ts";
-import { builtinSkin, type LoadedSkin, SkinView, useRegisteredSkins, useSkin } from "./skin-view.tsx";
+import { enqueueReminder } from "./reminders.ts";
+import { builtinSkin, SkinView, useRegisteredSkins, useSkin } from "./skin-view.tsx";
 import { SkinSettings } from "./skins-settings.tsx";
 
 /**
@@ -22,7 +24,7 @@ export default function activate(host: GuiHost) {
 		id: "pet",
 		title: (t: Text) => t("pet.title"),
 		icon: "sparkles",
-		size: collapsedSize(petBox(builtinSkin, 1)),
+		size: petLayout(builtinSkin.manifest.size, 1).collapsed,
 		component,
 	};
 	const disposeWindow = host.gui.add("overlay.window", {
@@ -59,15 +61,20 @@ export default function activate(host: GuiHost) {
 const PANEL_WIDTH = 300;
 const BUBBLE_WIDTH = 240;
 const MENU_WIDTH = 200;
-/** The pet's box at a scale: the skin's own size, 96 px for the built-in one. */
-const petBox = (skin: LoadedSkin, scale: number) => ({
-	width: Math.round(skin.manifest.size.width * scale),
-	height: Math.round(skin.manifest.size.height * scale),
-});
-const collapsedSize = (box: { width: number; height: number }) => ({
-	width: Math.max(box.width + 24, 80),
-	height: box.height + 8,
-});
+function useViewport(overlay: OverlayApi) {
+	const [viewport, setViewport] = useState<{ width: number; height: number }>();
+	useLayoutEffect(() => {
+		if (overlay.kind !== "window") return;
+		const win = overlay.window;
+		// Match the in-window host's 16px inset on each side.
+		const update = () =>
+			setViewport({ width: Math.max(80, win.innerWidth - 32), height: Math.max(96, win.innerHeight - 32) });
+		update();
+		win.addEventListener("resize", update);
+		return () => win.removeEventListener("resize", update);
+	}, [overlay]);
+	return viewport;
+}
 
 function basename(path: string) {
 	const parts = path.split(/[\\/]+/).filter(Boolean);
@@ -89,7 +96,7 @@ function Pet({
 	const t = host.gui.useT();
 	const { scale, placement, dnd, skin: skinId } = usePrefs();
 	const skin = useSkin(skinId, useRegisteredSkins(host));
-	const box = petBox(skin, scale);
+	const { box, collapsed, maxWidth, aboveHeight } = petLayout(skin.manifest.size, scale, useViewport(overlay));
 	const mood = usePetMood(sessions);
 	// What sits above the pet: its panel, its context menu, or (when neither) the latest reminder.
 	const [view, setView] = useState<"panel" | "menu">();
@@ -104,28 +111,20 @@ function Pet({
 
 	// Reminders the user routed to the pet (D59). The host decides what and when; we only show them.
 	const [reminders, setReminders] = useState<readonly Reminder[]>([]);
-	const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
 	const onReminder = useCallback((reminder: Reminder) => {
-		setReminders((list) => [...list.filter((x) => x.key !== reminder.key), reminder].slice(-8));
-		setFolded((set) => {
-			if (!set.has(reminder.key)) return set;
-			const next = new Set(set);
-			next.delete(reminder.key);
-			return next;
-		});
+		setReminders((list) => enqueueReminder(list, reminder));
 	}, []);
 	const onClose = useCallback((key: string) => setReminders((list) => list.filter((x) => x.key !== key)), []);
 	// Do not disturb withdraws the channel: the host then sends what is still open as system notifications.
 	useEffect(() => {
 		if (dnd) setReminders([]);
 	}, [dnd]);
-	const bubble = [...reminders].reverse().find((x) => !folded.has(x.key));
-	const fold = useCallback((key: string) => setFolded((set) => new Set(set).add(key)), []);
+	const bubble = reminders.at(-1);
 	useEffect(() => {
 		if (!bubble || bubble.kind === "input") return;
-		const timer = setTimeout(() => fold(bubble.key), BUBBLE_MS);
+		const timer = setTimeout(() => onClose(bubble.key), BUBBLE_MS);
 		return () => clearTimeout(timer);
-	}, [bubble, fold]);
+	}, [bubble, onClose]);
 	const showBubble = !view && !!bubble && !dnd;
 	const openBest = () => {
 		setView(undefined);
@@ -137,23 +136,25 @@ function Pet({
 	};
 
 	// Grow the frame to fit what sits above the pet; the host keeps the bottom centre in place.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: box is a fresh object each render; its sides are the inputs.
+	const { width, height } = collapsed;
 	useLayoutEffect(() => {
-		const collapsed = collapsedSize(box);
 		if ((!view && !showBubble) || !above.current) {
-			overlay.resize(collapsed);
+			overlay.resize({ width, height });
 			return;
 		}
 		const measure = () =>
 			overlay.resize({
-				width: Math.max(collapsed.width, view === "panel" ? PANEL_WIDTH : view === "menu" ? MENU_WIDTH : BUBBLE_WIDTH),
-				height: collapsed.height + (above.current?.offsetHeight ?? 0) + 8,
+				width: Math.min(
+					maxWidth,
+					Math.max(width, view === "panel" ? PANEL_WIDTH : view === "menu" ? MENU_WIDTH : BUBBLE_WIDTH),
+				),
+				height: height + (above.current?.offsetHeight ?? 0) + 8,
 			});
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(above.current);
 		return () => observer.disconnect();
-	}, [view, showBubble, box.width, box.height, overlay]);
+	}, [view, showBubble, width, height, maxWidth, overlay]);
 
 	useEffect(() => {
 		if (!view) return;
@@ -193,10 +194,11 @@ function Pet({
 			{open && (
 				<div
 					ref={above}
+					style={{ maxHeight: aboveHeight }}
 					data-overlay-hit
-					className="mb-2 w-full shrink-0 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-md"
+					className="mb-2 flex w-full shrink-0 flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-md"
 				>
-					<div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+					<div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
 						<span className="truncate text-xs font-medium text-muted-foreground">{status}</span>
 						<button
 							type="button"
@@ -211,7 +213,7 @@ function Pet({
 					{sessions.length === 0 ? (
 						<p className="px-3 py-4 text-center text-xs text-muted-foreground">{t("pet.empty")}</p>
 					) : (
-						<ul className="max-h-[22rem] divide-y overflow-y-auto">
+						<ul className="min-h-0 max-h-[22rem] divide-y overflow-y-auto">
 							{sessions.map((item) => (
 								<li key={item.id} className="py-1">
 									<button
@@ -237,9 +239,10 @@ function Pet({
 			{view === "menu" && (
 				<div
 					ref={above}
+					style={{ maxHeight: aboveHeight }}
 					data-overlay-hit
 					role="menu"
-					className="mb-2 w-full shrink-0 overflow-hidden rounded-xl border bg-popover p-1 text-popover-foreground shadow-md"
+					className="mb-2 flex w-full shrink-0 flex-col overflow-hidden rounded-xl border bg-popover p-1 text-popover-foreground shadow-md"
 				>
 					{host.gui.desktopWindows && (
 						<MenuItem
@@ -276,7 +279,7 @@ function Pet({
 						<MenuItem
 							onSelect={() => {
 								setView(undefined);
-								setFolded(new Set(reminders.map((x) => x.key)));
+								setReminders([]);
 							}}
 						>
 							{t("pet.clearBubbles")}
@@ -293,11 +296,11 @@ function Pet({
 				</div>
 			)}
 			{showBubble && bubble && (
-				<div ref={above} data-overlay-hit className="relative mb-2 w-full shrink-0">
+				<div ref={above} style={{ maxHeight: aboveHeight }} data-overlay-hit className="relative mb-2 w-full shrink-0">
 					<button
 						type="button"
 						onClick={() => {
-							fold(bubble.key);
+							onClose(bubble.key);
 							if (bubble.kind === "input") setOpen(true);
 							else if (bubble.sessionId) overlay.openSession(bubble.sessionId);
 						}}
@@ -319,7 +322,7 @@ function Pet({
 					</button>
 					<button
 						type="button"
-						onClick={() => fold(bubble.key)}
+						onClick={() => onClose(bubble.key)}
 						aria-label={t("pet.dismiss")}
 						className="absolute top-1 right-1 rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
 					>

@@ -206,7 +206,7 @@ function Sprite({
 	if (!frame) return null;
 	const scale = Math.min(width / frame.w, height / frame.h);
 	return (
-		<div className={className} style={{ width, height, display: "grid", placeItems: "center" }}>
+		<div className={className} style={{ width, height, display: "grid", placeContent: "center" }}>
 			<div
 				style={{
 					width: frame.w,
