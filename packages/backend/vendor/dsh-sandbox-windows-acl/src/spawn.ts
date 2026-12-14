@@ -30,7 +30,7 @@ export interface SpawnedInherited extends SpawnedJobProcess {}
 export function spawnSandboxed(
   api: Win32Bindings,
   token: NativePtr,
-  options: { command: string; args: readonly string[]; cwd: string },
+  options: { command: string; args: readonly string[]; cwd: string; job?: boolean }, // Argon: optional piped Job.
 ): SpawnedNative {
   return spawnPipedProcess(api, { ...options, token })
 }

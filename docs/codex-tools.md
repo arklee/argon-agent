@@ -8,7 +8,7 @@
 
 ## 首版使用与限制
 
-- 在设置里重新应用 **Codex 风格 v7**。不会静默覆盖 v6 或现有自定义配置。仅切换 VM 模式不会改 shell 或移除 `read`。后端宣告 `codex.exec` 时，预设选用 `exec_command` / `write_stdin`，支持图片输入的模型同时启用 `view_image`；目前在 macOS Seatbelt 和 Linux bwrap 上开放。Linux 的命令在独立网络命名空间里运行，只能经沙箱内的转发进程（Unix socket）走 Argon 代理，直连失败；已在 Linux 容器里验证。Windows 没有网络隔离，保留 bash / read，已有 `exec_command` 配置也按此回退，不改写配置。
+- 在设置里重新应用 **Codex 风格 v7**。不会静默覆盖 v6 或现有自定义配置。仅切换 VM 模式不会改 shell 或移除 `read`。后端宣告 `codex.exec` 时，预设选用 `exec_command` / `write_stdin`，支持图片输入的模型同时启用 `view_image`；目前在 macOS Seatbelt、Linux bwrap 和 Windows ACL 沙箱上开放。Linux 的命令在独立网络命名空间里运行，只能经沙箱内的转发进程（Unix socket）走 Argon 代理，直连失败；已在 Linux 容器里验证。Windows 对应 Codex 的 restricted-token 档：命令在 ACL 沙箱里运行，只限制写入，不隔离网络（设置里的 Shell 说明会写明）；输出边跑边读，进程放在 kill-on-close Job 里，停止时结束整个进程树；同一会话只在启动阶段排队；暂不支持 `tty: true`，也不支持 `require_escalated`（ACL 提权保不住 `readDeny`，需要时让用户切到完全访问）。
 - 已实现普通管道、工作区内 `workdir`、单次提权审批、输出增量领取、主动终止和会话回收。进程按会话隔离，运行中和保留的进程合计最多 64 个，满了按最近使用保护 8 个，优先淘汰已退出的，再停止最久未用的运行中进程（不拒绝新命令）。不限运行时长，缓冲最近 1 MiB；手动领取窗口为 10 分钟，待自动通知的结果保留到投递边界。句柄不跨会话卸载或 backend 重启。空轮询等待 5–300 秒，写入后等待 0.25–30 秒。用 `write_stdin({ session_id, terminate: true })` 停止。`tty: true` 分配 PTY（默认仍是管道），与管道走同一层沙箱，输出去掉 ANSI 控制序列；只有 PTY 进程可以用 `chars` 写入。写入在进程以提权启动或权限模式已变化时询问，Plan Mode 下拒绝，只能单次放行（见 [D34](decisions/D34-no-pty-tools.md) 修订）。不支持指定解释器。
 - 切换到 Minimal 或关闭预设时，一次性撤销预设对工具的改动，停止托管进程并作废句柄。显式终止等待进程收尾，2 秒超时则返回错误，仍可轮询；销毁会话最多等待 2 秒。终止范围为 Unix 进程组，主动脱离该组的后代不保证被终止。
 - 已接入 grammar / JSON 双路径、`// @exec:`、字符串 patch、工具返回类型、`exec` 和 `wait` 默认 10 秒 / 10K tokens、`wait.max_tokens`。审批和 VM 内嵌套工具运行时继续暂停 cell 计时，命令自己管理返回时机；两者的输出预算上限均为 100,000 tokens；`exec` 等待最多 120 秒，`wait` 连同退避最多 30 分钟。`store` / `load` 由 backend 按会话保存在内存中（总量 1 MiB），新环境模式和 VM 重启后仍可读取，切换 VM 模式或关闭会话时清空。Codex VM 提供 `notify(value)`：立即显示在 `exec` 行上，并附在该 cell 下一次让出或结束的返回里（每条 16K 字符，每个 cell 保留最近 100 条），不占输出预算。
@@ -25,7 +25,7 @@
 - Codex VM 的 `exec` 描述只为 Codex 自带的工具（`exec_command`、`write_stdin`、`apply_patch`、`view_image`、`update_plan`、`read` / `bash`）写完整签名；其他工具的签名超过 400 字符（目前是浏览器和图片生成）只列名字和一句描述，模型先从 `ALL_TOOLS` 或 `tool_search` 取签名再调用，其使用准则照常列出。首个请求从约 14,100 字符降到约 11,600（约少 620 token）；对跑里浏览器任务 4/4 都先取签名再正确调用。
 - `exec_command` 在 PATH 末尾追加 Argon 下载的 rg / fd 所在目录 `$ARGON_HOME/agent/bin`（用户自己的优先）。沙箱禁止读取整个 Argon 主目录，唯独这个目录可读不可写（`SandboxPolicy.readAllow`；Seatbelt 在读取禁止规则之后放行，bwrap 在遮蔽目录里只读挂载），`auth.json` 等仍读不到。
 - 真实模型对跑：`scripts/codex-ab.ts` 用同一模型、同一组任务分别跑 Argon 和 pi + 对应扩展（结果见下文“对跑”）。
-- 待做：Windows、Linux 实机与跨版本验收、Seatbelt 下 PTY 的实机验收。
+- 待做：Windows（含 ConPTY 实现 `tty`）、Linux 实机与跨版本验收、Seatbelt 下 PTY 的实机验收。
 
 ## 1. 对照基线（实施前）
 
@@ -167,7 +167,7 @@ declare function write_stdin(
 以下约束在第一阶段启用工具前验收，优先于上面的目标签名。首版限 backend 可安全管理进程组的本地管道命令，交互输入与 PTY 后续再做。
 
 - **授权与执行环境**：固定 backend 的解释器与启动配置，不接受任意 `shell` / `login`。命令文本相同不代表不同项目中的脚本相同。非默认 `workdir` 不复用默认目录的前缀授权；不支持安全分离工作区和启动目录时拒绝该目录。禁止为 `exec_command` / `write_stdin` 生成整工具授权。旧 `bash` 拒绝规则也约束新命令，允许规则不自动扩大；直接和 VM 内调用各测一次。
-- **平台限制**：Windows ACL 不支持提权后保留 `readDeny`，不得复用现有 bash 回退到原生执行的分支。Windows 的目录分离、流式输出、进程树清理与权限隔离未验证前不启用此工具组，保留原有预设能力。其他平台也不能因沙箱不可用而静默放行。
+- **平台限制**：Windows ACL 不支持提权后保留 `readDeny`，不得复用现有 bash 回退到原生执行的分支。Windows 上 `require_escalated` 一律拒绝；流式输出、进程树清理（Job）和同会话并发已实现（2026-12-15），实机验收见 roadmap。其他平台也不能因沙箱不可用而静默放行。
 - **取消与资源归属**：`VmEngine` 在 cell 正常完成时也会 abort。进程使用独立控制器，启动和首次等待期间监听调用取消，交付 `session_id` 后解绑；结束 JS 不结束已交付进程。后续取消轮询只停止等待，显式终止才停止进程。用户停止会话、切换到更严格的权限或撤下工具时取消相关进程；子代理释放、删除会话和退出 backend 时回收进程及其资源。
 - **空闲卸载**：按 [D56](decisions/D56-idle-session-unload.md)，客户端断开不停止进程。存活命令阻止普通空闲卸载，但不应让用户无法发下一轮；最后一个进程退出时重新评估并启动空闲计时。用模拟时钟验证断连超过五分钟后仍可续接；子代理结束时主动清理，不依赖空闲计时。
 - **版本兼容**：仅在 backend 明确宣告支持时开放新选项。新前端连接旧 backend 仍可选 bash / none；无法识别的已存值不能在无关编辑时被误写成 bash。旧前端可能把新值显示成 bash，升级或回滚时须检查实际生效的工具集。缺少配套工具时不可移除唯一的读取路径。

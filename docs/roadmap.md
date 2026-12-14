@@ -39,7 +39,7 @@
 - [ ] 待定：`deactivate` 的清理约定；提示词模板变量清单
 - [ ] 预设：实测老用户升级后不弹引导、旧 `presets.json` / `defaultToolPreset` 迁移结果
 - [ ] 预设升级的"查看差异并合并"界面（目前只显示"预设有更新"）
-- [ ] [Codex 预设工具对齐](codex-tools.md)：Linux 需先实现网络隔离再开放并实机验证、跨版本及真实 GPT 对跑；Seatbelt 下 PTY 实机验收；Windows 需先解决 ACL 提权保留 readDeny、增量输出及进程树回收
+- [ ] [Codex 预设工具对齐](codex-tools.md)：Linux 需先实现网络隔离再开放并实机验证、跨版本及真实 GPT 对跑；Seatbelt 下 PTY 实机验收；Windows 实机验收（流式输出、Job 结束进程树、同会话并发、Git Bash / PowerShell 下的 `exec_command`），以及用 ConPTY 支持 `tty`
 
 已知限制：重新打开会话后，嵌套调用可恢复已记录的 read 文本和 diff，其他输出、图片及旧会话未保存的内容无法恢复；Codex 远程压缩已有服务端 checkpoint 时换成非 Responses 模型，本地压缩会被取消（上游设计）。
 

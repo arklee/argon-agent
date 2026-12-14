@@ -868,6 +868,7 @@ export const en = {
 			shellDescription: "How the model runs commands.",
 			execDescription:
 				"exec_command includes write_stdin to collect more output or stop a running command. Interactive input is not supported.",
+			execNoNetworkIsolation: "On this machine the sandbox limits file writes but not network access.",
 			vmStateMode: "VM state",
 			vmStateModeDescription: "Variables persist across calls by default.",
 			vmStatePersistent: "Persistent",

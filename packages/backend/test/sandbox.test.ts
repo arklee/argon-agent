@@ -108,7 +108,7 @@ it("protects metadata, gitdir targets, shell configuration and secret paths", ()
 	expect(bwrapArgs).toContain(f.argon);
 });
 
-it("only enables Unified Exec with matching network-isolated runners", () => {
+it("only enables Unified Exec with matching platform sandboxes", () => {
 	const seatbelt = sandboxSupport("darwin", { seatbelt: () => ({ ok: true }) });
 	expect(supportsCodexTools(seatbelt, "darwin")).toBe(true);
 	expect(supportsCodexTools({ ...seatbelt, networkIsolation: false }, "darwin")).toBe(false);
@@ -116,7 +116,11 @@ it("only enables Unified Exec with matching network-isolated runners", () => {
 	expect(supportsCodexTools(linux, "linux")).toBe(true);
 	expect(supportsCodexTools({ ...linux, networkIsolation: false }, "linux")).toBe(false);
 	expect(supportsCodexTools(linux, "darwin")).toBe(false);
-	expect(supportsCodexTools(sandboxSupport("win32"), "win32")).toBe(false);
+	const windows = sandboxSupport("win32");
+	expect(supportsCodexTools(windows, "win32")).toBe(true);
+	expect(supportsCodexTools({ ...windows, supported: false }, "win32")).toBe(false);
+	expect(supportsCodexTools(linux, "win32")).toBe(false);
+	expect(supportsCodexTools(seatbelt, "win32")).toBe(false);
 });
 
 it("reports platform support accurately and keeps unavailability distinct from initialization failure", () => {

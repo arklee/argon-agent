@@ -852,6 +852,7 @@ export const zhCN = {
 			shell: "Shell",
 			shellDescription: "模型执行命令的方式。",
 			execDescription: "选择 exec_command 会同时启用 write_stdin，可继续读取输出或停止运行中的命令，暂不支持交互输入。",
+			execNoNetworkIsolation: "这台机器上的沙箱只限制文件写入，不限制网络访问。",
 			vmStateMode: "VM 状态",
 			vmStateModeDescription: "默认在调用之间保留变量。",
 			vmStatePersistent: "持久状态",

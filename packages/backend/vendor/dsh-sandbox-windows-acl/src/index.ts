@@ -52,6 +52,8 @@ import { grantWrite, revokeWrite } from './acl.ts'
 import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { assertPrivateTempDisjoint } from './path-boundary.ts'
+// Argon: manage piped process trees without blocking the host.
+import { pollProcessExit, terminateJob } from '../../dsh-win32-process/src/index.ts'
 import { drainPipe, spawnSandboxed, spawnSandboxedInherited, waitForExit } from './spawn.ts'
 import { createRestrictedToken, findLogonSid, makeWellKnownSid, openCurrentProcessToken, restrictTokenIntegrity, setTokenDefaultDaclGrant } from './token.ts'
 import * as abi from './win32-abi.ts'
@@ -118,6 +120,9 @@ export interface AclSandboxSpawnOptions {
    * child dies with the caller; stdout/stderr in the result are empty.
    */
   stdio?: 'pipe' | 'inherit'
+  // Argon: optional piped Job and unbuffered output.
+  job?: boolean
+  onData?: (chunk: Buffer, stream: 'stdout' | 'stderr') => void
   /** Control pipe forwarded to the same payload descriptor in inherited-stdio mode. */
   controlFileDescriptor?: 7
 }
@@ -135,6 +140,8 @@ export interface AclSandboxChild {
   pid: number
   /** Resolve stdout/stderr and the exit code once the child exits. */
   wait(): Promise<AclSandboxChildResult>
+  // Argon: terminate the Job or direct child.
+  terminate(): void
 }
 
 /** Free one optional SID while retaining a failure for best-effort sibling cleanup. */
@@ -375,6 +382,8 @@ export class AclSandbox {
       let exitCodePromise: Promise<number> | undefined
       return {
         pid: native.pid,
+        // Argon: inherited children always have a Job.
+        terminate: () => { if (!exitCodePromise) terminateJob(api, native.job, 1) },
         wait: async () => {
           exitCodePromise ??= Promise.resolve(waitForExit(api, native.process))
           const exitCode = await exitCodePromise
@@ -384,23 +393,39 @@ export class AclSandbox {
       }
     }
 
-    const native = spawnSandboxed(api, token, { command: options.command, args, cwd })
-    const stdout = drainPipe(api, native.stdoutRead)
-    const stderr = drainPipe(api, native.stderrRead)
-    // waitForExit is deliberately NOT started here: WaitForSingleObject blocks
-    // the thread and would starve the drains while the child is still running
-    // (pipe-buffer deadlock). The drains resolve only after the child closed
-    // its pipe ends — by then the wait returns immediately.
-    let exitCodePromise: Promise<number> | undefined
-    return {
-      pid: native.pid,
-      wait: async () => {
-        const stdoutBuffer = await stdout
-        const stderrBuffer = await stderr
-        exitCodePromise ??= Promise.resolve(waitForExit(api, native.process))
-        return { stdout: stdoutBuffer, stderr: stderrBuffer, exitCode: await exitCodePromise }
-      },
+    // Argon: stream both pipes and close each native handle once, even on drain failure.
+    const native = spawnSandboxed(api, token, { command: options.command, args, cwd, job: options.job })
+    const { onData } = options
+    const stdout = drainPipe(api, native.stdoutRead, onData && (chunk => onData(chunk, 'stdout')))
+    const stderr = drainPipe(api, native.stderrRead, onData && (chunk => onData(chunk, 'stderr')))
+    let closed = false
+    const terminate = () => {
+      if (closed) return
+      if (native.job !== undefined) terminateJob(api, native.job, 1)
+      else if (api.terminateProcess(native.process, 1) === 0) throwLastError(api, 'TerminateProcess')
     }
+    let result: Promise<AclSandboxChildResult> | undefined
+    const wait = async () => {
+      try {
+        const [out, err] = await Promise.all([stdout, stderr])
+        // Pipes may close before exit. Keep abort and timeout callbacks runnable.
+        if (native.job !== undefined) {
+          while (pollProcessExit(api, native.process) === undefined) {
+            await new Promise<void>(resolve => setTimeout(resolve, 10))
+          }
+        }
+        closed = true
+        return { stdout: out, stderr: err, exitCode: waitForExit(api, native.process) }
+      } finally {
+        if (native.job !== undefined) api.closeHandle(native.job)
+        if (!closed) {
+          closed = true
+          api.closeHandle(native.process)
+          await Promise.allSettled([stdout, stderr])
+        }
+      }
+    }
+    return { pid: native.pid, terminate, wait: () => result ??= wait() }
   }
 
   /**

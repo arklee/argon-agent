@@ -1,8 +1,9 @@
 import type { SandboxSupport } from "@argon/shared";
 import { sandboxSupport } from "./sandbox-policy.ts";
 
-// Proxy environment variables alone cannot confine long-lived commands.
+// Windows matches Codex restricted-token confinement: writes are restricted, network is not isolated.
 export function supportsCodexTools(support?: SandboxSupport, platform: string = process.platform): boolean {
+	if (platform === "win32") return support?.supported === true && support.mechanism === "windows-acl";
 	return Boolean(
 		support?.supported &&
 			((platform === "darwin" && support.mechanism === "seatbelt") ||

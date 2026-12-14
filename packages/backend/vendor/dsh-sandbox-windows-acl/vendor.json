@@ -14,5 +14,5 @@
 		"src/win32-abi.ts": "packages/sandbox/sandbox-windows-acl/src/win32-abi.ts",
 		"src/workspace-sid.ts": "packages/sandbox/sandbox-windows-acl/src/workspace-sid.ts"
 	},
-	"notes": "Vendored Windows ACL restricted-token sandbox (D18). Omitted acl-skill.ts and runner.ts; redirected @deepseek-ai/dsh-win32-process and @deepseek-ai/dsh-lazy-require imports to ../dsh-win32-process."
+	"notes": "Vendored Windows ACL restricted-token sandbox (D18). Omitted acl-skill.ts and runner.ts; redirected @deepseek-ai/dsh-win32-process and @deepseek-ai/dsh-lazy-require imports to ../dsh-win32-process. Argon: Optional piped Job, streaming callbacks, child termination and nonblocking exit polling after EOF."
 }

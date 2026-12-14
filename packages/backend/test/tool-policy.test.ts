@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CODEX_TOOLS_SUPPORTED } from "../src/codex-support.ts";
 import { buildBwrapArgs } from "../src/sandbox-linux.ts";
 import { buildSeatbeltProfile } from "../src/sandbox-macos.ts";
-import { canonicalPath, SandboxPolicy } from "../src/sandbox-policy.ts";
+import { canonicalPath, SandboxPolicy, sandboxSupport } from "../src/sandbox-policy.ts";
 import { evaluateToolCall } from "../src/tool-policy.ts";
 
 const dirs: string[] = [];
@@ -54,6 +54,33 @@ describe("Codex tool policy", () => {
 			const view = (path: string) => evaluateToolCall({ ...env, planMode, check: check("view_image", { path }) });
 			expect(view("ok.png").kind).toBe("allow");
 			expect(view(join(env.argonHome, "secret.png"))).toEqual({ kind: "ask" });
+		}
+	});
+
+	it("allows verified Windows ACL exec without network isolation", () => {
+		const env = base();
+		const settings = { support: sandboxSupport("win32") } as never;
+		vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+		try {
+			expect(
+				evaluateToolCall({
+					...env,
+					settings,
+					permissionMode: "workspace-write",
+					check: check("exec_command", { cmd: "pwd" }),
+				}).kind,
+			).toBe("allow");
+			// ACL escalation cannot keep readDeny, and native execution must not replace it.
+			expect(
+				evaluateToolCall({
+					...env,
+					settings,
+					permissionMode: "workspace-write",
+					check: check("exec_command", { cmd: "pwd", sandbox_permissions: "require_escalated" }),
+				}).kind,
+			).toBe("deny");
+		} finally {
+			vi.unstubAllGlobals();
 		}
 	});
 

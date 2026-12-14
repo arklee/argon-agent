@@ -107,6 +107,8 @@ export interface RestrictedProcessSpawnOptions extends ProcessSpawnOptions {
 
 /** Piped child resources whose process and read handles remain caller-owned. */
 export interface SpawnedPipedProcess {
+  // Argon: caller owns the optional kill-on-close Job.
+  job?: NativePtr
   /** Direct child process id. */
   pid: number
   /** Process handle closed by waitForProcessExit. */
@@ -208,7 +210,7 @@ function createRestrictedProcess(
  */
 export function spawnPipedProcess(
   api: Win32ProcessBindings,
-  options: RestrictedProcessSpawnOptions,
+  options: RestrictedProcessSpawnOptions & { job?: boolean }, // Argon: opt in to tree cleanup.
 ): SpawnedPipedProcess {
   const owned = new Set<NativePtr>()
   let startupInfo: NativePtr | undefined
@@ -217,6 +219,18 @@ export function spawnPipedProcess(
     const stdIn = createPipe(api, owned)
     const stdOut = createPipe(api, owned)
     const stdErr = createPipe(api, owned)
+    // Argon: reuse suspended creation, Job assignment and resume with pipe handles.
+    if (options.job) {
+      const commandLine = buildCommandLine(options.command, options.args)
+      const child = spawnJobProcess(api, options, () => ({
+        stdin: stdIn.read, stdout: stdOut.write, stderr: stdErr.write,
+      }), 'CreateProcessAsUserW', (startup, info) =>
+        createRestrictedProcess(api, options, commandLine, abi.CREATE_SUSPENDED, startup, info))
+      owned.delete(stdOut.read)
+      owned.delete(stdErr.read)
+      closeAllOwned(api, owned)
+      return { ...child, stdoutRead: stdOut.read, stderrRead: stdErr.read }
+    }
     for (const [handle, label] of [
       [stdIn.read, 'stdin read end'],
       [stdOut.write, 'stdout write end'],
@@ -287,9 +301,13 @@ export function spawnPipedProcess(
 export async function drainPipe(
   api: Win32ProcessBindings,
   handle: NativePtr,
+  // Argon: stream without retaining chunks and return an empty Buffer when supplied.
+  onChunk?: (chunk: Buffer) => void,
 ): Promise<Buffer> {
   const chunks: Buffer[] = []
   let countSlot: NativePtr | undefined
+  // Argon: back off while idle so long-lived children do not poll every millisecond.
+  let idleMs = 1
   try {
     countSlot = allocUint32()
     for (;;) {
@@ -305,9 +323,14 @@ export async function drainPipe(
         if (api.readFile(handle, chunk, chunk.length, countSlot, null) === 0) {
           throwLastError(api, 'ReadFile', `drain failure after ${chunks.length} chunk(s)`)
         }
-        chunks.push(chunk.subarray(0, decodeUint32(countSlot)))
+        const bytes = chunk.subarray(0, decodeUint32(countSlot))
+        if (onChunk) onChunk(bytes)
+        else chunks.push(bytes)
+        idleMs = 1
+      } else {
+        idleMs = Math.min(idleMs * 2, 50)
       }
-      await new Promise<void>(resolve => setTimeout(resolve, 1))
+      await new Promise<void>(resolve => setTimeout(resolve, idleMs))
     }
     return Buffer.concat(chunks)
   } finally {

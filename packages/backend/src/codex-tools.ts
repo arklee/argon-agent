@@ -129,6 +129,8 @@ export function createCodexToolsExtension(
 					const mode = host.mode();
 					const escalated = input.sandbox_permissions === "require_escalated";
 					if (escalated && host.inPlanMode?.()) throw new Error("Plan Mode does not allow escalation");
+					if (escalated && support.mechanism === "windows-acl")
+						throw new Error("Escalation is unavailable in the Windows sandbox");
 					const config = shell.config();
 					const command = powershell
 						? powerShellCommand(config, input.cmd)

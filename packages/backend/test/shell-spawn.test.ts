@@ -171,3 +171,44 @@ it("keeps a missing custom bash path until execution, including pi's full-access
 	const tool = registerTool.mock.calls.find(([tool]) => tool.name === "bash")?.[0];
 	await expect(tool.execute("test", { command: "echo test" })).rejects.toThrow(message);
 });
+
+it("runs exec_command in the Windows ACL host and refuses escalation", async () => {
+	const cwd = process.cwd();
+	const settings = new ArgonSettingsStore("/argon", undefined, {
+		supported: true,
+		mechanism: "windows-acl",
+		enforcement: "partial",
+		networkIsolation: false,
+	});
+	vi.spyOn(support, "supportsCodexTools").mockReturnValue(true);
+	const acl = vi.spyOn(WindowsAclHost.prototype, "exec").mockResolvedValue({ exitCode: 0, outputTail: "" });
+	const native = vi.spyOn(driver, "spawnSandboxedArgv").mockResolvedValue({ exitCode: 0, outputTail: "" });
+	const manager = new ExecSessionManager(() => {});
+	const registerTool = vi.fn();
+	await createCodexToolsExtension(
+		{
+			cwd,
+			settings,
+			session: () => ({ cwd, id: "windows" }) as SandboxSession,
+			mode: () => "workspace-write",
+			modelShell: { kind: "bash", config: () => config },
+		},
+		() => manager,
+		false,
+	).factory({ registerTool } as never);
+	const tool = registerTool.mock.calls.find(([tool]) => tool.name === "exec_command")?.[0];
+	await tool.execute("normal", { cmd: command });
+	expect(acl).toHaveBeenCalledWith(
+		["bash.exe", "-c", "runner"],
+		cwd,
+		"windows",
+		"workspace-write",
+		expect.objectContaining({ codex: true, extraEnv: env }),
+	);
+	expect(native).not.toHaveBeenCalled();
+	await expect(
+		tool.execute("escalated", { cmd: command, sandbox_permissions: "require_escalated", justification: "test" }),
+	).rejects.toThrow("Escalation is unavailable in the Windows sandbox");
+	expect(acl).toHaveBeenCalledOnce();
+	expect(native).not.toHaveBeenCalled();
+});

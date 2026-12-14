@@ -179,7 +179,10 @@ export class ArgonSandbox {
 
 					const mechanism = this.settings.support.mechanism;
 					if (mechanism === "windows-acl") {
+						if (call.ptyInput) throw new Error("PTY is unavailable in the Windows sandbox. Retry with tty: false.");
 						const result = await this.windowsHost.exec(commandArgv, cwd, call.session.id, mode, {
+							codex: call.codex,
+							workspace: call.session.cwd,
 							onData: options.onData,
 							signal: options.signal,
 							timeout: options.timeout,
@@ -196,7 +199,7 @@ export class ArgonSandbox {
 							throw new Error(`Sandbox runner failed: ${outcome.runnerFailure}`);
 						}
 						if (outcome.denied) {
-							options.onData(Buffer.from(denialHint(mode)));
+							options.onData(Buffer.from(denialHint(mode, call.codex)));
 						}
 						return { exitCode: result.exitCode };
 					}

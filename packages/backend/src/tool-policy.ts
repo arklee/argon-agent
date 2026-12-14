@@ -118,7 +118,7 @@ function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision |
 	if (!sandboxSupported || !codexSupported)
 		return {
 			kind: "deny",
-			reason: "Unified Exec requires an OS sandbox with network isolation (macOS Seatbelt or Linux bubblewrap).",
+			reason: "Unified Exec requires an OS sandbox (macOS Seatbelt, Linux bubblewrap or the Windows ACL sandbox).",
 		};
 	if (toolName === "write_stdin") {
 		if (
@@ -153,6 +153,12 @@ function evaluateCodexTool(params: EvaluateToolCallParams): ToolPolicyDecision |
 	if (args?.sandbox_permissions === undefined || args.sandbox_permissions === "use_default") return { kind: "allow" }; // The sandbox enforces the effective mode (read-only during Plan Mode).
 	if (!isEscalatedBash(check)) return { kind: "deny", reason: "Unsupported sandbox_permissions." };
 	if (planMode) return { kind: "deny", reason: "Plan Mode: exec_command escalation is not allowed." };
+	// The Windows ACL sandbox cannot keep readDeny once widened, and native execution must not stand in for it.
+	if (params.settings?.support?.mechanism === "windows-acl")
+		return {
+			kind: "deny",
+			reason: "Escalation is unavailable in the Windows sandbox. Ask the user to switch to full access instead.",
+		};
 	return {
 		kind: "ask",
 		requestedMode: "full-access",

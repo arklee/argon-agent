@@ -12,5 +12,5 @@
 		"src/koffi.ts": "packages/subprocess/win32-process/src/koffi.ts",
 		"src/process.ts": "packages/subprocess/win32-process/src/process.ts"
 	},
-	"notes": "Vendored Win32 process primitives (D18). Added local lazy-require.ts and harness-error.ts shims and updated two imports in errors.ts and koffi.ts."
+	"notes": "Vendored Win32 process primitives (D18). Added local lazy-require.ts and harness-error.ts shims and updated two imports in errors.ts and koffi.ts. Argon: Optional piped Job via spawnJobProcess and non-buffering drainPipe callbacks."
 }

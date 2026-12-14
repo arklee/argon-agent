@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { win32 } from "node:path";
 
 export type SandboxMode = "read-only" | "workspace-write" | "full-write-keep-read-deny";
 
@@ -77,7 +78,15 @@ function killProcessTree(pid: number | undefined): void {
 	if (!pid) return;
 	try {
 		if (process.platform === "win32") {
-			process.kill(pid, "SIGKILL");
+			// Native full-access and approved escalations run outside the ACL Job.
+			const root = process.env.SystemRoot;
+			if (!root || !win32.isAbsolute(root)) throw new Error("Missing Windows system root");
+			const result = spawnSync(win32.join(root, "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
+				windowsHide: true,
+				stdio: "ignore",
+				timeout: 5000,
+			});
+			if (result.status !== 0) process.kill(pid, "SIGKILL");
 		} else {
 			process.kill(-pid, "SIGKILL");
 		}
@@ -146,6 +155,7 @@ export async function spawnSandboxedArgv(
 		let groupKilled = false;
 		let exited = false;
 		const stop = () => {
+			if (process.platform === "win32" && exited) return;
 			if (!options.cleanupGroup || process.platform === "win32") return killProcessTree(pid);
 			if (!pid || groupKilled) return;
 			try {

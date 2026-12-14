@@ -27,6 +27,7 @@ interface SessionSandboxEntry {
 	mode: SandboxMode;
 	tempDir: string;
 	sandbox: AclSandboxInstance;
+	live: number;
 }
 
 export class WindowsAclHost {
@@ -83,7 +84,7 @@ export class WindowsAclHost {
 			rmSync(tempDir, { recursive: true, force: true });
 			throw error;
 		}
-		const entry: SessionSandboxEntry = { cwd: resolvedCwd, mode, tempDir, sandbox };
+		const entry: SessionSandboxEntry = { cwd: resolvedCwd, mode, tempDir, sandbox, live: 0 };
 		this.sessions.set(sessionId, entry);
 		return entry;
 	}
@@ -114,50 +115,50 @@ export class WindowsAclHost {
 		cwd: string,
 		sessionId: string,
 		mode: SandboxMode,
-		options: SpawnSandboxedOptions & { extraEnv?: Record<string, string> },
-	): Promise<SpawnSandboxedResult> {
-		return this.runSerialized(sessionId, options.signal, () =>
-			this.execSerialized(argv, cwd, sessionId, mode, options),
-		);
-	}
-
-	private async execSerialized(
-		argv: readonly string[],
-		cwd: string,
-		sessionId: string,
-		mode: SandboxMode,
-		options: SpawnSandboxedOptions & { extraEnv?: Record<string, string> },
+		options: SpawnSandboxedOptions & { extraEnv?: Record<string, string>; codex?: boolean; workspace?: string },
 	): Promise<SpawnSandboxedResult> {
 		const [command, ...args] = argv;
 		if (!command) throw new Error("Empty command argv");
-		if (options.signal?.aborted) throw new Error("aborted");
-
-		const entry = await this.ensureSessionSandbox(sessionId, cwd, mode);
-
-		// ACL spawn inherits process.env. The rest of options.env is still not forwarded.
-		const overrides = {
-			...options.extraEnv,
-			...(mode === "workspace-write" ? { TMP: entry.tempDir, TEMP: entry.tempDir } : {}),
+		let outputTail = "";
+		const onData = (chunk: Buffer) => {
+			outputTail = appendTail(outputTail, chunk.toString("utf8"));
+			options.onData(chunk);
 		};
-		const previous = new Map<string, string | undefined>();
-		let child: ReturnType<AclSandboxInstance["spawn"]>;
-		try {
-			for (const [key, value] of Object.entries(overrides)) {
-				previous.set(key, process.env[key]);
-				process.env[key] = value;
+		const { entry, child } = await this.runSerialized(sessionId, options.signal, async () => {
+			const entry = await this.ensureSessionSandbox(sessionId, options.workspace ?? cwd, mode);
+			if (options.signal?.aborted) throw new Error("aborted");
+			// ACL spawn inherits process.env. Keep overrides synchronous and restore before releasing the queue.
+			const overrides: NodeJS.ProcessEnv = {
+				...(options.codex ? options.env : {}),
+				BASH_ENV: undefined,
+				ENV: undefined,
+				...options.extraEnv,
+				...(mode === "workspace-write" ? { TMP: entry.tempDir, TEMP: entry.tempDir } : {}),
+			};
+			const previous = new Map<string, string | undefined>();
+			let child: ReturnType<AclSandboxInstance["spawn"]>;
+			try {
+				for (const [key, value] of Object.entries(overrides)) {
+					if (process.env[key] === value) continue;
+					previous.set(key, process.env[key]);
+					if (value === undefined) delete process.env[key];
+					else process.env[key] = value;
+				}
+				child = entry.sandbox.spawn({ command, args, cwd, stdio: "pipe", job: true, onData });
+				entry.live++;
+			} finally {
+				for (const [key, value] of previous) {
+					if (value === undefined) delete process.env[key];
+					else process.env[key] = value;
+				}
 			}
-			child = entry.sandbox.spawn({ command, args, cwd: entry.cwd, stdio: "pipe" });
-		} finally {
-			for (const [key, value] of previous) {
-				if (value === undefined) delete process.env[key];
-				else process.env[key] = value;
-			}
-		}
+			return { entry, child };
+		});
 		let timedOut = false;
 		let timer: NodeJS.Timeout | undefined;
 		const killChild = () => {
 			try {
-				process.kill(child.pid, "SIGKILL");
+				child.terminate();
 			} catch {
 				// Already exited.
 			}
@@ -169,44 +170,43 @@ export class WindowsAclHost {
 				killChild();
 			}, options.timeout * 1000);
 		}
-		const onAbort = () => killChild();
+		const onAbort = killChild;
+		if (options.signal?.aborted) killChild();
 		options.signal?.addEventListener("abort", onAbort, { once: true });
 
 		try {
 			const res = await child.wait();
-			let outputTail = "";
-			if (res.stdout.length > 0) {
-				outputTail = appendTail(outputTail, res.stdout.toString("utf8"));
-				options.onData(res.stdout);
-			}
-			if (res.stderr.length > 0) {
-				outputTail = appendTail(outputTail, res.stderr.toString("utf8"));
-				options.onData(res.stderr);
-			}
 			if (options.signal?.aborted) throw new Error("aborted");
 			if (timedOut) throw new Error(`timeout:${options.timeout}`);
 			return { exitCode: res.exitCode, outputTail };
 		} finally {
 			if (timer) clearTimeout(timer);
 			options.signal?.removeEventListener("abort", onAbort);
+			entry.live--;
+			if (!entry.live && this.sessions.get(sessionId) !== entry) this.cleanupEntry(entry);
 		}
 	}
 
 	forget(sessionId: string): void {
-		const entry = this.sessions.get(sessionId);
-		if (!entry) return;
-		this.sessions.delete(sessionId);
-		this.cleanupEntry(entry);
+		const retire = () => {
+			const entry = this.sessions.get(sessionId);
+			if (!entry) return;
+			this.sessions.delete(sessionId);
+			this.cleanupEntry(entry);
+		};
+		// A pending init can still publish an entry.
+		if (this.sessionQueues.has(sessionId)) void this.runSerialized(sessionId, undefined, async () => retire());
+		else retire();
 	}
 
 	dispose(): void {
-		for (const entry of this.sessions.values()) {
-			this.cleanupEntry(entry);
-		}
-		this.sessions.clear();
+		for (const id of new Set([...this.sessions.keys(), ...this.sessionQueues.keys()])) this.forget(id);
 	}
 
 	private cleanupEntry(entry: SessionSandboxEntry): void {
+		// AclSandbox keeps workspace ACEs and revokes only this entry's unique temp SID.
+		// Retired entries can therefore coexist until their last child releases them.
+		if (entry.live) return;
 		try {
 			entry.sandbox.dispose();
 		} catch {

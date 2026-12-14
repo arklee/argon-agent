@@ -160,6 +160,7 @@
 - [x] 审批改为只在越出沙箱边界时介入（例如需要写工作区外、需要网络）；批准可放开域名（本次 / 本会话 / 全局）或不进沙箱重试
 - [x] 沙箱起不来时 fail-closed 并明确提示，不静默降级
 - [x] 沙箱说明改为写 `sandbox` 提示词段（2026-12-12）：原来在只读 / 工作区可写模式下返回 `systemPrompt`，等于整段替换提示词，一轮中途 pi 更新的 `codemode` / `mcp_servers` 段送不到模型，任何段落变化都会重写整个系统提示词、打掉缓存。完全访问模式删除该段；已被其他扩展锁定提示词时仍追加到锁定文本后
+- [x] Windows 开放 `exec_command` / `write_stdin`（2026-12-15）：对齐 Codex 的 restricted-token 档，在 ACL 沙箱里运行，只限制写入、不隔离网络；ACL 路径改为流式输出、kill-on-close Job 结束进程树、同会话只在启动阶段排队；`tty` 与 `require_escalated` 暂不支持
 
 ## 阶段 3：远程 agent
 

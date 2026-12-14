@@ -148,3 +148,19 @@ it("keeps background exec_command network attribution after cell abort and cance
 		await manager.dispose();
 	}
 });
+
+it("rejects PTY input in the Windows ACL sandbox", async () => {
+	const sandbox = new ArgonSandbox(
+		new ArgonSettingsStore("/argon", undefined, {
+			supported: true,
+			mechanism: "windows-acl",
+			enforcement: "partial",
+			networkIsolation: false,
+		}),
+	);
+	await expect(
+		sandbox
+			.operations({ session: owner, toolCallId: "tty", codex: true, ptyInput() {} }, { shell: "cmd.exe", args: ["/c"] })
+			.exec("echo test", owner.cwd, { onData() {} }),
+	).rejects.toThrow("PTY is unavailable in the Windows sandbox. Retry with tty: false.");
+});

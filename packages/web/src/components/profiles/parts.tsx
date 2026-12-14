@@ -199,6 +199,8 @@ export function WorkModeFields({
 	const mode = modes.find((m) => m.id === draft.mode);
 	const owns = Boolean(mode?.ownsTools);
 	const supportsExec = useApp((s) => s.connection?.status === "connected" && s.hasCapability("codex.exec"));
+	// Windows confines writes but not the network (D15), so say so next to the exec_command choice.
+	const execNoNetwork = useApp((s) => s.environment?.sandbox?.networkIsolation === false);
 	const hasPatch = tools.some((tool) => tool.name === "apply_patch");
 	return (
 		<div className="divide-y">
@@ -231,7 +233,13 @@ export function WorkModeFields({
 				<>
 					<FieldRow
 						label={t("profiles.fields.shell")}
-						description={supportsExec ? t("profiles.fields.execDescription") : t("profiles.fields.shellDescription")}
+						description={
+							supportsExec
+								? execNoNetwork
+									? `${t("profiles.fields.execDescription")} ${t("profiles.fields.execNoNetworkIsolation")}`
+									: t("profiles.fields.execDescription")
+								: t("profiles.fields.shellDescription")
+						}
 					>
 						<Segmented
 							size="md"
